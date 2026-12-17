@@ -75,6 +75,10 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 | Math types | Plain \`object\` value types, \`{.inline.}\` funcs | Zero allocation under ARC/ORC |
 | Precision | Generic \`T: SomeFloat\`, tolerances derived from \`epsilon(T)\` | One code path for f32/f64 |
 | Body storage (later) | Generational handle arenas | Rapier model; stable references across removals |
+| Default integrator | Semi-implicit (symplectic) Euler for rigid bodies; Verlet / Yoshida4 for particle & scientific modes; RK4 only as test reference | Note 002 §2 |
+| Gyroscopic term | Per-world \`GyroMode\`: \`gmImplicitEuler\` (game default, Catto 2015 / Bullet), \`gmSplitting\` (f64 scientific default, McLachlan 1993 Lie–Poisson), \`gmNone\` | Note 002 §3: implicit Euler is |L|-non-increasing but lost 27% of |L| in 100 s prototype; splitting conserved |L| to 7e-15 |
+| ω storage | World frame (confirmed); gyro step converts to body frame internally | Note 002 §3 |
+| Code reuse | Cartograph library searched each wake; no physics widgets yet; extract integrators/gyro solver as Nim widgets after Slice 2 | Note 002 §6 |
 
 ## Current Implemented Surface
 
