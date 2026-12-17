@@ -10,9 +10,13 @@ Answered in `002-integrators-and-rotational-dynamics.md`; Build Slice 2 spec rea
 
 Answered in `003-collision-and-broadphase.md`; Build Slice 3 spec ready.
 
-## Next: Cycle 3 (Slot 3) — Build Slice 1
+## Done: Cycle 3 (Slot 3) — Build Slice 1
 
-Implement the math layer per `001-math-and-nim-precision.md` §9 and verify §10 invariants with `nimble test`.
+Implemented Layer 0 math (`src/nim_physics/math/{scalar,vec3,mat3,quat,transform,aabb,inertia}.nim`), verified all §10 invariants across float32/float64 under `--mm:arc` and `--mm:orc`, and extracted `universal-quat3d-nim` and `universal-aabb3d-nim` to Cartograph. Recorded in `004-slice1-build-results.md`.
+
+## Next: Cycles 4–6 (Slots 0–2) — Research & Architecture
+
+Pick from Backlog items 5–7 below (rigid body storage & memory layout, constraint solver SI/PGS vs TGS vs XPBD, determinism), then execute **Build Slice 2** (integrators & rotational dynamics) on Cycle 7 (Slot 3).
 
 ## Backlog (later cycles)
 
@@ -40,3 +44,8 @@ Implement the math layer per `001-math-and-nim-precision.md` §9 and verify §10
 - Build Slice 1 (Cycle 3) Cartograph extraction: `cartograph notes --language nim --domain universal` requires pure `func`, `std/` imports, no `echo`/`quit`/FFI/globals, and generic naming with zero widget-to-widget dependencies — design Slice 1 math modules cleanly so a self-contained widget (e.g. `universal-quat3d-nim` or `universal-aabb3d-nim`) extracts cleanly.
 - Convex-hull EPA horizon robustness in `float32`: evaluate whether promoting internal EPA polytope arithmetic to `float64` (even in `float32` worlds) eliminates coplanar horizon failures at negligible cost.
 - Speculative contacts vs continuous collision detection (CCD / conservative advancement): decide when planning the constraint solver (Cycles 4–6).
+
+## Discovered in Cycle 3 (Build Slice 1)
+
+- Nim generic early-binding collision: when module name matches a constructor proc name (e.g. module `vec3` and `func vec3*`), calling `vec3[T](...)` inside a generic proc resolves to the module symbol (`void`). Always rely on argument type inference (`vec3(T(1), ...)`) in generic code.
+- In `M-A6` (AABB surface area under translation), shifting thin random boxes by `|shift| >> extent` causes subtraction cancellation in `(max+s)-(min+s)` (~9u error). Broadphase code should store/update fat AABBs cleanly and avoid unnecessary origin shifts.

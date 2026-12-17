@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-aabb3d-nim",
+    "name": "Aabb3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "aabb",
+      "bounding-box",
+      "3d-geometry",
+      "broadphase",
+      "generic-float"
+    ]
+  },
+  "description": "Generic 3D axis-aligned bounding box (float32/float64) with point-set fitting, merge, expand, closed overlap/containment, surface area, and exact absolute-rotation transformed bounds.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-17T23:27:16.950616+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

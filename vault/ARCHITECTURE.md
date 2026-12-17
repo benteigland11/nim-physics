@@ -85,6 +85,14 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 
 ## Current Implemented Surface
 
-- `src/nim_physics/vec3.nim`: generic `Vec3[T: SomeFloat]` — arithmetic, dot/cross, length, `normalize` (returns zero for zero input), `approxEq` (absolute tolerance).
-- `tests/test_smoke.nim`: 12 checks across float32 and float64.
-- Not yet built: `Mat3`, `Quat`, `Transform`, `Aabb`, inertia utilities — **Build Slice 1**.
+- **Layer 0 Math (`src/nim_physics/math/`, Build Slice 1 — complete & verified):**
+  - `scalar.nim`: `eps`, `isFinite`, `relTol`.
+  - `vec3.nim` (re-exported at `src/nim_physics/vec3.nim`): `Vec3[T]`, arithmetic, `dot`, `cross`, `lengthSq`, `length`, scaled `tryNormalize`/`normalizeSafe`/`normalize`, `maxAbsDiff`, `approxEq`, `approxEqRel`.
+  - `mat3.nim`: column-major `Mat3[T]`, `mat3FromColumns`, `zeroMat3`, `identity3`, `col`, `*`, `transpose`, `determinant`, `inverse`, `trace`, `rotationX/Y/Z`, `orthonormalize`, `maxAbsDiff`, `frobeniusNorm`.
+  - `quat.nim`: Hamilton `(x, y, z, w)` `Quat[T]`, `identityQuat`, `*`, `conj`, `dot`, `norm`, scaled `normalize`, `inverse`, `rotate`, `quatFromAxisAngle`, `quatFromRotationVector`, `integrateWorldOmega`, `toMat3`, Shepperd `toQuat`, shortest-path `nlerp`/`slerp`.
+  - `transform.nim`: rigid `Transform[T]`, `transformPoint`, `transformVector`, `*`, `inverse`.
+  - `aabb.nim`: `Aabb[T]`, `aabbFromPoints`, `merge`, `expand`, `overlaps`, `contains`, `center`, `extent`, `surfaceArea`, exact `transformed`.
+  - `inertia.nim`: `inertiaWorld`, `inertiaWorldInv`, `diagonalInertia`, `boxInertia`, `sphereInertia`.
+- **Tests:** `tests/test_smoke.nim` (12 checks) + `tests/test_math_invariants.nim` (all M-V1..M-D1 invariants across float32 and float64; verified under `--mm:arc` and `--mm:orc`).
+- **Cartograph widgets extracted:** `universal-quat3d-nim` v1.0.0, `universal-aabb3d-nim` v1.0.0.
+- **Next build:** Build Slice 2 (integrators & rotational dynamics, per `002-integrators-and-rotational-dynamics.md`).

@@ -3,6 +3,6 @@
 ## Core modules are parameterized over `T: SomeFloat` so callers can choose
 ## `float32` for real-time games or `float64` for scientific simulations.
 
-import nim_physics/vec3
+import nim_physics/math/[scalar, vec3, mat3, quat, transform, aabb, inertia]
 
-export vec3
+export scalar, vec3, mat3, quat, transform, aabb, inertia

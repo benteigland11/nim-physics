@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-quat3d-nim",
+    "name": "Quat3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "quaternion",
+      "3d-math",
+      "rotation",
+      "slerp",
+      "generic-float"
+    ]
+  },
+  "description": "Generic 3D Hamilton quaternion math (float32/float64) with scaled normalization, Shepperd matrix conversion, exponential map integration, and shortest-path slerp/nlerp.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-17T23:26:32.145742+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}
