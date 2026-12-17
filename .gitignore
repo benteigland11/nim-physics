@@ -19,3 +19,4 @@ tests/test_*
 *.swo
 .vscode/
 .idea/
+.cartograph/
