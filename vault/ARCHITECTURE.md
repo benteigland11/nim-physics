@@ -79,6 +79,9 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 | Gyroscopic term | Per-world `GyroMode`: `gmImplicitEuler` (game default, Catto 2015 / Bullet), `gmSplitting` (f64 scientific default, McLachlan 1993 Lie–Poisson), `gmNone` | Note 002 §3: implicit Euler is |L|-non-increasing but lost 27% of |L| in 100 s prototype; splitting conserved |L| to 7e-15 |
 | ω storage | World frame (confirmed); gyro step converts to body frame internally | Note 002 §3 |
 | Code reuse | Cartograph library searched each wake; no physics widgets yet; extract integrators/gyro solver as Nim widgets after Slice 2 | Note 002 §6 |
+| Broadphase | Dynamic AABB Tree (binary BVH, SAH branch-and-bound insertion, fat AABBs, local rotations, sorted canonical pair output) | Note 003 §2 (Catto GDC 2019); single structure handles pairs + raycasts, portable generic `T: SomeFloat` |
+| Narrowphase | Analytic fast-paths (sphere/capsule/OBB) + GJK with convex-radius margin step + convex-hull EPA fallback | Note 003 §3 (van den Bergen 2001/2003; Jolt `GJKClosestPoint`/`EPAPenetrationDepth`) |
+| Contact manifolds | SAT with face-over-edge bias + Sutherland–Hodgman clipping + 4-point area/depth reduction + feature-ID warm-start cache | Note 003 §4 (Gregorius GDC 2015; Jolt `ManifoldBetweenTwoFaces`) |
 
 ## Current Implemented Surface
 
