@@ -1,22 +1,83 @@
 # Architecture Blueprint
 
-*Status: Day 0 Bootstrap (2026-12-17)*
+*Status: Cycle 0 / Slot 0 research synthesis (2026-12-17). Supersedes the Day 0 bootstrap sketch; the bootstrap principles are kept.*
 
 ## Core Principles
 
-1. **3D from day 1:** All math, kinematics, collision shapes, and inertia tensors are 3D-native (right-handed coordinate system).
-2. **Generic scalar precision (`T: SomeFloat`):**
-   - `float32` for real-time games, interactive simulations, and high-throughput workloads.
-   - `float64` for orbital/scientific computing, stiff systems, and high-accuracy validation.
-3. **Layered modularity:**
-   - **Layer 0 — Math:** `Vec3[T]`, `Quat[T]`, `Mat3[T]`, `Transform[T]`, `Aabb[T]`, inertia tensors.
-   - **Layer 1 — Time Integration:** Symplectic Euler, Velocity Verlet, RK4, higher-order symplectic integrators (e.g. Yoshida) for scientific accuracy.
-   - **Layer 2 — Collision Detection:** Broadphase (dynamic BVH / sweep-and-prune) + narrowphase (analytic primitives, GJK/EPA, SAT, persistent contact manifolds).
-   - **Layer 3 — Constraint & Contact Solvers:** Sequential Impulse / PGS / TGS and/or XPBD, joints, friction, restitution, warm-starting, sleeping.
-   - **Layer 4 — World & Benchmarks:** Simulation stepping, deterministic replays, energy/momentum conservation probes, and performance benchmarks.
-4. **Invariant-first testing:** Every build slice ships with unit tests and quantitative physical invariants (conservation laws, symmetry, convergence order, or stability bounds).
+1. **3D from day 1.** Right-handed, column-vector convention: a transformed point is \`M * v\` (the same convention Jolt documents: "column-major vectors and matrices … TransformedPoint = Matrix * Point"). Axes are not hard-wired to Y-up or Z-up; gravity is a vector the world owns.
+2. **Generic scalar precision (\`T: SomeFloat\`).** \`float32\` for real-time games, \`float64\` for scientific/engineering workloads. SI units (m, s, kg, rad).
+3. **Layered modularity.** Each layer depends only on layers below it; a user can import \`math\` alone.
+4. **Invariant-first testing.** Every build slice ships unit tests plus quantitative invariants (orthogonality, conservation laws, convergence order, symmetry, determinism).
+
+## Layer Map
+
+| Layer | Module path (planned) | Contents | Depends on |
+|---|---|---|---|
+| 0 Math | \`src/nim_physics/math/\` | \`Vec3[T]\`, \`Mat3[T]\`, \`Quat[T]\`, \`Transform[T]\` (rotation + translation), \`Aabb[T]\`, inertia utilities (diagonal principal inertia, \`I_world = R I_body R^T\`) | stdlib only |
+| 1 Integration | \`src/nim_physics/integrators/\` | Symplectic (semi-implicit) Euler, Velocity/Störmer–Verlet, RK4 (reference), Yoshida 4th-order symplectic composition; orientation update via exponential map | math |
+| 2 Geometry & collision | \`src/nim_physics/geometry/\`, \`src/nim_physics/collision/\` | Primitives (sphere, box, capsule, convex hull); analytic pair tests first; GJK distance, EPA penetration; SAT / face clipping for manifolds; broadphase (dynamic AABB tree and/or sweep-and-prune); contact manifold generation and reduction | math |
+| 3 Dynamics & solvers | \`src/nim_physics/dynamics/\`, \`src/nim_physics/solvers/\` | Rigid-body storage (handle + generation arenas), sequential impulses / PGS, XPBD variant, warm starting, islands, sleeping | math, integrators, collision |
+| 4 World | \`src/nim_physics/world.nim\` | Step orchestration, deterministic ordering, queries (ray/shape casts), event callbacks | all above |
+| 5 Fields / soft bodies | \`src/nim_physics/soft/\` (future) | Particles, springs, XPBD cloth/soft bodies, later FEM | math, integrators |
+
+The existing \`src/nim_physics/vec3.nim\` stays importable; Build Slice 1 decides whether to move it to \`math/vec3.nim\` with a compatibility re-export (see \`001-math-and-nim-precision.md\`, §9).
+
+## Reference Engines — What We Take From Each
+
+Facts below are from each project's own documentation or source, read on 2026-12-17.
+
+### Jolt Physics (J. Rouwe)
+Source: \`Docs/Architecture.md\` in jrouwe/JoltPhysics.
+- Right-handed, Y-up, column vectors; recommends SI units and dynamic objects roughly 0.1–10 m.
+- Broadphase is a **quad tree** (\`BroadPhaseQuadTree\`) over AABBs; nodes are expanded lock-free when bodies move and a tight tree is rebuilt in the background.
+- Narrowphase queries use **GJK and EPA**; contact manifolds come from clipping the faces of both shapes (\`ManifoldBetweenTwoFaces\`), and manifolds with similar normals are merged.
+- Solver: **Sequential Impulse with warm starting**, citing Erin Catto, "Modeling and Solving Constraints", GDC 2009.
+- Bodies are partitioned into **islands**; an island sleeps as a unit when all its bodies are at rest.
+- Precision: default \`float\`; \`JPH_DOUBLE_PRECISION\` stores positions as doubles but drops back to float where possible; docs say the double mode is "5-10% slower". Broadphase stays in float, so at ~10,000 km from the origin its resolution drops to ~1 m.
+- Determinism holds only if API calls that modify the simulation happen in the same order.
+
+**Lesson for nim-physics:** \`T: SomeFloat\` gives the same float32/float64 choice at compile time, but unlike Jolt we keep broadphase and velocities in \`T\` too, so \`float64\` is uniformly accurate for scientific/large-world use. Determinism must be part of the world-layer test plan (fixed iteration order, no pointer-keyed iteration).
+
+### Rapier (dimforge)
+Source: Rapier user guide "Simulation structures"; repository crate listing.
+- \`PhysicsWorld\` owns bodies, colliders, joints, pipelines; objects live in **generational arenas** addressed by handles (index + generation).
+- Separate pipelines: physics pipeline (collision detection + solver + CCD stages, each timed by counters), collision pipeline, query pipeline that **reuses the broadphase BVH**.
+- \`IslandManager\` tracks active vs. sleeping bodies.
+- Ships dedicated f64 crates (\`rapier3d-f64\`, \`rapier2d-f64\`) — precision is a crate-level choice, analogous to our generic \`T\`.
+- Rapier uses the \`glam\` math library; glam constructs quaternions with \`from_xyzw\` and \`IDENTITY = (0, 0, 0, 1)\` (vector-first storage).
+
+**Lesson:** generational handles are the right storage model for the world layer; keep query structures derived from the broadphase.
+
+### Bullet
+- \`btQuaternion\` derives from \`btQuadWord\` and stores \`w\` at index 3 (\`getW()\` returns \`m_floats[3]\`), i.e. vector-first storage in memory.
+- Broadphase options include a dynamic bounding volume tree (\`btDbvt\`) and axis sweep (\`btAxisSweep3\`) — the two candidates for our Slot 2 comparison.
+
+### MuJoCo (DeepMind)
+Source: MuJoCo documentation, "Computation" and "Overview".
+- States that semi-implicit (symplectic) Euler "is strictly better" than explicit Euler and is "standard in physics simulation"; also offers implicit-in-velocity, implicit, discrete, and RK4 integrators.
+- Notes that implicitfast keeps steady spins about principal axes "almost exactly" while tumbling motion is mildly damped, and recommends **RK4** for "long-horizon energy conservation of tumbling bodies".
+- Free-joint orientation is a unit quaternion; the documentation notes the free-joint quaternion is in the global frame while its rotational velocity is in the local body frame. **We must state our angular-velocity frame explicitly** (see note 001 §5).
+- Ball-joint identity quaternion is stored as \`(1, 0, 0, 0)\` — **scalar-first** ordering, opposite of Jolt/Bullet/glam storage.
+
+**Lesson:** provide RK4 as the accuracy reference and symplectic methods as the default; test orientation integrators on torque-free tumbling (Dzhanibekov) where frame and drift errors show.
+
+### Hairer, Lubich & Wanner — *Geometric Numerical Integration* (Springer, 2006)
+- The standard reference for symplectic and symmetric methods, their conserved modified energy, and long-term error behaviour. Slot 1 will use it for convergence-order and energy-drift test design (symplectic Euler and Störmer–Verlet are order 1 and 2; Yoshida's 1990 composition raises order by symmetric composition of lower-order symplectic steps).
+
+## Cross-Cutting Decisions (Cycle 0)
+
+| Decision | Choice | Rationale |
+|---|---|---|
+| Handedness | Right-handed | Matches Jolt, Bullet conventions and standard mechanics texts |
+| Vector convention | Column vectors, \`M * v\` | Matches Jolt |
+| Quaternion algebra | Hamilton product | Standard in graphics/physics engines |
+| Quaternion storage | \`(x, y, z, w)\`, \`w\` scalar | Matches Jolt, Bullet, glam/Rapier, glTF; conversion needed only for MuJoCo-style scalar-first data |
+| Math types | Plain \`object\` value types, \`{.inline.}\` funcs | Zero allocation under ARC/ORC |
+| Precision | Generic \`T: SomeFloat\`, tolerances derived from \`epsilon(T)\` | One code path for f32/f64 |
+| Body storage (later) | Generational handle arenas | Rapier model; stable references across removals |
 
 ## Current Implemented Surface
 
-- `src/nim_physics/vec3.nim`: Generic `Vec3[T: SomeFloat]` with arithmetic, dot/cross products, length, normalization, and `approxEq`.
-- `tests/test_smoke.nim`: `float32` and `float64` smoke tests and vector invariants.
+- \`src/nim_physics/vec3.nim\`: generic \`Vec3[T: SomeFloat]\` — arithmetic, dot/cross, length, \`normalize\` (returns zero for zero input), \`approxEq\` (absolute tolerance).
+- \`tests/test_smoke.nim\`: 12 checks across float32 and float64.
+- Not yet built: \`Mat3\`, \`Quat\`, \`Transform\`, \`Aabb\`, inertia utilities — **Build Slice 1**.
