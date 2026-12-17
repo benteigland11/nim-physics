@@ -82,6 +82,8 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 | Broadphase | Dynamic AABB Tree (binary BVH, SAH branch-and-bound insertion, fat AABBs, local rotations, sorted canonical pair output) | Note 003 §2 (Catto GDC 2019); single structure handles pairs + raycasts, portable generic `T: SomeFloat` |
 | Narrowphase | Analytic fast-paths (sphere/capsule/OBB) + GJK with convex-radius margin step + convex-hull EPA fallback | Note 003 §3 (van den Bergen 2001/2003; Jolt `GJKClosestPoint`/`EPAPenetrationDepth`) |
 | Contact manifolds | SAT with face-over-edge bias + Sutherland–Hodgman clipping + 4-point area/depth reduction + feature-ID warm-start cache | Note 003 §4 (Gregorius GDC 2015; Jolt `ManifoldBetweenTwoFaces`) |
+| Constraint solver | `TGS_Soft` (Soft Step): 4 substeps, per-substep warm starting, Ross Nordby / Catto soft constraints, `deltaPos` precision, relaxation pass, 2D Coulomb disk friction; XPBD reserved for Layer 5 soft bodies | Note 006 §§2–4 (Catto 2024; Nim ARC benchmark: 60 Hz `TGS_Soft` hit 1.2 mm pen & 5.9e-29 J KE on 10-box stack and stayed stable at 100:1 mass ratio) |
+| Anti-tunneling / CCD | Native speculative contacts inside `TGS_Soft` by default; opt-in per-body linear-cast CCD for extreme-speed bodies | Note 006 §4 (Jolt `LinearCast` + Box2D v3 speculative model) |
 
 ## Current Implemented Surface
 

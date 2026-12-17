@@ -18,15 +18,20 @@ Implemented Layer 0 math (`src/nim_physics/math/{scalar,vec3,mat3,quat,transform
 
 Answered in `005-rigid-body-storage-and-memory-layout.md` (generational 64-bit handles, Box2D-v3-style 3-tier hot/cold split, Nim 2.4.4 ARC empirical benchmark showing Hot/Cold AoS beats both Fat AoS and full SoA).
 
-## Next: Cycles 5–6 (Slots 1–2) — Research & Architecture
+## Done: Cycle 5 (Slot 1) — Constraint solver architecture & speculative contacts
 
-Pick from Backlog items 6–7 below (constraint solver SI/PGS vs TGS vs XPBD, determinism), then execute **Build Slice 2** (integrators & rotational dynamics, `002-integrators-and-rotational-dynamics.md`) on Cycle 7 (Slot 3).
+Answered in `006-constraint-solver-architecture.md` (`TGS_Soft` / Soft Step with per-substep warm starting, Ross Nordby mass-independent soft constraints, `deltaPos` precision, isotropic 2D Coulomb disk friction, speculative contacts default + opt-in linear-cast CCD; empirically benchmarked in Nim 2.4.4 ARC against PGS+Baumgarte, PGS+NGS, and XPBD).
+
+## Next: Cycle 6 (Slot 2) — Determinism & Build Slice 2 Pre-Flight
+
+1. Research **Backlog Item 7 (Determinism)**: ordering rules, Nim/GCC/Clang floating-point contraction (`-ffp-contract=off`, FMA, `-O3` vs `-ffast-math`), replay tests, cross-precision invariants.
+2. Finalize Build Slice 2 pre-flight checklist (`002-integrators-and-rotational-dynamics.md`) so **Cycle 7 (Slot 3)** executes Build Slice 2 cleanly.
 
 ## Backlog (later cycles)
 
-6. **Constraint solver:** Sequential Impulses / PGS with warm starting (Catto GDC 2009; Jolt) vs TGS vs XPBD (Macklin et al. 2016) for unified rigid/joint/soft bodies.
 7. **Determinism:** ordering rules, platform/compiler floating-point flags, replay tests (Jolt requires identical API call order).
-8. **Soft bodies / fields layer.**
+8. **Soft bodies / fields layer** (XPBD with `deltaPos`, coupled to rigid bodies).
+9. **Islands, sleeping & graph-colored SIMD batches.**
 
 ## Discovered in Cycle 0
 
@@ -46,7 +51,7 @@ Pick from Backlog items 6–7 below (constraint solver SI/PGS vs TGS vs XPBD, de
 
 - Build Slice 1 (Cycle 3) Cartograph extraction: `cartograph notes --language nim --domain universal` requires pure `func`, `std/` imports, no `echo`/`quit`/FFI/globals, and generic naming with zero widget-to-widget dependencies — design Slice 1 math modules cleanly so a self-contained widget (e.g. `universal-quat3d-nim` or `universal-aabb3d-nim`) extracts cleanly.
 - Convex-hull EPA horizon robustness in `float32`: evaluate whether promoting internal EPA polytope arithmetic to `float64` (even in `float32` worlds) eliminates coplanar horizon failures at negligible cost.
-- Speculative contacts vs continuous collision detection (CCD / conservative advancement): decide when planning the constraint solver (Cycles 4–6).
+- ~~Speculative contacts vs continuous collision detection (CCD / conservative advancement)~~ — resolved in Cycle 5 (note 006 §4): speculative contacts native in `TGS_Soft` by default, opt-in linear-cast CCD for extreme speeds.
 
 ## Discovered in Cycle 3 (Build Slice 1)
 
@@ -58,3 +63,9 @@ Pick from Backlog items 6–7 below (constraint solver SI/PGS vs TGS vs XPBD, de
 - Nim 2.4.4 ARC/GCC 14.2.0 empirical result: full SoA (`seq[T]` per component) was 0.52x–0.82x slower than Fat AoS on both streaming integration and random PGS sweeps due to 4x cache-line fanout on random access and `seq` pointer aliasing; Hot/Cold Split AoS (`BodyState[T]` <= 64 B in f32) won every test (1.10x–2.18x over Fat AoS).
 - Future SIMD belongs in graph-colored wide constraint batches (gather/solve/scatter into `Vec3W`), not global SoA body storage (Box2D v3 model).
 - Cartograph extraction candidate for Layer 3: `universal-gen-arena-nim` (generic generational handle arena + dense swap-remove sparse set).
+
+## Discovered in Cycle 5
+
+- Per-substep warm-starting trap in `TGS_Soft`: caching full-step accumulated impulse across 4 substeps and warm-starting substep 0 without scaling by `1/substeps` injects 4× excess impulse (`KE = 1.46e-2 J` jitter); warm-starting per-substep impulse drops resting `KE` to `5.94e-29 J` (`float64`).
+- `PGS+Baumgarte` blew up on the 100:1 heavy-on-light stack (`KE = 1.06e+03 J`), whereas `TGS_Soft` (4 substeps, 60 Hz, $zeta=1.0$) held `maxPen = 6.97 mm` and `KE = 7.96e-15 J` with zero separate NGS position solver.
+- Cartograph extraction candidates for Layer 4: `universal-onb3d-nim` (Duff et al. 2017 branchless ONB) and `universal-soft-constraint-nim`.
