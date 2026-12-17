@@ -14,13 +14,16 @@ Answered in `003-collision-and-broadphase.md`; Build Slice 3 spec ready.
 
 Implemented Layer 0 math (`src/nim_physics/math/{scalar,vec3,mat3,quat,transform,aabb,inertia}.nim`), verified all §10 invariants across float32/float64 under `--mm:arc` and `--mm:orc`, and extracted `universal-quat3d-nim` and `universal-aabb3d-nim` to Cartograph. Recorded in `004-slice1-build-results.md`.
 
-## Next: Cycles 4–6 (Slots 0–2) — Research & Architecture
+## Done: Cycle 4 (Slot 0) — Rigid body storage & memory layout
 
-Pick from Backlog items 5–7 below (rigid body storage & memory layout, constraint solver SI/PGS vs TGS vs XPBD, determinism), then execute **Build Slice 2** (integrators & rotational dynamics) on Cycle 7 (Slot 3).
+Answered in `005-rigid-body-storage-and-memory-layout.md` (generational 64-bit handles, Box2D-v3-style 3-tier hot/cold split, Nim 2.4.4 ARC empirical benchmark showing Hot/Cold AoS beats both Fat AoS and full SoA).
+
+## Next: Cycles 5–6 (Slots 1–2) — Research & Architecture
+
+Pick from Backlog items 6–7 below (constraint solver SI/PGS vs TGS vs XPBD, determinism), then execute **Build Slice 2** (integrators & rotational dynamics, `002-integrators-and-rotational-dynamics.md`) on Cycle 7 (Slot 3).
 
 ## Backlog (later cycles)
 
-5. **Rigid body storage & memory layout:** generational handle arenas (Rapier model), AoS vs SoA in Nim ARC/ORC, SIMD opportunities.
 6. **Constraint solver:** Sequential Impulses / PGS with warm starting (Catto GDC 2009; Jolt) vs TGS vs XPBD (Macklin et al. 2016) for unified rigid/joint/soft bodies.
 7. **Determinism:** ordering rules, platform/compiler floating-point flags, replay tests (Jolt requires identical API call order).
 8. **Soft bodies / fields layer.**
@@ -49,3 +52,9 @@ Pick from Backlog items 5–7 below (rigid body storage & memory layout, constra
 
 - Nim generic early-binding collision: when module name matches a constructor proc name (e.g. module `vec3` and `func vec3*`), calling `vec3[T](...)` inside a generic proc resolves to the module symbol (`void`). Always rely on argument type inference (`vec3(T(1), ...)`) in generic code.
 - In `M-A6` (AABB surface area under translation), shifting thin random boxes by `|shift| >> extent` causes subtraction cancellation in `(max+s)-(min+s)` (~9u error). Broadphase code should store/update fat AABBs cleanly and avoid unnecessary origin shifts.
+
+## Discovered in Cycle 4
+
+- Nim 2.4.4 ARC/GCC 14.2.0 empirical result: full SoA (`seq[T]` per component) was 0.52x–0.82x slower than Fat AoS on both streaming integration and random PGS sweeps due to 4x cache-line fanout on random access and `seq` pointer aliasing; Hot/Cold Split AoS (`BodyState[T]` <= 64 B in f32) won every test (1.10x–2.18x over Fat AoS).
+- Future SIMD belongs in graph-colored wide constraint batches (gather/solve/scatter into `Vec3W`), not global SoA body storage (Box2D v3 model).
+- Cartograph extraction candidate for Layer 3: `universal-gen-arena-nim` (generic generational handle arena + dense swap-remove sparse set).

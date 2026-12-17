@@ -74,7 +74,7 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 | Quaternion storage | `(x, y, z, w)`, `w` scalar | Matches Jolt, Bullet, glam/Rapier, glTF; conversion needed only for MuJoCo-style scalar-first data |
 | Math types | Plain `object` value types, `{.inline.}` funcs | Zero allocation under ARC/ORC |
 | Precision | Generic `T: SomeFloat`, tolerances derived from `epsilon(T)` | One code path for f32/f64 |
-| Body storage (later) | Generational handle arenas | Rapier model; stable references across removals |
+| Body storage | 64-bit generational handles (`index`, `gen`) + 3-tier hot/cold split (`BodySlot` / `BodyState` <= 64B f32 / `BodySim` / `BodyMeta`) | Note 005: Rapier + Jolt + Box2D v3 synthesis; Nim ARC benchmark confirmed Hot/Cold AoS beats both Fat AoS (up to 2.18x) and full SoA |
 | Default integrator | Semi-implicit (symplectic) Euler for rigid bodies; Verlet / Yoshida4 for particle & scientific modes; RK4 only as test reference | Note 002 §2 |
 | Gyroscopic term | Per-world `GyroMode`: `gmImplicitEuler` (game default, Catto 2015 / Bullet), `gmSplitting` (f64 scientific default, McLachlan 1993 Lie–Poisson), `gmNone` | Note 002 §3: implicit Euler is |L|-non-increasing but lost 27% of |L| in 100 s prototype; splitting conserved |L| to 7e-15 |
 | ω storage | World frame (confirmed); gyro step converts to body frame internally | Note 002 §3 |
