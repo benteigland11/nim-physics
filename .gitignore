@@ -1,0 +1,21 @@
+# Nim compiler & build artifacts
+nimcache/
+build/
+.nimble/
+*.exe
+*.out
+*.o
+*.so
+*.dylib
+*.dll
+
+# Compiled test binaries (if compiled in-place)
+tests/test_*
+!tests/test_*.nim
+
+# Editor & OS files
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
