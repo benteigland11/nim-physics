@@ -223,8 +223,13 @@ Answered in `034-heightfield-convex-tri-and-ragdoll-alloc-audit.md`:
 - Analytic Capsule–Tri parallel segment clipping yields stable **2-point** flat contacts; Box–Tri SAT+Clip is **2.71×–2.94× faster** than GJK+EPA (`334–353 ns` vs `956–980 ns`) while emitting full clipped face contacts; 15° normal-clustered 4-point reduction collapses 64 raw contacts on a 32-tri flat floor into **1 manifold (4 pts)** while preserving **2 manifolds (`dot=0.0000`)** in a 90° V-trough, all at **0 heap allocs**.
 - `rigid_ragdolls_8x6` `0.60 allocs/step` diagnosed as 12 one-time `WorldScratch`/`ContactCache` first-impact growths at frame 24 (`deallocs=0`), plus latent `seq[seq[int32]]` shrink hazard in `islands.nim:127` and `world.nim:1325`; fixed by pre-reserving scratch buffers and monotonic high-water-marking.
 
-## Next: Cycle 34 (Slot 2) — Build Slice 9 Pre-Flight Spec
+## Done: Cycle 34 (Slot 2) — Build Slice 9 Pre-Flight Spec
 
-- Finalize exact Layer 2 static terrain API (`static_bvh.nim`, `heightfield.nim`, `tri_narrowphase.nim`), `PhysicsWorld` multi-manifold `ContactCache` keying (`clusterId`), and `S9-1..S9-8` numerical invariant gates.
-- Finalize `WorldScratch` pre-reservation + monotonic `seq[seq[int32]]` fix and `cloth_swept_ccd_par` benchmark spec.
-- Confirm Cartograph reuse (`universal-contact-manifold3d-nim`, `universal-gjk-epa3d-nim`, `universal-aabb3d-nim`) and extraction specs (`universal-static-bvh3d-nim`, `universal-heightfield3d-nim`).
+Answered in `035-slice9-preflight.md`:
+- Frozen exact APIs for `static_bvh.nim`, `heightfield.nim`, `tri_narrowphase.nim`, `PhysicsWorld` static terrain bodies (`createStaticTriMeshBody`, `createHeightFieldBody`), `reserveScratch`, and `cloth_swept_ccd_par` benchmark.
+- Caught 6 live codebase integration traps before coding: `BodySim` `ColliderKind` + `destroyBody` swap-remove AABB, 28-28-8 `PairKey(lo, hi, clusterId)` + lexicographic cluster sorting, stride-4 parallel narrowphase + 1-to-1 `colorEdges` invariant, `ia < ib` terrain normal sign convention, `universal-contact-manifold3d-nim` v1.0.0 missing `*Into` procs, and `rigid_ragdolls_8x6` `reserveScratch` fix.
+- Frozen `S9-1..S9-8` numerical invariant gates and Cartograph plan (upgrade `universal-contact-manifold3d-nim` -> v1.1.0; reuse `universal-gjk-epa3d-nim` v1.1.0 & `universal-aabb3d-nim`; extract `universal-static-bvh3d-nim` & `universal-heightfield3d-nim`).
+
+## Next: Cycle 35 (Slot 3) — Build Slice 9
+
+- Execute `035-slice9-preflight.md` §6 end-to-end: upgrade `universal-contact-manifold3d-nim` to v1.1.0, implement `static_bvh.nim`, `heightfield.nim`, `tri_narrowphase.nim`, and `PhysicsWorld` multi-manifold terrain integration, pass `S9-1..S9-8` across f32/f64/ARC/ORC & `nimble bench_allocs`, and extract `universal-static-bvh3d-nim` + `universal-heightfield3d-nim`.
