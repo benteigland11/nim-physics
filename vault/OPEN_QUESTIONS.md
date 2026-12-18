@@ -313,3 +313,16 @@ Answered in `043-slice11-preflight.md`:
 1. Implement `math/inertia.nim` extensions, `collision/compound.nim`, `collision/compound_narrowphase.nim`, `arena.nim` & `world.nim` `ckCompound` integration + `gmSplitting` Fix A, `tests/test_compound_and_inertia.nim`, and `compound_tables_8` in `benchmarks/bench_suite.nim`.
 2. Verify all `nimble test`, Release ARC/ORC, `CMP-1..CMP-10`, and `nimble bench_allocs` (`0.00 allocs/step`, `T=1..8` bitwise hashes).
 3. Extract, validate, and check in `universal-inertia3d-nim` via Cartograph.
+
+## Done: Cycle 43 (Slot 3) — Build Slice 11 (Compound Shapes, Composite Inertia & `gmSplitting` Fix A)
+
+Answered in `044-slice11-build-results.md`:
+- Implemented `math/inertia.nim` extensions (`symEigen3x3`, `capsuleInertia`, `polyhedralMassProperties`, `combineMassProperties`), `collision/shapes.nim` `hullTris` & `primitiveMassProperties`, `collision/compound.nim`, `collision/compound_narrowphase.nim`, `arena.nim` & `world.nim` `ckCompound` integration + `gmSplitting` Fix A, `tests/test_compound_and_inertia.nim`, and `compound_tables_8` in `benchmarks/bench_suite.nim`.
+- Verified all 11 `nimble test` files and `CMP-1..CMP-10` across `float32`/`float64` in Debug ORC and Release ARC (`gmSplitting` `f64` `maxRelT=4.65e-05`, `maxRelL=4.78e-03`; 4-leg table `0.0000°` tilt, `100.0%` warm-start; `compound_tables_8` `0.00 allocs/step`, `0.0568 ms` f32 / `0.0563 ms` f64, 100% bitwise-exact `T=1..8` hashes).
+- Reused `cg/universal_contact_manifold3d_nim` v1.1.0 and extracted/validated/checked in `universal-inertia3d-nim` v1.0.0 to Cartograph.
+
+## Open: Cycle 44+ (Slice 12 Research Window)
+
+1. **Reduced-Coordinate Articulations (Featherstone ABA)** — Articulated-Body Algorithm (ABA) / multi-body reduced-coordinate solver for high-mass-ratio robotic arms, ragdolls, and zero-stretch chains, coupled cleanly with `TGS_Soft` contact impulses and `ckCompound` link inertia.
+2. **Conservative Advancement / Rotational Swept CCD for Compound & Convex Bodies** — Extending `finishStepPostSolve` beyond linear sphere-cast to handle fast-spinning slender bodies and compound assemblies without tunneling.
+3. **Serialization / Snapshot & Determinism Replay** — Zero-loss binary/JSON world state snapshot & restore for deterministic replay, debugging, and scientific simulation checkpointing.

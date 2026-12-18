@@ -10,7 +10,7 @@ import std/math
 import ../math/[scalar, vec3, mat3, quat, transform, aabb, simd4]
 import ../rotation_dynamics
 import ../determinism
-import ../collision/[shapes, broadphase, manifold, gjk_epa, analytic, queries, static_bvh, heightfield, tri_narrowphase]
+import ../collision/[shapes, broadphase, manifold, gjk_epa, analytic, queries, static_bvh, heightfield, tri_narrowphase, compound, compound_narrowphase]
 import ../parallel/pool
 import ./arena
 import ./islands
@@ -25,6 +25,7 @@ type
   WorldRayHit*[T: SomeFloat] = object
     hit*: bool
     body*: BodyHandle
+    subShapeIdx*: int32
     fraction*: T
     point*: Vec3[T]
     normal*: Vec3[T]
@@ -32,6 +33,7 @@ type
   WorldSweepHit*[T: SomeFloat] = object
     hit*: bool
     body*: BodyHandle
+    subShapeIdx*: int32
     fraction*: T
     point*: Vec3[T]
     normal*: Vec3[T]
@@ -75,6 +77,7 @@ type
     cache*: ContactCache[T]
     staticMeshes*: seq[StaticTriMesh[T]]
     heightFields*: seq[HeightField[T]]
+    compounds*: seq[CompoundShape[T]]
     joints*: seq[JointState[T]]
     lastBrokenJoints*: seq[JointHandle]
     sleepTrackers: seq[SleepTracker[T]]
@@ -152,6 +155,7 @@ proc initWorld*[T: SomeFloat](
     cache: initContactCache[T](initialBodyCap),
     staticMeshes: @[],
     heightFields: @[],
+    compounds: @[],
     joints: @[],
     lastBrokenJoints: @[],
     sleepTrackers: newSeqOfCap[SleepTracker[T]](initialBodyCap),
@@ -161,7 +165,7 @@ proc initWorld*[T: SomeFloat](
 proc bodyCount*[T: SomeFloat](w: PhysicsWorld[T]): int {.inline.} =
   w.arena.len
 
-func computeBodyAabb*[T: SomeFloat](w: PhysicsWorld[T]; denseIdx: int): Aabb[T] {.inline.} =
+func computeBodyAabb*[T: SomeFloat](w: PhysicsWorld[T]; denseIdx: int): Aabb[T] {.inline, gcsafe.} =
   let sim = w.arena.sims[denseIdx]
   let xf = transform(sim.rot, sim.pos)
   case sim.colliderKind
@@ -171,6 +175,8 @@ func computeBodyAabb*[T: SomeFloat](w: PhysicsWorld[T]; denseIdx: int): Aabb[T] 
     transformed(w.staticMeshes[int(sim.staticColliderIdx)].bounds, xf)
   of ckHeightField:
     transformed(w.heightFields[int(sim.staticColliderIdx)].bounds, xf)
+  of ckCompound:
+    computeCompoundAabb(w.compounds[int(sim.staticColliderIdx)], xf)
 
 proc createBody*[T: SomeFloat](w: var PhysicsWorld[T]; def: BodyDef[T]): BodyHandle =
   result = w.arena.createBody(def)
@@ -223,6 +229,61 @@ proc createHeightFieldBody*[T: SomeFloat](
   let dIdx = int(w.arena.denseIndex(result))
   w.arena.sims[dIdx].colliderKind = ckHeightField
   w.arena.sims[dIdx].staticColliderIdx = hfIdx
+  let ab = w.computeBodyAabb(dIdx)
+  w.arena.metas[dIdx].proxyId = w.bvh.insert(int32(dIdx), ab)
+  w.sleepTrackers.add(SleepTracker[T]())
+
+proc createCompoundBody*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  built: CompoundBuildResult[T];
+  kind: BodyType = btDynamic;
+  authoringPos: Vec3[T] = zeroVec3[T]();
+  authoringRot: Quat[T] = identityQuat[T]();
+  linVel: Vec3[T] = zeroVec3[T]();
+  angVel: Vec3[T] = zeroVec3[T]();
+  friction: T = T(0.5);
+  restitution: T = T(0.0);
+  linDamping: T = T(0.0);
+  angDamping: T = T(0.0);
+  gravityScale: T = T(1.0);
+  userData: uint64 = 0'u64;
+  ccdEnabled: bool = false;
+): BodyHandle =
+  ## Creates a rigid body backed by a pre-built CompoundBuildResult[T].
+  ## Automatically shifts authoring (pos, rot) into COM/principal-axis frame via
+  ## compoundWorldTransform, installs exact diagonal invInertiaBody from
+  ## built.massProps.principalInertia, stores built.compound in w.compounds,
+  ## and inserts a tight computeBodyAabb proxy into w.bvh.
+  let authXf = transform(normalize(authoringRot), authoringPos)
+  let bodyXf =
+    if built.recentered:
+      compoundWorldTransform(authXf, built.massProps)
+    else:
+      authXf
+  var def = defaultBodyDef[T](
+    sphereShape(T(0.01)),
+    kind = kind,
+    pos = bodyXf.translation,
+    rot = bodyXf.rotation,
+    mass = if kind == btDynamic: built.massProps.mass else: T(0),
+  )
+  def.linVel = linVel
+  def.angVel = angVel
+  def.friction = friction
+  def.restitution = restitution
+  def.linDamping = linDamping
+  def.angDamping = angDamping
+  def.gravityScale = gravityScale
+  def.userData = userData
+  def.ccdEnabled = ccdEnabled
+  result = w.arena.createBody(def)
+  let cmpIdx = int32(w.compounds.len)
+  w.compounds.add(built.compound)
+  let dIdx = int(w.arena.denseIndex(result))
+  w.arena.sims[dIdx].colliderKind = ckCompound
+  w.arena.sims[dIdx].staticColliderIdx = cmpIdx
+  if kind == btDynamic:
+    w.arena.setBodyMassProperties(dIdx, built.massProps.mass, built.massProps.principalInertia)
   let ab = w.computeBodyAabb(dIdx)
   w.arena.metas[dIdx].proxyId = w.bvh.insert(int32(dIdx), ab)
   w.sleepTrackers.add(SleepTracker[T]())
@@ -469,7 +530,7 @@ proc raycast*[T: SomeFloat](
   maxFraction: T = T(1);
   ignoreBody: BodyHandle = InvalidBodyHandle;
 ): WorldRayHit[T] =
-  var best = WorldRayHit[T](hit: false, body: InvalidBodyHandle, fraction: maxFraction)
+  var best = WorldRayHit[T](hit: false, body: InvalidBodyHandle, subShapeIdx: -1'i32, fraction: maxFraction)
   let worldPtr = unsafeAddr w
   queries.raycast(w.bvh, origin, dir, maxFraction, proc(userId: int32; curMax: T): T =
     let idx = int(userId)
@@ -484,6 +545,7 @@ proc raycast*[T: SomeFloat](
         best = WorldRayHit[T](
           hit: true,
           body: sim.handle,
+          subShapeIdx: -1'i32,
           fraction: h.fraction,
           point: h.point,
           normal: h.normal,
@@ -498,6 +560,7 @@ proc raycast*[T: SomeFloat](
         best = WorldRayHit[T](
           hit: true,
           body: sim.handle,
+          subShapeIdx: -1'i32,
           fraction: h.fraction,
           point: transformPoint(xf, h.point),
           normal: normalizeSafe(transformVector(xf, h.normal)),
@@ -512,9 +575,22 @@ proc raycast*[T: SomeFloat](
         best = WorldRayHit[T](
           hit: true,
           body: sim.handle,
+          subShapeIdx: -1'i32,
           fraction: h.fraction,
           point: transformPoint(xf, h.point),
           normal: normalizeSafe(transformVector(xf, h.normal)),
+        )
+        return h.fraction
+    of ckCompound:
+      let h = raycastCompound(worldPtr[].compounds[int(sim.staticColliderIdx)], xf, origin, dir, curMax)
+      if h.hit and h.fraction < best.fraction:
+        best = WorldRayHit[T](
+          hit: true,
+          body: sim.handle,
+          subShapeIdx: h.subShapeIdx,
+          fraction: h.fraction,
+          point: h.point,
+          normal: h.normal,
         )
         return h.fraction
     curMax
@@ -529,7 +605,7 @@ proc sweepShape*[T: SomeFloat](
   maxFraction: T = T(1);
   ignoreBody: BodyHandle = InvalidBodyHandle;
 ): WorldSweepHit[T] =
-  var best = WorldSweepHit[T](hit: false, body: InvalidBodyHandle, fraction: maxFraction)
+  var best = WorldSweepHit[T](hit: false, body: InvalidBodyHandle, subShapeIdx: -1'i32, fraction: maxFraction)
   let bounds = computeAabb(shape, xf)
   let worldPtr = unsafeAddr w
   w.bvh.sweepAabb(bounds, disp, maxFraction, proc(userId: int32; curMax: T): T =
@@ -547,6 +623,7 @@ proc sweepShape*[T: SomeFloat](
           best = WorldSweepHit[T](
             hit: true,
             body: sim.handle,
+            subShapeIdx: -1'i32,
             fraction: f,
             point: h.point,
             normal: h.normal,
@@ -573,6 +650,7 @@ proc sweepShape*[T: SomeFloat](
             best = WorldSweepHit[T](
               hit: true,
               body: sim.handle,
+              subShapeIdx: -1'i32,
               fraction: f,
               point: h.point,
               normal: h.normal,
@@ -601,11 +679,39 @@ proc sweepShape*[T: SomeFloat](
                   best = WorldSweepHit[T](
                     hit: true,
                     body: sim.handle,
+                    subShapeIdx: -1'i32,
                     fraction: f,
                     point: h.point,
                     normal: h.normal,
                   )
                   localMax = f
+      return localMax
+    of ckCompound:
+      let invB = inverse(xfB)
+      let xfRel = invB * xf
+      let dispRel = transformVector(invB, disp * curMax)
+      let a0 = computeAabb(shape, xfRel)
+      let sweptLocal = merge(a0, aabb(a0.min + dispRel, a0.max + dispRel))
+      var cands: array[MaxCandidateChildren, int32]
+      let cmp = worldPtr[].compounds[int(sim.staticColliderIdx)]
+      let nCand = queryCompoundAabbInto(cmp, sweptLocal, cands)
+      var localMax = curMax
+      for ci in 0 ..< nCand:
+        let cid = int(cands[ci])
+        let childXfW = xfB * cmp.children[cid].localXf
+        let h = castShape(shape, xf, disp * localMax, cmp.children[cid].shape, childXfW, zeroVec3[T]())
+        if h.hit:
+          let f = h.fraction * localMax
+          if f < best.fraction:
+            best = WorldSweepHit[T](
+              hit: true,
+              body: sim.handle,
+              subShapeIdx: int32(cid),
+              fraction: f,
+              point: h.point,
+              normal: h.normal,
+            )
+            localMax = f
       return localMax
     curMax
   )
@@ -635,7 +741,11 @@ proc integrateBodyForces*[T: SomeFloat](w: var PhysicsWorld[T]; i: int; h: T) {.
       let wBodyNext =
         case w.cfg.gyroMode
         of gmImplicitEuler: gyroImplicitEulerBody(wBody, iBody, h, 1)
-        of gmSplitting: (var qt = qCur; var wt = wBody; freeRigidSplitStep(qt, wt, iBody, h); wt)
+        of gmSplitting:
+          var qt = qCur
+          var lBody = vec3(iBody.x * wBody.x, iBody.y * wBody.y, iBody.z * wBody.z)
+          freeRigidSplitStep(qt, lBody, iBody, h)
+          vec3(lBody.x * dInv.x, lBody.y * dInv.y, lBody.z * dInv.z)
         of gmNone: wBody
       w.arena.states[i].angVel = rotate(qCur, wBodyNext)
 
@@ -659,8 +769,7 @@ proc refreshBroadphase[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
     let proxy = w.arena.metas[i].proxyId
     if proxy == NullProxy:
       continue
-    let xf = transform(w.arena.sims[i].rot, w.arena.sims[i].pos)
-    var ab = computeAabb(w.arena.sims[i].shape, xf)
+    var ab = w.computeBodyAabb(i)
     if m > T(0):
       ab.min = ab.min - vec3(m, m, m)
       ab.max = ab.max + vec3(m, m, m)
@@ -746,6 +855,59 @@ proc evalNarrowPairMulti[T: SomeFloat](
     for c in 0 ..< n:
       flipManifoldAB(outManifolds[c])
     return n
+
+  # Compound narrowphase (enforcing A -> B normal sign invariant)
+  if ckA == ckCompound and ckB == ckConvex:
+    return collideCompoundVsConvex(
+      w[].compounds[int(w[].arena.sims[ia].staticColliderIdx)], xfA,
+      w[].arena.sims[ib].shape, xfB,
+      pairSpec, outManifolds,
+    )
+  if ckA == ckConvex and ckB == ckCompound:
+    let n = collideCompoundVsConvex(
+      w[].compounds[int(w[].arena.sims[ib].staticColliderIdx)], xfB,
+      w[].arena.sims[ia].shape, xfA,
+      pairSpec, outManifolds,
+    )
+    for c in 0 ..< n:
+      flipManifoldAB(outManifolds[c])
+    return n
+  if ckA == ckCompound and ckB == ckCompound:
+    return collideCompoundVsCompound(
+      w[].compounds[int(w[].arena.sims[ia].staticColliderIdx)], xfA,
+      w[].compounds[int(w[].arena.sims[ib].staticColliderIdx)], xfB,
+      pairSpec, outManifolds,
+    )
+  if ckA == ckTriMesh and ckB == ckCompound:
+    return collideCompoundVsTriMesh(
+      w[].compounds[int(w[].arena.sims[ib].staticColliderIdx)], xfB,
+      w[].staticMeshes[int(w[].arena.sims[ia].staticColliderIdx)], xfA,
+      pairSpec, outManifolds,
+    )
+  if ckA == ckCompound and ckB == ckTriMesh:
+    let n = collideCompoundVsTriMesh(
+      w[].compounds[int(w[].arena.sims[ia].staticColliderIdx)], xfA,
+      w[].staticMeshes[int(w[].arena.sims[ib].staticColliderIdx)], xfB,
+      pairSpec, outManifolds,
+    )
+    for c in 0 ..< n:
+      flipManifoldAB(outManifolds[c])
+    return n
+  if ckA == ckHeightField and ckB == ckCompound:
+    return collideCompoundVsHeightField(
+      w[].compounds[int(w[].arena.sims[ib].staticColliderIdx)], xfB,
+      w[].heightFields[int(w[].arena.sims[ia].staticColliderIdx)], xfA,
+      pairSpec, outManifolds,
+    )
+  if ckA == ckCompound and ckB == ckHeightField:
+    let n = collideCompoundVsHeightField(
+      w[].compounds[int(w[].arena.sims[ia].staticColliderIdx)], xfA,
+      w[].heightFields[int(w[].arena.sims[ib].staticColliderIdx)], xfB,
+      pairSpec, outManifolds,
+    )
+    for c in 0 ..< n:
+      flipManifoldAB(outManifolds[c])
+    return n
   0
 
 proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
@@ -758,7 +920,16 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
     let disp = w.arena.states[i].deltaPos
     if lengthSq(disp) > eps[T]() * eps[T]():
       let xf = transform(w.arena.sims[i].rot, w.arena.sims[i].pos)
-      let hit = w.sweepShape(w.arena.sims[i].shape, xf, disp, T(1), w.arena.sims[i].handle)
+      var hit = WorldSweepHit[T](hit: false, body: InvalidBodyHandle, subShapeIdx: -1'i32, fraction: T(1))
+      if w.arena.sims[i].colliderKind == ckCompound:
+        let cmpIdx = int(w.arena.sims[i].staticColliderIdx)
+        for ci in 0 ..< w.compounds[cmpIdx].children.len:
+          let childXfW = xf * w.compounds[cmpIdx].children[ci].localXf
+          let ch = w.sweepShape(w.compounds[cmpIdx].children[ci].shape, childXfW, disp, hit.fraction, w.arena.sims[i].handle)
+          if ch.hit and ch.fraction < hit.fraction:
+            hit = ch
+      else:
+        hit = w.sweepShape(w.arena.sims[i].shape, xf, disp, T(1), w.arena.sims[i].handle)
       if hit.hit and hit.fraction < T(1):
         w.arena.states[i].deltaPos = disp * max(T(0), hit.fraction - T(1e-3))
         let vn = dot(w.arena.states[i].linVel, hit.normal)
@@ -781,8 +952,7 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
     w.arena.sims[i].updateWorldInertia()
     w.arena.sims[i].force = zeroVec3[T]()
     w.arena.sims[i].torque = zeroVec3[T]()
-    let xf = transform(w.arena.sims[i].rot, w.arena.sims[i].pos)
-    var ab = computeAabb(w.arena.sims[i].shape, xf)
+    var ab = w.computeBodyAabb(i)
     if m > T(0):
       ab.min = ab.min - vec3(m, m, m)
       ab.max = ab.max + vec3(m, m, m)
@@ -1347,8 +1517,7 @@ proc refreshBroadphaseParallel[T: SomeFloat](
     let proxy = w.arena.metas[i].proxyId
     if proxy == NullProxy:
       continue
-    let xf = transform(w.arena.sims[i].rot, w.arena.sims[i].pos)
-    var ab = computeAabb(w.arena.sims[i].shape, xf)
+    var ab = w.computeBodyAabb(i)
     if m > T(0):
       ab.min = ab.min - vec3(m, m, m)
       ab.max = ab.max + vec3(m, m, m)

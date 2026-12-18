@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-inertia3d-nim",
+    "name": "Inertia3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "inertia",
+      "eigensolver",
+      "polyhedral-mass",
+      "rigid-body",
+      "3d-math"
+    ]
+  },
+  "description": "Generic 3D rigid-body mass properties library (float32/float64): Golub-Van Loan 3x3 cyclic Jacobi eigensolver (det=+1), exact primitive inertia (sphere, box, volume-weighted capsule), Kallay (2006) signed-tetrahedron polyhedral mass properties, and Steiner parallel-axis composite inertia composition.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T11:32:35.089367+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

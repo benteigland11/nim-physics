@@ -28,6 +28,7 @@ type
     ckConvex
     ckTriMesh
     ckHeightField
+    ckCompound
 
   BodyState*[T: SomeFloat] = object
     ## Hot solver state accessed on every substep and velocity iteration.
@@ -136,31 +137,13 @@ func defaultBodyDef*[T: SomeFloat](
 func computeBodyInvInertia*[T: SomeFloat](shape: ConvexShape[T]; mass: T): Vec3[T] =
   if mass <= T(0):
     return zeroVec3[T]()
-  case shape.kind
-  of skSphere:
-    let iv = sphereInertia(mass, max(shape.radius, T(1e-4)))
-    vec3(T(1) / iv, T(1) / iv, T(1) / iv)
-  of skBox:
-    let d = boxInertia(mass, shape.halfExtents)
-    vec3(
-      if d.x > T(0): T(1) / d.x else: T(0),
-      if d.y > T(0): T(1) / d.y else: T(0),
-      if d.z > T(0): T(1) / d.z else: T(0),
-    )
-  of skCapsule:
-    let r = max(shape.capsuleRadius, T(1e-4))
-    let h = T(2) * shape.halfHeight
-    # Solid cylinder + hemisphere approximation
-    let iy = T(0.5) * mass * r * r
-    let ixz = mass * (T(1.0 / 12.0) * h * h + T(0.25) * r * r) +
-              T(0.4) * mass * r * r
-    vec3(T(1) / ixz, T(1) / iy, T(1) / ixz)
-  of skConvexHull:
-    var maxExtent = T(0.5)
-    for v in shape.vertices:
-      maxExtent = max(maxExtent, max(abs(v.x), max(abs(v.y), abs(v.z))))
-    let d = boxInertia(mass, vec3(maxExtent, maxExtent, maxExtent))
-    vec3(T(1) / d.x, T(1) / d.y, T(1) / d.z)
+  let mp = primitiveMassProperties(shape, mass)
+  let d = mp.principalInertia
+  vec3(
+    if d.x > T(0): T(1) / d.x else: T(0),
+    if d.y > T(0): T(1) / d.y else: T(0),
+    if d.z > T(0): T(1) / d.z else: T(0),
+  )
 
 func updateWorldInertia*[T: SomeFloat](sim: var BodySim[T]) {.inline.} =
   if sim.kind != btDynamic:
@@ -169,6 +152,29 @@ func updateWorldInertia*[T: SomeFloat](sim: var BodySim[T]) {.inline.} =
   let rMat = toMat3(sim.rot)
   let d = sim.invInertiaBody
   sim.invInertiaWorld = inertiaWorldInv(diagonalInertia(d.x, d.y, d.z), rMat)
+
+proc setBodyMassProperties*[T: SomeFloat](
+  a: var BodyArena[T];
+  denseIdx: int;
+  mass: T;
+  principalInertia: Vec3[T];
+) {.inline.} =
+  ## Installs explicit mass and principal-axis diagonal inertia on a body (e.g. compound body).
+  if a.sims[denseIdx].kind != btDynamic or mass <= T(0):
+    a.states[denseIdx].invMass = T(0)
+    a.sims[denseIdx].invMass = T(0)
+    a.sims[denseIdx].invInertiaBody = zeroVec3[T]()
+    a.sims[denseIdx].invInertiaWorld = zeroMat3[T]()
+    return
+  let invM = T(1) / mass
+  a.states[denseIdx].invMass = invM
+  a.sims[denseIdx].invMass = invM
+  a.sims[denseIdx].invInertiaBody = vec3(
+    if principalInertia.x > T(0): T(1) / principalInertia.x else: T(0),
+    if principalInertia.y > T(0): T(1) / principalInertia.y else: T(0),
+    if principalInertia.z > T(0): T(1) / principalInertia.z else: T(0),
+  )
+  a.sims[denseIdx].updateWorldInertia()
 
 proc initBodyArena*[T: SomeFloat](initialCap = 64): BodyArena[T] =
   BodyArena[T](

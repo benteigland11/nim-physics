@@ -1,8 +1,8 @@
-## Convex collision shapes, support functions, and tight world-space AABBs
-## parameterized over `T: SomeFloat`.
+## Convex collision shapes, support functions, tight world-space AABBs,
+## and exact primitive mass properties parameterized over `T: SomeFloat`.
 
 import std/math
-import ../math/[vec3, quat, transform, aabb]
+import ../math/[vec3, mat3, quat, transform, aabb, inertia]
 
 type
   ShapeKind* = enum
@@ -23,6 +23,7 @@ type
       capsuleRadius*: T
     of skConvexHull:
       vertices*: seq[Vec3[T]]
+      hullTris*: seq[array[3, int32]]
 
 func sphereShape*[T: SomeFloat](radius: T): ConvexShape[T] {.inline.} =
   ConvexShape[T](kind: skSphere, radius: radius, convexRadius: radius)
@@ -36,7 +37,14 @@ func capsuleShape*[T: SomeFloat](halfHeight, radius: T): ConvexShape[T] {.inline
   ConvexShape[T](kind: skCapsule, halfHeight: halfHeight, capsuleRadius: radius, convexRadius: radius)
 
 func convexHullShape*[T: SomeFloat](vertices: openArray[Vec3[T]]; convexRadius: T = T(0)): ConvexShape[T] =
-  ConvexShape[T](kind: skConvexHull, vertices: @vertices, convexRadius: max(T(0), convexRadius))
+  ConvexShape[T](kind: skConvexHull, vertices: @vertices, hullTris: @[], convexRadius: max(T(0), convexRadius))
+
+func convexHullShape*[T: SomeFloat](
+  vertices: openArray[Vec3[T]];
+  tris: openArray[array[3, int32]];
+  convexRadius: T = T(0);
+): ConvexShape[T] =
+  ConvexShape[T](kind: skConvexHull, vertices: @vertices, hullTris: @tris, convexRadius: max(T(0), convexRadius))
 
 func supportLocal*[T: SomeFloat](shape: ConvexShape[T]; dir: Vec3[T]): Vec3[T] =
   ## Furthest point on the outer shape surface in local direction `dir`.
@@ -158,3 +166,91 @@ func computeAabb*[T: SomeFloat](shape: ConvexShape[T]; xf: Transform[T]): Aabb[T
       expand(aabb(mn, mx), shape.convexRadius)
     else:
       aabb(mn, mx)
+
+func primitiveMassProperties*[T: SomeFloat](
+  shape: ConvexShape[T];
+  mass: T;
+): MassProperties[T] {.gcsafe.} =
+  ## Exact mass properties for `skSphere`, `skBox`, `skCapsule` (volume-weighted),
+  ## and `skConvexHull` (exact Kallay when `hullTris.len > 0`, else tight AABB inertia).
+  if mass <= T(0):
+    return MassProperties[T](
+      mass: T(0),
+      com: zeroVec3[T](),
+      inertiaAtCom: zeroMat3[T](),
+      principalInertia: zeroVec3[T](),
+      principalRot: identityQuat[T](),
+    )
+  case shape.kind
+  of skSphere:
+    let iv = sphereInertia(mass, max(shape.radius, T(1e-4)))
+    let pIn = vec3(iv, iv, iv)
+    MassProperties[T](
+      mass: mass,
+      com: zeroVec3[T](),
+      inertiaAtCom: diagonalInertia(iv, iv, iv),
+      principalInertia: pIn,
+      principalRot: identityQuat[T](),
+    )
+  of skBox:
+    let he = vec3(
+      max(shape.halfExtents.x, T(1e-4)),
+      max(shape.halfExtents.y, T(1e-4)),
+      max(shape.halfExtents.z, T(1e-4)),
+    )
+    let pIn = boxInertia(mass, he)
+    MassProperties[T](
+      mass: mass,
+      com: zeroVec3[T](),
+      inertiaAtCom: diagonalInertia(pIn.x, pIn.y, pIn.z),
+      principalInertia: pIn,
+      principalRot: identityQuat[T](),
+    )
+  of skCapsule:
+    let pIn = capsuleInertia(mass, shape.halfHeight, max(shape.capsuleRadius, T(1e-4)))
+    MassProperties[T](
+      mass: mass,
+      com: zeroVec3[T](),
+      inertiaAtCom: diagonalInertia(pIn.x, pIn.y, pIn.z),
+      principalInertia: pIn,
+      principalRot: identityQuat[T](),
+    )
+  of skConvexHull:
+    if shape.vertices.len > 0 and shape.hullTris.len > 0:
+      let raw = polyhedralMassProperties(shape.vertices, shape.hullTris, T(1))
+      if raw.mass > T(0):
+        let scale = mass / raw.mass
+        let iScaled = Mat3[T](cols: [
+          raw.inertiaAtCom.cols[0] * scale,
+          raw.inertiaAtCom.cols[1] * scale,
+          raw.inertiaAtCom.cols[2] * scale,
+        ])
+        return MassProperties[T](
+          mass: mass,
+          com: raw.com,
+          inertiaAtCom: iScaled,
+          principalInertia: raw.principalInertia * scale,
+          principalRot: raw.principalRot,
+        )
+    # Fallback: tight AABB inertia about vertex AABB center
+    if shape.vertices.len == 0:
+      let iv = sphereInertia(mass, T(0.5))
+      return MassProperties[T](
+        mass: mass,
+        com: zeroVec3[T](),
+        inertiaAtCom: diagonalInertia(iv, iv, iv),
+        principalInertia: vec3(iv, iv, iv),
+        principalRot: identityQuat[T](),
+      )
+    let ab = aabbFromPoints(shape.vertices)
+    let c = center(ab)
+    let heRaw = extent(ab) + vec3(shape.convexRadius, shape.convexRadius, shape.convexRadius)
+    let he = vec3(max(heRaw.x, T(1e-4)), max(heRaw.y, T(1e-4)), max(heRaw.z, T(1e-4)))
+    let pIn = boxInertia(mass, he)
+    MassProperties[T](
+      mass: mass,
+      com: c,
+      inertiaAtCom: diagonalInertia(pIn.x, pIn.y, pIn.z),
+      principalInertia: pIn,
+      principalRot: identityQuat[T](),
+    )

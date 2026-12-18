@@ -685,6 +685,88 @@ proc runTerrainHeightFieldBench[T: SomeFloat](
     hashHex: toHex(worldStateHash(w), 16),
   ))
 
+proc runCompoundTablesBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildTablesWorld(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.enableSleeping = false
+    cfg.substeps = 4
+    result = initWorld[T](cfg = cfg, initialBodyCap = 16)
+    result.reserveScratch(16, 128, 128)
+    discard result.createBody(defaultBodyDef[T](boxShape(vec3(T(50), T(1), T(50))), btStatic, pos = vec3(T(0), T(-1), T(0))))
+    var inputs: seq[CompoundChildInput[T]] = @[
+      compoundChildInput(boxShape(vec3(T(1.0), T(0.1), T(1.0))), transform(identityQuat[T](), vec3(T(0), T(1.1), T(0))), T(4.0)),
+      compoundChildInput(boxShape(vec3(T(0.1), T(0.5), T(0.1))), transform(identityQuat[T](), vec3(T(-0.8), T(0.5), T(-0.8))), T(1.0)),
+      compoundChildInput(boxShape(vec3(T(0.1), T(0.5), T(0.1))), transform(identityQuat[T](), vec3(T( 0.8), T(0.5), T(-0.8))), T(1.0)),
+      compoundChildInput(boxShape(vec3(T(0.1), T(0.5), T(0.1))), transform(identityQuat[T](), vec3(T(-0.8), T(0.5), T( 0.8))), T(1.0)),
+      compoundChildInput(boxShape(vec3(T(0.1), T(0.5), T(0.1))), transform(identityQuat[T](), vec3(T( 0.8), T(0.5), T( 0.8))), T(1.0)),
+    ]
+    let table = buildCompoundShape(inputs, recenterToCom = true)
+    for k in 0 ..< 8:
+      let x = T(k mod 4) * T(3.0) - T(4.5)
+      let z = T(k div 4) * T(3.0) - T(1.5)
+      discard result.createCompoundBody(table, btDynamic, authoringPos = vec3(x, T(0.05), z), friction = T(0.6))
+
+  let dt = T(1.0 / 60.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+  var refHash = 0'u64
+
+  # Serial baseline
+  block:
+    var w = buildTablesWorld()
+    for _ in 0 ..< warmup:
+      w.step(dt)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.step(dt)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    refHash = worldStateHash(w)
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "compound_tables_8",
+      prec: precName,
+      threads: 1,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(refHash, 16),
+    ))
+
+  # Parallel T=1..8 hash check
+  for nt in selectedThreadCounts(opt):
+    var w = buildTablesWorld()
+    var pool = initForkJoinPool(nt)
+    for _ in 0 ..< warmup:
+      w.stepParallel(dt, pool)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.stepParallel(dt, pool)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    let h = worldStateHash(w)
+    pool.shutdown()
+    if opt.validateHashes and h != refHash:
+      echo "HASH MISMATCH compound_tables_8 (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "compound_tables_8_par",
+      prec: precName,
+      threads: nt,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(h, 16),
+    ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -717,6 +799,8 @@ proc runAllForPrec[T: SomeFloat](
     runClothSweptCcdPar[T](precName, 24, opt, records, hashOk)
   if shouldRunScene(opt, "terrain_heightfield"):
     runTerrainHeightFieldBench[T](precName, opt, records)
+  if shouldRunScene(opt, "compound_tables_8"):
+    runCompoundTablesBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()
