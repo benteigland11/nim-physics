@@ -198,29 +198,13 @@ Answered in `021-benchmark-suite-and-alloc-audit.md`, `022-deterministic-paralle
 
 1. ~~**Swept Thin-Shell / Cloth CCD:**~~ **Researched in Cycle 24 (`025-swept-thin-shell-cloth-ccd.md`)** — Capped-gap Additive CCD + fixed-stack Tight Inclusion oracle + `DynamicBvh3D` swept broadphase + momentum-conserving XPBD projection finalized for Build Slice 7 (`universal-thin-shell-ccd-nim`).
 2. ~~**Wide-4 SIMD Constraint Kernels & Intra-Island Parallelism:**~~ **Researched in Cycle 25 (`026-wide-simd-and-intra-island-parallelism.md`)** — Explicit SSE2/AVX2 Wide-4 AoSoA `TGS_Soft` (3.00× f32, 2.10× f64) & SNH (1.51× f32) + intra-island graph-colored `ForkJoinPool` dispatch (7.65×–7.70× at T=8 on 1 giant island, 100% bitwise exact, 0 allocs/step) finalized for Build Slice 7 (`universal-simd4-nim`).
-3. ~~**Cycle 26 (Slot 2) — Build Slice 7 Pre-Flight:**~~ **Completed in Cycle 26 (`027-slice7-preflight.md`)** — Unified API, 5 codebase traps caught, `SIMD-1..5` / `CCD-1..4` / `REG-1` verification matrix, and Cartograph extraction plan (`universal-simd4-nim`, `universal-thin-shell-ccd-nim`) ready for **Cycle 27 (Slot 3 — Build Slice 7)**.
 
-## Discovered in Cycle 23 (Build Slice 6)
+### Completed in Cycle 31 (`032-slice8-build-results.md`)
+- All `S8-1..S8-8` gates and all 9 `nimble test` suites pass across `float32`/`float64`, Debug/Release, ARC/ORC, and `-d:useAvx2`.
+- Cartograph widgets: created `universal-radix-sort64-nim` v1.0.0; upgraded `universal-fork-join-pool-nim` v1.2.0, `universal-dynamic-bvh3d-nim` v1.1.0, and `universal-gjk-epa3d-nim` v1.1.0.
 
-- **Single-large-island parallelism + Wide-4 SIMD:** Multi-island `stepParallel` scales 2.6–4.3× on independent islands, but a single large connected pile forms 1 island. Next: graph-colored intra-island parallel batches + Box2D-v3-style wide-4 SIMD solver while preserving bitwise determinism.
-- **EPA zero-alloc stack buffers:** `clipFacesToManifold` is now 0-alloc, leaving `epaPenetration` (`verts`/`faces`/`horizon` `seq`s) as the remaining heap allocation path for deep general-convex penetrations.
-- **Parallel broadphase at 4k+ bodies:** `bvh_scaling_4096` takes 2.3–2.5 ms single-threaded; parallel AABB refit + batch pair queries are a natural next optimization.
+## Next Queue (Cycles 32–34 -> Build Slice 9)
 
-## Discovered in Cycle 27 (Build Slice 7)
-
-- **Auto-skip AoSoA packing for `float64` without `-d:useAvx2`:** Since `soColoredScalar` and `soColoredSimd` are 100% bitwise-identical, skipping AoSoA packing when `T is float64 and not useAvx2F64` avoids the 1.36× T=1 packing overhead while keeping full T=8 intra-island scaling and identical hashes.
-- **Giant-island serial Amdahl bottleneck:** Broadphase pair-query, contact-cache merge, and 24-color graph coloring now dominate ~8–10 ms of a 1,000-body single-island pile step after Wide-4 SIMD + T=8 intra-island solve. Parallel broadphase + persistent/incremental coloring are the next speed multiplier.
-- **Parallel swept thin-shell CCD query phase:** Parallelizing VF/EE ACCD narrowphase candidate evaluation into a deterministically sorted contact buffer before XPBD projection will unlock real-time 64×64+ self-colliding cloth.
-
-## Post-Slice-7 Queue (Cycles 28–30 -> Build Slice 8)
-
-1. ~~**Parallel Broadphase, LSD Radix Sort & Giant-Island Amdahl Profile:**~~ **Researched in Cycle 28 (`029-parallel-broadphase-radix-sort-and-amdahl-profile.md`)** — Empirical breakdown proved `colorConstraintsInto` (24 µs) and `buildIslandsInto` (41 µs) are NOT bottlenecks; parallel BVH + Box2D-v3 LSD radix sort (`universal-radix-sort64-nim`) yields 3.49×–4.65× speedup at T=8 with 100% exact pair identity, and fused parallel binary-search warm-start + `buildSolverContact` is bitwise-identical (`equalMem == true`). Uncovered a 4.24× T=8 spin-wait livelock regression in `ForkJoinPool` caller wait under `runColorPhaseParallel`.
-2. ~~**`ForkJoinPool` Bounded Spin/Substep-Barrier Fix, Zero-Alloc Stack EPA, Parallel Swept Cloth CCD & `f64` Auto-Dispatch:**~~ **Researched in Cycle 29 (`030-pool-livelock-stack-epa-cloth-ccd-and-f64-dispatch.md`)** — `SubBarPark` (1 dispatch/substep + `SenseBarrier`) achieves 8.58 ms vs 34.32 ms `UnbSpin` (4.00×) on 9,524 contacts and 3.84× under +2 OS burn threads with 100% bitwise equality; 15.6 KB fixed-stack `epaPenetration` is 1.23×–1.25× faster with 0 heap allocs/overflows across 1,200 pairs; 48×48 cloth CCD profile proved `edgeBvh.queryPairs` is 47% (60.4 ms) of 128.5 ms, making 97.6% parallelizable when combined with Cycle 28's `queryPairsParallel` + LSD radix sort; `useWide4Kernel(T)` avoids 1.20× non-AVX2 `f64` packing tax while preserving 1.35× AVX2 `f64` speedup.
-3. **Cycle 30 (Slot 2) — Build Slice 8 Pre-Flight Spec:** Unified API, invariants, and Cartograph widget extraction/upgrade plan (`universal-radix-sort64-nim`, `universal-dynamic-bvh3d-nim`, `universal-fork-join-pool-nim`) ready for **Cycle 31 (Slot 3 — Build Slice 8)**.
-
-## Ready for Cycle 31 (Slot 3) — Build Slice 8 Implementation
-
-- **Pre-Flight Spec Frozen in `031-slice8-preflight.md` (Cycle 30):**
-  - Implement `universal-radix-sort64-nim` (new Cartograph widget) and upgrade `universal-fork-join-pool-nim` v1.1.0 (`callerParked` spin-then-park, `parallelTeam`, `SenseBarrier`), `universal-dynamic-bvh3d-nim` v1.1.0 (`queryLeafRange`), and `universal-gjk-epa3d-nim` v1.1.0 (15.6 KB stack `epaPenetration`).
-  - Wire parallel broadphase + LSD radix merge, fused read-only `ContactCache` narrowphase, substep-level `SenseBarrier` intra-island dispatch, two-phase parallel cloth CCD, and `useWide4Kernel(T)` auto-dispatch across `world.nim`, `broadphase.nim`, `gjk_epa.nim`, `contact_cache.nim`, `simd4.nim`, and `soft/{soft_body,xpbd}.nim`.
-  - Verify `S8-1..S8-8` and full `nimble test` suite across `float32`/`float64`, Debug/Release, ARC/ORC, and `-d:useAvx2`.
+1. **Triangle-Mesh & Heightfield Static Terrain Collision (Layer 2 Midphase):** Static BVH triangle-mesh and heightfield shapes with internal-edge ghost-collision avoidance (Ericson / Jolt active-edge flags) and GJK/EPA + analytic sphere/capsule/box narrowphase.
+2. **Articulated Multibody / Reduced-Coordinate Joints or Extended Joint Suite:** Prismatic (slider), fixed/weld, cone-twist/swing-twist ragdoll limits, and breakable joints in `TGS_Soft`.
+3. **Residual Allocation Polish & Parallel Cloth CCD Benchmark:** Eliminate the remaining `0.60 allocs/step` in `rigid_ragdolls_8x6` and add multi-threaded `cloth_swept_ccd_par` (32×32 / 48×48) to `benchmarks/bench_suite.nim`.

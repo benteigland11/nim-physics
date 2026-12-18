@@ -411,3 +411,41 @@ func queryPairs*[T: SomeFloat](tree: DynamicBvh3D[T]; outPairs: var seq[OverlapP
         stack.add(tree.nodes[idx].right)
         stack.add(tree.nodes[idx].left)
   outPairs.sort()
+
+func nodePoolLen*[T: SomeFloat](tree: DynamicBvh3D[T]): int32 {.inline.} =
+  ## Returns the current node pool length for partitioning read-only leaf-range queries.
+  int32(tree.nodes.len)
+
+func queryLeafRange*[T: SomeFloat](
+  tree: DynamicBvh3D[T];
+  startNode, endNode: int32;
+  outPairs: var seq[OverlapPair];
+  scratchStack: var seq[int32];
+) {.gcsafe.} =
+  ## Read-only overlap extraction for all active leaves in `startNode ..< endNode`.
+  ## Emits each overlapping pair (idx > pA) once in canonical a < b order (unsorted).
+  ## Safe to call concurrently from multiple threads with disjoint ranges and per-thread scratch.
+  outPairs.setLen(0)
+  if tree.root == NullNode:
+    return
+  let lo = max(0'i32, startNode)
+  let hi = min(int32(tree.nodes.len), endNode)
+  for pA in lo ..< hi:
+    if tree.nodes[pA].height != 0:
+      continue
+    let boundsA = tree.nodes[pA].bounds
+    let idA = tree.nodes[pA].itemId
+    scratchStack.setLen(0)
+    scratchStack.add(tree.root)
+    while scratchStack.len > 0:
+      let idx = scratchStack.pop()
+      if not overlaps(tree.nodes[idx].bounds, boundsA):
+        continue
+      if tree.nodes[idx].isLeaf:
+        if idx > pA:
+          let idB = tree.nodes[idx].itemId
+          if idA < idB: outPairs.add(OverlapPair(a: idA, b: idB))
+          else: outPairs.add(OverlapPair(a: idB, b: idA))
+      else:
+        scratchStack.add(tree.nodes[idx].right)
+        scratchStack.add(tree.nodes[idx].left)

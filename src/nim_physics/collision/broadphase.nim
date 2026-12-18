@@ -8,6 +8,7 @@
 
 import std/algorithm
 import ../math/[vec3, aabb]
+import ../../../cg/universal_radix_sort64_nim/src/radix_sort64_lib
 
 const
   NullNode* = -1'i32
@@ -378,49 +379,32 @@ proc queryAabb*[T: SomeFloat](tree: DynamicBvh[T]; bounds: Aabb[T]; outIds: var 
   var stack = newSeqOfCap[int32](64)
   queryAabb(tree, bounds, outIds, stack)
 
-proc heapsortBodyPairs*(arr: var seq[BodyPair]) =
-  ## In-place deterministic O(M log M) heapsort with 0 heap allocations.
-  let n = arr.len
-  if n <= 1:
-    return
-  template lessPair(x, y: BodyPair): bool =
-    (x.a < y.a) or (x.a == y.a and x.b < y.b)
-  template siftDown(startIdx, endIdx: int) =
-    var root = startIdx
-    while true:
-      let child = root * 2 + 1
-      if child > endIdx:
-        break
-      var swapIdx = root
-      if lessPair(arr[swapIdx], arr[child]):
-        swapIdx = child
-      if child + 1 <= endIdx and lessPair(arr[swapIdx], arr[child + 1]):
-        swapIdx = child + 1
-      if swapIdx == root:
-        break
-      swap(arr[root], arr[swapIdx])
-      root = swapIdx
+func bodyPairKey(p: BodyPair): uint64 {.nimcall, gcsafe.} =
+  (uint64(uint32(p.a)) shl 32) or uint64(uint32(p.b))
 
-  var start = (n - 2) div 2
-  while start >= 0:
-    siftDown(start, n - 1)
-    dec start
-  var endPos = n - 1
-  while endPos > 0:
-    swap(arr[endPos], arr[0])
-    dec endPos
-    siftDown(0, endPos)
+proc sortBodyPairsRadix*(pairs: var seq[BodyPair]; scratch: var seq[BodyPair]) {.gcsafe.} =
+  ## Zero-allocation steady-state canonical sort of BodyPair sequences via 8-pass LSD radix sort.
+  radixSortByKey(pairs, scratch, bodyPairKey)
 
-proc queryPairs*[T: SomeFloat](
+func nodePoolLen*[T: SomeFloat](tree: DynamicBvh[T]): int32 {.inline.} =
+  ## Returns the current node pool length for partitioning read-only leaf-range queries.
+  int32(tree.nodes.len)
+
+proc queryLeafRange*[T: SomeFloat](
   tree: DynamicBvh[T];
+  startNode, endNode: int32;
   outPairs: var seq[BodyPair];
   scratchStack: var seq[int32];
-) =
-  ## Zero-allocation steady-state pair extraction in canonical sorted a < b order.
+) {.gcsafe.} =
+  ## Read-only overlap extraction for all active leaves in `startNode ..< endNode`.
+  ## Emits each overlapping pair (idx > pA) once in canonical a < b order (unsorted).
+  ## Safe to call concurrently from multiple threads with disjoint ranges and per-thread scratch.
   outPairs.setLen(0)
   if tree.root == NullNode:
     return
-  for pA in 0 ..< int32(tree.nodes.len):
+  let lo = max(0'i32, startNode)
+  let hi = min(int32(tree.nodes.len), endNode)
+  for pA in lo ..< hi:
     if tree.nodes[pA].height != 0:
       continue
     let boundsA = tree.nodes[pA].bounds
@@ -441,7 +425,26 @@ proc queryPairs*[T: SomeFloat](
       else:
         scratchStack.add(tree.nodes[idx].right)
         scratchStack.add(tree.nodes[idx].left)
-  heapsortBodyPairs(outPairs)
+
+proc queryPairs*[T: SomeFloat](
+  tree: DynamicBvh[T];
+  outPairs: var seq[BodyPair];
+  scratchStack: var seq[int32];
+  scratchPairs: var seq[BodyPair];
+) {.gcsafe.} =
+  ## Zero-allocation steady-state pair extraction in canonical sorted a < b order
+  ## using 8-pass byte LSD radix sort.
+  tree.queryLeafRange(0'i32, tree.nodePoolLen(), outPairs, scratchStack)
+  sortBodyPairsRadix(outPairs, scratchPairs)
+
+proc queryPairs*[T: SomeFloat](
+  tree: DynamicBvh[T];
+  outPairs: var seq[BodyPair];
+  scratchStack: var seq[int32];
+) {.gcsafe.} =
+  ## Extracts all overlapping leaf pairs in canonical sorted a < b order using LSD radix sort.
+  var scratchPairs: seq[BodyPair]
+  tree.queryPairs(outPairs, scratchStack, scratchPairs)
 
 proc queryPairs*[T: SomeFloat](tree: DynamicBvh[T]; outPairs: var seq[BodyPair]) =
   ## Extracts all overlapping leaf pairs in canonical a < b form, sorted

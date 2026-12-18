@@ -41,6 +41,18 @@ type
     colorsDirty*: bool
     scratch*: SoftScratch[T]
 
+  CcdVfHit*[T: SomeFloat] = object
+    vi*: int32
+    ti*: int32
+    normal*: Vec3[T]
+    bary*: array[3, T]
+
+  CcdEeHit*[T: SomeFloat] = object
+    pair*: BodyPair
+    normal*: Vec3[T]
+    s*: T
+    t*: T
+
   SoftScratch*[T: SomeFloat] = object
     penAccum*: seq[T]
     penNormal*: seq[Vec3[T]]
@@ -57,6 +69,15 @@ type
     ccdBvhStack*: seq[int32]
     ccdTriCandidates*: seq[int32]
     ccdEdgePairs*: seq[BodyPair]
+    ccdVfHits*: seq[CcdVfHit[T]]
+    ccdVfRadixBuf*: seq[CcdVfHit[T]]
+    ccdEeHits*: seq[CcdEeHit[T]]
+    ccdEdgeRadixBuf*: seq[BodyPair]
+    ccdThreadVfHits*: seq[seq[CcdVfHit[T]]]
+    ccdThreadBvhStacks*: seq[seq[int32]]
+    ccdThreadTriCands*: seq[seq[int32]]
+    ccdThreadEdgePairs*: seq[seq[BodyPair]]
+    ccdThreadEeHits*: seq[seq[CcdEeHit[T]]]
 
 func vertexCount*[T: SomeFloat](sb: SoftBody[T]): int {.inline.} =
   sb.localPos.len

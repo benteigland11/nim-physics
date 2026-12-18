@@ -25,6 +25,12 @@ when defined(amd64) and (defined(gcc) or defined(clang)) and defined(useAvx2) an
 else:
   const useAvx2F64* = false
 
+template useWide4Kernel*(T: typedesc): bool =
+  ## Returns true when Wide-4 AoSoA SIMD uses hardware vector instructions for `T`
+  ## (SSE2 for float32, AVX2 for float64 with -d:useAvx2). Skips AoSoA pack/unpack
+  ## overhead when `T` would otherwise fall back to scalar array[4, T].
+  (T is float32 and useSse2F32) or (T is float64 and useAvx2F64)
+
 when useSse2F32:
   {.emit: """
   #include <xmmintrin.h>

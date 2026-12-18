@@ -7,7 +7,7 @@
 ## - Deterministic Multi-Threaded Island & Narrowphase Execution via ForkJoinPool
 
 import std/math
-import ../math/[scalar, vec3, mat3, quat, transform, aabb]
+import ../math/[scalar, vec3, mat3, quat, transform, aabb, simd4]
 import ../rotation_dynamics
 import ../determinism
 import ../collision/[shapes, broadphase, manifold, gjk_epa, analytic, queries]
@@ -42,6 +42,8 @@ type
     minParallelIslands*: int
     minIntraIslandContacts*: int
     minColorBucketParallel*: int
+    minParallelBroadphaseLeaves*: int
+    substepBarrierSpinIters*: int
 
   WorldScratch*[T: SomeFloat] = object
     pairs*: seq[BodyPair]
@@ -53,7 +55,11 @@ type
     ufRank*: seq[uint8]
     rootToIsland*: seq[int32]
     bodyMask*: seq[uint64]
+    pairRadixBuf*: seq[BodyPair]
+    bpThreadPairs*: seq[seq[BodyPair]]
+    bpThreadStacks*: seq[seq[int32]]
     narrowManifolds*: seq[ContactManifold[T]]
+    narrowContacts*: seq[SolverContact[T]]
     narrowValid*: seq[bool]
     islandContacts*: seq[seq[int32]]
     islandJoints*: seq[seq[int32]]
@@ -80,6 +86,8 @@ func defaultParallelWorldConfig*(): ParallelWorldConfig {.inline.} =
     minParallelIslands: 2,
     minIntraIslandContacts: 128,
     minColorBucketParallel: 32,
+    minParallelBroadphaseLeaves: 128,
+    substepBarrierSpinIters: 2_000,
   )
 
 proc initWorld*[T: SomeFloat](
@@ -347,7 +355,7 @@ proc refreshBroadphase[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
     ab = merge(ab, Aabb[T](min: ab.min + disp, max: ab.max + disp))
     discard w.bvh.update(proxy, ab, disp)
 
-  w.bvh.queryPairs(w.scratch.pairs, w.scratch.bvhStack)
+  w.bvh.queryPairs(w.scratch.pairs, w.scratch.bvhStack, w.scratch.pairRadixBuf)
 
 proc evalNarrowPair[T: SomeFloat](
   w: ptr PhysicsWorld[T];
@@ -609,7 +617,7 @@ proc runColorPhaseParallel[T: SomeFloat](
   pool: var ForkJoinPool;
   pCfg: ParallelWorldConfig;
 ) =
-  let useSimd = w.cfg.solveOrder == soColoredSimd
+  let useSimd = (w.cfg.solveOrder == soColoredSimd) and useWide4Kernel(T)
   let canPar = pool.threadCount() > 1 and w.scratch.contacts.len >= pCfg.minIntraIslandContacts
   if not canPar:
     if useSimd:
@@ -848,37 +856,71 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
 
     runColorPhaseScalarSerial(w, soft, h, cpRestitution)
   of soColoredSimd:
-    packColorBucketsWide4(w.arena, w.scratch.contacts, w.lastColors, w.scratch.simdScratch)
-    for s in 0 ..< substeps:
-      for i in 0 ..< nBodies:
-        integrateBodyForces(w, i, h)
+    if useWide4Kernel(T):
+      packColorBucketsWide4(w.arena, w.scratch.contacts, w.lastColors, w.scratch.simdScratch)
+      for s in 0 ..< substeps:
+        for i in 0 ..< nBodies:
+          integrateBodyForces(w, i, h)
 
-      if w.cfg.enableWarmStarting:
-        runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
-        warmStartJoints(w.arena, w.joints)
+        if w.cfg.enableWarmStarting:
+          runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
+          warmStartJoints(w.arena, w.joints)
 
-      for iter in 0 ..< velIters:
-        runColorPhaseSimdSerial(w, soft, h, cpSolveBias)
-        solveJoints(w.arena, w.joints, h, true)
+        for iter in 0 ..< velIters:
+          runColorPhaseSimdSerial(w, soft, h, cpSolveBias)
+          solveJoints(w.arena, w.joints, h, true)
 
-      for i in 0 ..< nBodies:
-        integrateBodyPosition(w, i, h)
+        for i in 0 ..< nBodies:
+          integrateBodyPosition(w, i, h)
 
-      if w.cfg.enableRelaxation:
-        runColorPhaseSimdSerial(w, soft, h, cpSolveRelax)
-        solveJoints(w.arena, w.joints, h, false)
+        if w.cfg.enableRelaxation:
+          runColorPhaseSimdSerial(w, soft, h, cpSolveRelax)
+          solveJoints(w.arena, w.joints, h, false)
 
-    runColorPhaseSimdSerial(w, soft, h, cpRestitution)
-    unpackColorBucketsWide4(w.scratch.contacts, w.scratch.simdScratch)
+      runColorPhaseSimdSerial(w, soft, h, cpRestitution)
+      unpackColorBucketsWide4(w.scratch.contacts, w.scratch.simdScratch)
+    else:
+      for s in 0 ..< substeps:
+        for i in 0 ..< nBodies:
+          integrateBodyForces(w, i, h)
+
+        if w.cfg.enableWarmStarting:
+          runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
+          warmStartJoints(w.arena, w.joints)
+
+        for iter in 0 ..< velIters:
+          runColorPhaseScalarSerial(w, soft, h, cpSolveBias)
+          solveJoints(w.arena, w.joints, h, true)
+
+        for i in 0 ..< nBodies:
+          integrateBodyPosition(w, i, h)
+
+        if w.cfg.enableRelaxation:
+          runColorPhaseScalarSerial(w, soft, h, cpSolveRelax)
+          solveJoints(w.arena, w.joints, h, false)
+
+      runColorPhaseScalarSerial(w, soft, h, cpRestitution)
 
   w.finishStepPostSolve(dt)
 
 # --- Deterministic Parallel World Step (Bitwise Identical to Serial step) ---
 
 type
+  BroadphaseTeamCtx[T: SomeFloat] = object
+    world: ptr PhysicsWorld[T]
+    poolLen: int
+
   NarrowTaskCtx[T: SomeFloat] = object
     world: ptr PhysicsWorld[T]
     dt: T
+
+  SubstepTeamCtx[T: SomeFloat] = object
+    world: ptr PhysicsWorld[T]
+    barrier: ptr SenseBarrier
+    soft: SoftCoeffs[T]
+    h: T
+    velIters: int
+    useWide4: bool
 
   IslandTaskCtx[T: SomeFloat] = object
     world: ptr PhysicsWorld[T]
@@ -887,12 +929,195 @@ type
     h: T
     soft: SoftCoeffs[T]
 
+proc broadphaseTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr BroadphaseTeamCtx[T]](ctx)
+  let w = c.world
+  let lo = int32((tid * c.poolLen) div numThreads)
+  let hi = int32(((tid + 1) * c.poolLen) div numThreads)
+  w[].bvh.queryLeafRange(lo, hi, w[].scratch.bpThreadPairs[tid], w[].scratch.bpThreadStacks[tid])
+
+proc refreshBroadphaseParallel[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  dt: T;
+  pool: var ForkJoinPool;
+  pCfg: ParallelWorldConfig;
+) =
+  let nBodies = w.arena.len
+  let m = w.cfg.speculativeMargin
+  for i in 0 ..< nBodies:
+    if w.arena.sims[i].kind != btDynamic or w.arena.isSleeping(i):
+      continue
+    let proxy = w.arena.metas[i].proxyId
+    if proxy == NullProxy:
+      continue
+    let xf = transform(w.arena.sims[i].rot, w.arena.sims[i].pos)
+    var ab = computeAabb(w.arena.sims[i].shape, xf)
+    if m > T(0):
+      ab.min = ab.min - vec3(m, m, m)
+      ab.max = ab.max + vec3(m, m, m)
+    let disp = w.arena.states[i].linVel * dt
+    ab = merge(ab, Aabb[T](min: ab.min + disp, max: ab.max + disp))
+    discard w.bvh.update(proxy, ab, disp)
+
+  let nThreads = pool.threadCount()
+  if nThreads > 1 and w.bvh.leafCount >= pCfg.minParallelBroadphaseLeaves:
+    if w.scratch.bpThreadPairs.len < nThreads:
+      w.scratch.bpThreadPairs.setLen(nThreads)
+    if w.scratch.bpThreadStacks.len < nThreads:
+      w.scratch.bpThreadStacks.setLen(nThreads)
+    var bpCtx = BroadphaseTeamCtx[T](world: addr w, poolLen: int(w.bvh.nodePoolLen()))
+    pool.parallelTeam(broadphaseTeamWorker[T], addr bpCtx)
+
+    var totalPairs = 0
+    for t in 0 ..< nThreads:
+      totalPairs += w.scratch.bpThreadPairs[t].len
+    w.scratch.pairs.setLen(totalPairs)
+    var dst = 0
+    for t in 0 ..< nThreads:
+      let srcLen = w.scratch.bpThreadPairs[t].len
+      for k in 0 ..< srcLen:
+        w.scratch.pairs[dst] = w.scratch.bpThreadPairs[t][k]
+        inc dst
+    sortBodyPairsRadix(w.scratch.pairs, w.scratch.pairRadixBuf)
+  else:
+    w.bvh.queryPairs(w.scratch.pairs, w.scratch.bvhStack, w.scratch.pairRadixBuf)
+
 proc narrowTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcall, gcsafe.} =
   let c = cast[ptr NarrowTaskCtx[T]](ctx)
   let w = c.world
   let dt = c.dt
+  let warm = w[].cfg.enableWarmStarting
   for k in startIdx ..< endIdx:
-    w[].scratch.narrowValid[k] = evalNarrowPair(w, k, dt, w[].scratch.narrowManifolds[k])
+    let valid = evalNarrowPair(w, k, dt, w[].scratch.narrowManifolds[k])
+    w[].scratch.narrowValid[k] = valid
+    if valid:
+      let ia = w[].scratch.pairs[k].a
+      let ib = w[].scratch.pairs[k].b
+      if warm:
+        let prevIdx = w[].cache.lookupPrevIndex(makePairKey(ia, ib))
+        if prevIdx >= 0:
+          applyWarmStartFromEntry(w[].cache.prev[prevIdx], w[].scratch.narrowManifolds[k])
+      w[].scratch.narrowContacts[k] = buildSolverContact(
+        w[].arena, ia, ib, w[].scratch.narrowManifolds[k], 0, w[].cfg
+      )
+
+proc runSubstepColorPhase[T: SomeFloat](
+  w: ptr PhysicsWorld[T];
+  tid, numThreads: int;
+  soft: SoftCoeffs[T];
+  h: T;
+  maxPen: T;
+  phase: ColorPhase;
+  useWide4: bool;
+  bar: ptr SenseBarrier;
+  sense: var bool;
+) {.inline, gcsafe.} =
+  let ov = w[].lastColors.overflowColor
+  if useWide4:
+    for c in 0 ..< ov:
+      let chStart = int(w[].scratch.simdScratch.colorChunkStart[c])
+      let chCount = int(w[].scratch.simdScratch.colorChunkCount[c])
+      let tStart = int(w[].scratch.simdScratch.colorTailStart[c])
+      let tCount = int(w[].scratch.simdScratch.colorTailCount[c])
+      if chCount == 0 and tCount == 0:
+        continue
+      let cLo = (tid * chCount) div numThreads
+      let cHi = ((tid + 1) * chCount) div numThreads
+      case phase
+      of cpWarmStart:
+        for k in cLo ..< cHi:
+          warmStartColorChunkWide4(w[].arena, w[].scratch.simdScratch.chunks[chStart + k])
+        if tid == 0 and tCount > 0:
+          for k in 0 ..< tCount:
+            warmStartOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[c][tStart + k])])
+      of cpSolveBias:
+        for k in cLo ..< cHi:
+          solveColorChunkWide4(w[].arena, w[].scratch.simdScratch.chunks[chStart + k], soft, h, maxPen, true)
+        if tid == 0 and tCount > 0:
+          for k in 0 ..< tCount:
+            solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[c][tStart + k])], soft, h, maxPen, true)
+      of cpSolveRelax:
+        for k in cLo ..< cHi:
+          solveColorChunkWide4(w[].arena, w[].scratch.simdScratch.chunks[chStart + k], soft, h, maxPen, false)
+        if tid == 0 and tCount > 0:
+          for k in 0 ..< tCount:
+            solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[c][tStart + k])], soft, h, maxPen, false)
+      of cpRestitution:
+        for k in cLo ..< cHi:
+          applyRestitutionColorChunkWide4(w[].arena, w[].scratch.simdScratch.chunks[chStart + k])
+        if tid == 0 and tCount > 0:
+          for k in 0 ..< tCount:
+            applyRestitutionOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[c][tStart + k])])
+      bar[].wait(sense)
+  else:
+    for c in 0 ..< ov:
+      let bLen = w[].lastColors.buckets[c].len
+      if bLen == 0:
+        continue
+      let kLo = (tid * bLen) div numThreads
+      let kHi = ((tid + 1) * bLen) div numThreads
+      case phase
+      of cpWarmStart:
+        for k in kLo ..< kHi:
+          warmStartOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[c][k])])
+      of cpSolveBias:
+        for k in kLo ..< kHi:
+          solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[c][k])], soft, h, maxPen, true)
+      of cpSolveRelax:
+        for k in kLo ..< kHi:
+          solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[c][k])], soft, h, maxPen, false)
+      of cpRestitution:
+        for k in kLo ..< kHi:
+          applyRestitutionOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[c][k])])
+      bar[].wait(sense)
+
+proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr SubstepTeamCtx[T]](ctx)
+  let w = c.world
+  let bar = c.barrier
+  let soft = c.soft
+  let h = c.h
+  let maxPen = w[].cfg.maxPenetrationBias
+  let useWide4 = c.useWide4
+  let nBodies = w[].arena.len
+  let ov = w[].lastColors.overflowColor
+  let ovLen = w[].lastColors.buckets[ov].len
+  var sense = false
+
+  let bLo = (tid * nBodies) div numThreads
+  let bHi = ((tid + 1) * nBodies) div numThreads
+
+  for i in bLo ..< bHi:
+    integrateBodyForces(w[], i, h)
+  bar[].wait(sense)
+
+  if w[].cfg.enableWarmStarting:
+    runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpWarmStart, useWide4, bar, sense)
+    if tid == 0:
+      for k in 0 ..< ovLen:
+        warmStartOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])])
+      warmStartJoints(w[].arena, w[].joints)
+    bar[].wait(sense)
+
+  for iter in 0 ..< c.velIters:
+    runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpSolveBias, useWide4, bar, sense)
+    if tid == 0:
+      for k in 0 ..< ovLen:
+        solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])], soft, h, maxPen, true)
+      solveJoints(w[].arena, w[].joints, h, true)
+    bar[].wait(sense)
+
+  for i in bLo ..< bHi:
+    integrateBodyPosition(w[], i, h)
+  bar[].wait(sense)
+
+  if w[].cfg.enableRelaxation:
+    runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpSolveRelax, useWide4, bar, sense)
+    if tid == 0:
+      for k in 0 ..< ovLen:
+        solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])], soft, h, maxPen, false)
+      solveJoints(w[].arena, w[].joints, h, false)
+    bar[].wait(sense)
 
 proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcall, gcsafe.} =
   let c = cast[ptr IslandTaskCtx[T]](ctx)
@@ -979,8 +1204,8 @@ proc stepParallel*[T: SomeFloat](
   let h = dt / T(substeps)
   let soft = computeSoftCoeffs(w.cfg.contactHertz, w.cfg.contactDampingRatio, h)
 
-  # 1. Broadphase
-  w.refreshBroadphase(dt)
+  # 1. Broadphase (parallel read-only BVH leaf-range extraction + LSD radix merge)
+  w.refreshBroadphaseParallel(dt, pool, pCfg)
 
   # 2. Parallel narrowphase (or inline below threshold)
   let nPairs = w.scratch.pairs.len
@@ -994,12 +1219,14 @@ proc stepParallel*[T: SomeFloat](
     if nPairs >= pCfg.minParallelPairs and pool.threadCount() > 1:
       if w.scratch.narrowManifolds.len < nPairs:
         w.scratch.narrowManifolds.setLen(nPairs)
+      if w.scratch.narrowContacts.len < nPairs:
+        w.scratch.narrowContacts.setLen(nPairs)
       if w.scratch.narrowValid.len < nPairs:
         w.scratch.narrowValid.setLen(nPairs)
       var nCtx = NarrowTaskCtx[T](world: wPtr, dt: dt)
       pool.parallelFor(nPairs, max(1, pCfg.narrowphaseChunk), narrowTaskWorker[T], addr nCtx)
 
-      # Deterministic serial merge in canonical pair order
+      # Deterministic serial merge in canonical pair order (warm-start & SolverContact pre-built in workers)
       for k in 0 ..< nPairs:
         if not w.scratch.narrowValid[k]:
           continue
@@ -1021,17 +1248,14 @@ proc stepParallel*[T: SomeFloat](
           w.scratch.colorEdges.add((ca, cb))
 
         let key = makePairKey(ia, ib)
-        var cIdx: int
-        if w.cfg.enableWarmStarting:
-          cIdx = w.cache.transferWarmStart(key, w.scratch.narrowManifolds[k])
-        else:
-          cIdx = w.cache.curr.len
-          w.cache.curr.add(CachedContact[T](
-            key: key,
-            normal: w.scratch.narrowManifolds[k].normal,
-            manifold: w.scratch.narrowManifolds[k],
-          ))
-        w.scratch.contacts.add(buildSolverContact(w.arena, ia, ib, w.scratch.narrowManifolds[k], cIdx, w.cfg))
+        let cIdx = w.cache.curr.len
+        w.cache.curr.add(CachedContact[T](
+          key: key,
+          normal: w.scratch.narrowManifolds[k].normal,
+          manifold: w.scratch.narrowManifolds[k],
+        ))
+        w.scratch.narrowContacts[k].cacheIdx = cIdx
+        w.scratch.contacts.add(w.scratch.narrowContacts[k])
     else:
       for k in 0 ..< nPairs:
         var m: ContactManifold[T]
@@ -1183,24 +1407,53 @@ proc stepParallel*[T: SomeFloat](
           solveJoints(w.arena, w.joints, h, false)
       applyRestitution(w.arena, w.scratch.contacts)
     of soColoredScalar, soColoredSimd:
-      if w.cfg.solveOrder == soColoredSimd:
+      let useWide4 = (w.cfg.solveOrder == soColoredSimd) and useWide4Kernel(T)
+      if useWide4:
         packColorBucketsWide4(w.arena, w.scratch.contacts, w.lastColors, w.scratch.simdScratch)
-      for s in 0 ..< substeps:
-        for i in 0 ..< nBodies:
-          integrateBodyForces(w, i, h)
-        if w.cfg.enableWarmStarting:
-          runColorPhaseParallel(w, soft, h, cpWarmStart, pool, pCfg)
-          warmStartJoints(w.arena, w.joints)
-        for iter in 0 ..< velIters:
-          runColorPhaseParallel(w, soft, h, cpSolveBias, pool, pCfg)
-          solveJoints(w.arena, w.joints, h, true)
-        for i in 0 ..< nBodies:
-          integrateBodyPosition(w, i, h)
-        if w.cfg.enableRelaxation:
-          runColorPhaseParallel(w, soft, h, cpSolveRelax, pool, pCfg)
-          solveJoints(w.arena, w.joints, h, false)
-      runColorPhaseParallel(w, soft, h, cpRestitution, pool, pCfg)
-      if w.cfg.solveOrder == soColoredSimd:
+      let canIntraPar = pool.threadCount() > 1 and w.scratch.contacts.len >= pCfg.minIntraIslandContacts
+      if canIntraPar:
+        let barPtr = pool.teamBarrier(pCfg.substepBarrierSpinIters)
+        var sCtx = SubstepTeamCtx[T](
+          world: wPtr,
+          barrier: barPtr,
+          soft: soft,
+          h: h,
+          velIters: velIters,
+          useWide4: useWide4,
+        )
+        for s in 0 ..< substeps:
+          barPtr[].reset()
+          pool.parallelTeam(substepTeamWorker[T], addr sCtx)
+        runColorPhaseParallel(w, soft, h, cpRestitution, pool, pCfg)
+      else:
+        for s in 0 ..< substeps:
+          for i in 0 ..< nBodies:
+            integrateBodyForces(w, i, h)
+          if w.cfg.enableWarmStarting:
+            if useWide4:
+              runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
+            else:
+              runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
+            warmStartJoints(w.arena, w.joints)
+          for iter in 0 ..< velIters:
+            if useWide4:
+              runColorPhaseSimdSerial(w, soft, h, cpSolveBias)
+            else:
+              runColorPhaseScalarSerial(w, soft, h, cpSolveBias)
+            solveJoints(w.arena, w.joints, h, true)
+          for i in 0 ..< nBodies:
+            integrateBodyPosition(w, i, h)
+          if w.cfg.enableRelaxation:
+            if useWide4:
+              runColorPhaseSimdSerial(w, soft, h, cpSolveRelax)
+            else:
+              runColorPhaseScalarSerial(w, soft, h, cpSolveRelax)
+            solveJoints(w.arena, w.joints, h, false)
+        if useWide4:
+          runColorPhaseSimdSerial(w, soft, h, cpRestitution)
+        else:
+          runColorPhaseScalarSerial(w, soft, h, cpRestitution)
+      if useWide4:
         unpackColorBucketsWide4(w.scratch.contacts, w.scratch.simdScratch)
 
   w.finishStepPostSolve(dt)

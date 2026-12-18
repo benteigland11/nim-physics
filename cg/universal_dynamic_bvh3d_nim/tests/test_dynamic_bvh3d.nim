@@ -49,5 +49,31 @@ proc runSuite[T: SomeFloat](label: string) =
         discard tNoRot.insert(int32(i), b, doRotate = false)
       check tRot.totalInternalSurfaceArea() <= tNoRot.totalInternalSurfaceArea() * T(1.01)
 
+
+    test "nodePoolLen and queryLeafRange partition matches queryPairs exactly":
+      var tree = initDynamicBvh3D[T](fatMargin = T(0.1))
+      for i in 0 ..< 60:
+        let x = T((i * 7) mod 11) * T(0.6)
+        let y = T((i * 13) mod 9) * T(0.6)
+        let z = T((i * 17) mod 7) * T(0.6)
+        discard tree.insert(int32(i), aabb3(vec3(x, y, z), vec3(x + T(1.1), y + T(1.1), z + T(1.1))))
+      var fullPairs: seq[OverlapPair] = @[]
+      tree.queryPairs(fullPairs)
+
+      let poolLen = tree.nodePoolLen()
+      check poolLen >= int32(tree.leafCount)
+      var merged: seq[OverlapPair] = @[]
+      var chunkPairs: seq[OverlapPair] = @[]
+      var stack: seq[int32] = @[]
+      let chunks = 4'i32
+      for c in 0'i32 ..< chunks:
+        let lo = (c * poolLen) div chunks
+        let hi = ((c + 1'i32) * poolLen) div chunks
+        tree.queryLeafRange(lo, hi, chunkPairs, stack)
+        for p in chunkPairs:
+          merged.add(p)
+      merged.sort()
+      check merged == fullPairs
+
 runSuite[float32]("float32")
 runSuite[float64]("float64")

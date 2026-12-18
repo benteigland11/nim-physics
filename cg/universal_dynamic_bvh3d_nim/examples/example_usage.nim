@@ -15,3 +15,8 @@ echo "Updated overlap pairs: ", pairs.len
 tree.remove(p0)
 tree.remove(p1)
 echo "Remaining leaves: ", tree.leafCount
+
+var rangePairs: seq[OverlapPair] = @[]
+var stack: seq[int32] = @[]
+tree.queryLeafRange(0'i32, tree.nodePoolLen(), rangePairs, stack)
+echo "Node pool len: ", tree.nodePoolLen(), " range pairs: ", rangePairs.len

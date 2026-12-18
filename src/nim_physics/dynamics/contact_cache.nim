@@ -59,6 +59,40 @@ proc beginFrame*[T: SomeFloat](c: var ContactCache[T]) {.inline.} =
   c.curr.setLen(0)
   c.cursor = 0
 
+func lookupPrevIndex*[T: SomeFloat](c: ContactCache[T]; key: PairKey): int {.inline, gcsafe.} =
+  ## Read-only binary search in `c.prev` (sorted ascending by `key`).
+  ## Returns the matching index or -1 if absent. Safe for concurrent workers.
+  var lo = 0
+  var hi = c.prev.len - 1
+  while lo <= hi:
+    let mid = (lo + hi) shr 1
+    let mk = c.prev[mid].key
+    if mk < key:
+      lo = mid + 1
+    elif mk > key:
+      hi = mid - 1
+    else:
+      return mid
+  -1
+
+func applyWarmStartFromEntry*[T: SomeFloat](
+  prevEntry: CachedContact[T];
+  m: var ContactManifold[T];
+) {.inline, gcsafe.} =
+  ## Transfers matching `featureId` normal & Duff-ONB-reprojected tangent impulses
+  ## from `prevEntry` into `m`. Identical FP operations to serial `transferWarmStart`.
+  let (t1Old, t2Old) = duffOnb(prevEntry.normal)
+  let (t1New, t2New) = duffOnb(m.normal)
+  for i in 0 ..< m.count:
+    for j in 0 ..< prevEntry.manifold.count:
+      if m.points[i].featureId == prevEntry.manifold.points[j].featureId:
+        m.points[i].normalImpulse = prevEntry.manifold.points[j].normalImpulse
+        let jWorld = t1Old * prevEntry.manifold.points[j].tangentImpulse1 +
+                     t2Old * prevEntry.manifold.points[j].tangentImpulse2
+        m.points[i].tangentImpulse1 = dot(jWorld, t1New)
+        m.points[i].tangentImpulse2 = dot(jWorld, t2New)
+        break
+
 proc transferWarmStart*[T: SomeFloat](
   c: var ContactCache[T];
   key: PairKey;
@@ -71,18 +105,7 @@ proc transferWarmStart*[T: SomeFloat](
     inc c.cursor
 
   if c.cursor < c.prev.len and c.prev[c.cursor].key == key:
-    let prevEntry = c.prev[c.cursor]
-    let (t1Old, t2Old) = duffOnb(prevEntry.normal)
-    let (t1New, t2New) = duffOnb(m.normal)
-    for i in 0 ..< m.count:
-      for j in 0 ..< prevEntry.manifold.count:
-        if m.points[i].featureId == prevEntry.manifold.points[j].featureId:
-          m.points[i].normalImpulse = prevEntry.manifold.points[j].normalImpulse
-          let jWorld = t1Old * prevEntry.manifold.points[j].tangentImpulse1 +
-                       t2Old * prevEntry.manifold.points[j].tangentImpulse2
-          m.points[i].tangentImpulse1 = dot(jWorld, t1New)
-          m.points[i].tangentImpulse2 = dot(jWorld, t2New)
-          break
+    applyWarmStartFromEntry(c.prev[c.cursor], m)
 
   result = c.curr.len
   c.curr.add(CachedContact[T](key: key, normal: m.normal, manifold: m))

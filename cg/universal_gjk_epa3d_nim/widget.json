@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-gjk-epa3d-nim",
     "name": "GjkEpa3D",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "domain": "universal",
     "tags": [
       "gjk",
@@ -13,7 +13,7 @@
       "generic-float"
     ]
   },
-  "description": "Generic 3D GJK closest-points and float64-promoted EPA penetration depth (float32/float64) with Voronoi simplex solver, barycentric witness points, and strict CCW horizon winding.",
+  "description": "Generic 3D GJK closest-points and zero-allocation stack-buffered float64-promoted EPA penetration depth (float32/float64) with Voronoi simplex solver, barycentric witness points, order-preserving dead-face compaction, and strict CCW horizon winding.",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -21,7 +21,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-18T01:22:41.368862+00:00",
+    "validated_at": "2026-12-18T07:19:34.254777+00:00",
     "runtime": "nim 2.4.4"
   }
 }

@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-fork-join-pool-nim",
     "name": "Fork Join Pool",
-    "version": "1.0.0",
+    "version": "1.2.0",
     "domain": "universal",
     "tags": [
       "concurrency",
@@ -13,7 +13,7 @@
       "work-stealing"
     ]
   },
-  "description": "Persistent fork-join thread pool with spin-then-park zero-syscall barrier, dynamic atomic chunk claiming, and serial fallback when threads are disabled.",
+  "description": "Persistent fork-join thread pool with livelock-free spin-then-park barrier, dynamic atomic chunk claiming, 1:1 parallelTeam dispatch, reusable SenseBarrier, and serial fallback when threads are disabled.",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -21,7 +21,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-18T04:47:00.335126+00:00",
+    "validated_at": "2026-12-18T07:32:55.204153+00:00",
     "runtime": "nim 2.4.4"
   }
 }

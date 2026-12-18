@@ -36,5 +36,28 @@ proc runSuite[T: SomeFloat](label: string) =
       check abs(epa.depth - T(0.3)) <= T(1e-4)
       check abs(epa.normal.x - T(1)) <= T(1e-4)
 
+
+    test "stack-buffered EPA handles 20:1 thin slabs cleanly":
+      check MaxEpaVerts == 72
+      check MaxEpaFaces == 256
+      check MaxEpaHorizon == 128
+      let slabA = proc(d: Vec3[T]): Vec3[T] =
+        vec3(
+          (if d.x >= T(0): T(2.0) else: T(-2.0)),
+          (if d.y >= T(0): T(0.1) else: T(-0.1)),
+          (if d.z >= T(0): T(2.0) else: T(-2.0)),
+        )
+      let slabB = proc(d: Vec3[T]): Vec3[T] =
+        vec3(
+          (if d.x >= T(0): T(2.0) else: T(-2.0)),
+          T(0.15) + (if d.y >= T(0): T(0.1) else: T(-0.1)),
+          (if d.z >= T(0): T(2.0) else: T(-2.0)),
+        )
+      let g = gjkClosestPoints(slabA, slabB)
+      check g.intersecting
+      let e = epaPenetration(slabA, slabB, g)
+      check e.status == esConverged
+      check abs(e.depth - T(0.05)) < (when T is float32: T(1e-4) else: T(1e-9))
+
 runSuite[float32]("float32")
 runSuite[float64]("float64")

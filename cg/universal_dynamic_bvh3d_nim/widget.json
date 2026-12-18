@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-dynamic-bvh3d-nim",
     "name": "DynamicBvh3D",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "domain": "universal",
     "tags": [
       "bvh",
@@ -13,7 +13,7 @@
       "generic-float"
     ]
   },
-  "description": "Generic 3D Dynamic AABB Tree (float32/float64) with Catto 2025 single-descent greedy SAH insertion, local SAH rotations, fat AABBs with asymmetric displacement lookahead, iterative AABB queries, and deterministic canonical overlap pairs.",
+  "description": "Generic 3D Dynamic AABB Tree (float32/float64) with Catto 2025 single-descent greedy SAH insertion, local SAH rotations, fat AABBs with asymmetric displacement lookahead, iterative AABB queries, deterministic canonical overlap pairs, and read-only nodePoolLen/queryLeafRange for parallel broadphase extraction.",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -21,7 +21,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-18T01:22:40.279948+00:00",
+    "validated_at": "2026-12-18T07:18:19.790480+00:00",
     "runtime": "nim 2.4.4"
   }
 }

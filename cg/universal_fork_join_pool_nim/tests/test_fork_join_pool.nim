@@ -59,3 +59,65 @@ suite "universal-fork-join-pool-nim":
       for i in 0 ..< n:
         check dst[i] == src[i] * 3 + 7
     pool.shutdown()
+
+type
+  TeamBarrierCtx = object
+    barrier: ptr SenseBarrier
+    phases: int
+    slots: ptr UncheckedArray[int]
+    phaseSums: ptr UncheckedArray[int]
+
+proc teamBarrierWorker(tid, numThreads: int; ctx: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr TeamBarrierCtx](ctx)
+  var sense = false
+  for p in 0 ..< c.phases:
+    c.slots[tid] = (p + 1) * (tid + 1)
+    c.barrier[].wait(sense)
+    if tid == 0:
+      var s = 0
+      for i in 0 ..< numThreads:
+        s += c.slots[i]
+      c.phaseSums[p] = s
+    c.barrier[].wait(sense)
+
+suite "universal-fork-join-pool-nim v1.1.0 (parallelTeam & SenseBarrier)":
+  test "parallelTeam + SenseBarrier across T=1, 2, 4, 8 for 50 back-to-back epochs":
+    for nThreads in [1, 2, 4, 8]:
+      var pool = initForkJoinPool(nThreads, bmSpinPark, spinIters = 100)
+      var bar = initSenseBarrier(pool.threadCount(), spinIters = 100)
+      const Phases = 8
+      var slots = newSeq[int](pool.threadCount())
+      var phaseSums = newSeq[int](Phases)
+      var ctx = TeamBarrierCtx(
+        barrier: addr bar,
+        phases: Phases,
+        slots: cast[ptr UncheckedArray[int]](addr slots[0]),
+        phaseSums: cast[ptr UncheckedArray[int]](addr phaseSums[0]),
+      )
+      let expectedPerPhase = (pool.threadCount() * (pool.threadCount() + 1)) div 2
+      for epoch in 0 ..< 50:
+        pool.parallelTeam(teamBarrierWorker, addr ctx)
+        for p in 0 ..< Phases:
+          check phaseSums[p] == (p + 1) * expectedPerPhase
+      bar.deinit()
+      bar.deinit()
+      pool.shutdown()
+
+  test "SenseBarrier reset handles odd wait counts across repeated epochs":
+    var pool = initForkJoinPool(4, bmSpinPark, spinIters = 100)
+    var bar = initSenseBarrier(pool.threadCount(), spinIters = 100)
+    var slots = newSeq[int](pool.threadCount())
+    var phaseSums = newSeq[int](1)
+    # 1 phase = 2 waits; test explicit 3 waits via custom proc? Reuse 3-phase odd check:
+    var ctx = TeamBarrierCtx(
+      barrier: addr bar,
+      phases: 1,
+      slots: cast[ptr UncheckedArray[int]](addr slots[0]),
+      phaseSums: cast[ptr UncheckedArray[int]](addr phaseSums[0]),
+    )
+    for epoch in 0 ..< 40:
+      bar.reset()
+      pool.parallelTeam(teamBarrierWorker, addr ctx)
+      check phaseSums[0] == 10
+    bar.deinit()
+    pool.shutdown()

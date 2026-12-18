@@ -250,6 +250,7 @@ proc runBvhScaling[T: SomeFloat](
     proxies[i] = tree.insert(int32(i), ab)
 
   var pairs = newSeqOfCap[BodyPair](nBodies * 4)
+  var pairScratch = newSeqOfCap[BodyPair](nBodies * 4)
   var stack = newSeqOfCap[int32](128)
   let dt = T(1.0 / 60.0)
 
@@ -259,7 +260,7 @@ proc runBvhScaling[T: SomeFloat](
       pos[i] = pos[i] + d
       let ab = Aabb[T](min: pos[i] - vec3(T(0.5), T(0.5), T(0.5)), max: pos[i] + vec3(T(0.5), T(0.5), T(0.5)))
       discard tree.update(proxies[i], ab, d)
-    tree.queryPairs(pairs, stack)
+    tree.queryPairs(pairs, stack, pairScratch)
 
   var samples = newSeq[float64](opt.frames)
   var pairCountAcc = 0'u64
@@ -271,7 +272,7 @@ proc runBvhScaling[T: SomeFloat](
         pos[i] = pos[i] + d
         let ab = Aabb[T](min: pos[i] - vec3(T(0.5), T(0.5), T(0.5)), max: pos[i] + vec3(T(0.5), T(0.5), T(0.5)))
         discard tree.update(proxies[i], ab, d)
-      tree.queryPairs(pairs, stack)
+      tree.queryPairs(pairs, stack, pairScratch)
       let t1 = getMonoTime()
       samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
       pairCountAcc += uint64(pairs.len)

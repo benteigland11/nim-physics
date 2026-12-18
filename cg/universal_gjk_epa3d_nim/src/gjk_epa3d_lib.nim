@@ -332,52 +332,75 @@ proc gjkClosestPoints*[T: SomeFloat](
     simplex: simplex, simplexCount: count, iterations: iter,
   )
 
+const
+  MaxEpaVerts* = 72     ## 4 initial + up to 64 iterations = 68 <= 72
+  MaxEpaFaces* = 256    ## order-preserving compaction when fLen + hLen > 256
+  MaxEpaHorizon* = 128
+
 type
   EpaVert = object
     p, pA, pB: Vec3[float64]
 
   EpaFace = object
-    a, b, c: int
+    a, b, c: int16
     normal: Vec3[float64]
     dist: float64
     alive: bool
 
-func makeFaceCCW(verts: seq[EpaVert]; a, b, c: int): tuple[face: EpaFace, ok: bool] =
-  let va = verts[a].p
-  let rawN = cross(verts[b].p - va, verts[c].p - va)
+func makeFaceCCW(verts: array[MaxEpaVerts, EpaVert]; a, b, c: int16): tuple[face: EpaFace, ok: bool] =
+  ## Constructs an EPA face with strict CCW winding (a, b, c) and outward normal
+  ## `normalize((vb - va) x (vc - va))`, WITHOUT flipping normals.
+  let va = verts[int(a)].p
+  let vb = verts[int(b)].p
+  let vc = verts[int(c)].p
+  let rawN = cross(vb - va, vc - va)
   let (n, ok) = tryNormalize(rawN)
-  if not ok: return (EpaFace(alive: false), false)
-  (EpaFace(a: a, b: b, c: c, normal: n, dist: dot(n, va), alive: true), true)
+  if not ok:
+    return (EpaFace(alive: false), false)
+  let d = dot(n, va)
+  (EpaFace(a: a, b: b, c: c, normal: n, dist: d, alive: true), true)
 
-func makeFaceOutward(verts: seq[EpaVert]; a, b, c: int; centroid: Vec3[float64]): tuple[face: EpaFace, ok: bool] =
-  var i0 = a; var i1 = b; var i2 = c
-  let va = verts[i0].p
-  var rawN = cross(verts[i1].p - va, verts[i2].p - va)
+func makeFaceOutward(verts: array[MaxEpaVerts, EpaVert]; a, b, c: int16; centroid: Vec3[float64]): tuple[face: EpaFace, ok: bool] =
+  ## Orients initial tetrahedron face (a, b, c) outward relative to interior `centroid`.
+  var i0 = a
+  var i1 = b
+  var i2 = c
+  let va = verts[int(i0)].p
+  var rawN = cross(verts[int(i1)].p - va, verts[int(i2)].p - va)
   if dot(rawN, va - centroid) < 0.0:
     swap(i1, i2)
     rawN = -rawN
   let (n, ok) = tryNormalize(rawN)
-  if not ok: return (EpaFace(alive: false), false)
-  (EpaFace(a: i0, b: i1, c: i2, normal: n, dist: dot(n, va), alive: true), true)
+  if not ok:
+    return (EpaFace(alive: false), false)
+  let d = dot(n, va)
+  (EpaFace(a: i0, b: i1, c: i2, normal: n, dist: d, alive: true), true)
 
 func barycentric64(p, a, b, c: Vec3[float64]): tuple[u, v, w: float64] =
-  let v0 = b - a; let v1 = c - a; let v2 = p - a
-  let d00 = dot(v0, v0); let d01 = dot(v0, v1); let d11 = dot(v1, v1)
-  let d20 = dot(v2, v0); let d21 = dot(v2, v1)
+  let v0 = b - a
+  let v1 = c - a
+  let v2 = p - a
+  let d00 = dot(v0, v0)
+  let d01 = dot(v0, v1)
+  let d11 = dot(v1, v1)
+  let d20 = dot(v2, v0)
+  let d21 = dot(v2, v1)
   let denom = d00 * d11 - d01 * d01
-  if abs(denom) <= 1e-24: return (1.0/3.0, 1.0/3.0, 1.0/3.0)
+  if abs(denom) <= 1e-24:
+    return (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
   let inv = 1.0 / denom
   let v = clamp((d11 * d20 - d01 * d21) * inv, 0.0, 1.0)
   let w = clamp((d00 * d21 - d01 * d20) * inv, 0.0, 1.0)
   let u = clamp(1.0 - v - w, 0.0, 1.0)
   let s = u + v + w
-  if s > 0.0: (u/s, v/s, w/s) else: (1.0/3.0, 1.0/3.0, 1.0/3.0)
+  if s > 0.0: (u / s, v / s, w / s) else: (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
 
 proc queryMinkowski64[T: SomeFloat](
   suppA, suppB: SupportFn[T];
   dir64: Vec3[float64];
 ): EpaVert {.inline.} =
-  let v = queryMinkowski(suppA, suppB, fromVec64[T](dir64))
+  let dT = fromVec64[T](dir64)
+  let v = queryMinkowski(suppA, suppB, dT)
   EpaVert(p: toVec64(v.p), pA: toVec64(v.pA), pB: toVec64(v.pB))
 
 proc epaPenetration*[T: SomeFloat](
@@ -386,48 +409,61 @@ proc epaPenetration*[T: SomeFloat](
   tol: T = T(0);
   maxIter: int = 64;
 ): EpaResult[T] =
+  ## Runs zero-allocation stack-buffered float64-promoted EPA starting from
+  ## GJK's origin-containing simplex (~15.6 KB stack frame, 0 heap allocs).
   let tol64 =
     if tol > T(0): float64(tol)
     elif sizeof(T) == 4: 1e-5
     else: 1e-10
 
-  var verts = newSeqOfCap[EpaVert](64)
-  for i in 0 ..< gjk.simplexCount:
+  var verts: array[MaxEpaVerts, EpaVert]
+  var vLen = 0
+  for i in 0 ..< min(gjk.simplexCount, MaxEpaVerts):
     let sv = gjk.simplex[i]
-    verts.add(EpaVert(p: toVec64(sv.p), pA: toVec64(sv.pA), pB: toVec64(sv.pB)))
+    verts[vLen] = EpaVert(p: toVec64(sv.p), pA: toVec64(sv.pA), pB: toVec64(sv.pB))
+    inc vLen
 
-  let axes = [
+  let cardinalAxes = [
     vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0),
     vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0),
     vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, -1.0),
   ]
 
-  if verts.len == 0:
-    verts.add(queryMinkowski64(suppA, suppB, axes[0]))
-  if verts.len == 1:
-    for ax in axes:
+  if vLen == 0:
+    verts[vLen] = queryMinkowski64(suppA, suppB, cardinalAxes[0])
+    inc vLen
+
+  if vLen == 1:
+    for ax in cardinalAxes:
       let cand = queryMinkowski64(suppA, suppB, ax)
       if lengthSq(cand.p - verts[0].p) > 1e-18:
-        verts.add(cand); break
-    if verts.len < 2:
+        verts[vLen] = cand
+        inc vLen
+        break
+    if vLen < 2:
       return EpaResult[T](status: esDegenerate, normal: vec3(T(1), T(0), T(0)), depth: T(0))
-  if verts.len == 2:
+
+  if vLen == 2:
     let e = verts[1].p - verts[0].p
     var bestV: EpaVert
     var bestAreaSq = -1.0
-    for ax in axes:
+    for ax in cardinalAxes:
       let dir = cross(e, ax)
       if lengthSq(dir) <= 1e-18: continue
       for sgn in [1.0, -1.0]:
         let cand = queryMinkowski64(suppA, suppB, dir * sgn)
-        let aSq = lengthSq(cross(e, cand.p - verts[0].p))
-        if aSq > bestAreaSq:
-          bestAreaSq = aSq; bestV = cand
+        let areaSq = lengthSq(cross(e, cand.p - verts[0].p))
+        if areaSq > bestAreaSq:
+          bestAreaSq = areaSq
+          bestV = cand
     if bestAreaSq <= 1e-24:
       return EpaResult[T](status: esDegenerate, normal: vec3(T(1), T(0), T(0)), depth: T(0))
-    verts.add(bestV)
-  if verts.len == 3:
-    let (nUnit, nOk) = tryNormalize(cross(verts[1].p - verts[0].p, verts[2].p - verts[0].p))
+    verts[vLen] = bestV
+    inc vLen
+
+  if vLen == 3:
+    let n = cross(verts[1].p - verts[0].p, verts[2].p - verts[0].p)
+    let (nUnit, nOk) = tryNormalize(n)
     if not nOk:
       return EpaResult[T](status: esDegenerate, normal: vec3(T(1), T(0), T(0)), depth: T(0))
     let cPos = queryMinkowski64(suppA, suppB, nUnit)
@@ -436,74 +472,131 @@ proc epaPenetration*[T: SomeFloat](
     let hNeg = abs(dot(cNeg.p - verts[0].p, nUnit))
     if max(hPos, hNeg) <= 1e-14:
       return EpaResult[T](status: esDegenerate, normal: fromVec64[T](nUnit), depth: T(0))
-    verts.add(if hPos >= hNeg: cPos else: cNeg)
+    verts[vLen] = if hPos >= hNeg: cPos else: cNeg
+    inc vLen
 
   let centroid = (verts[0].p + verts[1].p + verts[2].p + verts[3].p) * 0.25
-  var faces = newSeqOfCap[EpaFace](128)
-  for t in [(0, 1, 2), (0, 2, 3), (0, 3, 1), (1, 3, 2)]:
+  var faces: array[MaxEpaFaces, EpaFace]
+  var fLen = 0
+  let initTris = [(0'i16, 1'i16, 2'i16), (0'i16, 2'i16, 3'i16), (0'i16, 3'i16, 1'i16), (1'i16, 3'i16, 2'i16)]
+  for t in initTris:
     let (f, ok) = makeFaceOutward(verts, t[0], t[1], t[2], centroid)
     if not ok:
       return EpaResult[T](status: esDegenerate, normal: vec3(T(1), T(0), T(0)), depth: T(0))
-    faces.add(f)
+    faces[fLen] = f
+    inc fLen
 
-  var bestIdx = 0
+  var bestFace: EpaFace
+  var hasBest = false
   var iter = 0
   var status = esMaxIterations
-  var horizon = newSeqOfCap[tuple[u, v: int]](64)
+  var horizon: array[MaxEpaHorizon, tuple[u, v: int16]]
 
   while iter < maxIter:
     inc iter
-    bestIdx = -1
+    var bestIdx = -1
     var bestDist = 1e300
-    for i in 0 ..< faces.len:
+    for i in 0 ..< fLen:
       if faces[i].alive and faces[i].dist < bestDist:
-        bestDist = faces[i].dist; bestIdx = i
+        bestDist = faces[i].dist
+        bestIdx = i
+
     if bestIdx < 0:
-      status = esDegenerate; break
+      status = esDegenerate
+      hasBest = false
+      break
 
-    let bf = faces[bestIdx]
-    let w = queryMinkowski64(suppA, suppB, bf.normal)
-    if dot(w.p, bf.normal) - bf.dist <= tol64:
-      status = esConverged; break
+    bestFace = faces[bestIdx]
+    hasBest = true
+    let w = queryMinkowski64(suppA, suppB, bestFace.normal)
+    let wDist = dot(w.p, bestFace.normal)
 
-    let wIdx = verts.len
-    verts.add(w)
-    horizon.setLen(0)
-    for i in 0 ..< faces.len:
+    if wDist - bestFace.dist <= tol64:
+      status = esConverged
+      break
+
+    if vLen >= MaxEpaVerts:
+      status = esMaxIterations
+      break
+
+    let wIdx = int16(vLen)
+    verts[vLen] = w
+    inc vLen
+
+    # Collect CCW horizon edges of all faces visible from w (swap-remove matching seq.del).
+    var hLen = 0
+    var horizonOverflow = false
+    for i in 0 ..< fLen:
       if not faces[i].alive: continue
       let f = faces[i]
-      if (i == bestIdx) or (dot(f.normal, w.p - verts[f.a].p) > 1e-12):
+      let vis = (i == bestIdx) or (dot(f.normal, w.p - verts[int(f.a)].p) > 1e-12)
+      if vis:
         faces[i].alive = false
-        for e in [(f.a, f.b), (f.b, f.c), (f.c, f.a)]:
+        let edges = [(f.a, f.b), (f.b, f.c), (f.c, f.a)]
+        for e in edges:
           var matched = -1
-          for hIdx in 0 ..< horizon.len:
+          for hIdx in 0 ..< hLen:
             if horizon[hIdx].u == e[1] and horizon[hIdx].v == e[0]:
-              matched = hIdx; break
-          if matched >= 0: horizon.del(matched)
-          else: horizon.add((e[0], e[1]))
+              matched = hIdx
+              break
+          if matched >= 0:
+            horizon[matched] = horizon[hLen - 1]
+            dec hLen
+          else:
+            if hLen >= MaxEpaHorizon:
+              horizonOverflow = true
+              break
+            horizon[hLen] = (e[0], e[1])
+            inc hLen
+        if horizonOverflow:
+          break
 
-    if horizon.len < 3:
-      faces[bestIdx].alive = true; status = esConverged; break
+    if horizonOverflow:
+      status = esMaxIterations
+      break
+
+    if hLen < 3:
+      status = esConverged
+      break
+
+    if fLen + hLen > MaxEpaFaces:
+      # Order-preserving dead-face compaction
+      var writeIdx = 0
+      for i in 0 ..< fLen:
+        if faces[i].alive:
+          if writeIdx != i:
+            faces[writeIdx] = faces[i]
+          inc writeIdx
+      fLen = writeIdx
+      if fLen + hLen > MaxEpaFaces:
+        status = esMaxIterations
+        break
 
     var added = 0
-    for e in horizon:
+    for hIdx in 0 ..< hLen:
+      let e = horizon[hIdx]
       let (nf, ok) = makeFaceCCW(verts, e.u, e.v, wIdx)
-      if ok: faces.add(nf); inc added
-    if added == 0:
-      faces[bestIdx].alive = true; status = esConverged; break
+      if ok:
+        faces[fLen] = nf
+        inc fLen
+        inc added
 
-  if bestIdx < 0:
+    if added == 0:
+      status = esConverged
+      break
+
+  if not hasBest:
     return EpaResult[T](status: esDegenerate, normal: vec3(T(1), T(0), T(0)), depth: T(0), iterations: iter)
 
-  let bf = faces[bestIdx]
-  let (bu, bv, bw) = barycentric64(bf.normal * bf.dist, verts[bf.a].p, verts[bf.b].p, verts[bf.c].p)
-  let pA64 = verts[bf.a].pA * bu + verts[bf.b].pA * bv + verts[bf.c].pA * bw
-  let pB64 = verts[bf.a].pB * bu + verts[bf.b].pB * bv + verts[bf.c].pB * bw
+  let proj = bestFace.normal * bestFace.dist
+  let (bu, bv, bw) = barycentric64(proj, verts[int(bestFace.a)].p, verts[int(bestFace.b)].p, verts[int(bestFace.c)].p)
+  let pA64 = verts[int(bestFace.a)].pA * bu + verts[int(bestFace.b)].pA * bv + verts[int(bestFace.c)].pA * bw
+  let pB64 = verts[int(bestFace.a)].pB * bu + verts[int(bestFace.b)].pB * bv + verts[int(bestFace.c)].pB * bw
 
   EpaResult[T](
     status: status,
-    normal: fromVec64[T](bf.normal),
-    depth: max(T(0), T(bf.dist)),
+    normal: fromVec64[T](bestFace.normal),
+    depth: max(T(0), T(bestFace.dist)),
     pointA: fromVec64[T](pA64),
     pointB: fromVec64[T](pB64),
     iterations: iter,

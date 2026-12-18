@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-radix-sort64-nim",
+    "name": "Radix Sort64",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "sorting",
+      "radix-sort",
+      "lsd-radix",
+      "zero-allocation",
+      "deterministic"
+    ]
+  },
+  "description": "Pure-Nim, zero-allocation deterministic 8-pass byte LSD radix sort for uint64 keys and arbitrary keyed records with constant-byte zero-pass skip.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T07:16:08.349277+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}
