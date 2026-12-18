@@ -50,9 +50,11 @@ Implemented Layer 2 (`src/nim_physics/collision/{shapes,broadphase,manifold,gjk_
 
 Answered in `013-contact-cache-friction-and-restitution.md` (double-buffered sorted-merge contact cache 6.71× faster than Table+sort, Duff 2017 ONB equator-flip fix via world-space tangent impulse re-projection, 2×2 block + 2D Coulomb disk friction eliminating -29.6% / 11.6° box-clamp error, and single-shot rigid-mass restitution in `TGS_Soft`).
 
-## Next: Cycle 13–15 (Layer 3 Rigid Body Dynamics, Queries/Joints & Build Slice 4)
+## Done: Cycle 13 (Slot 1) — Raycast, Convex-Sweep (Linear-Cast CCD) & Core Joints in TGS_Soft
 
-- **Cycle 13 (Slot 1):** Raycast & convex-sweep (linear-cast CCD / GJK conservative advancement) queries on `DynamicBvh`, plus core joint constraints (distance, ball-socket, hinge) in `TGS_Soft`.
+Answered in `014-raycast-sweep-ccd-and-core-joints.md` (IEEE-754 safe + Ize 2013 watertight ray–AABB slab test, ordered closest-first BVH raycast & Minkowski-inflated sweep cutting node visits 2.27× with 0 mismatches, van den Bergen 2004 GJK-Raycast convergence profile & analytic fast-paths, and `TGS_Soft` Distance / 3×3 Ball-Socket / 5-DOF Hinge joints with per-substep anchor updates).
+
+## Next: Cycle 14–15 (Build Slice 4 Pre-Flight & Layer 3 Implementation)
 - **Cycle 14 (Slot 2):** Build Slice 4 Pre-Flight — exact `src/nim_physics/dynamics/` module layout, API spec, numerical invariant tolerances (resting stack, 100:1 mass ratio, bounce `e^2`, isotropic friction, momentum conservation, sleeping, determinism), and Cartograph widget plan.
 - **Cycle 15 (Slot 3):** Build Slice 4 implementation, full `nimble test` verification, and Cartograph widget extractions.
 
@@ -131,3 +133,11 @@ Answered in `013-contact-cache-friction-and-restitution.md` (double-buffered sor
 - Independent 1D tangent box clamping causes `-29.62%` stopping-distance error at 45° and `11.61°` trajectory curvature at 30°; coupled 2D Coulomb disk clamping achieves `0.000°` path deviation across all azimuths.
 - Soft-bias restitution inside `TGS_Soft` loses >50% of rebound height (`e = 1.0 -> h1/h0 = 0.463`); single-shot rigid-mass restitution gated by `vn0 < -1.0 m/s` hits `0.985` while resting stacks settle to `1.19e-27 J`.
 - Double-buffered sorted-merge contact cache is 6.71× faster than `Table` + canonical re-order on 5,000 active pairs (`0.0645 ms/frame`) with guaranteed 0-bit determinism.
+
+## Discovered in Cycle 13
+
+- Naive `invDir = 1 / dir` ray–AABB slab tests miss 100/100 axis-aligned face rays (`dir.i == 0, orig.i == b.min.i`) due to `0 * Inf = NaN`; explicit `d == 0` handling + Ize (2013) `1 + 2*gamma_3` padding hits 100% with 0 misses across 20,000 shared-edge seam rays.
+- van den Bergen (2004) GJK-Raycast converges in 6 iterations (0.000e+00 error) on box–box polytopes, but creeps to 34–61 iterations on smoothly curved sphere–sphere sweeps under `eps^2` stopping; analytic sphere/capsule fast-paths + `distTol = 1e-4 m` cut curved iterations to 13–21.
+- Freezing joint anchors `r_A, r_B` across `TGS_Soft` substeps causes a 688% energy blow-up on a simple pendulum (`|ΔE/E| = 6.876`); recomputing `r_A, r_B` per substep cuts drift 3.2× and bounds energy error to `0.084–0.095`.
+- Coupled 3×3 block solve for Ball-Socket/Hinge linear DOFs is both 1.80× tighter in drift (50:1 mass ratio) and 1.31–1.40× faster than 3 sequential 1D scalar rows.
+- Cartograph extraction candidates for Cycle 15: `universal-ray-aabb-nim` / `universal-gjk-raycast3d-nim` and `universal-soft-joints3d-nim`.

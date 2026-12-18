@@ -89,6 +89,8 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 | Layer 5 Soft bodies & fields | Small Steps XPBD in local-origin `deltaPos` coords; signed tet volume + Stable Neo-Hookean; Müller 2020 generalized-inv-mass rigid–soft coupling; conservative vs dissipative force fields | Note 010 §§1–7 (Nim 2.4.4 ARC bench: 20sub×1it 0.23% chain err; `1e6 m` f32 parity; signed tet recovers from `-1.2*V0` where unsigned explodes; `|dP|=|dL|=0`) |
 | Contact cache, friction & restitution | Double-buffered sorted-merge `PairKey` cache with world-space tangent impulse re-projection onto Duff 2017 ONB; 2×2 block + 2D Coulomb disk friction; single-shot rigid-mass restitution (`vn0 < -1.0 m/s`) | Note 013 §§2–4 (Nim 2.4.4 ARC bench: 6.71× faster cache at `64.5 µs` / 5k pairs, `0.000°` friction isotropy, `h1/h0 = 0.985` at `e = 1.0`, `1.19e-27 J` stack settle) |
 
+| Queries, CCD & Core Joints | Watertight Ize (2013) ray–AABB + ordered closest-first BVH raycast/sweep (Minkowski AABB inflation); analytic fast-paths + local-origin van den Bergen (2004) GJK-Raycast linear-cast CCD; `TGS_Soft` joints with per-substep `r` update & coupled 3×3/2×2 SPD blocks (Distance, Ball-Socket, 5-DOF Hinge + limits/motors) | Note 014 §§2–3 (Nim 2.4.4 ARC bench: 0/100 face misses, 2.27× fewer BVH nodes, 3×3 block 1.80× tighter & 1.40× faster on 50:1 chain, per-substep `r` prevents 688% pendulum blow-up, hinge motor exact to `1e-6 rad/s`) |
+
 ## Current Implemented Surface
 
 - **Layer 0 Math (`src/nim_physics/math/`, Build Slice 1 — complete & verified):**
@@ -109,4 +111,4 @@ Source: MuJoCo documentation, "Computation" and "Overview".
   - `shapes.nim`, `broadphase.nim` (Catto 2025 greedy SAH Dynamic AABB Tree + local rotations), `manifold.nim` (Sutherland–Hodgman clipping + 4-point reduction), `gjk_epa.nim` (local-origin GJK + `float64`-promoted EPA), `analytic.nim` (sphere/capsule/box fast-paths).
   - Verified in `tests/test_collision.nim` across float32/float64, ARC/ORC, and bitwise Debug/Release/`-march=native`.
   - Cartograph widgets extracted: `universal-dynamic-bvh3d-nim`, `universal-gjk-epa3d-nim`, `universal-contact-manifold3d-nim`.
-- **Next build (Cycle 15):** Build Slice 4 (Layer 3 Rigid Body World & `TGS_Soft` Constraint Solver: generational arena, Hot/Cold AoS storage, sorted-merge contact cache with tangent re-projection, islands/sleeping/graph coloring, 2D Coulomb disk friction, single-shot restitution; per Notes 005, 006, 009, 013).
+- **Next build (Cycle 15):** Build Slice 4 (Layer 3 Rigid Body World & `TGS_Soft` Constraint Solver: generational arena, Hot/Cold AoS storage, sorted-merge contact cache with tangent re-projection, islands/sleeping/graph coloring, 2D Coulomb disk friction, single-shot restitution; queries/linear-cast CCD, and core Distance/Ball-Socket/Hinge joints; per Notes 005, 006, 009, 013, 014).
