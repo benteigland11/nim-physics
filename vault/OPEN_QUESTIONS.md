@@ -54,9 +54,12 @@ Answered in `013-contact-cache-friction-and-restitution.md` (double-buffered sor
 
 Answered in `014-raycast-sweep-ccd-and-core-joints.md` (IEEE-754 safe + Ize 2013 watertight ray–AABB slab test, ordered closest-first BVH raycast & Minkowski-inflated sweep cutting node visits 2.27× with 0 mismatches, van den Bergen 2004 GJK-Raycast convergence profile & analytic fast-paths, and `TGS_Soft` Distance / 3×3 Ball-Socket / 5-DOF Hinge joints with per-substep anchor updates).
 
-## Next: Cycle 14–15 (Build Slice 4 Pre-Flight & Layer 3 Implementation)
-- **Cycle 14 (Slot 2):** Build Slice 4 Pre-Flight — exact `src/nim_physics/dynamics/` module layout, API spec, numerical invariant tolerances (resting stack, 100:1 mass ratio, bounce `e^2`, isotropic friction, momentum conservation, sleeping, determinism), and Cartograph widget plan.
-- **Cycle 15 (Slot 3):** Build Slice 4 implementation, full `nimble test` verification, and Cartograph widget extractions.
+## Done: Cycle 14 (Slot 2) — Build Slice 4 Pre-Flight (Dynamics, Solver & Queries)
+
+Answered in `015-dynamics-slice4-preflight.md` (end-to-end 3D `TGS_Soft` prototype against real Layer 0–2 modules; caught 4 critical integration traps including `iCoeff * normalImpulse` units, post-substep restitution placement, speculative warm-start gating, and dynamic speculative margin; finalized `collision/queries.nim` + `dynamics/*.nim` API spec, calibrated `DYN-1..DYN-10` / `Q-1..Q-3` / `J-1..J-3` tolerances, and Cartograph widget plan).
+
+## Next: Cycle 15 (Slot 3) — Build Slice 4 Implementation
+- **Cycle 15 (Slot 3):** Implement `collision/queries.nim` and `dynamics/{arena,islands,graph_color,sleeping,contact_cache,joints,solver,world}.nim`, verify `DYN-1..DYN-10`, `Q-1..Q-3`, `J-1..J-3` via `nimble test` across `float32`/`float64`/ARC/ORC/Release/`-march=native`, and extract 4 Cartograph widgets (`universal-gen-arena-nim`, `universal-union-find-nim`, `universal-graph-coloring-nim`, `universal-onb3d-nim`).
 
 ## Discovered in Cycle 0
 
@@ -141,3 +144,7 @@ Answered in `014-raycast-sweep-ccd-and-core-joints.md` (IEEE-754 safe + Ize 2013
 - Freezing joint anchors `r_A, r_B` across `TGS_Soft` substeps causes a 688% energy blow-up on a simple pendulum (`|ΔE/E| = 6.876`); recomputing `r_A, r_B` per substep cuts drift 3.2× and bounds energy error to `0.084–0.095`.
 - Coupled 3×3 block solve for Ball-Socket/Hinge linear DOFs is both 1.80× tighter in drift (50:1 mass ratio) and 1.31–1.40× faster than 3 sequential 1D scalar rows.
 - Cartograph extraction candidates for Cycle 15: `universal-ray-aabb-nim` / `universal-gjk-raycast3d-nim` and `universal-soft-joints3d-nim`.
+
+## Discovered in Cycle 14
+
+- Optional scientific-mode per-substep lever-arm refresh (`rA = midCur - (posA + deltaPosA)` inside `solveContacts`) to reduce free-space 3D off-center collision `|ΔL|` from `~4.8e-2` down to machine epsilon when exact angular momentum conservation during penetration is required.
