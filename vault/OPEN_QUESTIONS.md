@@ -290,7 +290,15 @@ Answered in `041-compound-shapes-composite-inertia-and-bvh-dispatch.md`:
 - Measured child-AABB dispatch crossover (`N = 2..128`, 100k queries): `N <= 4` linear scan (`≤ 7.0 ns`), `N > 4` flat BVH (`2.51×` at `N=8` to `7.42×` at `N=64`).
 - Audited all 24 `universal-*-nim` Cartograph widgets: reuse `universal-contact-manifold3d-nim` (`clusterContactsByNormalInto`), `universal-aabb3d-nim`, `universal-quat3d-nim`; proposed new `universal-inertia3d-nim` / `universal-sym-eigen3x3-nim` extraction.
 
-### Next: Cycle 41 (Slot 1 — Compound Narrowphase, Multi-Leg Stability & Edge Cases)
-1. Prototype `Compound vs Convex`, `Compound vs Compound` (dual-BVH vs child-loop), and `Compound vs TriMesh` in Nim 2.4.4 with `TGS_Soft`: verify 4-legged table, 8-legged assembly, L-bracket floor+wall corner, and dynamic-compound-on-compound stacking stability (4 vs 8 manifolds, per-child `featureId` warm starting).
-2. Tighten Jacobi per-entry stopping criteria to eliminate the 16-sweep tail on $10^6$-anisotropy tensors; evaluate exact Kallay (2006) tetrahedral inertia for `skConvexHull` and rotated-compound broadphase AABB tightness.
-3. Check whether the `gmSplitting` quaternion-discard bug in `world.nim` `integrateBodyForces` should be fixed alongside Slice 11 or deferred.
+## Done: Cycle 41 (Slot 1) — Compound Narrowphase, Dual-BVH, Kallay Inertia & `gmSplitting` Diagnosis
+
+Answered in `042-compound-narrowphase-dual-bvh-kallay-and-gmsplitting.md`:
+- Verified 5 real `TGS_Soft` compound scenarios (`f32`/`f64`, `substeps=4`, `cg/universal_contact_manifold3d_nim`): 4-leg table (`96.1–99.6%` warm-start, `0.0000°` tilt), 8-leg table (`0.0000°–0.0006°` tilt), L-bracket floor+wall corner (`maxM=2`, `|v|=1.6e-11/2.3e-17`), 2-table dynamic stack, and table on `StaticTriMesh`. Confirmed `MaxPairManifolds = 4` is sufficient and caught the body-COM `localA`/`localB` recomputation trap.
+- Benchmarked `Compound vs Compound` traversal (`4×4..64×64`): smaller-outer-loop + larger-inner-BVH beats dual-BVH by **`1.43×–2.72×`** across all sizes with exact pair-set identity.
+- Eliminated Jacobi 16-sweep tail via Golub–Van Loan per-entry stopping (`maxSw = 5`, `0/10,000` hits at 16, `180.3 ns/call` `f32`); verified Kallay (2006) polyhedral inertia (`461.9 ns`, eliminating `100×` slender-hull overestimate); established $N \le 4$ child-AABB union broadphase rule (cutting `5.54×` cross bloat to `1.00×`).
+- Diagnosed `world.nim` `gmSplitting` double bug (`wBody` passed instead of `lBody = iBody * wBody`); 3-line Fix A cuts 10s energy drift `5,560×` (`1.81e-1 → 3.25e-5`) and $|L|$ drift `20×` (`1.90e-1 → 9.65e-3`).
+
+### Next: Cycle 42 (Slot 2 — Build Slice 11 Pre-Flight Spec)
+1. Audit all `arena.nim`, `world.nim`, `queries.nim`, and `determinism.nim` touchpoints for `ckCompound` (body creation, broadphase AABB refresh, serial & parallel narrowphase, raycast/sweep/overlap `subShapeIdx`, `reserveScratch` 0.00 allocs/step, sleeping, `gmSplitting` Fix A).
+2. Freeze exact `CompoundChild[T]`, `CompoundShape[T]`, `createCompoundBody`, and `universal-inertia3d-nim` Cartograph extraction APIs.
+3. Finalize `CMP-1..CMP-9` numerical invariant gates for Cycle 43 (Build Slice 11).
