@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "id": "universal-rotational-ccd3d-nim",
+    "name": "RotationalCcd3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "ccd",
+      "rotational-sweep",
+      "conservative-advancement",
+      "gjk",
+      "3d-geometry",
+      "generic-float"
+    ]
+  },
+  "description": "Self-contained zero-allocation generic 3D rotational swept Continuous Collision Detection (Quadratic Axial-Projection Conservative Advancement, Q-APCA) over float32 and float64, with stack-only TriShape, direct generic GJK with scale-aware coplanar-tetrahedron fix, exact axial bounds, and tight cylinder-intersect-sagitta swept rotational AABBs.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T15:01:33.860846+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

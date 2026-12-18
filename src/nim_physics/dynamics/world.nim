@@ -7,10 +7,10 @@
 ## - Deterministic Multi-Threaded Island & Narrowphase Execution via ForkJoinPool
 
 import std/math
-import ../math/[scalar, vec3, mat3, quat, transform, aabb, simd4]
+import ../math/[scalar, vec3, mat3, quat, transform, aabb, simd4, inertia]
 import ../rotation_dynamics
 import ../determinism
-import ../collision/[shapes, broadphase, manifold, gjk_epa, analytic, queries, static_bvh, heightfield, tri_narrowphase, compound, compound_narrowphase]
+import ../collision/[shapes, broadphase, manifold, gjk_epa, analytic, queries, static_bvh, heightfield, tri_narrowphase, compound, compound_narrowphase, rotational_ccd]
 import ../parallel/pool
 import ./arena
 import ./islands
@@ -81,6 +81,13 @@ type
     jAccum*: T
     effMass*: T
 
+  CcdHit*[T: SomeFloat] = object
+    toi*: T
+    bodyA*, bodyB*: int32
+    subA*, subB*: int32
+    normal*: Vec3[T]   ## Unit normal pointing A -> B
+    pointA*, pointB*: Vec3[T]
+
   WorldScratch*[T: SomeFloat] = object
     pairs*: seq[BodyPair]
     bvhStack*: seq[int32]
@@ -107,6 +114,14 @@ type
     artBvhIds*: seq[int32]
     artBvhStack*: seq[int32]
     artDdq*: seq[T]
+    ccdTriggered*: seq[int32]
+    ccdFastDyn*: seq[int32]
+    ccdSweptAabbs*: seq[Aabb[T]]
+    ccdBodyToi*: seq[T]
+    ccdBodyClamped*: seq[uint8]
+    ccdBvhIds*: seq[int32]
+    ccdPairs*: seq[BodyPair]
+    ccdHits*: seq[CcdHit[T]]
 
   PhysicsWorld*[T: SomeFloat] = object
     cfg*: SolverConfig[T]
@@ -188,6 +203,15 @@ proc reserveScratch*[T: SomeFloat](
   w.scratch.artBvhIds = newSeqOfCap[int32](max(64, bCap))
   w.scratch.artBvhStack = newSeqOfCap[int32](max(64, bCap * 2))
   w.scratch.artDdq = newSeqOfCap[T](max(64, bCap))
+
+  w.scratch.ccdTriggered = newSeqOfCap[int32](bCap)
+  w.scratch.ccdFastDyn = newSeqOfCap[int32](bCap)
+  w.scratch.ccdSweptAabbs = newSeqOfCap[Aabb[T]](bCap)
+  w.scratch.ccdBodyToi = newSeqOfCap[T](bCap)
+  w.scratch.ccdBodyClamped = newSeqOfCap[uint8](bCap)
+  w.scratch.ccdBvhIds = newSeqOfCap[int32](bCap)
+  w.scratch.ccdPairs = newSeqOfCap[BodyPair](pCap)
+  w.scratch.ccdHits = newSeqOfCap[CcdHit[T]](pCap)
 
 proc initWorld*[T: SomeFloat](
   cfg: SolverConfig[T] = defaultSolverConfig[T]();
@@ -684,27 +708,34 @@ proc sweepShape*[T: SomeFloat](
       let dispRel = transformVector(invB, disp * curMax)
       let a0 = computeAabb(shape, xfRel)
       let sweptLocal = merge(a0, aabb(a0.min + dispRel, a0.max + dispRel))
-      var candTris: array[MaxCandidateTris, int32]
+      var candTris: array[256, int32]
       let mesh = worldPtr[].staticMeshes[int(sim.staticColliderIdx)]
       let nCand = queryAabbInto(mesh, sweptLocal, candTris)
       var localMax = curMax
+      let mA = RigidMotion[T](
+        pos0: xf.translation, rot0: xf.rotation,
+        disp: disp, dTheta: zeroVec3[T](), localXf: identityTransform[T](),
+      )
+      let mB = RigidMotion[T](
+        pos0: xfB.translation, rot0: xfB.rotation,
+        disp: zeroVec3[T](), dTheta: zeroVec3[T](), localXf: identityTransform[T](),
+      )
       for ci in 0 ..< nCand:
         let tid = int(candTris[ci])
         let tri = mesh.indices[tid]
-        let triShape = convexHullShape([mesh.verts[tri[0]], mesh.verts[tri[1]], mesh.verts[tri[2]]], T(0))
-        let h = castShape(shape, xf, disp * localMax, triShape, xfB, zeroVec3[T]())
-        if h.hit:
-          let f = h.fraction * localMax
-          if f < best.fraction:
+        let ts = triShape(mesh.verts[tri[0]], mesh.verts[tri[1]], mesh.verts[tri[2]])
+        let r = toiQApca(shape, mA, ts, mB, localMax)
+        if r.status == tsHit or r.status == tsOverlapping:
+          if r.toi < best.fraction:
             best = WorldSweepHit[T](
               hit: true,
               body: sim.handle,
-              subShapeIdx: -1'i32,
-              fraction: f,
-              point: h.point,
-              normal: h.normal,
+              subShapeIdx: int32(tid),
+              fraction: r.toi,
+              point: (r.pointA + r.pointB) * T(0.5),
+              normal: -r.normal,
             )
-            localMax = f
+            localMax = r.toi
       return localMax
     of ckHeightField:
       let invB = inverse(xfB)
@@ -715,25 +746,32 @@ proc sweepShape*[T: SomeFloat](
       let hf = worldPtr[].heightFields[int(sim.staticColliderIdx)]
       let q = queryAabbCells(hf, sweptLocal)
       var localMax = curMax
+      let mA = RigidMotion[T](
+        pos0: xf.translation, rot0: xf.rotation,
+        disp: disp, dTheta: zeroVec3[T](), localXf: identityTransform[T](),
+      )
+      let mB = RigidMotion[T](
+        pos0: xfB.translation, rot0: xfB.rotation,
+        disp: zeroVec3[T](), dTheta: zeroVec3[T](), localXf: identityTransform[T](),
+      )
       if q.valid:
         for cz in q.minCz .. q.maxCz:
           for cx in q.minCx .. q.maxCx:
             for uIdx in 0 .. 1:
               let tri = cellTriangles(hf, cx, cz, uIdx == 1)
-              let triShape = convexHullShape([tri[0], tri[1], tri[2]], T(0))
-              let h = castShape(shape, xf, disp * localMax, triShape, xfB, zeroVec3[T]())
-              if h.hit:
-                let f = h.fraction * localMax
-                if f < best.fraction:
+              let ts = triShape(tri[0], tri[1], tri[2])
+              let r = toiQApca(shape, mA, ts, mB, localMax)
+              if r.status == tsHit or r.status == tsOverlapping:
+                if r.toi < best.fraction:
                   best = WorldSweepHit[T](
                     hit: true,
                     body: sim.handle,
                     subShapeIdx: -1'i32,
-                    fraction: f,
-                    point: h.point,
-                    normal: h.normal,
+                    fraction: r.toi,
+                    point: (r.pointA + r.pointB) * T(0.5),
+                    normal: -r.normal,
                   )
-                  localMax = f
+                  localMax = r.toi
       return localMax
     of ckCompound:
       let invB = inverse(xfB)
@@ -764,6 +802,98 @@ proc sweepShape*[T: SomeFloat](
       return localMax
     curMax
   )
+  best
+
+proc sweepShapeRotational*[T: SomeFloat](
+  w: PhysicsWorld[T];
+  shape: ConvexShape[T];
+  motion: RigidMotion[T];
+  maxFraction: T = T(1);
+  ignoreBody: BodyHandle = InvalidBodyHandle;
+): WorldSweepHit[T] =
+  ## Rotational swept query of `shape` undergoing `motion` over t in [0, maxFraction]
+  ## against all colliders in the world (convex, trimesh, heightfield, compound).
+  var best = WorldSweepHit[T](
+    hit: false, body: InvalidBodyHandle, subShapeIdx: -1'i32, fraction: maxFraction,
+  )
+  let scaledMotion = RigidMotion[T](
+    pos0: motion.pos0,
+    rot0: motion.rot0,
+    disp: motion.disp * maxFraction,
+    dTheta: motion.dTheta * maxFraction,
+    localXf: motion.localXf,
+  )
+  let sweptW = sweptRotationalAabb(shape, scaledMotion)
+  var candIds = newSeqOfCap[int32](32)
+  var stack = newSeqOfCap[int32](64)
+  w.bvh.queryAabb(sweptW, candIds, stack)
+
+  for uid in candIds:
+    let idx = int(uid)
+    let sim = w.arena.sims[idx]
+    if sim.handle == ignoreBody:
+      continue
+    let xfB = transform(sim.rot, sim.pos)
+    let mB = RigidMotion[T](
+      pos0: sim.pos, rot0: sim.rot,
+      disp: zeroVec3[T](), dTheta: zeroVec3[T](), localXf: identityTransform[T](),
+    )
+    case sim.colliderKind
+    of ckConvex:
+      let r = toiQApca(shape, motion, sim.shape, mB, best.fraction)
+      if (r.status == tsHit or r.status == tsOverlapping) and r.toi < best.fraction:
+        best = WorldSweepHit[T](
+          hit: true, body: sim.handle, subShapeIdx: -1'i32,
+          fraction: r.toi, point: (r.pointA + r.pointB) * T(0.5), normal: -r.normal,
+        )
+    of ckTriMesh:
+      let mesh = w.staticMeshes[int(sim.staticColliderIdx)]
+      let localSwept = transformed(sweptW, inverse(xfB))
+      var candTris: array[256, int32]
+      let nCand = queryAabbInto(mesh, localSwept, candTris)
+      for ci in 0 ..< nCand:
+        let tid = int(candTris[ci])
+        let tri = mesh.indices[tid]
+        let ts = triShape(mesh.verts[tri[0]], mesh.verts[tri[1]], mesh.verts[tri[2]])
+        let r = toiQApca(shape, motion, ts, mB, best.fraction)
+        if (r.status == tsHit or r.status == tsOverlapping) and r.toi < best.fraction:
+          best = WorldSweepHit[T](
+            hit: true, body: sim.handle, subShapeIdx: int32(tid),
+            fraction: r.toi, point: (r.pointA + r.pointB) * T(0.5), normal: -r.normal,
+          )
+    of ckHeightField:
+      let hf = w.heightFields[int(sim.staticColliderIdx)]
+      let localSwept = transformed(sweptW, inverse(xfB))
+      let q = queryAabbCells(hf, localSwept)
+      if q.valid:
+        for cz in q.minCz .. q.maxCz:
+          for cx in q.minCx .. q.maxCx:
+            for uIdx in 0 .. 1:
+              let tri = cellTriangles(hf, cx, cz, uIdx == 1)
+              let ts = triShape(tri[0], tri[1], tri[2])
+              let r = toiQApca(shape, motion, ts, mB, best.fraction)
+              if (r.status == tsHit or r.status == tsOverlapping) and r.toi < best.fraction:
+                best = WorldSweepHit[T](
+                  hit: true, body: sim.handle, subShapeIdx: -1'i32,
+                  fraction: r.toi, point: (r.pointA + r.pointB) * T(0.5), normal: -r.normal,
+                )
+    of ckCompound:
+      let cmp = w.compounds[int(sim.staticColliderIdx)]
+      let localSwept = transformed(sweptW, inverse(xfB))
+      var cands: array[MaxCandidateChildren, int32]
+      let nCand = queryCompoundAabbInto(cmp, localSwept, cands)
+      for ci in 0 ..< nCand:
+        let cid = int(cands[ci])
+        let mChild = RigidMotion[T](
+          pos0: sim.pos, rot0: sim.rot,
+          disp: zeroVec3[T](), dTheta: zeroVec3[T](), localXf: cmp.children[cid].localXf,
+        )
+        let r = toiQApca(shape, motion, cmp.children[cid].shape, mChild, best.fraction)
+        if (r.status == tsHit or r.status == tsOverlapping) and r.toi < best.fraction:
+          best = WorldSweepHit[T](
+            hit: true, body: sim.handle, subShapeIdx: int32(cid),
+            fraction: r.toi, point: (r.pointA + r.pointB) * T(0.5), normal: -r.normal,
+          )
   best
 
 # --- Shared Single-Body Helpers (Guarantee Bitwise Equality Across Serial & Parallel) ---
@@ -834,6 +964,20 @@ func flipManifoldAB[T: SomeFloat](m: var ContactManifold[T]) {.inline, gcsafe.} 
     swap(m.points[i].worldA, m.points[i].worldB)
     swap(m.points[i].localA, m.points[i].localB)
 
+func isPairBlockedByJoint[T: SomeFloat](
+  w: ptr PhysicsWorld[T];
+  ia, ib: int32;
+): bool {.inline, gcsafe.} =
+  let hA = w[].arena.sims[ia].handle
+  let hB = w[].arena.sims[ib].handle
+  for ji in 0 ..< w[].joints.len:
+    if w[].joints[ji].alive and not w[].joints[ji].def.collideConnected:
+      let ja = w[].joints[ji].def.bodyA
+      let jb = w[].joints[ji].def.bodyB
+      if (ja == hA and jb == hB) or (ja == hB and jb == hA):
+        return true
+  false
+
 proc evalNarrowPairMulti[T: SomeFloat](
   w: ptr PhysicsWorld[T];
   pairIdx: int;
@@ -850,14 +994,8 @@ proc evalNarrowPairMulti[T: SomeFloat](
   if (not dynA or w[].arena.isSleeping(ia)) and (not dynB or w[].arena.isSleeping(ib)):
     return 0
 
-  let hA = w[].arena.sims[ia].handle
-  let hB = w[].arena.sims[ib].handle
-  for ji in 0 ..< w[].joints.len:
-    if w[].joints[ji].alive and not w[].joints[ji].def.collideConnected:
-      let ja = w[].joints[ji].def.bodyA
-      let jb = w[].joints[ji].def.bodyB
-      if (ja == hA and jb == hB) or (ja == hB and jb == hA):
-        return 0
+  if isPairBlockedByJoint(w, ia, ib):
+    return 0
 
   let xfA = transform(w[].arena.sims[ia].rot, w[].arena.sims[ia].pos)
   let xfB = transform(w[].arena.sims[ib].rot, w[].arena.sims[ib].pos)
@@ -959,31 +1097,624 @@ proc evalNarrowPairMulti[T: SomeFloat](
     return n
   0
 
+func ccdHitLess[T: SomeFloat](a, b: CcdHit[T]): bool {.inline.} =
+  if a.toi != b.toi: return a.toi < b.toi
+  if a.bodyA != b.bodyA: return a.bodyA < b.bodyA
+  if a.bodyB != b.bodyB: return a.bodyB < b.bodyB
+  if a.subA != b.subA: return a.subA < b.subA
+  a.subB < b.subB
+
+proc sortCcdHits[T: SomeFloat](hits: var seq[CcdHit[T]]) =
+  ## Zero-allocation deterministic in-place sort by (toi, bodyA, bodyB, subA, subB).
+  let n = hits.len
+  if n <= 1: return
+  if n <= 32:
+    for i in 1 ..< n:
+      let key = hits[i]
+      var j = i - 1
+      while j >= 0 and ccdHitLess(key, hits[j]):
+        hits[j + 1] = hits[j]
+        dec j
+      hits[j + 1] = key
+    return
+  # In-place heapsort for larger hit counts (0 allocations)
+  for start in countdown((n div 2) - 1, 0):
+    var root = start
+    while true:
+      let child = root * 2 + 1
+      if child >= n: break
+      var swapIdx = root
+      if ccdHitLess(hits[swapIdx], hits[child]): swapIdx = child
+      if child + 1 < n and ccdHitLess(hits[swapIdx], hits[child + 1]): swapIdx = child + 1
+      if swapIdx == root: break
+      swap(hits[root], hits[swapIdx])
+      root = swapIdx
+  for endIdx in countdown(n - 1, 1):
+    swap(hits[endIdx], hits[0])
+    var root = 0
+    while true:
+      let child = root * 2 + 1
+      if child >= endIdx: break
+      var swapIdx = root
+      if ccdHitLess(hits[swapIdx], hits[child]): swapIdx = child
+      if child + 1 < endIdx and ccdHitLess(hits[swapIdx], hits[child + 1]): swapIdx = child + 1
+      if swapIdx == root: break
+      swap(hits[root], hits[swapIdx])
+      root = swapIdx
+
+func makeCcdMotion[T: SomeFloat](
+  w: PhysicsWorld[T];
+  idx: int;
+  tStart, tEnd: T;
+  frozen: bool;
+  localXf: Transform[T];
+): RigidMotion[T] {.inline.} =
+  let sim = w.arena.sims[idx]
+  let dynAwake = sim.kind == btDynamic and not w.arena.isSleeping(idx)
+  if frozen or not dynAwake:
+    if dynAwake:
+      # Already clamped in Pass 1: state.deltaPos/deltaRotVec hold exact clamped displacement
+      let st = w.arena.states[idx]
+      let p = sim.pos + st.deltaPos
+      let q = if lengthSq(st.deltaRotVec) > T(0): normalize(quatFromRotationVector(st.deltaRotVec) * sim.rot) else: sim.rot
+      return RigidMotion[T](pos0: p, rot0: q, disp: zeroVec3[T](), dTheta: zeroVec3[T](), localXf: localXf)
+    return RigidMotion[T](pos0: sim.pos, rot0: sim.rot, disp: zeroVec3[T](), dTheta: zeroVec3[T](), localXf: localXf)
+  let st = w.arena.states[idx]
+  var origDisp = st.deltaPos
+  var origDTheta = st.deltaRotVec
+  if w.scratch.ccdBodyClamped[idx] != 0'u8 and w.scratch.ccdBodyToi[idx] > eps[T]():
+    let invT = T(1) / w.scratch.ccdBodyToi[idx]
+    origDisp = origDisp * invT
+    origDTheta = origDTheta * invT
+  let p0 = sim.pos + origDisp * tStart
+  let q0 = if tStart > T(0) and lengthSq(origDTheta) > T(0):
+    normalize(quatFromRotationVector(origDTheta * tStart) * sim.rot)
+  else:
+    sim.rot
+  let dtFrac = tEnd - tStart
+  RigidMotion[T](
+    pos0: p0, rot0: q0,
+    disp: origDisp * dtFrac,
+    dTheta: origDTheta * dtFrac,
+    localXf: localXf,
+  )
+
+func filterTerrainCcdHit[T: SomeFloat](
+  w: PhysicsWorld[T];
+  ia, ib: int;
+  mA: RigidMotion[T];
+  xfB: Transform[T];
+  v0, v1, v2: Vec3[T];
+  faceNormalLocal: Vec3[T];
+  activeMask: uint8;
+  r: ToiResult[T];
+  outFixedNormalAB: var Vec3[T];
+): bool {.inline.} =
+  ## Jolt ActiveEdges + approach-velocity terrain seam ghost-hit filter.
+  ## Returns true if the hit is a genuine approaching impact; false if ghost seam hit.
+  let invXfB = inverse(xfB)
+  let localPtB = transformPoint(invXfB, r.pointB)
+  let region = classifyPointOnTriangle(localPtB, v0, v1, v2)
+  # r.normal points A -> B, so -r.normal points B -> A (out of terrain)
+  let localUp = rotate(invXfB.rotation, -r.normal)
+  let fixedLocalUp = fixupInternalEdgeNormal(faceNormalLocal, activeMask, localUp, region)
+  let fixedWorldUp = rotate(xfB.rotation, fixedLocalUp)
+  let nFixedAB = -fixedWorldUp # A -> B
+
+  let p = (r.pointA + r.pointB) * T(0.5)
+  let posA = mA.pos0 + mA.disp * r.toi
+  let rA = p - posA
+  let vA = w.arena.states[ia].linVel + cross(w.arena.states[ia].angVel, rA)
+  let rB = p - xfB.translation
+  let vB = w.arena.states[ib].linVel + cross(w.arena.states[ib].angVel, rB)
+  let vn = dot(vB - vA, nFixedAB)
+  if vn >= -T(1e-4):
+    return false
+  outFixedNormalAB = nFixedAB
+  true
+
+proc evalCcdConvexVsTriMesh[T: SomeFloat](
+  w: PhysicsWorld[T];
+  ia, ib: int;
+  subA: int32;
+  shapeA: ConvexShape[T];
+  mA: RigidMotion[T];
+  tStart, tEnd: T;
+  bestU: var T;
+  outHit: var CcdHit[T];
+): bool =
+  let simB = w.arena.sims[ib]
+  let xfB = transform(simB.rot, simB.pos)
+  let mesh = w.staticMeshes[int(simB.staticColliderIdx)]
+  let sweptW = sweptRotationalAabb(shapeA, mA)
+  let localSwept = transformed(sweptW, inverse(xfB))
+  var candTris: array[256, int32]
+  let nCand = queryAabbInto(mesh, localSwept, candTris)
+  let mB = RigidMotion[T](
+    pos0: simB.pos, rot0: simB.rot,
+    disp: zeroVec3[T](), dTheta: zeroVec3[T](), localXf: identityTransform[T](),
+  )
+  var found = false
+  for ci in 0 ..< nCand:
+    let tid = int(candTris[ci])
+    let tri = mesh.indices[tid]
+    let v0 = mesh.verts[tri[0]]
+    let v1 = mesh.verts[tri[1]]
+    let v2 = mesh.verts[tri[2]]
+    let ts = triShape(v0, v1, v2)
+    let r = toiQApca(shapeA, mA, ts, mB, bestU)
+    if r.status == tsHit and (tStart > T(0) or r.toi > T(0)) and r.toi < bestU:
+      var fixedN: Vec3[T]
+      if filterTerrainCcdHit(w, ia, ib, mA, xfB, v0, v1, v2, mesh.faceNormals[tid], mesh.activeEdges[tid], r, fixedN):
+        bestU = r.toi
+        let tHit = tStart + r.toi * (tEnd - tStart)
+        outHit = CcdHit[T](
+          toi: tHit, bodyA: int32(ia), bodyB: int32(ib),
+          subA: subA, subB: int32(tid),
+          normal: fixedN, pointA: r.pointA, pointB: r.pointB,
+        )
+        found = true
+  found
+
+proc evalCcdConvexVsHeightField[T: SomeFloat](
+  w: PhysicsWorld[T];
+  ia, ib: int;
+  subA: int32;
+  shapeA: ConvexShape[T];
+  mA: RigidMotion[T];
+  tStart, tEnd: T;
+  bestU: var T;
+  outHit: var CcdHit[T];
+): bool =
+  let simB = w.arena.sims[ib]
+  let xfB = transform(simB.rot, simB.pos)
+  let hf = w.heightFields[int(simB.staticColliderIdx)]
+  let sweptW = sweptRotationalAabb(shapeA, mA)
+  let localSwept = transformed(sweptW, inverse(xfB))
+  let q = queryAabbCells(hf, localSwept)
+  if not q.valid:
+    return false
+  let mB = RigidMotion[T](
+    pos0: simB.pos, rot0: simB.rot,
+    disp: zeroVec3[T](), dTheta: zeroVec3[T](), localXf: identityTransform[T](),
+  )
+  var found = false
+  for cz in q.minCz .. q.maxCz:
+    for cx in q.minCx .. q.maxCx:
+      for uIdx in 0 .. 1:
+        let upper = uIdx == 1
+        let tri = cellTriangles(hf, cx, cz, upper)
+        let ts = triShape(tri[0], tri[1], tri[2])
+        let r = toiQApca(shapeA, mA, ts, mB, bestU)
+        if r.status == tsHit and (tStart > T(0) or r.toi > T(0)) and r.toi < bestU:
+          let (fn, ok) = tryNormalize(cross(tri[1] - tri[0], tri[2] - tri[0]))
+          let faceN = if ok: fn else: vec3(T(0), T(1), T(0))
+          let mask = activeEdgeMaskAt(hf, cx, cz, upper)
+          var fixedN: Vec3[T]
+          if filterTerrainCcdHit(w, ia, ib, mA, xfB, tri[0], tri[1], tri[2], faceN, mask, r, fixedN):
+            bestU = r.toi
+            let tHit = tStart + r.toi * (tEnd - tStart)
+            outHit = CcdHit[T](
+              toi: tHit, bodyA: int32(ia), bodyB: int32(ib),
+              subA: subA, subB: int32((cz * int(hf.nx) + cx) * 2 + uIdx),
+              normal: fixedN, pointA: r.pointA, pointB: r.pointB,
+            )
+            found = true
+  found
+
+proc evalCcdPair[T: SomeFloat](
+  w: PhysicsWorld[T];
+  ia, ib: int32;
+  tStart, tEnd: T;
+  frozenA, frozenB: bool;
+  outHit: var CcdHit[T];
+): bool =
+  let a = int(ia)
+  let b = int(ib)
+  let ckA = w.arena.sims[a].colliderKind
+  let ckB = w.arena.sims[b].colliderKind
+
+  # Normalize terrain-vs-body to body-vs-terrain and flip normal/witnesses back
+  if (ckA == ckTriMesh or ckA == ckHeightField) and (ckB == ckConvex or ckB == ckCompound):
+    var h: CcdHit[T]
+    if evalCcdPair(w, ib, ia, tStart, tEnd, frozenB, frozenA, h):
+      outHit = CcdHit[T](
+        toi: h.toi, bodyA: ia, bodyB: ib,
+        subA: h.subB, subB: h.subA,
+        normal: -h.normal, pointA: h.pointB, pointB: h.pointA,
+      )
+      return true
+    return false
+
+  var bestU = T(1) + eps[T]()
+  var found = false
+
+  if ckA == ckConvex:
+    let shapeA = w.arena.sims[a].shape
+    let mA = makeCcdMotion(w, a, tStart, tEnd, frozenA, identityTransform[T]())
+    case ckB
+    of ckConvex:
+      let mB = makeCcdMotion(w, b, tStart, tEnd, frozenB, identityTransform[T]())
+      let r = toiQApca(shapeA, mA, w.arena.sims[b].shape, mB, T(1))
+      if r.status == tsHit and (tStart > T(0) or r.toi > T(0)):
+        outHit = CcdHit[T](
+          toi: tStart + r.toi * (tEnd - tStart),
+          bodyA: ia, bodyB: ib, subA: -1'i32, subB: -1'i32,
+          normal: r.normal, pointA: r.pointA, pointB: r.pointB,
+        )
+        return true
+      return false
+    of ckTriMesh:
+      return evalCcdConvexVsTriMesh(w, a, b, -1'i32, shapeA, mA, tStart, tEnd, bestU, outHit)
+    of ckHeightField:
+      return evalCcdConvexVsHeightField(w, a, b, -1'i32, shapeA, mA, tStart, tEnd, bestU, outHit)
+    of ckCompound:
+      let cmpB = w.compounds[int(w.arena.sims[b].staticColliderIdx)]
+      let bMoving = not frozenB and w.arena.sims[b].kind == btDynamic and not w.arena.isSleeping(b)
+      if not bMoving:
+        let simB = w.arena.sims[b]
+        let xfB = transform(simB.rot, simB.pos)
+        let localSwept = transformed(sweptRotationalAabb(shapeA, mA), inverse(xfB))
+        var cands: array[MaxCandidateChildren, int32]
+        let nCand = queryCompoundAabbInto(cmpB, localSwept, cands)
+        for ci in 0 ..< nCand:
+          let cid = int(cands[ci])
+          let mB = makeCcdMotion(w, b, tStart, tEnd, frozenB, cmpB.children[cid].localXf)
+          let r = toiQApca(shapeA, mA, cmpB.children[cid].shape, mB, min(T(1), bestU))
+          if r.status == tsHit and (tStart > T(0) or r.toi > T(0)) and r.toi < bestU:
+            bestU = r.toi
+            outHit = CcdHit[T](
+              toi: tStart + r.toi * (tEnd - tStart),
+              bodyA: ia, bodyB: ib, subA: -1'i32, subB: int32(cid),
+              normal: r.normal, pointA: r.pointA, pointB: r.pointB,
+            )
+            found = true
+      else:
+        let abA = sweptRotationalAabb(shapeA, mA)
+        for cid in 0 ..< cmpB.children.len:
+          let mB = makeCcdMotion(w, b, tStart, tEnd, frozenB, cmpB.children[cid].localXf)
+          let abB = sweptRotationalAabb(cmpB.children[cid].shape, mB)
+          if not overlaps(abA, abB): continue
+          let r = toiQApca(shapeA, mA, cmpB.children[cid].shape, mB, min(T(1), bestU))
+          if r.status == tsHit and (tStart > T(0) or r.toi > T(0)) and r.toi < bestU:
+            bestU = r.toi
+            outHit = CcdHit[T](
+              toi: tStart + r.toi * (tEnd - tStart),
+              bodyA: ia, bodyB: ib, subA: -1'i32, subB: int32(cid),
+              normal: r.normal, pointA: r.pointA, pointB: r.pointB,
+            )
+            found = true
+      return found
+
+  if ckA == ckCompound:
+    let cmpA = w.compounds[int(w.arena.sims[a].staticColliderIdx)]
+    for ci in 0 ..< cmpA.children.len:
+      let shapeA = cmpA.children[ci].shape
+      let mA = makeCcdMotion(w, a, tStart, tEnd, frozenA, cmpA.children[ci].localXf)
+      case ckB
+      of ckConvex:
+        let mB = makeCcdMotion(w, b, tStart, tEnd, frozenB, identityTransform[T]())
+        let r = toiQApca(shapeA, mA, w.arena.sims[b].shape, mB, min(T(1), bestU))
+        if r.status == tsHit and (tStart > T(0) or r.toi > T(0)) and r.toi < bestU:
+          bestU = r.toi
+          outHit = CcdHit[T](
+            toi: tStart + r.toi * (tEnd - tStart),
+            bodyA: ia, bodyB: ib, subA: int32(ci), subB: -1'i32,
+            normal: r.normal, pointA: r.pointA, pointB: r.pointB,
+          )
+          found = true
+      of ckTriMesh:
+        if evalCcdConvexVsTriMesh(w, a, b, int32(ci), shapeA, mA, tStart, tEnd, bestU, outHit):
+          found = true
+      of ckHeightField:
+        if evalCcdConvexVsHeightField(w, a, b, int32(ci), shapeA, mA, tStart, tEnd, bestU, outHit):
+          found = true
+      of ckCompound:
+        let cmpB = w.compounds[int(w.arena.sims[b].staticColliderIdx)]
+        let abA = sweptRotationalAabb(shapeA, mA)
+        for cj in 0 ..< cmpB.children.len:
+          let mB = makeCcdMotion(w, b, tStart, tEnd, frozenB, cmpB.children[cj].localXf)
+          let abB = sweptRotationalAabb(cmpB.children[cj].shape, mB)
+          if not overlaps(abA, abB): continue
+          let r = toiQApca(shapeA, mA, cmpB.children[cj].shape, mB, min(T(1), bestU))
+          if r.status == tsHit and (tStart > T(0) or r.toi > T(0)) and r.toi < bestU:
+            bestU = r.toi
+            outHit = CcdHit[T](
+              toi: tStart + r.toi * (tEnd - tStart),
+              bodyA: ia, bodyB: ib, subA: int32(ci), subB: int32(cj),
+              normal: r.normal, pointA: r.pointA, pointB: r.pointB,
+            )
+            found = true
+    return found
+
+  false
+
+proc applyCcdImpactImpulse[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  ia, ib: int;
+  normalAB: Vec3[T];
+  pointA, pointB: Vec3[T];
+) =
+  ## Applies exact TOI-pose bilateral rigid-body impact impulse (normal + restitution +
+  ## Coulomb friction) using world inverse inertia computed at the TOI orientation.
+  let dynA = w.arena.sims[ia].kind == btDynamic
+  let dynB = w.arena.sims[ib].kind == btDynamic
+  if not dynA and not dynB: return
+
+  let p = (pointA + pointB) * T(0.5)
+  let posA = w.arena.sims[ia].pos + (if dynA: w.arena.states[ia].deltaPos else: zeroVec3[T]())
+  let posB = w.arena.sims[ib].pos + (if dynB: w.arena.states[ib].deltaPos else: zeroVec3[T]())
+  let qA = if dynA and lengthSq(w.arena.states[ia].deltaRotVec) > T(0):
+    normalize(quatFromRotationVector(w.arena.states[ia].deltaRotVec) * w.arena.sims[ia].rot)
+  else:
+    w.arena.sims[ia].rot
+  let qB = if dynB and lengthSq(w.arena.states[ib].deltaRotVec) > T(0):
+    normalize(quatFromRotationVector(w.arena.states[ib].deltaRotVec) * w.arena.sims[ib].rot)
+  else:
+    w.arena.sims[ib].rot
+
+  let dA = w.arena.sims[ia].invInertiaBody
+  let dB = w.arena.sims[ib].invInertiaBody
+  let invIA = if dynA: inertiaWorldInv(diagonalInertia(dA.x, dA.y, dA.z), toMat3(qA)) else: zeroMat3[T]()
+  let invIB = if dynB: inertiaWorldInv(diagonalInertia(dB.x, dB.y, dB.z), toMat3(qB)) else: zeroMat3[T]()
+  let invMA = if dynA: w.arena.states[ia].invMass else: T(0)
+  let invMB = if dynB: w.arena.states[ib].invMass else: T(0)
+
+  let rA = p - posA
+  let rB = p - posB
+  let vA = w.arena.states[ia].linVel + cross(w.arena.states[ia].angVel, rA)
+  let vB = w.arena.states[ib].linVel + cross(w.arena.states[ib].angVel, rB)
+  let vRel = vB - vA
+  let vn = dot(vRel, normalAB)
+  if vn >= T(0): return
+
+  let rnA = cross(rA, normalAB)
+  let rnB = cross(rB, normalAB)
+  let kN = invMA + invMB +
+           dot(normalAB, cross(invIA * rnA, rA)) +
+           dot(normalAB, cross(invIB * rnB, rB))
+  if kN <= eps[T](): return
+
+  let e = if -vn > w.cfg.restitutionThreshold:
+    max(w.arena.sims[ia].restitution, w.arena.sims[ib].restitution)
+  else:
+    T(0)
+  let jn = -(T(1) + e) * vn / kN
+  let impN = normalAB * jn
+
+  if dynA:
+    w.arena.states[ia].linVel = w.arena.states[ia].linVel - impN * invMA
+    w.arena.states[ia].angVel = w.arena.states[ia].angVel - invIA * cross(rA, impN)
+  if dynB:
+    w.arena.states[ib].linVel = w.arena.states[ib].linVel + impN * invMB
+    w.arena.states[ib].angVel = w.arena.states[ib].angVel + invIB * cross(rB, impN)
+
+  let mu = sqrt(max(T(0), w.arena.sims[ia].friction * w.arena.sims[ib].friction))
+  if mu > T(0):
+    let vA2 = w.arena.states[ia].linVel + cross(w.arena.states[ia].angVel, rA)
+    let vB2 = w.arena.states[ib].linVel + cross(w.arena.states[ib].angVel, rB)
+    let vRel2 = vB2 - vA2
+    let vTan = vRel2 - normalAB * dot(vRel2, normalAB)
+    let (tDir, ok) = tryNormalize(vTan)
+    if ok:
+      let vt = dot(vRel2, tDir)
+      let rtA = cross(rA, tDir)
+      let rtB = cross(rB, tDir)
+      let kT = invMA + invMB +
+               dot(tDir, cross(invIA * rtA, rA)) +
+               dot(tDir, cross(invIB * rtB, rB))
+      if kT > eps[T]():
+        let jt = clamp(-vt / kT, -mu * jn, mu * jn)
+        let impT = tDir * jt
+        if dynA:
+          w.arena.states[ia].linVel = w.arena.states[ia].linVel - impT * invMA
+          w.arena.states[ia].angVel = w.arena.states[ia].angVel - invIA * cross(rA, impT)
+        if dynB:
+          w.arena.states[ib].linVel = w.arena.states[ib].linVel + impT * invMB
+          w.arena.states[ib].angVel = w.arena.states[ib].angVel + invIB * cross(rB, impT)
+
+proc processCcdHits[T: SomeFloat](w: var PhysicsWorld[T]; isPass2: bool = false): bool =
+  ## Chronologically clamps dynamic bodies and applies TOI-pose bilateral impact impulses.
+  ## Returns true if at least one body was newly clamped (or tightened in Pass 2).
+  sortCcdHits(w.scratch.ccdHits)
+  var anyClamped = false
+  for hi in 0 ..< w.scratch.ccdHits.len:
+    let hit = w.scratch.ccdHits[hi]
+    let ia = int(hit.bodyA)
+    let ib = int(hit.bodyB)
+    let dynA = w.arena.sims[ia].kind == btDynamic
+    let dynB = w.arena.sims[ib].kind == btDynamic
+    if not isPass2:
+      if hit.toi > w.scratch.ccdBodyToi[ia] or hit.toi > w.scratch.ccdBodyToi[ib]:
+        continue
+    else:
+      let canTightenA = dynA and hit.toi < w.scratch.ccdBodyToi[ia]
+      let canTightenB = dynB and hit.toi < w.scratch.ccdBodyToi[ib]
+      if not canTightenA and not canTightenB:
+        continue
+
+    if dynA and w.arena.isSleeping(ia):
+      w.wakeBody(w.arena.sims[ia].handle)
+    if dynB and w.arena.isSleeping(ib):
+      w.wakeBody(w.arena.sims[ib].handle)
+
+    if dynA and hit.toi < w.scratch.ccdBodyToi[ia]:
+      let prevToi = w.scratch.ccdBodyToi[ia]
+      let scale = if w.scratch.ccdBodyClamped[ia] != 0'u8 and prevToi > eps[T](): hit.toi / prevToi else: hit.toi
+      w.arena.states[ia].deltaPos = w.arena.states[ia].deltaPos * scale
+      w.arena.states[ia].deltaRotVec = w.arena.states[ia].deltaRotVec * scale
+      w.scratch.ccdBodyToi[ia] = hit.toi
+      w.scratch.ccdBodyClamped[ia] = 1'u8
+      anyClamped = true
+    if dynB and hit.toi < w.scratch.ccdBodyToi[ib]:
+      let prevToi = w.scratch.ccdBodyToi[ib]
+      let scale = if w.scratch.ccdBodyClamped[ib] != 0'u8 and prevToi > eps[T](): hit.toi / prevToi else: hit.toi
+      w.arena.states[ib].deltaPos = w.arena.states[ib].deltaPos * scale
+      w.arena.states[ib].deltaRotVec = w.arena.states[ib].deltaRotVec * scale
+      w.scratch.ccdBodyToi[ib] = hit.toi
+      w.scratch.ccdBodyClamped[ib] = 1'u8
+      anyClamped = true
+
+    w.applyCcdImpactImpulse(ia, ib, hit.normal, hit.pointA, hit.pointB)
+  anyClamped
+
+proc runRotationalCcd[T: SomeFloat](w: var PhysicsWorld[T]) =
+  ## Bilateral rotational swept CCD (Q-APCA) with two-tier broadphase,
+  ## deterministic radix-sorted pairs, ActiveEdges terrain seam filter,
+  ## chronological clamping, TOI-pose bilateral impulses, and piecewise Pass 2.
+  let nBodies = w.arena.len
+
+  # Fast O(N) early-out: 0 overhead when no awake dynamic ccdEnabled body exists
+  var hasCcdBody = false
+  for i in 0 ..< nBodies:
+    if w.arena.sims[i].kind == btDynamic and not w.arena.isSleeping(i) and w.arena.metas[i].ccdEnabled:
+      hasCcdBody = true
+      break
+  if not hasCcdBody:
+    return
+
+  w.scratch.ccdSweptAabbs.setLen(nBodies)
+  w.scratch.ccdBodyToi.setLen(nBodies)
+  w.scratch.ccdBodyClamped.setLen(nBodies)
+  w.scratch.ccdTriggered.setLen(0)
+  w.scratch.ccdFastDyn.setLen(0)
+  w.scratch.ccdPairs.setLen(0)
+  w.scratch.ccdHits.setLen(0)
+
+  # Stage 1: Inscribed-radius trigger check & swept rotational AABBs
+  for i in 0 ..< nBodies:
+    w.scratch.ccdBodyToi[i] = T(1)
+    w.scratch.ccdBodyClamped[i] = 0'u8
+    if w.arena.sims[i].kind != btDynamic or w.arena.isSleeping(i):
+      continue
+    let sim = w.arena.sims[i]
+    let disp = w.arena.states[i].deltaPos
+    let dTheta = w.arena.states[i].deltaRotVec
+    let dispLen = length(disp)
+    let thetaLen = length(dTheta)
+    let uW = if thetaLen > eps[T](): dTheta * (T(1) / thetaLen) else: zeroVec3[T]()
+
+    var innerR = T(1)
+    var rAxis = T(0)
+    var swept: Aabb[T]
+    case sim.colliderKind
+    of ckConvex:
+      innerR = innerRadius(sim.shape)
+      if thetaLen > eps[T]():
+        rAxis = computeAxisRadius(sim.shape, identityTransform[T](), sim.rot, uW)
+      let m = RigidMotion[T](
+        pos0: sim.pos, rot0: sim.rot, disp: disp, dTheta: dTheta, localXf: identityTransform[T](),
+      )
+      swept = sweptRotationalAabb(sim.shape, m)
+    of ckCompound:
+      let cmp = w.compounds[int(sim.staticColliderIdx)]
+      if cmp.children.len > 0:
+        innerR = T(Inf)
+        for ci in 0 ..< cmp.children.len:
+          let ch = cmp.children[ci]
+          innerR = min(innerR, innerRadius(ch.shape))
+          if thetaLen > eps[T]():
+            rAxis = max(rAxis, computeAxisRadius(ch.shape, ch.localXf, sim.rot, uW))
+          let m = RigidMotion[T](
+            pos0: sim.pos, rot0: sim.rot, disp: disp, dTheta: dTheta, localXf: ch.localXf,
+          )
+          let cab = sweptRotationalAabb(ch.shape, m)
+          swept = if ci == 0: cab else: merge(swept, cab)
+      else:
+        swept = w.computeBodyAabb(i)
+    else:
+      swept = w.computeBodyAabb(i)
+
+    w.scratch.ccdSweptAabbs[i] = swept
+    if w.arena.metas[i].ccdEnabled and (dispLen + rAxis * thetaLen > T(0.5) * innerR):
+      w.scratch.ccdTriggered.add(int32(i))
+    let pid = w.arena.metas[i].proxyId
+    if pid == NullProxy or not contains(w.bvh.fatBounds(pid), swept):
+      w.scratch.ccdFastDyn.add(int32(i))
+
+  if w.scratch.ccdTriggered.len == 0:
+    return
+
+  # Stage 2: Two-tier swept broadphase (persistent BVH + fast dynamic list)
+  for ti in 0 ..< w.scratch.ccdTriggered.len:
+    let ia = w.scratch.ccdTriggered[ti]
+    let abA = w.scratch.ccdSweptAabbs[int(ia)]
+    w.bvh.queryAabb(abA, w.scratch.ccdBvhIds, w.scratch.bvhStack)
+    for bi in 0 ..< w.scratch.ccdBvhIds.len:
+      let ib = w.scratch.ccdBvhIds[bi]
+      if ib == ia: continue
+      let p = if ia < ib: BodyPair(a: ia, b: ib) else: BodyPair(a: ib, b: ia)
+      w.scratch.ccdPairs.add(p)
+    for fi in 0 ..< w.scratch.ccdFastDyn.len:
+      let ib = w.scratch.ccdFastDyn[fi]
+      if ib == ia: continue
+      if overlaps(abA, w.scratch.ccdSweptAabbs[int(ib)]):
+        let p = if ia < ib: BodyPair(a: ia, b: ib) else: BodyPair(a: ib, b: ia)
+        w.scratch.ccdPairs.add(p)
+
+  if w.scratch.ccdPairs.len == 0:
+    return
+
+  # Radix-sort, deduplicate in-place, and filter joint-blocked pairs
+  sortBodyPairsRadix(w.scratch.ccdPairs, w.scratch.pairRadixBuf)
+  let wPtr = addr w
+  var uniqueLen = 0
+  for i in 0 ..< w.scratch.ccdPairs.len:
+    let p = w.scratch.ccdPairs[i]
+    if uniqueLen > 0 and w.scratch.ccdPairs[uniqueLen - 1] == p:
+      continue
+    if isPairBlockedByJoint(wPtr, p.a, p.b):
+      continue
+    w.scratch.ccdPairs[uniqueLen] = p
+    inc uniqueLen
+  w.scratch.ccdPairs.setLen(uniqueLen)
+
+  # Stage 3: Pass 1 bilateral Q-APCA evaluation
+  for pi in 0 ..< w.scratch.ccdPairs.len:
+    let p = w.scratch.ccdPairs[pi]
+    var hit: CcdHit[T]
+    if evalCcdPair(w, p.a, p.b, T(0), T(1), false, false, hit):
+      w.scratch.ccdHits.add(hit)
+
+  if w.scratch.ccdHits.len == 0:
+    return
+
+  # Stage 4: Chronological clamp + wake + TOI-pose impulse
+  let anyClamped = w.processCcdHits()
+  if not anyClamped:
+    return
+
+  # Stage 5: Pass 2 piecewise stale-partner re-sweep (bounded 1 extra pass)
+  w.scratch.ccdHits.setLen(0)
+  for pi in 0 ..< w.scratch.ccdPairs.len:
+    let p = w.scratch.ccdPairs[pi]
+    let ia = int(p.a)
+    let ib = int(p.b)
+    let cA = w.scratch.ccdBodyClamped[ia] != 0'u8
+    let cB = w.scratch.ccdBodyClamped[ib] != 0'u8
+    if cA and w.arena.sims[ib].kind == btDynamic and not w.arena.isSleeping(ib):
+      let tStop = w.scratch.ccdBodyToi[ia]
+      let tEndB = w.scratch.ccdBodyToi[ib]
+      if tEndB > tStop + eps[T]():
+        var hit: CcdHit[T]
+        if evalCcdPair(w, p.a, p.b, tStop, tEndB, true, false, hit):
+          w.scratch.ccdHits.add(hit)
+    if cB and w.arena.sims[ia].kind == btDynamic and not w.arena.isSleeping(ia):
+      let tStop = w.scratch.ccdBodyToi[ib]
+      let tEndA = w.scratch.ccdBodyToi[ia]
+      if tEndA > tStop + eps[T]():
+        var hit: CcdHit[T]
+        if evalCcdPair(w, p.a, p.b, tStop, tEndA, false, true, hit):
+          w.scratch.ccdHits.add(hit)
+
+  if w.scratch.ccdHits.len > 0:
+    discard w.processCcdHits(isPass2 = true)
+
 proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   let nBodies = w.arena.len
 
-  # 4. Opt-in Linear-Cast CCD clamp for fast bodies with ccdEnabled
-  for i in 0 ..< nBodies:
-    if w.arena.sims[i].kind != btDynamic or w.arena.isSleeping(i) or not w.arena.metas[i].ccdEnabled:
-      continue
-    let disp = w.arena.states[i].deltaPos
-    if lengthSq(disp) > eps[T]() * eps[T]():
-      let xf = transform(w.arena.sims[i].rot, w.arena.sims[i].pos)
-      var hit = WorldSweepHit[T](hit: false, body: InvalidBodyHandle, subShapeIdx: -1'i32, fraction: T(1))
-      if w.arena.sims[i].colliderKind == ckCompound:
-        let cmpIdx = int(w.arena.sims[i].staticColliderIdx)
-        for ci in 0 ..< w.compounds[cmpIdx].children.len:
-          let childXfW = xf * w.compounds[cmpIdx].children[ci].localXf
-          let ch = w.sweepShape(w.compounds[cmpIdx].children[ci].shape, childXfW, disp, hit.fraction, w.arena.sims[i].handle)
-          if ch.hit and ch.fraction < hit.fraction:
-            hit = ch
-      else:
-        hit = w.sweepShape(w.arena.sims[i].shape, xf, disp, T(1), w.arena.sims[i].handle)
-      if hit.hit and hit.fraction < T(1):
-        w.arena.states[i].deltaPos = disp * max(T(0), hit.fraction - T(1e-3))
-        let vn = dot(w.arena.states[i].linVel, hit.normal)
-        if vn < T(0):
-          w.arena.states[i].linVel = w.arena.states[i].linVel - hit.normal * vn
+  # 4. Opt-in Bilateral Rotational Swept CCD (Q-APCA)
+  w.runRotationalCcd()
 
   # 5. Commit positions, rotations, world inertia, clear forces, update persistent BVH
   let m = w.cfg.speculativeMargin

@@ -398,3 +398,12 @@ Answered in `051-slice13-preflight.md`:
 - Export `classifyPointOnTriangle*` in `tri_narrowphase.nim`, implement `src/nim_physics/collision/rotational_ccd.nim`, and integrate the zero-alloc bilateral rotational CCD pipeline + `sweepShapeRotational` in `world.nim` (and export in `nim_physics.nim`).
 - Implement `tests/test_slice13_rotational_ccd.nim` (`RCCD-1..RCCD-10` across `f32`/`f64`) and `rotational_ccd_blades` benchmark (`0.00 allocs/step`, exact `T=1..8` hashes).
 - Verify full `nimble test` (Debug, Release ARC, Release ORC) and extract, validate, and check in `universal-rotational-ccd3d-nim` v1.0.0 in Cartograph.
+
+## Done: Cycle 51 (Slot 3) — Build Slice 13 (Rotational Swept CCD & Bilateral World TOI)
+
+Implemented `src/nim_physics/collision/rotational_ccd.nim`, dual `src/`/`cg/` scale-aware GJK coplanar-tetrahedron fix (`universal-gjk-epa3d-nim` v1.1.1), exported `classifyPointOnTriangle*`, bilateral rotational TOI pipeline + `sweepShapeRotational` in `world.nim`, `RCCD-1..RCCD-10` (`tests/test_slice13_rotational_ccd.nim`), `rotational_ccd_blades` benchmark (`0.00 allocs/step`, exact `T=1..8` hashes), and extracted `universal-rotational-ccd3d-nim` v1.0.0. Recorded in `052-slice13-build-results.md`.
+
+## Discovered in Cycle 51 (Build Slice 13) — Next Research Queue
+
+1. **Speculative-contact vs TOI-pose interaction for high-speed `ccdEnabled` bodies:** Cap `pairSpec` to `cfg.speculativeMargin` for `ccdEnabled` pairs so `TGS_Soft` does not pre-solve high-speed rotational impacts at start-of-step `t = 0` poses before Q-APCA reaches the true TOI pose.
+2. **Parallel Pass-1 Q-APCA dispatch for large CCD scenes:** Parallelize Pass-1 `evalCcdPair` across `ForkJoinPool` threads with deterministic slot compaction before chronological sorting.

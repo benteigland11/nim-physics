@@ -186,10 +186,15 @@ func closestOnTriangle[T: SomeFloat](
 func pointOutsidePlane[T: SomeFloat](a, b, c, opp: Vec3[T]): int {.inline.} =
   ## Returns 1 if origin is strictly outside plane (a,b,c) relative to `opp`,
   ## -1 if inside/on, 0 if tetrahedron is degenerate (coplanar).
+  ## Scale-aware signed-volume degeneracy test prevents coplanar 4-simplices
+  ## on box faces from falsely reporting origin containment.
   let n = cross(b - a, c - a)
+  let nLenSq = dot(n, n)
   let signO = dot(-a, n)
   let signD = dot(opp - a, n)
-  if abs(signD) <= eps[T]() * eps[T]():
+  let scale = max(T(1), max(lengthSq(opp - a), lengthSq(-a)))
+  let coplanarTolSq = nLenSq * scale * (eps[T]() * eps[T]() * T(16))
+  if signD * signD <= coplanarTolSq:
     return 0
   if signO * signD < T(0): 1 else: -1
 
@@ -205,7 +210,7 @@ func closestOnTetrahedron[T: SomeFloat](
 
   var anyOutside = false
   var anyDegenerate = false
-  var bestSq = T(1e30)
+  var bestSq = T(Inf)
   var bestV = zeroVec3[T]()
   var bestVerts: array[4, GjkSimplexVertex[T]]
   var bestWeights: array[4, T]

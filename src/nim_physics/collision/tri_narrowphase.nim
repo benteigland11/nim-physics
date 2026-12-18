@@ -80,7 +80,7 @@ func closestPointOnTriangle*[T: SomeFloat](
   let w = vc * denom
   (a + ab * v + ac * w, 0)
 
-func classifyPointOnTriangle[T: SomeFloat](
+func classifyPointOnTriangle*[T: SomeFloat](
   p, a, b, c: Vec3[T];
 ): int {.inline, gcsafe.} =
   ## Classifies a point lying near/on triangle (a, b, c) into Voronoi region 0..6.

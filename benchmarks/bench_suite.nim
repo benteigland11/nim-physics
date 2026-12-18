@@ -898,6 +898,114 @@ proc runArticulationRagdollsBench[T: SomeFloat](
       hashHex: toHex(h, 16),
     ))
 
+proc runRotationalCcdBladesBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildBladesWorld(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.enableSleeping = false
+    cfg.substeps = 4
+    result = initWorld[T](cfg = cfg, initialBodyCap = 64)
+    result.reserveScratch(64, 512, 1024)
+    # Static tessellated trimesh basin (floor + 4 walls)
+    let verts = @[
+      vec3(T(-8), T(0), T(-8)), vec3(T(8), T(0), T(-8)),
+      vec3(T(8), T(0), T(8)), vec3(T(-8), T(0), T(8)),
+      vec3(T(-8), T(6), T(-8)), vec3(T(8), T(6), T(-8)),
+      vec3(T(8), T(6), T(8)), vec3(T(-8), T(6), T(8)),
+    ]
+    let tris = @[
+      [0'i32, 2'i32, 1'i32], [0'i32, 3'i32, 2'i32], # floor
+      [0'i32, 1'i32, 5'i32], [0'i32, 5'i32, 4'i32], # -z wall
+      [2'i32, 3'i32, 7'i32], [2'i32, 7'i32, 6'i32], # +z wall
+      [1'i32, 2'i32, 6'i32], [1'i32, 6'i32, 5'i32], # +x wall
+      [3'i32, 0'i32, 4'i32], [3'i32, 4'i32, 7'i32], # -x wall
+    ]
+    discard result.createStaticTriMeshBody(
+      buildStaticTriMesh(verts, tris), zeroVec3[T](), identityQuat[T](), T(0.3), T(0.5)
+    )
+    # 12 fast-spinning thin blades (ccdEnabled)
+    let bladeShape = boxShape(vec3(T(0.85), T(0.03), T(0.05)))
+    for k in 0 ..< 12:
+      let x = T((k mod 4) * 3) - T(4.5)
+      let z = T((k div 4) * 3) - T(3.0)
+      var bd = defaultBodyDef(bladeShape, btDynamic, vec3(x, T(1.5 + float(k mod 3) * 0.6), z), mass = T(1.2))
+      bd.linVel = vec3(T(18.0 * (if k mod 2 == 0: 1.0 else: -1.0)), T(-12.0), T(10.0 * (if k mod 3 == 0: -1.0 else: 1.0)))
+      bd.angVel = vec3(T(8.0), T(25.0), T(38.0))
+      bd.restitution = T(0.5)
+      bd.friction = T(0.3)
+      bd.ccdEnabled = true
+      discard result.createBody(bd)
+    # 12 dynamic tumbling target boxes (ccdEnabled)
+    let boxS = boxShape(vec3(T(0.28), T(0.18), T(0.22)))
+    for k in 0 ..< 12:
+      let x = T((k mod 4) * 3) - T(3.5)
+      let z = T((k div 4) * 3) - T(2.0)
+      var bd = defaultBodyDef(boxS, btDynamic, vec3(x, T(1.0 + float(k mod 2) * 0.8), z), mass = T(1.5))
+      bd.linVel = vec3(T(-14.0 * (if k mod 2 == 0: 1.0 else: -1.0)), T(4.0), T(-8.0))
+      bd.angVel = vec3(T(15.0), T(-20.0), T(12.0))
+      bd.restitution = T(0.4)
+      bd.friction = T(0.3)
+      bd.ccdEnabled = true
+      discard result.createBody(bd)
+
+  let dt = T(1.0 / 60.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+  var refHash = 0'u64
+
+  block:
+    var w = buildBladesWorld()
+    for _ in 0 ..< warmup:
+      w.step(dt)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.step(dt)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    refHash = worldStateHash(w)
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "rotational_ccd_blades",
+      prec: precName,
+      threads: 1,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(refHash, 16),
+    ))
+
+  for nt in selectedThreadCounts(opt):
+    var w = buildBladesWorld()
+    var pool = initForkJoinPool(nt)
+    for _ in 0 ..< warmup:
+      w.stepParallel(dt, pool)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.stepParallel(dt, pool)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    let h = worldStateHash(w)
+    pool.shutdown()
+    if opt.validateHashes and h != refHash:
+      echo "HASH MISMATCH rotational_ccd_blades (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "rotational_ccd_blades_par",
+      prec: precName,
+      threads: nt,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(h, 16),
+    ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -934,6 +1042,8 @@ proc runAllForPrec[T: SomeFloat](
     runCompoundTablesBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "articulation_ragdolls_8"):
     runArticulationRagdollsBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "rotational_ccd_blades"):
+    runRotationalCcdBladesBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

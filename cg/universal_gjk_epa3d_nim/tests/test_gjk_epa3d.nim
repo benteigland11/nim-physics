@@ -59,5 +59,43 @@ proc runSuite[T: SomeFloat](label: string) =
       check e.status == esConverged
       check abs(e.depth - T(0.05)) < (when T is float32: T(1e-4) else: T(1e-9))
 
+
+    test "scale-aware coplanar tetrahedron avoids false positives on separated boxes":
+      var state = 0x9E3779B97F4A7C15'u64
+      proc nextU64(): uint64 =
+        state = state + 0x9E3779B97F4A7C15'u64
+        var z = state
+        z = (z xor (z shr 30)) * 0xBF58476D1CE4E5B9'u64
+        z = (z xor (z shr 27)) * 0x94D049BB133111EB'u64
+        z xor (z shr 31)
+      proc randSigned(): T =
+        T(float64(nextU64() shr 11) * (1.0 / float64(1'u64 shl 53)) * 2.0 - 1.0)
+      proc rotVec(ax: Vec3[T]; ang: T; v: Vec3[T]): Vec3[T] =
+        let c = cos(ang)
+        let s = sin(ang)
+        v * c + cross(ax, v) * s + ax * (dot(ax, v) * (T(1) - c))
+      let heA = vec3(T(1.5), T(0.4), T(0.8))
+      let heB = vec3(T(0.6), T(1.2), T(0.5))
+      var falsePos = 0
+      for trial in 0 ..< 1000:
+        var ax = vec3(randSigned(), randSigned(), randSigned())
+        let al = length(ax)
+        if al < T(1e-4): ax = vec3(T(0), T(1), T(0))
+        else: ax = ax * (T(1) / al)
+        let ang = randSigned() * T(PI)
+        let gap = T(0.05) + abs(randSigned()) * T(0.25)
+        let radA = length(heA)
+        let radB = length(heB)
+        let cB = vec3(radA + radB + gap, randSigned() * T(0.5), randSigned() * T(0.5))
+        let sA: SupportFn[T] = proc(d: Vec3[T]): Vec3[T] =
+          let ld = rotVec(ax, -ang, d)
+          rotVec(ax, ang, boxSupport(zeroVec3[T](), heA, ld))
+        let sB: SupportFn[T] = proc(d: Vec3[T]): Vec3[T] =
+          boxSupport(cB, heB, d)
+        let g = gjkClosestPoints(sA, sB, vec3(T(-1), T(0), T(0)))
+        if g.intersecting or g.distance < gap * T(0.5):
+          inc falsePos
+      check falsePos == 0
+
 runSuite[float32]("float32")
 runSuite[float64]("float64")
