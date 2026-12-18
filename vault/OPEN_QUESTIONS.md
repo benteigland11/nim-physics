@@ -280,3 +280,17 @@ Completed in `040-slice10-build-results.md`:
 
 1. **Compound Shapes & Multi-Shape Bodies** — `skCompound` (static/dynamic multi-convex assemblies with per-child local transforms, exact composite inertia via parallel-axis theorem, BVH/leaf narrowphase dispatch) vs **Reduced-Coordinate Articulations (Featherstone ABA)** for high-mass-ratio robotics & zero-stretch chains.
 2. **Exact-Momentum Anisotropic Rigid-Body Rotation in `PhysicsWorld`** — investigate why `gmSplitting` diverged in `world.nim` `integrateBodyForces` (it discarded the updated `qt` and only kept `wt`!) and whether symplectic splitting can restore `< 1e-6` angular-momentum conservation for free anisotropic tumbling bodies.
+
+## Done: Cycle 40 (Slot 0) — Compound Shapes, Composite Inertia & BVH Child Dispatch
+
+Answered in `041-compound-shapes-composite-inertia-and-bvh-dispatch.md`:
+- Prioritized **Compound Shapes (`ckCompound`)** for Build Slice 11 over Featherstone ABA (unlocks non-convex dynamic bodies engine-wide with zero `BodyState`/`TGS_Soft` overhead, and serves as prerequisite for articulated links).
+- Audited `arena.nim` `computeBodyInvInertia`: caught unnormalized `skCapsule` inertia approximation (derived exact cylinder+hemisphere parallel-axis formula) and coarse `skConvexHull` cube fallback.
+- Verified Steiner parallel-axis theorem + cyclic Jacobi 3×3 symmetric eigensolver in Nim 2.4.4 (`-d:release --mm:arc`): 10k-matrix stress `maxRecon = 6.248e-7` (f32) / `1.486e-15` (f64), `minDet = +1`, `229–322 ns/call`; 8-octant solid box invariance `4.664e-8` (f32) / `8.687e-17` (f64).
+- Measured child-AABB dispatch crossover (`N = 2..128`, 100k queries): `N <= 4` linear scan (`≤ 7.0 ns`), `N > 4` flat BVH (`2.51×` at `N=8` to `7.42×` at `N=64`).
+- Audited all 24 `universal-*-nim` Cartograph widgets: reuse `universal-contact-manifold3d-nim` (`clusterContactsByNormalInto`), `universal-aabb3d-nim`, `universal-quat3d-nim`; proposed new `universal-inertia3d-nim` / `universal-sym-eigen3x3-nim` extraction.
+
+### Next: Cycle 41 (Slot 1 — Compound Narrowphase, Multi-Leg Stability & Edge Cases)
+1. Prototype `Compound vs Convex`, `Compound vs Compound` (dual-BVH vs child-loop), and `Compound vs TriMesh` in Nim 2.4.4 with `TGS_Soft`: verify 4-legged table, 8-legged assembly, L-bracket floor+wall corner, and dynamic-compound-on-compound stacking stability (4 vs 8 manifolds, per-child `featureId` warm starting).
+2. Tighten Jacobi per-entry stopping criteria to eliminate the 16-sweep tail on $10^6$-anisotropy tensors; evaluate exact Kallay (2006) tetrahedral inertia for `skConvexHull` and rotated-compound broadphase AABB tightness.
+3. Check whether the `gmSplitting` quaternion-discard bug in `world.nim` `integrateBodyForces` should be fixed alongside Slice 11 or deferred.
