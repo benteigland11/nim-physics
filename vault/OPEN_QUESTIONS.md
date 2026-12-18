@@ -197,7 +197,8 @@ Answered in `021-benchmark-suite-and-alloc-audit.md`, `022-deterministic-paralle
 ## Post-Slice-6 Queue (Cycles 24–26 -> Build Slice 7)
 
 1. ~~**Swept Thin-Shell / Cloth CCD:**~~ **Researched in Cycle 24 (`025-swept-thin-shell-cloth-ccd.md`)** — Capped-gap Additive CCD + fixed-stack Tight Inclusion oracle + `DynamicBvh3D` swept broadphase + momentum-conserving XPBD projection finalized for Build Slice 7 (`universal-thin-shell-ccd-nim`).
-2. **Wide-4 SIMD Constraint Kernels:** Explicit AVX2/SSE2/NEON wide-4 lane packing over colored 24-color rigid contact buckets and hypergraph-colored SNH tet buckets to unlock true `float32` throughput gains over scalar `float64`.
+2. ~~**Wide-4 SIMD Constraint Kernels & Intra-Island Parallelism:**~~ **Researched in Cycle 25 (`026-wide-simd-and-intra-island-parallelism.md`)** — Explicit SSE2/AVX2 Wide-4 AoSoA `TGS_Soft` (3.00× f32, 2.10× f64) & SNH (1.51× f32) + intra-island graph-colored `ForkJoinPool` dispatch (7.65×–7.70× at T=8 on 1 giant island, 100% bitwise exact, 0 allocs/step) finalized for Build Slice 7 (`universal-simd4-nim`).
+3. **Cycle 26 (Slot 2) — Build Slice 7 Pre-Flight:** Unify Cycle 24 (Swept Thin-Shell / Cloth CCD, `universal-thin-shell-ccd-nim`) and Cycle 25 (Wide-4 SIMD & Intra-Island Colored Parallelism, `universal-simd4-nim`) into an end-to-end Build Slice 7 API, invariant test plan, and Cartograph extraction checklist for Cycle 27.
 
 ## Discovered in Cycle 23 (Build Slice 6)
 
