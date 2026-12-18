@@ -375,5 +375,14 @@ Answered in `049-rotational-swept-ccd-and-conservative-advancement.md`:
 - Uncovered a latent coplanar-tetrahedron degeneracy bug in `src/nim_physics/collision/gjk_epa.nim` (`pointOutsidePlane` comparing volume to `eps^2`), causing 3/20,200 false-positive GJK intersections in `f32` (and 4/250,000 in `f64` at 12.86 cm separation); scheduled scale-aware fix for Build Slice 13.
 - Audited Cartograph: confirmed no rigid rotational CA/TOI widget exists; planned reuse of `universal-quat3d-nim`/`universal-aabb3d-nim`/`universal-gjk-epa3d-nim` and extraction of `universal-rotational-ccd3d-nim` v1.0.0.
 
-### Next: Cycle 49 (Slot 1 — World-Level Rotational CCD Integration, Compound/TriMesh Sweeps & Post-TOI Response)
-- Design dynamic–dynamic bilateral TOI ordering, rotational sweeps against `ckTriMesh`/`ckHeightField`/`ckCompound`, joint `deltaPos`+`deltaRotVec` clamping & impact velocity projection, and zero-allocation scratch layout.
+## Done: Cycle 49 (Slot 1) — World-Level Rotational CCD Pipeline, Compound/TriMesh/HeightField Sweeps & Post-TOI Response
+
+Answered in `050-world-rotational-ccd-pipeline-and-post-toi-response.md`:
+- Audited `world.nim` `finishStepPostSolve` & `sweepShape` (7 flaws caught, including heap `{.closure.}` allocations in `gjkClosestShapes` and `seq` allocations in triangle sweeps).
+- Built zero-allocation generic `gjkClosestDirect[T, SA, SB]` (with scale-aware `pointOutsidePlane` fix) + stack-only `TriShape[T]` in `vault/prototypes/rot_ccd_world_proto.nim`: **6.62 µs (`f32`) / 6.79 µs (`f64`)** per bilateral tumbling query (**2.18×–2.35× faster** than Cycle 48), **`0 B` heap allocs** across 500 queries.
+- Designed & verified: $0.5 r_{\text{inner}}$ trigger threshold, two-tier swept broadphase (persistent BVH + `ccdFastDyn`), deterministic `(toi, bodyA, bodyB)` bilateral clamping of BOTH `deltaPos` & `deltaRotVec` (zero post-clamp penetration without arbitrary `-1e-3` backoff), piecewise 2-pass stale-partner re-sweep, and exact bilateral TOI impact impulses (`|dP|=7.11e-15`, `|dL|=2.40e-15`, `dKE=-9.09e-13` for $e=1$ in `f64`; strictly dissipative for $e<1$).
+- Caught & solved the **resting-contact internal-edge seam ghost-hit trap** on flat tessellated `ckTriMesh`/`ckHeightField` via `classifyTriRegion` + `fixupInternalEdgeNormal` + approach-velocity filter (`validHits=0, ghostRejected=1` while genuine impacts still catch cleanly).
+
+### Next: Cycle 50 (Slot 2 — Build Slice 13 Pre-Flight Spec, `gjk_epa.nim` Fix Audit & `CCD-1..CCD-10` Invariant Plan)
+- Audit live `gjk_epa.nim`, `queries.nim`, `world.nim`, `arena.nim`, and `cg/universal_gjk_epa3d_nim` for integration traps.
+- Freeze exact module APIs (`collision/rotational_ccd.nim`, `PhysicsWorld` `finishStepPostSolve` CCD pass, `WorldScratch` fields, `SolverConfig` CCD knobs), `CCD-1..CCD-10` numerical invariant gates, and `universal-rotational-ccd3d-nim` Cartograph extraction spec.
