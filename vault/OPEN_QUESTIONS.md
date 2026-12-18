@@ -205,3 +205,12 @@ Implemented Layer 5 soft bodies (`src/nim_physics/soft/{mesh,spatial_hash,constr
 - Nim 2.4.4 `system.AllocStats` has unexported `allocCount`/`deallocCount` fields; parse `$(getAllocStats() - s0)` under `-d:nimAllocStats`, and always separate allocation-audit runs from timing runs (+13% atomic overhead on high-alloc loops).
 - All 18/18 Layer 1–5 benchmark scenes are bit-for-bit identical between `--mm:arc` and `--mm:orc`.
 - Cartograph extraction candidate for Build Slice 6: `universal-bench-stats-nim` (zero benchmarking/stats widgets exist in `.cartograph/library/`).
+
+## Discovered in Cycle 21
+
+- Nim 2.4.4 `std/threads` does not exist (`Thread`/`createThread`/`joinThread` are in `system` under `--threads:on`, and `std/atomics` uses `moAcquireRelease`).
+- Guarding `Cond.broadcast` with `parkedWorkers.load(moAcquire) > 0` cuts `ForkJoinPool` barrier latency by **11.8×–40.8×** (`0.24 µs` T=2, `0.71 µs` T=4, `1.51 µs` T=8 vs `9.8–17.8 µs` condvar).
+- Per-island LPT-sorted parallel `TGS_Soft` stepping achieves **6.20×–7.21× solve speedup** (up to 90% efficiency on 8 cores) and **3.16×–3.25× total frame speedup** with **100% bitwise equality** against serial `PhysicsWorld.step` across `T = 1, 2, 4, 8`, `f32/f64`, and `ARC/ORC`—provided serial and parallel paths share identical single-constraint helper procs (even `sep / h` vs `sep * (1/h)` breaks 1-ULP equality).
+- 6-tet Freudenthal meshes need **6–8 fewer hypergraph colors** (29–30) than 5-tet Kuhn meshes (37–38); cloth 4-vertex dihedral hinges stay constant at **18 colors** across `16×16` to `64×64`.
+- Parallel colored Coupled 2×2 Block SNH XPBD is 100% bitwise-deterministic across `T = 1, 2, 4, 8` (`ARC/ORC`), reaching `2.60×` at 8,640 tets and `3.64×` at 20,480 tets; use `minParallelBucket = 128` to avoid false-sharing slowdowns on small color buckets.
+- Cartograph extraction candidates for Build Slice 6: `universal-fork-join-pool-nim` and `universal-hypergraph-coloring-nim` (neither exists in `.cartograph/library/`; `universal-graph-coloring-nim` is 2-endpoint 64-color only).
