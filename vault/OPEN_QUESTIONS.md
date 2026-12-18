@@ -38,10 +38,14 @@ Answered in `009-islands-sleeping-and-graph-coloring.md` (Union-Find vs Box2D v3
 
 Answered in `010-soft-bodies-xpbd-and-fields.md` (Small Steps XPBD vs multi-iteration, local-origin `deltaPos` precision at `1e6 m`, signed tet volume vs Jolt's unsigned inversion explosion, Stable Neo-Hookean, dihedral bending + LRA, Müller 2020 two-way rigid–soft coupling, conservative vs non-conservative force fields).
 
-## Next: Cycle 10 (Slot 2) → Cycle 11 (Slot 3, Build Slice 3: Collision & Broadphase)
+## Done: Cycle 10 (Slot 2) — Build Slice 3 Pre-Flight (Collision & Broadphase)
 
-- **Cycle 10 (Slot 2):** Build Slice 3 Pre-Flight checklist (Dynamic AABB Tree, GJK/EPA with float64 polytope promotion test, SAT/clipping 4-point contact manifolds, Cartograph extraction plan).
-- **Cycle 11 (Slot 3):** Build Slice 3 implementation & invariant verification.
+Answered in `011-collision-slice3-preflight.md` (Catto 2025 single-descent greedy SAH + local SAH rotations, empirical Nim 2.4.4 EPA `float64` polytope promotion & local-origin shift benchmark achieving 800/800 convergence, finalized `src/nim_physics/collision/` API & C-1..C-9 tolerances, Cartograph search & extraction plan).
+
+## Next: Cycle 11 (Slot 3, Build Slice 3: Collision & Broadphase) → Cycle 12–15 (Layer 3 Rigid Body Dynamics & TGS_Soft Solver)
+
+- **Cycle 11 (Slot 3):** Implement Build Slice 3 (`src/nim_physics/collision/{shapes,broadphase,manifold,gjk_epa,analytic}.nim`, `tests/test_collision.nim`), verify C-1..C-9 across f32/f64/ARC/ORC/Release, and extract `universal-dynamic-bvh3d-nim` and `universal-gjk-epa3d-nim` to Cartograph.
+- **Cycle 12 (Slot 0):** Research & spec for Layer 3 Rigid Body World & `TGS_Soft` contact solver integration (bridging `005`, `006`, `009` into Build Slice 4).
 
 ## Discovered in Cycle 0
 
@@ -60,7 +64,7 @@ Answered in `010-soft-bodies-xpbd-and-fields.md` (Small Steps XPBD vs multi-iter
 ## Discovered in Cycle 2
 
 - Build Slice 1 (Cycle 3) Cartograph extraction: `cartograph notes --language nim --domain universal` requires pure `func`, `std/` imports, no `echo`/`quit`/FFI/globals, and generic naming with zero widget-to-widget dependencies — design Slice 1 math modules cleanly so a self-contained widget (e.g. `universal-quat3d-nim` or `universal-aabb3d-nim`) extracts cleanly.
-- Convex-hull EPA horizon robustness in `float32`: evaluate whether promoting internal EPA polytope arithmetic to `float64` (even in `float32` worlds) eliminates coplanar horizon failures at negligible cost.
+- ~~Convex-hull EPA horizon robustness in `float32`: evaluate whether promoting internal EPA polytope arithmetic to `float64` (even in `float32` worlds) eliminates coplanar horizon failures at negligible cost.~~ — resolved in Cycle 10 (note 011 §3): `float64` polytope promotion gives 17.8× mean / 65.1× max error reduction on thin slabs for +7–16% runtime, paired with mandatory local-origin shifting (6,774× gain at `10,000 m`) and strict CCW horizon winding.
 - ~~Speculative contacts vs continuous collision detection (CCD / conservative advancement)~~ — resolved in Cycle 5 (note 006 §4): speculative contacts native in `TGS_Soft` by default, opt-in linear-cast CCD for extreme speeds.
 
 ## Discovered in Cycle 3 (Build Slice 1)
@@ -96,3 +100,9 @@ Answered in `010-soft-bodies-xpbd-and-fields.md` (Small Steps XPBD vs multi-iter
 - Jolt's `SoftBodyMotionProperties::ApplyVolumeConstraints` uses unsigned `abs(6V) - 6V0` without a gradient sign: empirical Nim 2.4.4 tests show it traps inverted tets at `-1.0 * 6V0` and explodes to `-2.64e+13` at `-1.2 * 6V0`. Signed `6V - 6V0` (and Stable Neo-Hookean) recovers cleanly to `+1.0000` from all collapsed/inverted states.
 - Local-origin `deltaPos` vertex storage is mandatory for `float32` soft bodies at large world offsets (`1e6 m`: absolute coords lose 4 orders of magnitude in velocity accuracy, `3.983e-01 m/s` vs `3.120e-05 m/s`).
 - Cartograph extraction candidates for Layer 5: `universal-xpbd-constraints-nim` and `universal-force-fields-nim`.
+
+## Discovered in Cycle 10 (Build Slice 3 Pre-Flight)
+
+- EPA `float64` polytope promotion alone does not protect `float32` shapes far from the origin (`10,000 m` still loses `4.79e-4 m` if support points are formed in world coords); local-origin shifting (`centerA = 0`) is mandatory and restores `7.07e-8 m` mean accuracy.
+- Flipping new EPA horizon face normals via `if dot(n, v0) < 0` corrupts grazing-contact hulls (`maxErr = 1.82 m`); EPA must seed strictly from GJK's origin-containing simplex, orient initial tet faces outward from the interior centroid, and preserve CCW horizon winding `(u, v, w)`.
+- Cartograph extraction targets for Build Slice 3 (Cycle 11): `universal-dynamic-bvh3d-nim`, `universal-gjk-epa3d-nim`, and stretch `universal-contact-manifold3d-nim`.
