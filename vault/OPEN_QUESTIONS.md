@@ -338,3 +338,14 @@ Answered in `045-featherstone-aba-spatial-algebra-and-articulations.md`:
 - Prototype $O(n)$ impulse-response / operational-space inverse inertia ($J M^{-1} J^T$ via Featherstone impulse propagation) to couple reduced-coordinate articulations with `TGS_Soft` contacts (static/trimesh/heightfield/compound/maximal rigid bodies).
 - Design 1-DOF joint limits & 3-DOF spherical swing-twist cone limits (reusing `universal-swing-twist3d-nim`) inside the impulse loop.
 - Benchmark coupled articulation–contact stacks/ragdolls and verify `0.00 allocs/step` scratch layout.
+
+## Done: Cycle 45 (Slot 1) — Articulation Impulse Coupling, Joint Limits & `TGS_Soft` World Integration
+
+Answered in `046-articulation-impulse-coupling-limits-and-world-integration.md`:
+- Implemented and verified $O(d)/O(n)$ Featherstone impulse propagation (`querySpatialImpulseResponse`, `queryJointInvMass1/3`, `applyImpulseFullTree`, `queryPairSpatialInvMass`) reusing Pass 2's cached `U1/D1/U3/D3inv/cholBase` factors at `0 B` heap delta over 1,000 steps; exact to `1.78e-15`–`3.55e-15` (`f64`) / `1.43e-6`–`3.82e-6` (`f32`) against dense RNEA $M^{-1}$ across fixed & floating bases and cross-branch self-collision.
+- Verified 3-DOF spherical swing-twist limit Jacobians reusing Cartograph `universal-swing-twist3d-nim` (`jBody = rotate(conj(qi), axisLocal * scale)`) against central finite differences (`2.60e-9` swing, `1.44e-10` twist in `f64`).
+- Verified elastic floating-base articulation ↔ free maximal rigid body collision (`vnErr 5.21e-16`, `dP 5.78e-16`, `dL 3.10e-16`, `dKE 6.75e-16`), 7-link floating ragdoll drop with 1-DOF + 3-DOF limits & 2×2 Coulomb friction (`2.60 mm` max pen, `0.064 ms/frame` `f32`), and proved keeping implicit $\tilde{M}^{-1}$ in the impulse pass cuts stiff-PD contact sag **6.4×** (`63.8 mm` vs `407.8 mm`, or `0.00 mm` with hard Baumgarte) at zero extra factorizations.
+
+### Next: Cycle 46 (Slot 2 — Build Slice 12 Pre-Flight Spec)
+- Audit live `world.nim`, `arena.nim`, `determinism.nim`, and `bench_suite.nim` for exact `Articulation[T]` integration points and traps.
+- Freeze public APIs for `spatial.nim`, `articulation.nim`, `PhysicsWorld` articulation hooks, `ART-1..ART-10` invariant gates, and `universal-featherstone-aba-nim` Cartograph extraction.
