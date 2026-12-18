@@ -86,6 +86,7 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 | Anti-tunneling / CCD | Native speculative contacts inside `TGS_Soft` by default; opt-in per-body linear-cast CCD for extreme-speed bodies | Note 006 §4 (Jolt `LinearCast` + Box2D v3 speculative model) |
 | Determinism | Tier 1 default: `-ffp-contract=off` in `config.nims`, ban `-ffast-math`, zero internal RNG, canonical ID ordering, FNV-1a 64-bit state hashing (`-0.0` normalized); Tier 2 future opt-in pure-Nim transcendentals | Note 007 §§2–3 (Box2D v3 / Jolt / Rapier; empirically verified bitwise identity across Debug, Release, Danger, and `-march=native` on Nim 2.4.4 + GCC 14.2.0) |
 | Islands, sleeping & graph coloring | Serial Union-Find (upgradeable to Box2D v3 persistent islands); Jolt 3-point bounding-sphere per-island sleeping; Box2D v3 24-color greedy bitmask constraint graph (20 dyn + 3 static-last + 1 overflow), scalar-colored first + explicit SIMD later | Note 009 §§1–3 (Nim 2.4.4 ARC bench: 12 µs coloring, 17 µs UF on 1k bodies; scalar-colored 1.04–1.15x faster & bitwise identical to wide-4; naive `array[4, T]` auto-vec slower) |
+| Layer 5 Soft bodies & fields | Small Steps XPBD in local-origin `deltaPos` coords; signed tet volume + Stable Neo-Hookean; Müller 2020 generalized-inv-mass rigid–soft coupling; conservative vs dissipative force fields | Note 010 §§1–7 (Nim 2.4.4 ARC bench: 20sub×1it 0.23% chain err; `1e6 m` f32 parity; signed tet recovers from `-1.2*V0` where unsigned explodes; `|dP|=|dL|=0`) |
 
 ## Current Implemented Surface
 

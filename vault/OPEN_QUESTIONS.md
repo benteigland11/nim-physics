@@ -34,9 +34,12 @@ Implemented Layer 1 (`config.nims`, `src/nim_physics/{determinism,integrators,ro
 
 Answered in `009-islands-sleeping-and-graph-coloring.md` (Union-Find vs Box2D v3 persistent islands, Jolt 3-point bounding-sphere per-island sleeping, Box2D v3 24-color bitmask graph coloring with static-last priority, and Nim 2.4.4 ARC empirical benchmarks showing naive `array[4, T]` auto-vec is slower than scalar-colored while proving `0.000e+00` bitwise equivalence).
 
-## Next: Cycle 9–10 (Slots 1–2) → Cycle 11 (Slot 3, Build Slice 3: Collision & Broadphase)
+## Done: Cycle 9 (Slot 1) — Soft bodies (XPBD), two-way rigid–soft coupling & force fields
 
-- **Cycle 9 (Slot 1):** Soft bodies / fields layer (XPBD with `deltaPos`, distance/volume/bending constraints, two-way rigid–soft coupling).
+Answered in `010-soft-bodies-xpbd-and-fields.md` (Small Steps XPBD vs multi-iteration, local-origin `deltaPos` precision at `1e6 m`, signed tet volume vs Jolt's unsigned inversion explosion, Stable Neo-Hookean, dihedral bending + LRA, Müller 2020 two-way rigid–soft coupling, conservative vs non-conservative force fields).
+
+## Next: Cycle 10 (Slot 2) → Cycle 11 (Slot 3, Build Slice 3: Collision & Broadphase)
+
 - **Cycle 10 (Slot 2):** Build Slice 3 Pre-Flight checklist (Dynamic AABB Tree, GJK/EPA with float64 polytope promotion test, SAT/clipping 4-point contact manifolds, Cartograph extraction plan).
 - **Cycle 11 (Slot 3):** Build Slice 3 implementation & invariant verification.
 
@@ -49,7 +52,7 @@ Answered in `009-islands-sleeping-and-graph-coloring.md` (Union-Find vs Box2D v3
 ## Discovered in Cycle 1
 
 - Build order: Slice 2 (integrators, rotation dynamics) depends on Slice 1 `Quat`/`Mat3`; cycle 3 builds Slice 1, cycle 7 should build Slice 2 unless collision (note 003) is judged more urgent.
-- Yoshida4 takes negative substeps: define how it may interact with force fields that have state (springs with damping, contacts) — likely forbid outside conservative fields.
+- ~~Yoshida4 takes negative substeps: define how it may interact with force fields that have state (springs with damping, contacts) — likely forbid outside conservative fields.~~ — resolved in Cycle 9 (note 010 §6): force fields split into conservative vs velocity-dependent/dissipative; `Yoshida4` restricted to conservative fields.
 - Does `gmImplicitEuler` with 2–3 Newton iterations materially reduce the |L| loss seen with 1 iteration (0.727 after 100 s)? Measure in Slice 2.
 - Splitting mode with external torques and contacts: Strang half-kicks around the free flow — confirm order 2 and interaction with the velocity-level constraint solver.
 - Buss 2000 higher-order rotation integrators: worth comparing against splitting for scientific mode later.
@@ -87,3 +90,9 @@ Answered in `009-islands-sleeping-and-graph-coloring.md` (Union-Find vs Box2D v3
 - Nim 2.4.4 + GCC 14.2.0 does not profitably auto-vectorize naive `array[4, T]` gather-solve-scatter constraint kernels (0.73×–0.84× in f32, 0.22×–0.77× in f64 on baseline SSE2), independently reproducing Erin Catto's Box2D v3 finding; future SIMD batching must use explicit SSE2/AVX2/NEON intrinsics on full 3D 4-point contact manifolds.
 - Dynamic–static constraints should be colored into reserved high-index priority colors (`20..22` out of `24`) so ground/wall contacts solve last in Gauss-Seidel order, reducing floor push-through.
 - Cartograph extraction candidates for Layer 3: `universal-union-find-nim` and `universal-graph-coloring-nim`.
+
+## Discovered in Cycle 9
+
+- Jolt's `SoftBodyMotionProperties::ApplyVolumeConstraints` uses unsigned `abs(6V) - 6V0` without a gradient sign: empirical Nim 2.4.4 tests show it traps inverted tets at `-1.0 * 6V0` and explodes to `-2.64e+13` at `-1.2 * 6V0`. Signed `6V - 6V0` (and Stable Neo-Hookean) recovers cleanly to `+1.0000` from all collapsed/inverted states.
+- Local-origin `deltaPos` vertex storage is mandatory for `float32` soft bodies at large world offsets (`1e6 m`: absolute coords lose 4 orders of magnitude in velocity accuracy, `3.983e-01 m/s` vs `3.120e-05 m/s`).
+- Cartograph extraction candidates for Layer 5: `universal-xpbd-constraints-nim` and `universal-force-fields-nim`.
