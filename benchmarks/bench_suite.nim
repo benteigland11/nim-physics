@@ -84,7 +84,9 @@ proc buildMultiIslandPyramids[T: SomeFloat](numIslands, layers: int): PhysicsWor
 proc buildMultiIslandRagdolls[T: SomeFloat](numChains, linksPerChain: int): PhysicsWorld[T] =
   var cfg = defaultSolverConfig[T]()
   cfg.enableSleeping = false
-  result = initWorld[T](cfg = cfg, initialBodyCap = numChains * linksPerChain + 4)
+  let nBodies = numChains * linksPerChain + 4
+  result = initWorld[T](cfg = cfg, initialBodyCap = nBodies)
+  result.reserveScratch(nBodies, nBodies * 8, nBodies * 8)
 
   var gDef = defaultBodyDef[T](boxShape(vec3(T(200), T(1), T(200))), btStatic)
   gDef.pos = vec3(T(0), T(-1), T(0))
@@ -581,6 +583,108 @@ proc runClothSweptCcd[T: SomeFloat](
     hashHex: toHex(hashSoftBody(sb), 16),
   ))
 
+proc runClothSweptCcdPar[T: SomeFloat](
+  precName: string;
+  nGrid: int;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  var cfg = defaultSoftSolverConfig[T]()
+  cfg.substeps = 4
+  cfg.contactPasses = 1
+  cfg.enableSweptCcd = true
+  cfg.friction = T(0.4)
+  let floorPl = [softPlane(vec3(T(0), T(1), T(0)), T(0))]
+  let dt = T(1.0 / 60.0)
+  let warmup = min(opt.warmup, 5)
+  let frames = min(opt.frames, 20)
+
+  var refHash = 0'u64
+  for t in [1, 2, 4, 8]:
+    let cm = clothGrid[T](nGrid, nGrid, T(2.0), T(2.0), vec3(T(0), T(0.6), T(0)))
+    var sb = initClothSoftBody(cm, T(0.5), T(0.0), T(1e-3), T(0.01))
+    sb.pinVertex(0)
+    sb.pinVertex(nGrid)
+    var pool = initForkJoinPool(t)
+    for _ in 0 ..< warmup:
+      stepSoftBodyParallel(sb, dt, pool, planes = floorPl, cfg = cfg, minParallelBucket = 32)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        stepSoftBodyParallel(sb, dt, pool, planes = floorPl, cfg = cfg, minParallelBucket = 32)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    let h = hashSoftBody(sb)
+    pool.shutdown()
+    if t == 1:
+      refHash = h
+    elif opt.validateHashes and h != refHash:
+      hashOk = false
+      echo "HASH MISMATCH cloth_swept_ccd_par ", precName, " T=", t,
+           " expected=", toHex(refHash, 16), " got=", toHex(h, 16)
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "cloth_swept_ccd_par_" & $nGrid & "x" & $nGrid,
+      prec: precName,
+      threads: t,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(h, 16),
+    ))
+
+proc runTerrainHeightFieldBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+) =
+  var cfg = defaultSolverConfig[T]()
+  cfg.enableSleeping = false
+  let nBoxes = 16
+  var w = initWorld[T](cfg = cfg, initialBodyCap = nBoxes + 4)
+  w.reserveScratch(nBoxes + 4, (nBoxes + 4) * 8, (nBoxes + 4) * 8)
+
+  let nx = 33
+  let nz = 33
+  var heights = newSeq[T](nx * nz)
+  for iz in 0 ..< nz:
+    for ix in 0 ..< nx:
+      let x = T(ix) * T(0.5) - T(8.0)
+      let z = T(iz) * T(0.5) - T(8.0)
+      heights[iz * nx + ix] = T(0.25) * sin(x * T(0.5)) * cos(z * T(0.5))
+  let hf = initHeightField(nx, nz, T(0.5), T(0.5), heights, vec3(T(-8), T(0), T(-8)))
+  discard w.createHeightFieldBody(hf)
+
+  let boxS = boxShape(vec3(T(0.4), T(0.4), T(0.4)))
+  for i in 0 ..< nBoxes:
+    let gx = T(i mod 4) * T(1.5) - T(2.25)
+    let gz = T(i div 4) * T(1.5) - T(2.25)
+    var def = defaultBodyDef[T](boxS, btDynamic, pos = vec3(gx, T(1.2), gz), mass = T(1))
+    discard w.createBody(def)
+
+  let dt = T(1.0 / 60.0)
+  for _ in 0 ..< max(opt.warmup, 25):
+    w.step(dt)
+
+  var samples = newSeq[float64](opt.frames)
+  let allocs = measureAllocDelta:
+    for f in 0 ..< opt.frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "terrain_heightfield_16b",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(worldStateHash(w), 16),
+  ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -609,6 +713,10 @@ proc runAllForPrec[T: SomeFloat](
     runSingleIslandPileSimd[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "cloth_swept_ccd"):
     runClothSweptCcd[T](precName, 16, opt, records)
+  if shouldRunScene(opt, "cloth_swept_ccd_par"):
+    runClothSweptCcdPar[T](precName, 24, opt, records, hashOk)
+  if shouldRunScene(opt, "terrain_heightfield"):
+    runTerrainHeightFieldBench[T](precName, opt, records)
 
 proc main() =
   let opt = parseBenchCli()

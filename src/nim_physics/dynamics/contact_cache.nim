@@ -20,11 +20,12 @@ type
     curr*: seq[CachedContact[T]]
     cursor: int
 
-func makePairKey*(a, b: int32): PairKey {.inline.} =
-  ## Canonical symmetric 64-bit key for an unordered body pair `(a, b)`.
-  let lo = min(a, b)
-  let hi = max(a, b)
-  (uint64(uint32(lo)) shl 32) or uint64(uint32(hi))
+func makePairKey*(a, b: int32; clusterId: uint8 = 0'u8): PairKey {.inline.} =
+  ## Packs (lo: 28 bits, hi: 28 bits, clusterId: 8 bits) preserving strict
+  ## ascending lexicographic order across sorted pairs and cluster indices.
+  let lo = uint64(uint32(min(a, b)) and 0x0FFF_FFFF'u32)
+  let hi = uint64(uint32(max(a, b)) and 0x0FFF_FFFF'u32)
+  (lo shl 36) or (hi shl 8) or uint64(clusterId)
 
 func duffOnb*[T: SomeFloat](n: Vec3[T]): tuple[t1, t2: Vec3[T]] {.inline.} =
   ## Duff et al. (2017) branchless orthonormal basis for a unit normal `n`.

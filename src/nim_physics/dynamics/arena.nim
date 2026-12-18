@@ -24,6 +24,11 @@ type
     bsAwake
     bsSleeping
 
+  ColliderKind* = enum
+    ckConvex
+    ckTriMesh
+    ckHeightField
+
   BodyState*[T: SomeFloat] = object
     ## Hot solver state accessed on every substep and velocity iteration.
     linVel*: Vec3[T]
@@ -39,6 +44,8 @@ type
     setKind*: BodySetKind
     pos*: Vec3[T]
     rot*: Quat[T]
+    colliderKind*: ColliderKind
+    staticColliderIdx*: int32
     shape*: ConvexShape[T]
     force*: Vec3[T]
     torque*: Vec3[T]
@@ -230,6 +237,8 @@ proc createBody*[T: SomeFloat](a: var BodyArena[T]; def: BodyDef[T]): BodyHandle
     setKind: setKind,
     pos: def.pos,
     rot: normalize(def.rot),
+    colliderKind: ckConvex,
+    staticColliderIdx: -1'i32,
     shape: def.shape,
     force: zeroVec3[T](),
     torque: zeroVec3[T](),

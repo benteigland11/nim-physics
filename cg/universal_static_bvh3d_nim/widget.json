@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "id": "universal-static-bvh3d-nim",
+    "name": "StaticBvh3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "bvh",
+      "sah",
+      "triangle-mesh",
+      "watertight-raycast",
+      "active-edges",
+      "3d-geometry",
+      "generic-float"
+    ]
+  },
+  "description": "Self-contained generic 3D flat binned-SAH static triangle mesh BVH (32B f32 / 56B f64 nodes), Woop (2013) watertight ray-triangle intersection, and Jolt-style ActiveEdges internal-edge normal voiding.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T08:53:36.963122+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

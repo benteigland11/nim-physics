@@ -15,7 +15,7 @@
 
 import ./nim_physics/math/[scalar, vec3, mat3, quat, transform, aabb, inertia]
 import ./nim_physics/[integrators, rotation_dynamics, determinism]
-import ./nim_physics/collision/[shapes, broadphase, manifold, gjk_epa, analytic, queries]
+import ./nim_physics/collision/[shapes, broadphase, manifold, gjk_epa, analytic, queries, static_bvh, heightfield, tri_narrowphase]
 import ./nim_physics/dynamics/[arena, islands, graph_color, sleeping, contact_cache, solver, joints, world]
 import ./nim_physics/soft/[mesh, spatial_hash, constraints, soft_body, xpbd, coupling]
 import ./nim_physics/fields/fields
@@ -23,7 +23,7 @@ import ./nim_physics/parallel/[pool, hypergraph_color]
 
 export scalar, vec3, mat3, quat, transform, aabb, inertia
 export integrators, rotation_dynamics, determinism
-export shapes, broadphase, manifold, gjk_epa, analytic, queries
+export shapes, broadphase, manifold, gjk_epa, analytic, queries, static_bvh, heightfield, tri_narrowphase
 export arena, islands, graph_color, sleeping, contact_cache, solver, joints, world
 export mesh, spatial_hash, constraints, soft_body, xpbd, coupling
 export fields

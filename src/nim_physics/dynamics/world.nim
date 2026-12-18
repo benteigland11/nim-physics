@@ -10,7 +10,7 @@ import std/math
 import ../math/[scalar, vec3, mat3, quat, transform, aabb, simd4]
 import ../rotation_dynamics
 import ../determinism
-import ../collision/[shapes, broadphase, manifold, gjk_epa, analytic, queries]
+import ../collision/[shapes, broadphase, manifold, gjk_epa, analytic, queries, static_bvh, heightfield, tri_narrowphase]
 import ../parallel/pool
 import ./arena
 import ./islands
@@ -60,7 +60,7 @@ type
     bpThreadStacks*: seq[seq[int32]]
     narrowManifolds*: seq[ContactManifold[T]]
     narrowContacts*: seq[SolverContact[T]]
-    narrowValid*: seq[bool]
+    narrowCounts*: seq[uint8]
     islandContacts*: seq[seq[int32]]
     islandJoints*: seq[seq[int32]]
     activeIslands*: seq[int32]
@@ -73,6 +73,8 @@ type
     arena*: BodyArena[T]
     bvh*: DynamicBvh[T]
     cache*: ContactCache[T]
+    staticMeshes*: seq[StaticTriMesh[T]]
+    heightFields*: seq[HeightField[T]]
     joints*: seq[JointState[T]]
     sleepTrackers: seq[SleepTracker[T]]
     lastIslands*: IslandResult
@@ -90,29 +92,135 @@ func defaultParallelWorldConfig*(): ParallelWorldConfig {.inline.} =
     substepBarrierSpinIters: 2_000,
   )
 
+proc reserveScratch*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  maxBodies: int;
+  maxPairs: int;
+  maxContacts: int;
+) =
+  ## Pre-reserves all transient WorldScratch, ContactCache, IslandResult, and
+  ## GraphColorResult buffers so steady-state stepping performs zero heap allocs.
+  let bCap = max(16, maxBodies)
+  let pCap = max(16, maxPairs)
+  let cCap = max(16, maxContacts)
+  w.scratch.pairs = newSeqOfCap[BodyPair](pCap)
+  w.scratch.bvhStack = newSeqOfCap[int32](max(64, bCap * 2))
+  w.scratch.contacts = newSeqOfCap[SolverContact[T]](cCap)
+  w.scratch.islandEdges = newSeqOfCap[tuple[a, b: int32]](cCap)
+  w.scratch.colorEdges = newSeqOfCap[tuple[a, b: int32]](cCap)
+  w.scratch.ufParent = newSeqOfCap[int32](bCap)
+  w.scratch.ufRank = newSeqOfCap[uint8](bCap)
+  w.scratch.rootToIsland = newSeqOfCap[int32](bCap)
+  w.scratch.bodyMask = newSeqOfCap[uint64](bCap)
+  w.scratch.pairRadixBuf = newSeqOfCap[BodyPair](pCap)
+  w.scratch.narrowManifolds = newSeqOfCap[ContactManifold[T]](pCap * MaxTerrainManifolds)
+  w.scratch.narrowContacts = newSeqOfCap[SolverContact[T]](pCap * MaxTerrainManifolds)
+  w.scratch.narrowCounts = newSeqOfCap[uint8](pCap)
+  w.scratch.activeIslands = newSeqOfCap[int32](bCap)
+  w.scratch.islandWork = newSeqOfCap[int32](bCap)
+
+  w.cache.prev = newSeqOfCap[CachedContact[T]](cCap)
+  w.cache.curr = newSeqOfCap[CachedContact[T]](cCap)
+
+  w.lastIslands.islandOf = newSeqOfCap[int32](bCap)
+  let islCap = max(8, min(bCap, 64))
+  w.lastIslands.members = newSeq[seq[int32]](islCap)
+  w.scratch.islandContacts = newSeq[seq[int32]](islCap)
+  w.scratch.islandJoints = newSeq[seq[int32]](islCap)
+  for i in 0 ..< islCap:
+    w.lastIslands.members[i] = newSeqOfCap[int32](max(16, bCap div 4))
+    w.scratch.islandContacts[i] = newSeqOfCap[int32](max(16, cCap div 4))
+    w.scratch.islandJoints[i] = newSeqOfCap[int32](max(16, bCap div 4))
+
+  w.lastColors.colorOf = newSeqOfCap[int32](cCap)
+  w.lastColors.buckets = newSeq[seq[int32]](24)
+  for i in 0 ..< 24:
+    w.lastColors.buckets[i] = newSeqOfCap[int32](max(16, cCap div 4))
+
 proc initWorld*[T: SomeFloat](
   cfg: SolverConfig[T] = defaultSolverConfig[T]();
   sleepCfg: SleepConfig[T] = defaultSleepConfig[T]();
   initialBodyCap: int = 64;
 ): PhysicsWorld[T] =
-  PhysicsWorld[T](
+  result = PhysicsWorld[T](
     cfg: cfg,
     sleepCfg: sleepCfg,
     arena: initBodyArena[T](initialBodyCap),
     bvh: initDynamicBvh[T](max(16, initialBodyCap * 2)),
     cache: initContactCache[T](initialBodyCap),
+    staticMeshes: @[],
+    heightFields: @[],
     joints: @[],
     sleepTrackers: newSeqOfCap[SleepTracker[T]](initialBodyCap),
   )
+  result.reserveScratch(initialBodyCap, initialBodyCap * 4, initialBodyCap * 4)
 
 proc bodyCount*[T: SomeFloat](w: PhysicsWorld[T]): int {.inline.} =
   w.arena.len
 
+func computeBodyAabb*[T: SomeFloat](w: PhysicsWorld[T]; denseIdx: int): Aabb[T] {.inline.} =
+  let sim = w.arena.sims[denseIdx]
+  let xf = transform(sim.rot, sim.pos)
+  case sim.colliderKind
+  of ckConvex:
+    computeAabb(sim.shape, xf)
+  of ckTriMesh:
+    transformed(w.staticMeshes[int(sim.staticColliderIdx)].bounds, xf)
+  of ckHeightField:
+    transformed(w.heightFields[int(sim.staticColliderIdx)].bounds, xf)
+
 proc createBody*[T: SomeFloat](w: var PhysicsWorld[T]; def: BodyDef[T]): BodyHandle =
   result = w.arena.createBody(def)
   let dIdx = int(w.arena.denseIndex(result))
-  let xf = transform(w.arena.sims[dIdx].rot, w.arena.sims[dIdx].pos)
-  let ab = computeAabb(w.arena.sims[dIdx].shape, xf)
+  let ab = w.computeBodyAabb(dIdx)
+  w.arena.metas[dIdx].proxyId = w.bvh.insert(int32(dIdx), ab)
+  w.sleepTrackers.add(SleepTracker[T]())
+
+proc createStaticTriMeshBody*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  mesh: StaticTriMesh[T];
+  pos: Vec3[T] = zeroVec3[T]();
+  rot: Quat[T] = identityQuat[T]();
+  friction: T = T(0.5);
+  restitution: T = T(0.0);
+  userData: uint64 = 0'u64;
+): BodyHandle =
+  ## Creates a static body backed by a StaticTriMesh[T] terrain collider.
+  var def = defaultBodyDef[T](sphereShape(T(0.01)), btStatic, pos = pos, rot = rot, mass = T(0))
+  def.friction = friction
+  def.restitution = restitution
+  def.userData = userData
+  result = w.arena.createBody(def)
+  let meshIdx = int32(w.staticMeshes.len)
+  w.staticMeshes.add(mesh)
+  let dIdx = int(w.arena.denseIndex(result))
+  w.arena.sims[dIdx].colliderKind = ckTriMesh
+  w.arena.sims[dIdx].staticColliderIdx = meshIdx
+  let ab = w.computeBodyAabb(dIdx)
+  w.arena.metas[dIdx].proxyId = w.bvh.insert(int32(dIdx), ab)
+  w.sleepTrackers.add(SleepTracker[T]())
+
+proc createHeightFieldBody*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  hf: HeightField[T];
+  pos: Vec3[T] = zeroVec3[T]();
+  rot: Quat[T] = identityQuat[T]();
+  friction: T = T(0.5);
+  restitution: T = T(0.0);
+  userData: uint64 = 0'u64;
+): BodyHandle =
+  ## Creates a static body backed by a HeightField[T] terrain collider.
+  var def = defaultBodyDef[T](sphereShape(T(0.01)), btStatic, pos = pos, rot = rot, mass = T(0))
+  def.friction = friction
+  def.restitution = restitution
+  def.userData = userData
+  result = w.arena.createBody(def)
+  let hfIdx = int32(w.heightFields.len)
+  w.heightFields.add(hf)
+  let dIdx = int(w.arena.denseIndex(result))
+  w.arena.sims[dIdx].colliderKind = ckHeightField
+  w.arena.sims[dIdx].staticColliderIdx = hfIdx
+  let ab = w.computeBodyAabb(dIdx)
   w.arena.metas[dIdx].proxyId = w.bvh.insert(int32(dIdx), ab)
   w.sleepTrackers.add(SleepTracker[T]())
 
@@ -130,8 +238,7 @@ proc destroyBody*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle): bool =
     let movedProxy = w.arena.metas[lastIdx].proxyId
     if movedProxy != NullProxy:
       w.bvh.remove(movedProxy)
-    let xf = transform(w.arena.sims[lastIdx].rot, w.arena.sims[lastIdx].pos)
-    let ab = computeAabb(w.arena.sims[lastIdx].shape, xf)
+    let ab = w.computeBodyAabb(lastIdx)
     w.arena.metas[lastIdx].proxyId = w.bvh.insert(int32(dIdx), ab)
   w.sleepTrackers.setLen(lastIdx)
 
@@ -245,22 +352,52 @@ proc raycast*[T: SomeFloat](
 ): WorldRayHit[T] =
   var best = WorldRayHit[T](hit: false, body: InvalidBodyHandle, fraction: maxFraction)
   let worldPtr = unsafeAddr w
-  w.bvh.raycastAabb(origin, dir, maxFraction, proc(userId: int32; curMax: T): T =
+  queries.raycast(w.bvh, origin, dir, maxFraction, proc(userId: int32; curMax: T): T =
     let idx = int(userId)
     let sim = worldPtr[].arena.sims[idx]
     if sim.handle == ignoreBody:
       return curMax
     let xf = transform(sim.rot, sim.pos)
-    let h = raycastShape(sim.shape, xf, origin, dir, curMax)
-    if h.hit and h.fraction < best.fraction:
-      best = WorldRayHit[T](
-        hit: true,
-        body: sim.handle,
-        fraction: h.fraction,
-        point: h.point,
-        normal: h.normal,
-      )
-      return h.fraction
+    case sim.colliderKind
+    of ckConvex:
+      let h = raycastShape(origin, dir, sim.shape, xf, curMax)
+      if h.hit and h.fraction < best.fraction:
+        best = WorldRayHit[T](
+          hit: true,
+          body: sim.handle,
+          fraction: h.fraction,
+          point: h.point,
+          normal: h.normal,
+        )
+        return h.fraction
+    of ckTriMesh:
+      let invXf = inverse(xf)
+      let lOrig = transformPoint(invXf, origin)
+      let lDir = transformVector(invXf, dir)
+      let h = raycastTriMesh(worldPtr[].staticMeshes[int(sim.staticColliderIdx)], lOrig, lDir, curMax)
+      if h.hit and h.fraction < best.fraction:
+        best = WorldRayHit[T](
+          hit: true,
+          body: sim.handle,
+          fraction: h.fraction,
+          point: transformPoint(xf, h.point),
+          normal: normalizeSafe(transformVector(xf, h.normal)),
+        )
+        return h.fraction
+    of ckHeightField:
+      let invXf = inverse(xf)
+      let lOrig = transformPoint(invXf, origin)
+      let lDir = transformVector(invXf, dir)
+      let h = raycastHeightField(worldPtr[].heightFields[int(sim.staticColliderIdx)], lOrig, lDir, curMax)
+      if h.hit and h.fraction < best.fraction:
+        best = WorldRayHit[T](
+          hit: true,
+          body: sim.handle,
+          fraction: h.fraction,
+          point: transformPoint(xf, h.point),
+          normal: normalizeSafe(transformVector(xf, h.normal)),
+        )
+        return h.fraction
     curMax
   )
   best
@@ -282,18 +419,75 @@ proc sweepShape*[T: SomeFloat](
     if sim.handle == ignoreBody:
       return curMax
     let xfB = transform(sim.rot, sim.pos)
-    let h = castShape(shape, xf, disp * curMax, sim.shape, xfB, zeroVec3[T]())
-    if h.hit:
-      let f = h.fraction * curMax
-      if f < best.fraction:
-        best = WorldSweepHit[T](
-          hit: true,
-          body: sim.handle,
-          fraction: f,
-          point: h.point,
-          normal: h.normal,
-        )
-        return f
+    case sim.colliderKind
+    of ckConvex:
+      let h = castShape(shape, xf, disp * curMax, sim.shape, xfB, zeroVec3[T]())
+      if h.hit:
+        let f = h.fraction * curMax
+        if f < best.fraction:
+          best = WorldSweepHit[T](
+            hit: true,
+            body: sim.handle,
+            fraction: f,
+            point: h.point,
+            normal: h.normal,
+          )
+          return f
+    of ckTriMesh:
+      let invB = inverse(xfB)
+      let xfRel = invB * xf
+      let dispRel = transformVector(invB, disp * curMax)
+      let a0 = computeAabb(shape, xfRel)
+      let sweptLocal = merge(a0, aabb(a0.min + dispRel, a0.max + dispRel))
+      var candTris: array[MaxCandidateTris, int32]
+      let mesh = worldPtr[].staticMeshes[int(sim.staticColliderIdx)]
+      let nCand = queryAabbInto(mesh, sweptLocal, candTris)
+      var localMax = curMax
+      for ci in 0 ..< nCand:
+        let tid = int(candTris[ci])
+        let tri = mesh.indices[tid]
+        let triShape = convexHullShape([mesh.verts[tri[0]], mesh.verts[tri[1]], mesh.verts[tri[2]]], T(0))
+        let h = castShape(shape, xf, disp * localMax, triShape, xfB, zeroVec3[T]())
+        if h.hit:
+          let f = h.fraction * localMax
+          if f < best.fraction:
+            best = WorldSweepHit[T](
+              hit: true,
+              body: sim.handle,
+              fraction: f,
+              point: h.point,
+              normal: h.normal,
+            )
+            localMax = f
+      return localMax
+    of ckHeightField:
+      let invB = inverse(xfB)
+      let xfRel = invB * xf
+      let dispRel = transformVector(invB, disp * curMax)
+      let a0 = computeAabb(shape, xfRel)
+      let sweptLocal = merge(a0, aabb(a0.min + dispRel, a0.max + dispRel))
+      let hf = worldPtr[].heightFields[int(sim.staticColliderIdx)]
+      let q = queryAabbCells(hf, sweptLocal)
+      var localMax = curMax
+      if q.valid:
+        for cz in q.minCz .. q.maxCz:
+          for cx in q.minCx .. q.maxCx:
+            for uIdx in 0 .. 1:
+              let tri = cellTriangles(hf, cx, cz, uIdx == 1)
+              let triShape = convexHullShape([tri[0], tri[1], tri[2]], T(0))
+              let h = castShape(shape, xf, disp * localMax, triShape, xfB, zeroVec3[T]())
+              if h.hit:
+                let f = h.fraction * localMax
+                if f < best.fraction:
+                  best = WorldSweepHit[T](
+                    hit: true,
+                    body: sim.handle,
+                    fraction: f,
+                    point: h.point,
+                    normal: h.normal,
+                  )
+                  localMax = f
+      return localMax
     curMax
   )
   best
@@ -357,21 +551,27 @@ proc refreshBroadphase[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
 
   w.bvh.queryPairs(w.scratch.pairs, w.scratch.bvhStack, w.scratch.pairRadixBuf)
 
-proc evalNarrowPair[T: SomeFloat](
+func flipManifoldAB[T: SomeFloat](m: var ContactManifold[T]) {.inline, gcsafe.} =
+  m.normal = -m.normal
+  for i in 0 ..< m.count:
+    swap(m.points[i].worldA, m.points[i].worldB)
+    swap(m.points[i].localA, m.points[i].localB)
+
+proc evalNarrowPairMulti[T: SomeFloat](
   w: ptr PhysicsWorld[T];
   pairIdx: int;
   dt: T;
-  outManifold: var ContactManifold[T];
-): bool {.inline, gcsafe.} =
+  outManifolds: var array[MaxTerrainManifolds, ContactManifold[T]];
+): int {.inline, gcsafe.} =
   let p = w[].scratch.pairs[pairIdx]
   let ia = p.a
   let ib = p.b
   let dynA = w[].arena.sims[ia].kind == btDynamic
   let dynB = w[].arena.sims[ib].kind == btDynamic
   if not dynA and not dynB:
-    return false
+    return 0
   if (not dynA or w[].arena.isSleeping(ia)) and (not dynB or w[].arena.isSleeping(ib)):
-    return false
+    return 0
 
   let hA = w[].arena.sims[ia].handle
   let hB = w[].arena.sims[ib].handle
@@ -380,15 +580,54 @@ proc evalNarrowPair[T: SomeFloat](
       let ja = w[].joints[ji].def.bodyA
       let jb = w[].joints[ji].def.bodyB
       if (ja == hA and jb == hB) or (ja == hB and jb == hA):
-        return false
+        return 0
 
   let xfA = transform(w[].arena.sims[ia].rot, w[].arena.sims[ia].pos)
   let xfB = transform(w[].arena.sims[ib].rot, w[].arena.sims[ib].pos)
   let relDisp = length(w[].arena.states[ib].linVel - w[].arena.states[ia].linVel) * dt
   let pairSpec = if w[].cfg.speculativeMargin > T(0): max(w[].cfg.speculativeMargin, relDisp) else: T(0)
 
-  outManifold = collideWithSpeculative(w[].arena.sims[ia].shape, xfA, w[].arena.sims[ib].shape, xfB, pairSpec)
-  outManifold.count > 0
+  let ckA = w[].arena.sims[ia].colliderKind
+  let ckB = w[].arena.sims[ib].colliderKind
+
+  if ckA == ckConvex and ckB == ckConvex:
+    let m = collideWithSpeculative(w[].arena.sims[ia].shape, xfA, w[].arena.sims[ib].shape, xfB, pairSpec)
+    if m.count > 0:
+      outManifolds[0] = m
+      return 1
+    return 0
+
+  if ckA == ckTriMesh and ckB == ckConvex:
+    return collideConvexVsTriMesh(
+      w[].arena.sims[ib].shape, xfB,
+      w[].staticMeshes[int(w[].arena.sims[ia].staticColliderIdx)], xfA,
+      pairSpec, outManifolds,
+    )
+  if ckA == ckConvex and ckB == ckTriMesh:
+    let n = collideConvexVsTriMesh(
+      w[].arena.sims[ia].shape, xfA,
+      w[].staticMeshes[int(w[].arena.sims[ib].staticColliderIdx)], xfB,
+      pairSpec, outManifolds,
+    )
+    for c in 0 ..< n:
+      flipManifoldAB(outManifolds[c])
+    return n
+  if ckA == ckHeightField and ckB == ckConvex:
+    return collideConvexVsHeightField(
+      w[].arena.sims[ib].shape, xfB,
+      w[].heightFields[int(w[].arena.sims[ia].staticColliderIdx)], xfA,
+      pairSpec, outManifolds,
+    )
+  if ckA == ckConvex and ckB == ckHeightField:
+    let n = collideConvexVsHeightField(
+      w[].arena.sims[ia].shape, xfA,
+      w[].heightFields[int(w[].arena.sims[ib].staticColliderIdx)], xfB,
+      pairSpec, outManifolds,
+    )
+    for c in 0 ..< n:
+      flipManifoldAB(outManifolds[c])
+    return n
+  0
 
 proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   let nBodies = w.arena.len
@@ -748,8 +987,9 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
 
   let wPtr = addr w
   for k in 0 ..< w.scratch.pairs.len:
-    var m: ContactManifold[T]
-    if not evalNarrowPair(wPtr, k, dt, m):
+    var ms: array[MaxTerrainManifolds, ContactManifold[T]]
+    let nM = evalNarrowPairMulti(wPtr, k, dt, ms)
+    if nM == 0:
       continue
     let ia = w.scratch.pairs[k].a
     let ib = w.scratch.pairs[k].b
@@ -763,21 +1003,24 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         w.arena.setAwake(ib)
         w.sleepTrackers[ib].resetSleepTracker()
       w.scratch.islandEdges.add((ia, ib))
-      w.scratch.colorEdges.add((ia, ib))
-    else:
-      let ca = if dynA: ia else: -1'i32
-      let cb = if dynB: ib else: -1'i32
-      w.scratch.colorEdges.add((ca, cb))
 
-    let key = makePairKey(ia, ib)
-    var cIdx: int
-    if w.cfg.enableWarmStarting:
-      cIdx = w.cache.transferWarmStart(key, m)
-    else:
-      cIdx = w.cache.curr.len
-      w.cache.curr.add(CachedContact[T](key: key, normal: m.normal, manifold: m))
+    for c in 0 ..< nM:
+      if dynA and dynB:
+        w.scratch.colorEdges.add((ia, ib))
+      else:
+        let ca = if dynA: ia else: -1'i32
+        let cb = if dynB: ib else: -1'i32
+        w.scratch.colorEdges.add((ca, cb))
 
-    w.scratch.contacts.add(buildSolverContact(w.arena, ia, ib, m, cIdx, w.cfg))
+      let key = makePairKey(ia, ib, uint8(c))
+      var cIdx: int
+      if w.cfg.enableWarmStarting:
+        cIdx = w.cache.transferWarmStart(key, ms[c])
+      else:
+        cIdx = w.cache.curr.len
+        w.cache.curr.add(CachedContact[T](key: key, normal: ms[c].normal, manifold: ms[c]))
+
+      w.scratch.contacts.add(buildSolverContact(w.arena, ia, ib, ms[c], cIdx, w.cfg))
 
   prepareJoints(w.arena, w.joints)
   for ji in 0 ..< w.joints.len:
@@ -988,18 +1231,22 @@ proc narrowTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
   let dt = c.dt
   let warm = w[].cfg.enableWarmStarting
   for k in startIdx ..< endIdx:
-    let valid = evalNarrowPair(w, k, dt, w[].scratch.narrowManifolds[k])
-    w[].scratch.narrowValid[k] = valid
-    if valid:
+    var ms: array[MaxTerrainManifolds, ContactManifold[T]]
+    let nM = evalNarrowPairMulti(w, k, dt, ms)
+    w[].scratch.narrowCounts[k] = uint8(nM)
+    if nM > 0:
       let ia = w[].scratch.pairs[k].a
       let ib = w[].scratch.pairs[k].b
-      if warm:
-        let prevIdx = w[].cache.lookupPrevIndex(makePairKey(ia, ib))
-        if prevIdx >= 0:
-          applyWarmStartFromEntry(w[].cache.prev[prevIdx], w[].scratch.narrowManifolds[k])
-      w[].scratch.narrowContacts[k] = buildSolverContact(
-        w[].arena, ia, ib, w[].scratch.narrowManifolds[k], 0, w[].cfg
-      )
+      let baseSlot = k * MaxTerrainManifolds
+      for ci in 0 ..< nM:
+        if warm:
+          let prevIdx = w[].cache.lookupPrevIndex(makePairKey(ia, ib, uint8(ci)))
+          if prevIdx >= 0:
+            applyWarmStartFromEntry(w[].cache.prev[prevIdx], ms[ci])
+        w[].scratch.narrowManifolds[baseSlot + ci] = ms[ci]
+        w[].scratch.narrowContacts[baseSlot + ci] = buildSolverContact(
+          w[].arena, ia, ib, ms[ci], 0, w[].cfg
+        )
 
 proc runSubstepColorPhase[T: SomeFloat](
   w: ptr PhysicsWorld[T];
@@ -1217,18 +1464,20 @@ proc stepParallel*[T: SomeFloat](
   let wPtr = addr w
   if nPairs > 0:
     if nPairs >= pCfg.minParallelPairs and pool.threadCount() > 1:
-      if w.scratch.narrowManifolds.len < nPairs:
-        w.scratch.narrowManifolds.setLen(nPairs)
-      if w.scratch.narrowContacts.len < nPairs:
-        w.scratch.narrowContacts.setLen(nPairs)
-      if w.scratch.narrowValid.len < nPairs:
-        w.scratch.narrowValid.setLen(nPairs)
+      let neededSlots = nPairs * MaxTerrainManifolds
+      if w.scratch.narrowManifolds.len < neededSlots:
+        w.scratch.narrowManifolds.setLen(neededSlots)
+      if w.scratch.narrowContacts.len < neededSlots:
+        w.scratch.narrowContacts.setLen(neededSlots)
+      if w.scratch.narrowCounts.len < nPairs:
+        w.scratch.narrowCounts.setLen(nPairs)
       var nCtx = NarrowTaskCtx[T](world: wPtr, dt: dt)
       pool.parallelFor(nPairs, max(1, pCfg.narrowphaseChunk), narrowTaskWorker[T], addr nCtx)
 
       # Deterministic serial merge in canonical pair order (warm-start & SolverContact pre-built in workers)
       for k in 0 ..< nPairs:
-        if not w.scratch.narrowValid[k]:
+        let nM = int(w.scratch.narrowCounts[k])
+        if nM == 0:
           continue
         let ia = w.scratch.pairs[k].a
         let ib = w.scratch.pairs[k].b
@@ -1241,25 +1490,31 @@ proc stepParallel*[T: SomeFloat](
             w.arena.setAwake(ib)
             w.sleepTrackers[ib].resetSleepTracker()
           w.scratch.islandEdges.add((ia, ib))
-          w.scratch.colorEdges.add((ia, ib))
-        else:
-          let ca = if dynA: ia else: -1'i32
-          let cb = if dynB: ib else: -1'i32
-          w.scratch.colorEdges.add((ca, cb))
 
-        let key = makePairKey(ia, ib)
-        let cIdx = w.cache.curr.len
-        w.cache.curr.add(CachedContact[T](
-          key: key,
-          normal: w.scratch.narrowManifolds[k].normal,
-          manifold: w.scratch.narrowManifolds[k],
-        ))
-        w.scratch.narrowContacts[k].cacheIdx = cIdx
-        w.scratch.contacts.add(w.scratch.narrowContacts[k])
+        let baseSlot = k * MaxTerrainManifolds
+        for c in 0 ..< nM:
+          if dynA and dynB:
+            w.scratch.colorEdges.add((ia, ib))
+          else:
+            let ca = if dynA: ia else: -1'i32
+            let cb = if dynB: ib else: -1'i32
+            w.scratch.colorEdges.add((ca, cb))
+
+          let key = makePairKey(ia, ib, uint8(c))
+          let slot = baseSlot + c
+          let cIdx = w.cache.curr.len
+          w.cache.curr.add(CachedContact[T](
+            key: key,
+            normal: w.scratch.narrowManifolds[slot].normal,
+            manifold: w.scratch.narrowManifolds[slot],
+          ))
+          w.scratch.narrowContacts[slot].cacheIdx = cIdx
+          w.scratch.contacts.add(w.scratch.narrowContacts[slot])
     else:
       for k in 0 ..< nPairs:
-        var m: ContactManifold[T]
-        if not evalNarrowPair(wPtr, k, dt, m):
+        var ms: array[MaxTerrainManifolds, ContactManifold[T]]
+        let nM = evalNarrowPairMulti(wPtr, k, dt, ms)
+        if nM == 0:
           continue
         let ia = w.scratch.pairs[k].a
         let ib = w.scratch.pairs[k].b
@@ -1272,20 +1527,23 @@ proc stepParallel*[T: SomeFloat](
             w.arena.setAwake(ib)
             w.sleepTrackers[ib].resetSleepTracker()
           w.scratch.islandEdges.add((ia, ib))
-          w.scratch.colorEdges.add((ia, ib))
-        else:
-          let ca = if dynA: ia else: -1'i32
-          let cb = if dynB: ib else: -1'i32
-          w.scratch.colorEdges.add((ca, cb))
 
-        let key = makePairKey(ia, ib)
-        var cIdx: int
-        if w.cfg.enableWarmStarting:
-          cIdx = w.cache.transferWarmStart(key, m)
-        else:
-          cIdx = w.cache.curr.len
-          w.cache.curr.add(CachedContact[T](key: key, normal: m.normal, manifold: m))
-        w.scratch.contacts.add(buildSolverContact(w.arena, ia, ib, m, cIdx, w.cfg))
+        for c in 0 ..< nM:
+          if dynA and dynB:
+            w.scratch.colorEdges.add((ia, ib))
+          else:
+            let ca = if dynA: ia else: -1'i32
+            let cb = if dynB: ib else: -1'i32
+            w.scratch.colorEdges.add((ca, cb))
+
+          let key = makePairKey(ia, ib, uint8(c))
+          var cIdx: int
+          if w.cfg.enableWarmStarting:
+            cIdx = w.cache.transferWarmStart(key, ms[c])
+          else:
+            cIdx = w.cache.curr.len
+            w.cache.curr.add(CachedContact[T](key: key, normal: ms[c].normal, manifold: ms[c]))
+          w.scratch.contacts.add(buildSolverContact(w.arena, ia, ib, ms[c], cIdx, w.cfg))
 
   prepareJoints(w.arena, w.joints)
   for ji in 0 ..< w.joints.len:

@@ -230,6 +230,15 @@ Answered in `035-slice9-preflight.md`:
 - Caught 6 live codebase integration traps before coding: `BodySim` `ColliderKind` + `destroyBody` swap-remove AABB, 28-28-8 `PairKey(lo, hi, clusterId)` + lexicographic cluster sorting, stride-4 parallel narrowphase + 1-to-1 `colorEdges` invariant, `ia < ib` terrain normal sign convention, `universal-contact-manifold3d-nim` v1.0.0 missing `*Into` procs, and `rigid_ragdolls_8x6` `reserveScratch` fix.
 - Frozen `S9-1..S9-8` numerical invariant gates and Cartograph plan (upgrade `universal-contact-manifold3d-nim` -> v1.1.0; reuse `universal-gjk-epa3d-nim` v1.1.0 & `universal-aabb3d-nim`; extract `universal-static-bvh3d-nim` & `universal-heightfield3d-nim`).
 
-## Next: Cycle 35 (Slot 3) — Build Slice 9
+## Done: Cycle 35 (Slot 3) — Build Slice 9
 
-- Execute `035-slice9-preflight.md` §6 end-to-end: upgrade `universal-contact-manifold3d-nim` to v1.1.0, implement `static_bvh.nim`, `heightfield.nim`, `tri_narrowphase.nim`, and `PhysicsWorld` multi-manifold terrain integration, pass `S9-1..S9-8` across f32/f64/ARC/ORC & `nimble bench_allocs`, and extract `universal-static-bvh3d-nim` + `universal-heightfield3d-nim`.
+Completed in `036-slice9-build-results.md`:
+- Implemented `static_bvh.nim`, `heightfield.nim`, `tri_narrowphase.nim`, and multi-manifold `PhysicsWorld` terrain integration (`ColliderKind`, 28-28-8 `PairKey`, stride-4 parallel narrowphase, `reserveScratch`, and latent `world.raycast` fixes).
+- Verified 200/200 `nimble test` (10 suites), 14/14 Release ARC/ORC, and 66/66 `nimble bench_allocs` rows at `0.00 allocs/step` (including `rigid_ragdolls_8x6`, `terrain_heightfield_16b`, and `cloth_swept_ccd_par_24x24` with 100% bitwise hash equality across `T=1..8`).
+- Upgraded `universal-contact-manifold3d-nim` to v1.1.0 and extracted/checked in `universal-static-bvh3d-nim` v1.0.0 and `universal-heightfield3d-nim` v1.0.0.
+
+## Next Queue (Cycles 36–38 -> Build Slice 10)
+
+1. **Extended Joint Suite & Articulated Multibody:** Prismatic (slider), fixed/weld, cone-twist/swing-twist ragdoll limits, breakable joints, or Featherstone reduced-coordinate articulated chains in `TGS_Soft`.
+2. **Soft-Body vs Terrain (`StaticTriMesh` / `HeightField`) Coupling:** Colliding cloth and tetrahedral soft bodies against static triangle meshes and heightfields at zero steady-state allocations.
+3. **`cloth_swept_ccd_par` Multi-Core Scaling Profile:** Diagnose and eliminate the flat `T=1..4` / `T=8` slowdown in `cloth_swept_ccd_par_24x24` while preserving 100% bitwise determinism and `0.00 allocs/step`.
