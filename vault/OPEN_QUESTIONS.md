@@ -407,3 +407,17 @@ Implemented `src/nim_physics/collision/rotational_ccd.nim`, dual `src/`/`cg/` sc
 
 1. **Speculative-contact vs TOI-pose interaction for high-speed `ccdEnabled` bodies:** Cap `pairSpec` to `cfg.speculativeMargin` for `ccdEnabled` pairs so `TGS_Soft` does not pre-solve high-speed rotational impacts at start-of-step `t = 0` poses before Q-APCA reaches the true TOI pose.
 2. **Parallel Pass-1 Q-APCA dispatch for large CCD scenes:** Parallelize Pass-1 `evalCcdPair` across `ForkJoinPool` threads with deterministic slot compaction before chronological sorting.
+
+## Done: Cycle 52 (Slot 0) — 3D PBF / XPBD-PBF Kernels, Akinci Boundary Particles & CSR Neighbor Search
+
+Answered in `053-pbf-xpbd-kernels-boundaries-and-neighbor-search.md`:
+- Verified 3D Poly6/Spiky, Cubic Spline, and Wendland C2 kernels analytically and numerically (`4.44e-16` f64 integral error, `1.77e-10` rel FD gradient error).
+- Caught & solved 24–34% wall-clamp volume collapse via Akinci (2012) 2-layer static boundary particles (`H = 0.411 m` vs `0.400 m`, `0.13%` interior density error at 4 substeps).
+- Empirically proved **Wendland C2** eliminates SPH pairing instability (`dMin/dx = 0.62–0.73` vs `0.096` Cubic Spline / `0.310` Poly6+Spiky), cuts equilibrium KE **29.7×** vs Poly6+Spiky, and runs **29% faster** than Cubic Spline without needing $s_{\text{corr}}$.
+- Validated 3D dam-break surge front against Martin & Moyce (1952) (`Z98/a = 1.354, 1.958, 2.573, 3.190, 3.807` at `t*sqrt(g/a) = 1.03..3.01`) and benchmarked Morton Z-order CSR (`1.06×` speedup on scrambled 4096 particles).
+- Audited Cartograph: no fluid/PBF/SPH widget exists; planned reuse of `universal-radix-sort64-nim` / `universal-fork-join-pool-nim` / `universal-fp-state-hash-nim` and extraction of `universal-pbf-fluid3d-nim` v1.0.0.
+
+### Next: Cycle 53 (Slot 1 — Two-Way Akinci Fluid–Rigid Coupling, Archimedes Buoyancy & Hydrostatic Pressure Convergence)
+- Diagnose `30.5%` hydrostatic $P(y)$ error (Neumann boundary pressure mirroring $\lambda_b = \lambda_i$ vs $\lambda_b = 0$, Jacobi vs Gauss-Seidel/SOR).
+- Prototype exact momentum/angular-momentum-conserving two-way Akinci (2012) fluid–rigid coupling + boundary-particle surface samplers (`skSphere`, `skBox`, `skCapsule`) + Archimedes buoyancy verification.
+- Prototype Macklin & Müller (2013) vorticity confinement & bitwise-exact `T = 1..8` parallel PBF dispatch.
