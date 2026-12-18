@@ -242,3 +242,17 @@ Completed in `036-slice9-build-results.md`:
 1. **Extended Joint Suite & Articulated Multibody:** Prismatic (slider), fixed/weld, cone-twist/swing-twist ragdoll limits, breakable joints, or Featherstone reduced-coordinate articulated chains in `TGS_Soft`.
 2. **Soft-Body vs Terrain (`StaticTriMesh` / `HeightField`) Coupling:** Colliding cloth and tetrahedral soft bodies against static triangle meshes and heightfields at zero steady-state allocations.
 3. **`cloth_swept_ccd_par` Multi-Core Scaling Profile:** Diagnose and eliminate the flat `T=1..4` / `T=8` slowdown in `cloth_swept_ccd_par_24x24` while preserving 100% bitwise determinism and `0.00 allocs/step`.
+
+## Done: Cycle 36 (Slot 0) — Extended Joint Suite in `TGS_Soft`
+
+Answered in `037-extended-joint-suite-prismatic-weld-swing-twist-motors-breakable.md`:
+- Weld = 3×3 point-to-point block + 3×3 angular block with **world-space** error `rotVec(c_B·conj(q0)·conj(c_A))`; cantilever sag mass-independent (1/10/100 kg): max anchor sep `2.0063e-3 m`, max angular error `3.4645e-3 rad` at 30 Hz; free welded pair `|ΔL|/|L0| = 3.46e-5` (f32) / `3.44e-5` (f64).
+- Prismatic = 2×2 perpendicular block + angular lock + axial limits/motor/servo; velocity motor `1.500000 m/s`; servo reaches target with no overshoot; lateral-kick transient perp drift `0.116 m` (30 Hz) settling to `3.9e-3 m`; limit overshoot `1.87 cm` with rebound.
+- Swing-twist limits need per-substep warm starting of limit impulses: `6 m/s` kick cone overshoot `106.96° → 12.72°`. Decomposition exact (≤ `3.4e-7` f32 / `5.6e-16` f64) but twist ill-conditioned near 180° swing (perturbation amplification `1.71 rad` at 0.01°).
+- Breakable joints: static `|λ_last|/h = mg` exactly and substep-independent; impact spikes only visible in per-substep peak `|λ|/h` (`489.810 N` vs end-of-frame `9.810 N` for `Δv = -2 m/s`).
+- Open for Slot 1/2: anchor-separation transient when limits engage (`0.105 m`), prismatic limit rebound, break threshold semantics (force vs impulse), 180° singularity policy, gravity-loaded twist excess with f32/f64 divergence.
+
+### Slot 1 (Cycle 37) — queued
+- Diagnose the anchor-separation transient when swing/twist limits engage and the gravity-loaded twist-limit excess; verify limit warm-start axis reconstruction; refine prismatic limit response.
+### Slot 2 (Cycle 38) — queued
+- Freeze Build Slice 10 pre-flight spec: exact `JointDef`/`JointState` layout, APIs for prismatic/weld/swing-twist/motors/breakable joints, break semantics, JX-1..JX-9 gates, Cartograph extraction spec for `universal-swing-twist3d-nim`.
