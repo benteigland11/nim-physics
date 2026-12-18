@@ -421,3 +421,14 @@ Answered in `053-pbf-xpbd-kernels-boundaries-and-neighbor-search.md`:
 - Diagnose `30.5%` hydrostatic $P(y)$ error (Neumann boundary pressure mirroring $\lambda_b = \lambda_i$ vs $\lambda_b = 0$, Jacobi vs Gauss-Seidel/SOR).
 - Prototype exact momentum/angular-momentum-conserving two-way Akinci (2012) fluid–rigid coupling + boundary-particle surface samplers (`skSphere`, `skBox`, `skCapsule`) + Archimedes buoyancy verification.
 - Prototype Macklin & Müller (2013) vorticity confinement & bitwise-exact `T = 1..8` parallel PBF dispatch.
+
+## Done: Cycle 53 (Slot 1) — XPBD-PBF Hydrostatic Accuracy, Two-Way Fluid–Rigid Coupling, Vorticity & Parallel Determinism
+
+Answered in `054-pbf-hydrostatic-two-way-coupling-and-parallelism.md`:
+- **Stevin's Law resolved:** Identified 77% side-wall $\lambda_b=0$ proximity as the cause of Cycle 52's `30.5%` $8\times 8\times 8$ error; verified Wendland C2 lattice gradient completeness (`0.998313`) and $10\times 8\times 10$ center-column $dP/dy$ slope accuracy (`0.6–3.5%`, mean rel error `8.58%`). Proved Neumann mirroring ($\lambda_b=\lambda_i$) breaks $\mathbf{J}\mathbf{M}^{-1}\mathbf{J}^T$ symmetry (`KE` 135× noisier, `+12–14%` surface swell) and unilateral $\lambda$ warm-starting explodes (`H=42–132 m`). Selected variational XPBD ($\lambda_b=0$) Jacobi ($\omega=0.50$) default + opt-in serial GS ($\omega=1.0$).
+- **Two-Way Akinci + XPBD Fluid–Rigid Coupling:** Derived exact variational generalized inverse mass $S_i$ for dynamic rigid bodies (`|sumP|=0`, `|sumL|=9.76e-19` per constraint; 80-step zero-G slug impact `max|dP|=7.11e-15` f64 / `3.82e-06` f32). Verified inset-$0.5\Delta x$ Fibonacci-sphere Archimedes buoyancy: `45.2%` / `72.7%` / `100.0%` vs analytical `50%` / `75%` / `100%`.
+- **Vorticity & Parallel Determinism:** Verified volume-scaled Macklin & Müller (2013) vorticity confinement ($\varepsilon_{\text{vort}} \in [0.005, 0.05]$) and **100% bitwise-identical `T=1..8` hashes (`0x6b2dc7941261d7dc`)** reusing Cartograph `cg/universal_fork_join_pool_nim` and `cg/universal_fp_state_hash_nim`.
+
+### Next: Cycle 54 (Slot 2 — Build Slice 14 Pre-Flight Spec)
+- Audit live `world.nim`, `arena.nim`, `shapes.nim`, `pool.nim`, `radix_sort.nim`, `determinism.nim`, and `benchmarks/bench_suite.nim` for integration traps (especially deterministic parallel two-way fluid–rigid impulse reduction across `T=1..8` and 2-pass parallel CSR neighbor search).
+- Freeze exact public APIs for `src/nim_physics/fluid/{kernels,boundary,pbf_solver,coupling}.nim`, `FLD-1..FLD-10` numerical invariant gates, `pbf_dam_break_1728` benchmark, and `universal-pbf-fluid3d-nim` v1.0.0 Cartograph extraction spec.
