@@ -1,0 +1,498 @@
+## Standard 6-scene reproducible benchmark & allocation-audit suite for nim-physics.
+##
+## Scenes:
+##   1. rigid_pyramid        — 10-layer (55b) and 15-layer (120b) box pyramids
+##   2. rigid_ragdoll_islands — 8x6 articulated ragdoll chains (48b, 40j) & 8x6 pyramids (168b) across T=1,2,4,8
+##   3. bvh_scaling          — DynamicBvh update + queryPairs at N=256, 1024, 4096
+##   4. soft_snh_cube        — Coupled 2x2 SNH tet cube (n=3, n=5 serial; n=12 parallel T=1,2,4,8)
+##   5. cloth_self_collision — 16x16 & 24x24 cloth with dihedral bend + SpatialHash3D self-collision
+##   6. fields_yoshida4      — 1,000 particles under 4th-order symplectic Yoshida4 conservative field
+
+import std/[math, monotimes, strutils, times]
+import ../src/nim_physics
+import ./bench_harness
+
+type
+  BenchRecord = object
+    name: string
+    prec: string
+    threads: int
+    stats: BenchStats
+    allocsPerStep: float64
+    hashHex: string
+
+proc emitRecord(records: var seq[BenchRecord]; r: BenchRecord) =
+  records.add(r)
+  echo formatMarkdownRow(
+    r.name & " (T=" & $r.threads & ")",
+    r.prec,
+    r.stats,
+    r.allocsPerStep,
+    r.hashHex,
+  )
+
+# --- Scene Builders ---
+
+proc buildPyramidWorld[T: SomeFloat](layers: int): PhysicsWorld[T] =
+  var cfg = defaultSolverConfig[T]()
+  cfg.enableSleeping = false
+  result = initWorld[T](cfg = cfg, initialBodyCap = layers * (layers + 1) div 2 + 4)
+
+  var gDef = defaultBodyDef[T](boxShape(vec3(T(50), T(1), T(50))), btStatic)
+  gDef.pos = vec3(T(0), T(-1), T(0))
+  gDef.friction = T(0.6)
+  discard result.createBody(gDef)
+
+  let hx = T(0.5)
+  let cubeShape = boxShape(vec3(hx, hx, hx))
+  for row in 0 ..< layers:
+    let count = layers - row
+    let y = hx + T(row) * (T(2) * hx)
+    let xStart = -T(count - 1) * (hx * T(1.05))
+    for col in 0 ..< count:
+      var def = defaultBodyDef[T](cubeShape, btDynamic, mass = T(1))
+      def.pos = vec3(xStart + T(col) * (T(2.1) * hx), y, T(0))
+      def.friction = T(0.6)
+      discard result.createBody(def)
+
+proc buildMultiIslandPyramids[T: SomeFloat](numIslands, layers: int): PhysicsWorld[T] =
+  var cfg = defaultSolverConfig[T]()
+  cfg.enableSleeping = false
+  let perIsl = layers * (layers + 1) div 2
+  result = initWorld[T](cfg = cfg, initialBodyCap = numIslands * perIsl + 4)
+
+  var gDef = defaultBodyDef[T](boxShape(vec3(T(200), T(1), T(200))), btStatic)
+  gDef.pos = vec3(T(0), T(-1), T(0))
+  gDef.friction = T(0.6)
+  discard result.createBody(gDef)
+
+  let hx = T(0.5)
+  let cubeShape = boxShape(vec3(hx, hx, hx))
+  let spacing = T(layers) * T(2.5) + T(4)
+  for isl in 0 ..< numIslands:
+    let baseX = T(isl) * spacing
+    for row in 0 ..< layers:
+      let count = layers - row
+      let y = hx + T(row) * (T(2) * hx)
+      let xStart = baseX - T(count - 1) * (hx * T(1.05))
+      for col in 0 ..< count:
+        var def = defaultBodyDef[T](cubeShape, btDynamic, mass = T(1))
+        def.pos = vec3(xStart + T(col) * (T(2.1) * hx), y, T(0))
+        def.friction = T(0.6)
+        discard result.createBody(def)
+
+proc buildMultiIslandRagdolls[T: SomeFloat](numChains, linksPerChain: int): PhysicsWorld[T] =
+  var cfg = defaultSolverConfig[T]()
+  cfg.enableSleeping = false
+  result = initWorld[T](cfg = cfg, initialBodyCap = numChains * linksPerChain + 4)
+
+  var gDef = defaultBodyDef[T](boxShape(vec3(T(200), T(1), T(200))), btStatic)
+  gDef.pos = vec3(T(0), T(-1), T(0))
+  discard result.createBody(gDef)
+
+  let segShape = boxShape(vec3(T(0.25), T(0.45), T(0.25)))
+  for c in 0 ..< numChains:
+    let bx = T(c) * T(5.0)
+    var prev = InvalidBodyHandle
+    for k in 0 ..< linksPerChain:
+      var def = defaultBodyDef[T](segShape, btDynamic, mass = T(1))
+      def.pos = vec3(bx + T(k) * T(0.05), T(6.0) - T(k) * T(0.95), T(0))
+      let h = result.createBody(def)
+      if k > 0:
+        var jd = ballSocketJointDef[T](
+          prev, h,
+          vec3(T(0), T(-0.475), T(0)),
+          vec3(T(0), T(0.475), T(0)),
+        )
+        jd.collideConnected = false
+        discard result.addJoint(jd)
+      prev = h
+
+# --- Benchmark Runners ---
+
+proc runRigidPyramid[T: SomeFloat](
+  precName: string;
+  layers: int;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+) =
+  var w = buildPyramidWorld[T](layers)
+  let dt = T(1.0 / 60.0)
+  for _ in 0 ..< opt.warmup:
+    w.step(dt)
+
+  var samples = newSeq[float64](opt.frames)
+  let allocs = measureAllocDelta:
+    for f in 0 ..< opt.frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
+  let stats = computeBenchStats(samples)
+  let hHex = toHex(worldStateHash(w), 16)
+  emitRecord(records, BenchRecord(
+    name: "rigid_pyramid_" & $layers,
+    prec: precName,
+    threads: 1,
+    stats: stats,
+    allocsPerStep: allocPerStep,
+    hashHex: hHex,
+  ))
+
+proc runRigidMultiIsland[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  let dt = T(1.0 / 60.0)
+  let tCounts = selectedThreadCounts(opt)
+
+  # 1) 8x6 Pyramids (168 bodies)
+  var refHashPyr = 0'u64
+  block:
+    var wSer = buildMultiIslandPyramids[T](8, 6)
+    for _ in 0 ..< opt.warmup:
+      wSer.step(dt)
+    for _ in 0 ..< opt.frames:
+      wSer.step(dt)
+    refHashPyr = worldStateHash(wSer)
+
+  for t in tCounts:
+    var w = buildMultiIslandPyramids[T](8, 6)
+    var pool = initForkJoinPool(t, bmSpinPark)
+    for _ in 0 ..< opt.warmup:
+      w.stepParallel(dt, pool)
+    var samples = newSeq[float64](opt.frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< opt.frames:
+        let t0 = getMonoTime()
+        w.stepParallel(dt, pool)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    pool.shutdown()
+
+    let hVal = worldStateHash(w)
+    if opt.validateHashes and hVal != refHashPyr:
+      echo "HASH MISMATCH rigid_pyramids_8x6 ", precName, " T=", t,
+           " got=", toHex(hVal, 16), " expected=", toHex(refHashPyr, 16)
+      hashOk = false
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "rigid_pyramids_8x6",
+      prec: precName,
+      threads: t,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(hVal, 16),
+    ))
+
+  # 2) 8x6 Ragdolls (48 bodies, 40 joints)
+  var refHashRag = 0'u64
+  block:
+    var wSer = buildMultiIslandRagdolls[T](8, 6)
+    for _ in 0 ..< opt.warmup:
+      wSer.step(dt)
+    for _ in 0 ..< opt.frames:
+      wSer.step(dt)
+    refHashRag = worldStateHash(wSer)
+
+  for t in tCounts:
+    var w = buildMultiIslandRagdolls[T](8, 6)
+    var pool = initForkJoinPool(t, bmSpinPark)
+    for _ in 0 ..< opt.warmup:
+      w.stepParallel(dt, pool)
+    var samples = newSeq[float64](opt.frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< opt.frames:
+        let t0 = getMonoTime()
+        w.stepParallel(dt, pool)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    pool.shutdown()
+
+    let hVal = worldStateHash(w)
+    if opt.validateHashes and hVal != refHashRag:
+      echo "HASH MISMATCH rigid_ragdolls_8x6 ", precName, " T=", t,
+           " got=", toHex(hVal, 16), " expected=", toHex(refHashRag, 16)
+      hashOk = false
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "rigid_ragdolls_8x6",
+      prec: precName,
+      threads: t,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(hVal, 16),
+    ))
+
+proc runBvhScaling[T: SomeFloat](
+  precName: string;
+  nBodies: int;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+) =
+  var tree = initDynamicBvh[T](nBodies * 2)
+  var proxies = newSeq[ProxyId](nBodies)
+  var pos = newSeq[Vec3[T]](nBodies)
+  var vel = newSeq[Vec3[T]](nBodies)
+  let side = int(ceil(pow(float64(nBodies), 1.0 / 3.0)))
+  for i in 0 ..< nBodies:
+    let ix = i mod side
+    let iy = (i div side) mod side
+    let iz = i div (side * side)
+    pos[i] = vec3(T(ix) * T(1.8), T(iy) * T(1.8), T(iz) * T(1.8))
+    let ph = float64(i) * 0.37
+    vel[i] = vec3(T(sin(ph) * 0.5), T(cos(ph * 1.3) * 0.5), T(sin(ph * 0.7) * 0.5))
+    let ab = Aabb[T](min: pos[i] - vec3(T(0.5), T(0.5), T(0.5)), max: pos[i] + vec3(T(0.5), T(0.5), T(0.5)))
+    proxies[i] = tree.insert(int32(i), ab)
+
+  var pairs = newSeqOfCap[BodyPair](nBodies * 4)
+  var stack = newSeqOfCap[int32](128)
+  let dt = T(1.0 / 60.0)
+
+  for _ in 0 ..< opt.warmup:
+    for i in 0 ..< nBodies:
+      let d = vel[i] * dt
+      pos[i] = pos[i] + d
+      let ab = Aabb[T](min: pos[i] - vec3(T(0.5), T(0.5), T(0.5)), max: pos[i] + vec3(T(0.5), T(0.5), T(0.5)))
+      discard tree.update(proxies[i], ab, d)
+    tree.queryPairs(pairs, stack)
+
+  var samples = newSeq[float64](opt.frames)
+  var pairCountAcc = 0'u64
+  let allocs = measureAllocDelta:
+    for f in 0 ..< opt.frames:
+      let t0 = getMonoTime()
+      for i in 0 ..< nBodies:
+        let d = vel[i] * dt
+        pos[i] = pos[i] + d
+        let ab = Aabb[T](min: pos[i] - vec3(T(0.5), T(0.5), T(0.5)), max: pos[i] + vec3(T(0.5), T(0.5), T(0.5)))
+        discard tree.update(proxies[i], ab, d)
+      tree.queryPairs(pairs, stack)
+      let t1 = getMonoTime()
+      samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+      pairCountAcc += uint64(pairs.len)
+
+  var h = initStateHasher()
+  h.updateUint64(pairCountAcc)
+  for i in 0 ..< min(16, pairs.len):
+    h.updateUint64(uint64(pairs[i].a))
+    h.updateUint64(uint64(pairs[i].b))
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "bvh_scaling_" & $nBodies,
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(h.finish(), 16),
+  ))
+
+proc runSoftCube[T: SomeFloat](
+  precName: string;
+  nDiv: int;
+  parallelSweep: bool;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  let dt = T(1.0 / 60.0)
+  let planes = @[softPlane[T](vec3(T(0), T(1), T(0)), T(0), T(0.5))]
+  var cfg = defaultSoftSolverConfig[T]()
+  cfg.substeps = 6
+  cfg.contactPasses = 1
+
+  if not parallelSweep:
+    let mesh = boxTetMesh[T](nDiv, nDiv, nDiv, vec3(T(1), T(1), T(1)), vec3(T(0), T(0.6), T(0)))
+    var sb = initTetSoftBody[T](mesh, T(1000), T(50_000), T(0.35))
+    for _ in 0 ..< opt.warmup:
+      sb.stepSoftBody(dt, planes = planes, cfg = cfg)
+    var samples = newSeq[float64](opt.frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< opt.frames:
+        let t0 = getMonoTime()
+        sb.stepSoftBody(dt, planes = planes, cfg = cfg)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "soft_snh_cube_n" & $nDiv,
+      prec: precName,
+      threads: 1,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(hashSoftBody(sb), 16),
+    ))
+  else:
+    let tCounts = selectedThreadCounts(opt)
+    var refHash = 0'u64
+    var hasRef = false
+    let framesPar = min(opt.frames, 20)
+    let warmupPar = min(opt.warmup, 5)
+    for t in tCounts:
+      let mesh = boxTetMesh[T](nDiv, nDiv, nDiv, vec3(T(1), T(1), T(1)), vec3(T(0), T(0.6), T(0)))
+      var sb = initTetSoftBody[T](mesh, T(1000), T(50_000), T(0.35))
+      sb.ensureColors()
+      var pool = initForkJoinPool(t, bmSpinPark)
+      for _ in 0 ..< warmupPar:
+        sb.stepSoftBodyParallel(dt, pool, planes = planes, cfg = cfg)
+      var samples = newSeq[float64](framesPar)
+      let allocs = measureAllocDelta:
+        for f in 0 ..< framesPar:
+          let t0 = getMonoTime()
+          sb.stepSoftBodyParallel(dt, pool, planes = planes, cfg = cfg)
+          let t1 = getMonoTime()
+          samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+      pool.shutdown()
+      let hVal = hashSoftBody(sb)
+      if not hasRef:
+        refHash = hVal
+        hasRef = true
+      elif opt.validateHashes and hVal != refHash:
+        echo "HASH MISMATCH soft_snh_cube_n", nDiv, " ", precName, " T=", t
+        hashOk = false
+      let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, framesPar)) else: -1.0
+      emitRecord(records, BenchRecord(
+        name: "soft_snh_cube_n" & $nDiv & "_par",
+        prec: precName,
+        threads: t,
+        stats: computeBenchStats(samples),
+        allocsPerStep: allocPerStep,
+        hashHex: toHex(hVal, 16),
+      ))
+
+proc runClothSelfCollision[T: SomeFloat](
+  precName: string;
+  gridN: int;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+) =
+  let mesh = clothGrid[T](gridN, gridN, T(2.0), T(2.0), vec3(T(0), T(2.5), T(0)))
+  var sb = initClothSoftBody[T](mesh, T(1.0), T(1e-5), T(1e-3), vertexRadius = T(0.03))
+  sb.pinVertex(0)
+  sb.pinVertex(gridN)
+  var cfg = defaultSoftSolverConfig[T]()
+  cfg.substeps = 6
+  cfg.contactPasses = 1
+  cfg.enableSelfCollision = true
+  cfg.useDihedralBend = true
+  let dt = T(1.0 / 60.0)
+
+  for _ in 0 ..< opt.warmup:
+    sb.stepSoftBody(dt, cfg = cfg)
+  var samples = newSeq[float64](opt.frames)
+  let allocs = measureAllocDelta:
+    for f in 0 ..< opt.frames:
+      let t0 = getMonoTime()
+      sb.stepSoftBody(dt, cfg = cfg)
+      let t1 = getMonoTime()
+      samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "cloth_" & $gridN & "x" & $gridN & "_sh",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(hashSoftBody(sb), 16),
+  ))
+
+proc runFieldsYoshida4[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+) =
+  const N = 1000
+  var field = CompositeConservativeField[T](fields: @[
+    pointGravityField[T](zeroVec3[T](), T(10.0), T(0.1)),
+    harmonicWellField[T](vec3(T(1), T(0), T(0)), T(0.5)),
+  ])
+  var particles = newSeq[ParticleState[T]](N)
+  for i in 0 ..< N:
+    let a = float64(i) * 0.017
+    particles[i] = ParticleState[T](
+      x: vec3(T(2.0 * cos(a)), T(2.0 * sin(a)), T(0.2 * sin(a * 3.0))),
+      v: vec3(T(-1.5 * sin(a)), T(1.5 * cos(a)), T(0.1)),
+    )
+  let dt = T(1.0 / 120.0)
+
+  for _ in 0 ..< opt.warmup:
+    for i in 0 ..< N:
+      stepParticleYoshida4(particles[i], field, dt)
+
+  var samples = newSeq[float64](opt.frames)
+  let allocs = measureAllocDelta:
+    for f in 0 ..< opt.frames:
+      let t0 = getMonoTime()
+      for i in 0 ..< N:
+        stepParticleYoshida4(particles[i], field, dt)
+      let t1 = getMonoTime()
+      samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+
+  var h = initStateHasher()
+  for i in 0 ..< N:
+    h.update(particles[i].x)
+    h.update(particles[i].v)
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "fields_yoshida4_1000",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(h.finish(), 16),
+  ))
+
+proc runAllForPrec[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  if shouldRunScene(opt, "rigid_pyramid"):
+    runRigidPyramid[T](precName, 10, opt, records)
+    runRigidPyramid[T](precName, 15, opt, records)
+  if shouldRunScene(opt, "rigid_ragdoll_islands"):
+    runRigidMultiIsland[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "bvh_scaling"):
+    runBvhScaling[T](precName, 256, opt, records)
+    runBvhScaling[T](precName, 1024, opt, records)
+    runBvhScaling[T](precName, 4096, opt, records)
+  if shouldRunScene(opt, "soft_snh_cube"):
+    runSoftCube[T](precName, 3, false, opt, records, hashOk)
+    runSoftCube[T](precName, 5, false, opt, records, hashOk)
+    runSoftCube[T](precName, 12, true, opt, records, hashOk)
+  if shouldRunScene(opt, "cloth_self_collision"):
+    runClothSelfCollision[T](precName, 16, opt, records)
+    runClothSelfCollision[T](precName, 24, opt, records)
+  if shouldRunScene(opt, "fields_yoshida4"):
+    runFieldsYoshida4[T](precName, opt, records)
+
+proc main() =
+  let opt = parseBenchCli()
+  var records: seq[BenchRecord] = @[]
+  var hashOk = true
+
+  echo formatMarkdownHeader()
+  echo formatMarkdownSeparator()
+
+  if shouldRunPrec(opt, "f32"):
+    runAllForPrec[float32]("f32", opt, records, hashOk)
+  if shouldRunPrec(opt, "f64"):
+    runAllForPrec[float64]("f64", opt, records, hashOk)
+
+  if opt.csvPath.len > 0:
+    var lines = @[formatCsvHeader()]
+    for r in records:
+      lines.add(formatCsvRow(r.name, r.prec, r.threads, r.stats, r.allocsPerStep, r.hashHex))
+    writeFile(opt.csvPath, lines.join("\n") & "\n")
+    echo "Wrote CSV: ", opt.csvPath
+
+  if not hashOk:
+    quit(1)
+
+main()

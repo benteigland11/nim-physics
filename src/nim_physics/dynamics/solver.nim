@@ -159,38 +159,155 @@ proc buildSolverContact*[T: SomeFloat](
       featureId: pt.featureId,
     )
 
+proc warmStartOneContact*[T: SomeFloat](
+  arena: var BodyArena[T];
+  c: SolverContact[T];
+) {.inline.} =
+  let ia = c.bodyA
+  let ib = c.bodyB
+  let imA = arena.states[ia].invMass
+  let imB = arena.states[ib].invMass
+  let iIA = arena.sims[ia].invInertiaWorld
+  let iIB = arena.sims[ib].invInertiaWorld
+  let dynA = arena.sims[ia].kind == btDynamic
+  let dynB = arena.sims[ib].kind == btDynamic
+  let n = c.normal
+  let t1 = c.t1
+  let t2 = c.t2
+
+  for pi in 0 ..< c.count:
+    if c.points[pi].sep0 > T(0):
+      continue
+    let rA = c.points[pi].rA
+    let rB = c.points[pi].rB
+    let p = n * c.points[pi].normalImpulse +
+            t1 * c.points[pi].tImpulse1 +
+            t2 * c.points[pi].tImpulse2
+    if dynA:
+      arena.states[ia].linVel = arena.states[ia].linVel - p * imA
+      arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, p))
+    if dynB:
+      arena.states[ib].linVel = arena.states[ib].linVel + p * imB
+      arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, p))
+
+
 proc warmStartContacts*[T: SomeFloat](
   arena: var BodyArena[T];
   contacts: openArray[SolverContact[T]];
 ) =
-  ## Applies cached per-substep impulses for non-speculative contacts (`sep0 <= 0`).
   for ci in 0 ..< contacts.len:
-    let ia = contacts[ci].bodyA
-    let ib = contacts[ci].bodyB
-    let imA = arena.states[ia].invMass
-    let imB = arena.states[ib].invMass
-    let iIA = arena.sims[ia].invInertiaWorld
-    let iIB = arena.sims[ib].invInertiaWorld
-    let dynA = arena.sims[ia].kind == btDynamic
-    let dynB = arena.sims[ib].kind == btDynamic
-    let n = contacts[ci].normal
-    let t1 = contacts[ci].t1
-    let t2 = contacts[ci].t2
+    warmStartOneContact(arena, contacts[ci])
 
-    for pi in 0 ..< contacts[ci].count:
-      if contacts[ci].points[pi].sep0 > T(0):
-        continue
-      let rA = contacts[ci].points[pi].rA
-      let rB = contacts[ci].points[pi].rB
-      let p = n * contacts[ci].points[pi].normalImpulse +
-              t1 * contacts[ci].points[pi].tImpulse1 +
-              t2 * contacts[ci].points[pi].tImpulse2
-      if dynA:
-        arena.states[ia].linVel = arena.states[ia].linVel - p * imA
-        arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, p))
-      if dynB:
-        arena.states[ib].linVel = arena.states[ib].linVel + p * imB
-        arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, p))
+proc solveOneContact*[T: SomeFloat](
+  arena: var BodyArena[T];
+  c: var SolverContact[T];
+  soft: SoftCoeffs[T];
+  h: T;
+  maxPenetrationBias: T;
+  useBias: bool;
+) {.inline.} =
+  let ia = c.bodyA
+  let ib = c.bodyB
+  let imA = arena.states[ia].invMass
+  let imB = arena.states[ib].invMass
+  let iIA = arena.sims[ia].invInertiaWorld
+  let iIB = arena.sims[ib].invInertiaWorld
+  let dynA = arena.sims[ia].kind == btDynamic
+  let dynB = arena.sims[ib].kind == btDynamic
+  let n = c.normal
+  let t1 = c.t1
+  let t2 = c.t2
+  let mu = c.friction
+
+  for pi in 0 ..< c.count:
+    let rA = c.points[pi].rA
+    let rB = c.points[pi].rB
+
+    let vA = arena.states[ia].linVel + cross(arena.states[ia].angVel, rA)
+    let vB = arena.states[ib].linVel + cross(arena.states[ib].angVel, rB)
+    let vn = dot(vB - vA, n)
+
+    var bias = T(0)
+    var mCoeff = T(1)
+    var iCoeff = T(0)
+
+    if useBias:
+      let dA = arena.states[ia].deltaPos + cross(arena.states[ia].deltaRotVec, rA)
+      let dB = arena.states[ib].deltaPos + cross(arena.states[ib].deltaRotVec, rB)
+      let sep = c.points[pi].sep0 + dot(dB - dA, n)
+      if sep > T(0):
+        bias = sep / h
+        mCoeff = T(1)
+        iCoeff = T(0)
+      else:
+        bias = max(soft.biasRate * sep, -maxPenetrationBias)
+        mCoeff = soft.massCoeff
+        iCoeff = soft.impulseCoeff
+
+    # Mandatory dimensionless impulse damping form (Trap 1, Note 015)
+    let dLambdaN = -c.points[pi].normalMass * mCoeff * (vn + bias) -
+                   iCoeff * c.points[pi].normalImpulse
+    let oldN = c.points[pi].normalImpulse
+    let newN = max(oldN + dLambdaN, T(0))
+    let deltaN = newN - oldN
+    c.points[pi].normalImpulse = newN
+
+    let pN = n * deltaN
+    if dynA:
+      arena.states[ia].linVel = arena.states[ia].linVel - pN * imA
+      arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, pN))
+    if dynB:
+      arena.states[ib].linVel = arena.states[ib].linVel + pN * imB
+      arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, pN))
+
+    # Exact 2x2 block + isotropic 2D Coulomb disk friction
+    let vA2 = arena.states[ia].linVel + cross(arena.states[ia].angVel, rA)
+    let vB2 = arena.states[ib].linVel + cross(arena.states[ib].angVel, rB)
+    let vRel2 = vB2 - vA2
+    let vt1 = dot(vRel2, t1)
+    let vt2 = dot(vRel2, t2)
+
+    let k11 = c.points[pi].k11
+    let k12 = c.points[pi].k12
+    let k22 = c.points[pi].k22
+    let det = k11 * k22 - k12 * k12
+    var dJ1 = T(0)
+    var dJ2 = T(0)
+    if det > eps[T]() * eps[T]():
+      let invDet = T(1) / det
+      dJ1 = -(k22 * vt1 - k12 * vt2) * invDet
+      dJ2 = -(-k12 * vt1 + k11 * vt2) * invDet
+
+    let oldJ1 = c.points[pi].tImpulse1
+    let oldJ2 = c.points[pi].tImpulse2
+    var newJ1 = oldJ1 + dJ1
+    var newJ2 = oldJ2 + dJ2
+
+    let maxFriction = mu * c.points[pi].normalImpulse
+    let magSq = newJ1 * newJ1 + newJ2 * newJ2
+    if magSq > maxFriction * maxFriction:
+      let mag = sqrt(magSq)
+      if mag > T(0):
+        let scale = maxFriction / mag
+        newJ1 *= scale
+        newJ2 *= scale
+      else:
+        newJ1 = T(0)
+        newJ2 = T(0)
+
+    let deltaJ1 = newJ1 - oldJ1
+    let deltaJ2 = newJ2 - oldJ2
+    c.points[pi].tImpulse1 = newJ1
+    c.points[pi].tImpulse2 = newJ2
+
+    let pT = t1 * deltaJ1 + t2 * deltaJ2
+    if dynA:
+      arena.states[ia].linVel = arena.states[ia].linVel - pT * imA
+      arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, pT))
+    if dynB:
+      arena.states[ib].linVel = arena.states[ib].linVel + pT * imB
+      arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, pT))
+
 
 proc solveContacts*[T: SomeFloat](
   arena: var BodyArena[T];
@@ -200,146 +317,49 @@ proc solveContacts*[T: SomeFloat](
   maxPenetrationBias: T;
   useBias: bool;
 ) =
-  ## Performs one Gauss-Seidel sweep over all active contact constraints
-  ## (soft normal constraint + exact 2x2 block 2D Coulomb disk friction).
   for ci in 0 ..< contacts.len:
-    let ia = contacts[ci].bodyA
-    let ib = contacts[ci].bodyB
-    let imA = arena.states[ia].invMass
-    let imB = arena.states[ib].invMass
-    let iIA = arena.sims[ia].invInertiaWorld
-    let iIB = arena.sims[ib].invInertiaWorld
-    let dynA = arena.sims[ia].kind == btDynamic
-    let dynB = arena.sims[ib].kind == btDynamic
-    let n = contacts[ci].normal
-    let t1 = contacts[ci].t1
-    let t2 = contacts[ci].t2
-    let mu = contacts[ci].friction
+    solveOneContact(arena, contacts[ci], soft, h, maxPenetrationBias, useBias)
 
-    for pi in 0 ..< contacts[ci].count:
-      let rA = contacts[ci].points[pi].rA
-      let rB = contacts[ci].points[pi].rB
+proc applyRestitutionOneContact*[T: SomeFloat](
+  arena: var BodyArena[T];
+  c: var SolverContact[T];
+) {.inline.} =
+  let ia = c.bodyA
+  let ib = c.bodyB
+  let imA = arena.states[ia].invMass
+  let imB = arena.states[ib].invMass
+  let iIA = arena.sims[ia].invInertiaWorld
+  let iIB = arena.sims[ib].invInertiaWorld
+  let dynA = arena.sims[ia].kind == btDynamic
+  let dynB = arena.sims[ib].kind == btDynamic
+  let n = c.normal
 
+  for pi in 0 ..< c.count:
+    let restBias = c.points[pi].restitutionBias
+    if restBias > T(0) and c.points[pi].normalImpulse > T(0):
+      let pAcur = arena.sims[ia].pos + arena.states[ia].deltaPos
+      let pBcur = arena.sims[ib].pos + arena.states[ib].deltaPos
+      let midCur = (pAcur + c.points[pi].rA + pBcur + c.points[pi].rB) * T(0.5)
+      let rA = midCur - pAcur
+      let rB = midCur - pBcur
       let vA = arena.states[ia].linVel + cross(arena.states[ia].angVel, rA)
       let vB = arena.states[ib].linVel + cross(arena.states[ib].angVel, rB)
       let vn = dot(vB - vA, n)
-
-      var bias = T(0)
-      var mCoeff = T(1)
-      var iCoeff = T(0)
-
-      if useBias:
-        let dA = arena.states[ia].deltaPos + cross(arena.states[ia].deltaRotVec, rA)
-        let dB = arena.states[ib].deltaPos + cross(arena.states[ib].deltaRotVec, rB)
-        let sep = contacts[ci].points[pi].sep0 + dot(dB - dA, n)
-        if sep > T(0):
-          bias = sep / h
-          mCoeff = T(1)
-          iCoeff = T(0)
-        else:
-          bias = max(soft.biasRate * sep, -maxPenetrationBias)
-          mCoeff = soft.massCoeff
-          iCoeff = soft.impulseCoeff
-
-      # Mandatory dimensionless impulse damping form (Trap 1, Note 015)
-      let dLambdaN = -contacts[ci].points[pi].normalMass * mCoeff * (vn + bias) -
-                     iCoeff * contacts[ci].points[pi].normalImpulse
-      let oldN = contacts[ci].points[pi].normalImpulse
-      let newN = max(oldN + dLambdaN, T(0))
-      let deltaN = newN - oldN
-      contacts[ci].points[pi].normalImpulse = newN
-
-      let pN = n * deltaN
-      if dynA:
-        arena.states[ia].linVel = arena.states[ia].linVel - pN * imA
-        arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, pN))
-      if dynB:
-        arena.states[ib].linVel = arena.states[ib].linVel + pN * imB
-        arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, pN))
-
-      # Exact 2x2 block + isotropic 2D Coulomb disk friction
-      let vA2 = arena.states[ia].linVel + cross(arena.states[ia].angVel, rA)
-      let vB2 = arena.states[ib].linVel + cross(arena.states[ib].angVel, rB)
-      let vRel2 = vB2 - vA2
-      let vt1 = dot(vRel2, t1)
-      let vt2 = dot(vRel2, t2)
-
-      let k11 = contacts[ci].points[pi].k11
-      let k12 = contacts[ci].points[pi].k12
-      let k22 = contacts[ci].points[pi].k22
-      let det = k11 * k22 - k12 * k12
-      var dJ1 = T(0)
-      var dJ2 = T(0)
-      if det > eps[T]() * eps[T]():
-        let invDet = T(1) / det
-        dJ1 = -(k22 * vt1 - k12 * vt2) * invDet
-        dJ2 = -(-k12 * vt1 + k11 * vt2) * invDet
-
-      let oldJ1 = contacts[ci].points[pi].tImpulse1
-      let oldJ2 = contacts[ci].points[pi].tImpulse2
-      var newJ1 = oldJ1 + dJ1
-      var newJ2 = oldJ2 + dJ2
-
-      let maxFriction = mu * contacts[ci].points[pi].normalImpulse
-      let magSq = newJ1 * newJ1 + newJ2 * newJ2
-      if magSq > maxFriction * maxFriction:
-        let mag = sqrt(magSq)
-        if mag > T(0):
-          let scale = maxFriction / mag
-          newJ1 *= scale
-          newJ2 *= scale
-        else:
-          newJ1 = T(0)
-          newJ2 = T(0)
-
-      let deltaJ1 = newJ1 - oldJ1
-      let deltaJ2 = newJ2 - oldJ2
-      contacts[ci].points[pi].tImpulse1 = newJ1
-      contacts[ci].points[pi].tImpulse2 = newJ2
-
-      let pT = t1 * deltaJ1 + t2 * deltaJ2
-      if dynA:
-        arena.states[ia].linVel = arena.states[ia].linVel - pT * imA
-        arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, pT))
-      if dynB:
-        arena.states[ib].linVel = arena.states[ib].linVel + pT * imB
-        arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, pT))
+      let dLambda = -c.points[pi].normalMass * (vn - restBias)
+      if dLambda > T(0):
+        let pN = n * dLambda
+        if dynA:
+          arena.states[ia].linVel = arena.states[ia].linVel - pN * imA
+          arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, pN))
+        if dynB:
+          arena.states[ib].linVel = arena.states[ib].linVel + pN * imB
+          arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, pN))
+      c.points[pi].restitutionBias = T(0)
 
 proc applyRestitution*[T: SomeFloat](
   arena: var BodyArena[T];
   contacts: var seq[SolverContact[T]];
 ) =
-  ## Post-substep single-shot rigid-mass restitution (Box2D v3 `b2ApplyRestitution`).
-  ## Must run ONCE after all substeps & relaxation passes so relaxation cannot undo the bounce.
   for ci in 0 ..< contacts.len:
-    let ia = contacts[ci].bodyA
-    let ib = contacts[ci].bodyB
-    let imA = arena.states[ia].invMass
-    let imB = arena.states[ib].invMass
-    let iIA = arena.sims[ia].invInertiaWorld
-    let iIB = arena.sims[ib].invInertiaWorld
-    let dynA = arena.sims[ia].kind == btDynamic
-    let dynB = arena.sims[ib].kind == btDynamic
-    let n = contacts[ci].normal
+    applyRestitutionOneContact(arena, contacts[ci])
 
-    for pi in 0 ..< contacts[ci].count:
-      let restBias = contacts[ci].points[pi].restitutionBias
-      if restBias > T(0) and contacts[ci].points[pi].normalImpulse > T(0):
-        let pAcur = arena.sims[ia].pos + arena.states[ia].deltaPos
-        let pBcur = arena.sims[ib].pos + arena.states[ib].deltaPos
-        let midCur = (pAcur + contacts[ci].points[pi].rA + pBcur + contacts[ci].points[pi].rB) * T(0.5)
-        let rA = midCur - pAcur
-        let rB = midCur - pBcur
-        let vA = arena.states[ia].linVel + cross(arena.states[ia].angVel, rA)
-        let vB = arena.states[ib].linVel + cross(arena.states[ib].angVel, rB)
-        let vn = dot(vB - vA, n)
-        let dLambda = -contacts[ci].points[pi].normalMass * (vn - restBias)
-        if dLambda > T(0):
-          let pN = n * dLambda
-          if dynA:
-            arena.states[ia].linVel = arena.states[ia].linVel - pN * imA
-            arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, pN))
-          if dynB:
-            arena.states[ib].linVel = arena.states[ib].linVel + pN * imB
-            arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, pN))
-        contacts[ci].points[pi].restitutionBias = T(0)

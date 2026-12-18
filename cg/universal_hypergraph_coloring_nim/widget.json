@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "id": "universal-hypergraph-coloring-nim",
+    "name": "Hypergraph Coloring",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "hypergraph",
+      "graph-coloring",
+      "parallel-scheduling",
+      "csr",
+      "dsatur",
+      "welsh-powell",
+      "bitset"
+    ]
+  },
+  "description": "Arbitrary-arity CSR hypergraph vertex-disjoint colorer with growable multi-word uint64 bitsets, static-vertex masking, Natural/Largest-First/DSATUR orderings, and conflict verifier.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T04:46:48.453820+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

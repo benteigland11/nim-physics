@@ -6,7 +6,9 @@
 import std/math
 import ../math/[vec3, mat3, aabb]
 import ../determinism
+import ../parallel/hypergraph_color
 import ./mesh
+import ./spatial_hash
 import ./constraints
 
 type
@@ -25,6 +27,20 @@ type
     snhMu*: T
     snhLambda*: T
     snhGamma*: T
+    tetColors*: HypergraphColorResult
+    edgeColors*: HypergraphColorResult
+    hingeColors*: HypergraphColorResult
+    colorsDirty*: bool
+    scratch*: SoftScratch[T]
+
+  SoftScratch*[T: SomeFloat] = object
+    penAccum*: seq[T]
+    penNormal*: seq[Vec3[T]]
+    penMu*: seq[T]
+    shGrid*: SpatialHash3D[T]
+    shPairs*: seq[SpatialHashPair]
+    shInitialized*: bool
+    shCellSize*: T
 
 func vertexCount*[T: SomeFloat](sb: SoftBody[T]): int {.inline.} =
   sb.localPos.len
@@ -40,6 +56,61 @@ proc setWorldPos*[T: SomeFloat](sb: var SoftBody[T]; idx: int; p: Vec3[T]) {.inl
 proc pinVertex*[T: SomeFloat](sb: var SoftBody[T]; idx: int) {.inline.} =
   sb.invMass[idx] = T(0)
   sb.vel[idx] = zeroVec3[T]()
+  sb.colorsDirty = true
+
+proc ensureColors*[T: SomeFloat](
+  sb: var SoftBody[T];
+  order: HypergraphOrder = coLargestFirst;
+) =
+  ## Computes vertex-disjoint hypergraph colorings for tets, edges, and hinges
+  ## (masking pinned vertices with invMass <= 0 as -1 so they do not serialize buckets).
+  if not sb.colorsDirty and
+     sb.tetColors.colorOf.len == sb.tets.len and
+     sb.edgeColors.colorOf.len == sb.edges.len and
+     sb.hingeColors.colorOf.len == sb.hinges.len:
+    return
+  let n = sb.localPos.len
+  template maskVert(v: int32): int32 =
+    if int(v) >= 0 and int(v) < n and sb.invMass[int(v)] > T(0): v else: -1'i32
+
+  if sb.tets.len > 0:
+    var tetArr = newSeq[array[4, int32]](sb.tets.len)
+    for i in 0 ..< sb.tets.len:
+      tetArr[i] = [
+        maskVert(sb.tets[i].v[0]),
+        maskVert(sb.tets[i].v[1]),
+        maskVert(sb.tets[i].v[2]),
+        maskVert(sb.tets[i].v[3]),
+      ]
+    let csr = buildCsrFromFixedArity(tetArr)
+    sb.tetColors = colorHypergraph(n, csr.offsets, csr.vertices, order)
+  else:
+    sb.tetColors = HypergraphColorResult()
+
+  if sb.edges.len > 0:
+    var edgeArr = newSeq[array[2, int32]](sb.edges.len)
+    for i in 0 ..< sb.edges.len:
+      edgeArr[i] = [maskVert(sb.edges[i].a), maskVert(sb.edges[i].b)]
+    let csr = buildCsrFromFixedArity(edgeArr)
+    sb.edgeColors = colorHypergraph(n, csr.offsets, csr.vertices, order)
+  else:
+    sb.edgeColors = HypergraphColorResult()
+
+  if sb.hinges.len > 0:
+    var hingeArr = newSeq[array[4, int32]](sb.hinges.len)
+    for i in 0 ..< sb.hinges.len:
+      hingeArr[i] = [
+        maskVert(sb.hinges[i].p0),
+        maskVert(sb.hinges[i].p1),
+        maskVert(sb.hinges[i].p2),
+        maskVert(sb.hinges[i].p3),
+      ]
+    let csr = buildCsrFromFixedArity(hingeArr)
+    sb.hingeColors = colorHypergraph(n, csr.offsets, csr.vertices, order)
+  else:
+    sb.hingeColors = HypergraphColorResult()
+
+  sb.colorsDirty = false
 
 proc clearExtAccel*[T: SomeFloat](sb: var SoftBody[T]) {.inline.} =
   for i in 0 ..< sb.extAccel.len:

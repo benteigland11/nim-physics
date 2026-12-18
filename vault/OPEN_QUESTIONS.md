@@ -198,29 +198,9 @@ Answered in `021-benchmark-suite-and-alloc-audit.md`, `022-deterministic-paralle
 
 1. **Swept Thin-Shell / Cloth CCD:** Continuous vertex–triangle and edge–edge self-collision bounds (cubic/interval root-finding or conservative advancement) for high-speed cloth and thin shells.
 2. **Wide-4 SIMD Constraint Kernels:** Explicit AVX2/SSE2/NEON wide-4 lane packing over colored 24-color rigid contact buckets and hypergraph-colored SNH tet buckets to unlock true `float32` throughput gains over scalar `float64`.
-3. **Scientific-Mode Exact Angular Momentum & Speculative Restitution Calibration:** Optional per-substep lever-arm refresh in `solveOneContact` and pre-impact velocity calibration for speculative-contact restitution.
 
-## Discovered in Cycle 20
+## Discovered in Cycle 23 (Build Slice 6)
 
-- `stepParticleYoshida4` with `CompositeConservativeField` allocates **2,000 heap blocks/step** for 1,000 particles (1 seq copy + 1 `{.closure.}` env per particle); eliminating the closure/copy brings it to 0 allocs/step.
-- `PhysicsWorld.step` allocates **180–547 heap blocks/step** on Pyramid-10/15 due to rebuilding a fresh `frameBvh` every frame (`world.nim:275`), creating 2 `SupportFn` closures per speculative pair (`world.nim:177–179`), and allocating per-frame scratch seqs.
-- `stepSoftBody` allocates **3–7 heap blocks/step** (`penAccum`/`penNormal`/`penMu` + `initSpatialHash3D` per frame); persistent scratch workspace brings it to 0 allocs/step.
-- Scalar `float64` outperforms `float32` by 3.6%–13.7% on `SoftCube`, `Cloth`, and `BVH` under scalar SSE2 due to `cvtss2sd`/`cvtsd2ss` promotions on `float32` paths.
-- Nim 2.4.4 `system.AllocStats` has unexported `allocCount`/`deallocCount` fields; parse `$(getAllocStats() - s0)` under `-d:nimAllocStats`, and always separate allocation-audit runs from timing runs (+13% atomic overhead on high-alloc loops).
-- All 18/18 Layer 1–5 benchmark scenes are bit-for-bit identical between `--mm:arc` and `--mm:orc`.
-- Cartograph extraction candidate for Build Slice 6: `universal-bench-stats-nim` (zero benchmarking/stats widgets exist in `.cartograph/library/`).
-
-## Discovered in Cycle 21
-
-- Nim 2.4.4 `std/threads` does not exist (`Thread`/`createThread`/`joinThread` are in `system` under `--threads:on`, and `std/atomics` uses `moAcquireRelease`).
-- Guarding `Cond.broadcast` with `parkedWorkers.load(moAcquire) > 0` cuts `ForkJoinPool` barrier latency by **11.8×–40.8×** (`0.24 µs` T=2, `0.71 µs` T=4, `1.51 µs` T=8 vs `9.8–17.8 µs` condvar).
-- Per-island LPT-sorted parallel `TGS_Soft` stepping achieves **6.20×–7.21× solve speedup** (up to 90% efficiency on 8 cores) and **3.16×–3.25× total frame speedup** with **100% bitwise equality** against serial `PhysicsWorld.step` across `T = 1, 2, 4, 8`, `f32/f64`, and `ARC/ORC`—provided serial and parallel paths share identical single-constraint helper procs (even `sep / h` vs `sep * (1/h)` breaks 1-ULP equality).
-- 6-tet Freudenthal meshes need **6–8 fewer hypergraph colors** (29–30) than 5-tet Kuhn meshes (37–38); cloth 4-vertex dihedral hinges stay constant at **18 colors** across `16×16` to `64×64`.
-- Parallel colored Coupled 2×2 Block SNH XPBD is 100% bitwise-deterministic across `T = 1, 2, 4, 8` (`ARC/ORC`), reaching `2.60×` at 8,640 tets and `3.64×` at 20,480 tets; use `minParallelBucket = 128` to avoid false-sharing slowdowns on small color buckets.
-- Cartograph extraction candidates for Build Slice 6: `universal-fork-join-pool-nim` and `universal-hypergraph-coloring-nim` (neither exists in `.cartograph/library/`; `universal-graph-coloring-nim` is 2-endpoint 64-color only).
-
-## Discovered in Cycle 22 (Build Slice 6 Pre-Flight)
-
-- Nim 2.4.4 enables `--threads:on` **by default** (`compileOption("threads") == true`), and all 6 existing test suites compile and pass cleanly under both `--mm:arc` and `--mm:orc` with `config.nims` unchanged.
-- `getOccupiedMem()` returns `0` under `--mm:arc`/`--mm:orc`, whereas `getAllocStats()` under `-d:nimAllocStats` uses **process-global atomic counters** that accurately track allocations across worker threads (`4 workers × 25 seqs -> (100, 100)`).
-- `broadphase.nim:queryPairs` accounts for `2.0 allocs/step` via its local `stack = newSeqOfCap[int32](64)` and `std/algorithm.sort`'s merge buffer; passing a reusable `scratchStack` and using an in-place deterministic heapsort eliminates both.
+- **Single-large-island parallelism + Wide-4 SIMD:** Multi-island `stepParallel` scales 2.6–4.3× on independent islands, but a single large connected pile forms 1 island. Next: graph-colored intra-island parallel batches + Box2D-v3-style wide-4 SIMD solver while preserving bitwise determinism.
+- **EPA zero-alloc stack buffers:** `clipFacesToManifold` is now 0-alloc, leaving `epaPenetration` (`verts`/`faces`/`horizon` `seq`s) as the remaining heap allocation path for deep general-convex penetrations.
+- **Parallel broadphase at 4k+ bodies:** `bvh_scaling_4096` takes 2.3–2.5 ms single-threaded; parallel AABB refit + batch pair queries are a natural next optimization.

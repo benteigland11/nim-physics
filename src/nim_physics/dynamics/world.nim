@@ -4,12 +4,14 @@
 ## - Layer 0 Math & Layer 1 Rotational Dynamics (implicit gyroscopic Euler / splitting)
 ## - Layer 2 Dynamic AABB Tree Broadphase, Narrowphase (Analytic + GJK/EPA), Queries & CCD
 ## - Layer 3 BodyArena, ContactCache, Islands, Graph Coloring, Sleeping, Joints & TGS_Soft Solver
+## - Deterministic Multi-Threaded Island & Narrowphase Execution via ForkJoinPool
 
-import std/[math, algorithm]
+import std/math
 import ../math/[scalar, vec3, mat3, quat, transform, aabb]
 import ../rotation_dynamics
 import ../determinism
 import ../collision/[shapes, broadphase, manifold, gjk_epa, analytic, queries]
+import ../parallel/pool
 import ./arena
 import ./islands
 import ./graph_color
@@ -33,6 +35,28 @@ type
     point*: Vec3[T]
     normal*: Vec3[T]
 
+  ParallelWorldConfig* = object
+    minParallelPairs*: int
+    narrowphaseChunk*: int
+    minParallelIslands*: int
+
+  WorldScratch*[T: SomeFloat] = object
+    pairs*: seq[BodyPair]
+    bvhStack*: seq[int32]
+    contacts*: seq[SolverContact[T]]
+    islandEdges*: seq[tuple[a, b: int32]]
+    colorEdges*: seq[tuple[a, b: int32]]
+    ufParent*: seq[int32]
+    ufRank*: seq[uint8]
+    rootToIsland*: seq[int32]
+    bodyMask*: seq[uint64]
+    narrowManifolds*: seq[ContactManifold[T]]
+    narrowValid*: seq[bool]
+    islandContacts*: seq[seq[int32]]
+    islandJoints*: seq[seq[int32]]
+    activeIslands*: seq[int32]
+    islandWork*: seq[int32]
+
   PhysicsWorld*[T: SomeFloat] = object
     cfg*: SolverConfig[T]
     sleepCfg*: SleepConfig[T]
@@ -43,6 +67,14 @@ type
     sleepTrackers: seq[SleepTracker[T]]
     lastIslands*: IslandResult
     lastColors*: GraphColorResult
+    scratch*: WorldScratch[T]
+
+func defaultParallelWorldConfig*(): ParallelWorldConfig {.inline.} =
+  ParallelWorldConfig(
+    minParallelPairs: 128,
+    narrowphaseChunk: 16,
+    minParallelIslands: 2,
+  )
 
 proc initWorld*[T: SomeFloat](
   cfg: SolverConfig[T] = defaultSolverConfig[T]();
@@ -76,14 +108,11 @@ proc destroyBody*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle): bool =
   let dIdx = int(w.arena.denseIndex(h))
   let lastIdx = w.arena.len - 1
 
-  # Remove proxy for destroyed body
   if w.arena.metas[dIdx].proxyId != NullProxy:
     w.bvh.remove(w.arena.metas[dIdx].proxyId)
 
-  # Swap-remove sleep tracker to stay aligned with arena dense arrays
   if dIdx != lastIdx:
     w.sleepTrackers[dIdx] = w.sleepTrackers[lastIdx]
-    # Re-insert moved body's proxy with updated userId = dIdx
     let movedProxy = w.arena.metas[lastIdx].proxyId
     if movedProxy != NullProxy:
       w.bvh.remove(movedProxy)
@@ -92,7 +121,6 @@ proc destroyBody*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle): bool =
     w.arena.metas[lastIdx].proxyId = w.bvh.insert(int32(dIdx), ab)
   w.sleepTrackers.setLen(lastIdx)
 
-  # Invalidate any joints referencing this body
   for ji in 0 ..< w.joints.len:
     if w.joints[ji].alive and (w.joints[ji].def.bodyA == h or w.joints[ji].def.bodyB == h):
       w.joints[ji].alive = false
@@ -141,18 +169,16 @@ proc applyImpulse*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; impulse:
   let dIdx = int(w.arena.denseIndex(h))
   if dIdx >= 0 and w.arena.sims[dIdx].kind == btDynamic:
     w.wakeIslandOf(dIdx)
-    let im = w.arena.states[dIdx].invMass
-    w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + impulse * im
+    w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + impulse * w.arena.states[dIdx].invMass
 
 proc addJoint*[T: SomeFloat](w: var PhysicsWorld[T]; def: JointDef[T]): JointHandle =
   for i in 0 ..< w.joints.len:
     if not w.joints[i].alive:
-      inc w.joints[i].gen
-      if w.joints[i].gen == 0'u32: w.joints[i].gen = 1'u32
-      w.joints[i] = JointState[T](alive: true, gen: w.joints[i].gen, def: def, idxA: -1, idxB: -1)
+      let nextGen = if w.joints[i].gen == high(uint32): 1'u32 else: w.joints[i].gen + 1'u32
+      w.joints[i] = JointState[T](alive: true, gen: nextGen, def: def, idxA: -1, idxB: -1)
       w.wakeBody(def.bodyA)
       w.wakeBody(def.bodyB)
-      return JointHandle(index: uint32(i), gen: w.joints[i].gen)
+      return JointHandle(index: uint32(i), gen: nextGen)
 
   let idx = uint32(w.joints.len)
   w.joints.add(JointState[T](alive: true, gen: 1'u32, def: def, idxA: -1, idxB: -1))
@@ -178,9 +204,7 @@ proc collideWithSpeculative[T: SomeFloat](
   let origin = xfA.translation
   let xfALoc = transform(xfA.rotation, zeroVec3[T]())
   let xfBLoc = transform(xfB.rotation, xfB.translation - origin)
-  let suppA: SupportFn[T] = proc(d: Vec3[T]): Vec3[T] = supportWorld(sA, xfALoc, d)
-  let suppB: SupportFn[T] = proc(d: Vec3[T]): Vec3[T] = supportWorld(sB, xfBLoc, d)
-  let gjk = gjkClosestPoints(suppA, suppB)
+  let gjk = gjkClosestShapes(sA, xfALoc, sB, xfBLoc)
   if not gjk.intersecting and gjk.distance <= specMargin and gjk.distance > T(0):
     let pA = gjk.pointA + origin
     let pB = gjk.pointB + origin
@@ -203,15 +227,17 @@ proc raycast*[T: SomeFloat](
   w: PhysicsWorld[T];
   origin, dir: Vec3[T];
   maxFraction: T = T(1);
+  ignoreBody: BodyHandle = InvalidBodyHandle;
 ): WorldRayHit[T] =
-  ## Finds the closest rigid body hit by the ray `origin + dir * t`, `t in [0, maxFraction]`.
   var best = WorldRayHit[T](hit: false, body: InvalidBodyHandle, fraction: maxFraction)
   let worldPtr = unsafeAddr w
-  w.bvh.raycast(origin, dir, maxFraction, proc(userId: int32; curMax: T): T =
+  w.bvh.raycastAabb(origin, dir, maxFraction, proc(userId: int32; curMax: T): T =
     let idx = int(userId)
     let sim = worldPtr[].arena.sims[idx]
+    if sim.handle == ignoreBody:
+      return curMax
     let xf = transform(sim.rot, sim.pos)
-    let h = raycastShape(origin, dir, sim.shape, xf, curMax)
+    let h = raycastShape(sim.shape, xf, origin, dir, curMax)
     if h.hit and h.fraction < best.fraction:
       best = WorldRayHit[T](
         hit: true,
@@ -233,7 +259,6 @@ proc sweepShape*[T: SomeFloat](
   maxFraction: T = T(1);
   ignoreBody: BodyHandle = InvalidBodyHandle;
 ): WorldSweepHit[T] =
-  ## Sweeps `shape` starting at `xf` along `disp * t` for `t in [0, maxFraction]`.
   var best = WorldSweepHit[T](hit: false, body: InvalidBodyHandle, fraction: maxFraction)
   let bounds = computeAabb(shape, xf)
   let worldPtr = unsafeAddr w
@@ -259,186 +284,100 @@ proc sweepShape*[T: SomeFloat](
   )
   best
 
-proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
-  ## Advances the rigid-body world by `dt` seconds using `TGS_Soft`.
-  if dt <= T(0):
+# --- Shared Single-Body Helpers (Guarantee Bitwise Equality Across Serial & Parallel) ---
+
+proc integrateBodyForces*[T: SomeFloat](w: var PhysicsWorld[T]; i: int; h: T) {.inline.} =
+  if w.arena.sims[i].kind != btDynamic or w.arena.isSleeping(i):
     return
+  let im = w.arena.states[i].invMass
+  let acc = w.cfg.gravity * w.arena.sims[i].gravityScale + w.arena.sims[i].force * im
+  w.arena.states[i].linVel = w.arena.states[i].linVel + acc * h
+  if lengthSq(w.arena.sims[i].torque) > T(0):
+    w.arena.states[i].angVel = w.arena.states[i].angVel + (w.arena.sims[i].invInertiaWorld * w.arena.sims[i].torque) * h
 
+  if w.cfg.gyroMode != gmNone and lengthSq(w.arena.states[i].angVel) > T(0):
+    let dInv = w.arena.sims[i].invInertiaBody
+    if dInv.x > T(0) and dInv.y > T(0) and dInv.z > T(0):
+      let iBody = vec3(T(1) / dInv.x, T(1) / dInv.y, T(1) / dInv.z)
+      let qCur =
+        if lengthSq(w.arena.states[i].deltaRotVec) > T(0):
+          normalize(quatFromRotationVector(w.arena.states[i].deltaRotVec) * w.arena.sims[i].rot)
+        else:
+          w.arena.sims[i].rot
+      let wBody = rotate(conj(qCur), w.arena.states[i].angVel)
+      let wBodyNext =
+        case w.cfg.gyroMode
+        of gmImplicitEuler: gyroImplicitEulerBody(wBody, iBody, h, 1)
+        of gmSplitting: (var qt = qCur; var wt = wBody; freeRigidSplitStep(qt, wt, iBody, h); wt)
+        of gmNone: wBody
+      w.arena.states[i].angVel = rotate(qCur, wBodyNext)
+
+  if w.arena.sims[i].linDamping > T(0):
+    w.arena.states[i].linVel = w.arena.states[i].linVel * (T(1) / (T(1) + h * w.arena.sims[i].linDamping))
+  if w.arena.sims[i].angDamping > T(0):
+    w.arena.states[i].angVel = w.arena.states[i].angVel * (T(1) / (T(1) + h * w.arena.sims[i].angDamping))
+
+proc integrateBodyPosition*[T: SomeFloat](w: var PhysicsWorld[T]; i: int; h: T) {.inline.} =
+  if w.arena.sims[i].kind != btDynamic or w.arena.isSleeping(i):
+    return
+  w.arena.states[i].deltaPos = w.arena.states[i].deltaPos + w.arena.states[i].linVel * h
+  w.arena.states[i].deltaRotVec = w.arena.states[i].deltaRotVec + w.arena.states[i].angVel * h
+
+proc refreshBroadphase[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   let nBodies = w.arena.len
-  let substeps = max(1, w.cfg.substeps)
-  let velIters = max(1, w.cfg.velocityIterations)
-  let h = dt / T(substeps)
-  let soft = computeSoftCoeffs(w.cfg.contactHertz, w.cfg.contactDampingRatio, h)
-
-  # 1. Refresh broadphase AABBs with speculative margin & velocity lookahead
-  var pairs: seq[BodyPair] = @[]
-  var frameBvh = initDynamicBvh[T](max(16, nBodies * 2))
+  let m = w.cfg.speculativeMargin
   for i in 0 ..< nBodies:
+    if w.arena.sims[i].kind != btDynamic or w.arena.isSleeping(i):
+      continue
+    let proxy = w.arena.metas[i].proxyId
+    if proxy == NullProxy:
+      continue
     let xf = transform(w.arena.sims[i].rot, w.arena.sims[i].pos)
     var ab = computeAabb(w.arena.sims[i].shape, xf)
-    let m = w.cfg.speculativeMargin
     if m > T(0):
       ab.min = ab.min - vec3(m, m, m)
       ab.max = ab.max + vec3(m, m, m)
-    if w.arena.sims[i].kind == btDynamic:
-      let disp = w.arena.states[i].linVel * dt
-      ab = merge(ab, Aabb[T](min: ab.min + disp, max: ab.max + disp))
-    discard frameBvh.insert(int32(i), ab)
+    let disp = w.arena.states[i].linVel * dt
+    ab = merge(ab, Aabb[T](min: ab.min + disp, max: ab.max + disp))
+    discard w.bvh.update(proxy, ab, disp)
 
-  frameBvh.queryPairs(pairs)
-  pairs.sort(proc(x, y: BodyPair): int =
-    if x.a != y.a: cmp(x.a, y.a) else: cmp(x.b, y.b)
-  )
+  w.bvh.queryPairs(w.scratch.pairs, w.scratch.bvhStack)
 
-  # 2. Narrowphase + sorted-merge contact cache + waking across contact edges
-  w.cache.beginFrame()
-  var contacts: seq[SolverContact[T]] = @[]
-  var islandEdges: seq[tuple[a, b: int32]] = @[]
-  var colorEdges: seq[tuple[a, b: int32]] = @[]
+proc evalNarrowPair[T: SomeFloat](
+  w: ptr PhysicsWorld[T];
+  pairIdx: int;
+  dt: T;
+  outManifold: var ContactManifold[T];
+): bool {.inline, gcsafe.} =
+  let p = w[].scratch.pairs[pairIdx]
+  let ia = p.a
+  let ib = p.b
+  let dynA = w[].arena.sims[ia].kind == btDynamic
+  let dynB = w[].arena.sims[ib].kind == btDynamic
+  if not dynA and not dynB:
+    return false
+  if (not dynA or w[].arena.isSleeping(ia)) and (not dynB or w[].arena.isSleeping(ib)):
+    return false
 
-  for p in pairs:
-    let ia = p.a
-    let ib = p.b
-    let dynA = w.arena.sims[ia].kind == btDynamic
-    let dynB = w.arena.sims[ib].kind == btDynamic
-    if not dynA and not dynB:
-      continue
-    if (not dynA or w.arena.isSleeping(ia)) and (not dynB or w.arena.isSleeping(ib)):
-      continue
+  let hA = w[].arena.sims[ia].handle
+  let hB = w[].arena.sims[ib].handle
+  for ji in 0 ..< w[].joints.len:
+    if w[].joints[ji].alive and not w[].joints[ji].def.collideConnected:
+      let ja = w[].joints[ji].def.bodyA
+      let jb = w[].joints[ji].def.bodyB
+      if (ja == hA and jb == hB) or (ja == hB and jb == hA):
+        return false
 
-    var skipConnected = false
-    let hA = w.arena.sims[ia].handle
-    let hB = w.arena.sims[ib].handle
-    for ji in 0 ..< w.joints.len:
-      if w.joints[ji].alive and not w.joints[ji].def.collideConnected:
-        let ja = w.joints[ji].def.bodyA
-        let jb = w.joints[ji].def.bodyB
-        if (ja == hA and jb == hB) or (ja == hB and jb == hA):
-          skipConnected = true
-          break
-    if skipConnected:
-      continue
+  let xfA = transform(w[].arena.sims[ia].rot, w[].arena.sims[ia].pos)
+  let xfB = transform(w[].arena.sims[ib].rot, w[].arena.sims[ib].pos)
+  let relDisp = length(w[].arena.states[ib].linVel - w[].arena.states[ia].linVel) * dt
+  let pairSpec = if w[].cfg.speculativeMargin > T(0): max(w[].cfg.speculativeMargin, relDisp) else: T(0)
 
-    let xfA = transform(w.arena.sims[ia].rot, w.arena.sims[ia].pos)
-    let xfB = transform(w.arena.sims[ib].rot, w.arena.sims[ib].pos)
-    let relDisp = length(w.arena.states[ib].linVel - w.arena.states[ia].linVel) * dt
-    let pairSpec = if w.cfg.speculativeMargin > T(0): max(w.cfg.speculativeMargin, relDisp) else: T(0)
+  outManifold = collideWithSpeculative(w[].arena.sims[ia].shape, xfA, w[].arena.sims[ib].shape, xfB, pairSpec)
+  outManifold.count > 0
 
-    var m = collideWithSpeculative(w.arena.sims[ia].shape, xfA, w.arena.sims[ib].shape, xfB, pairSpec)
-    if m.count == 0:
-      continue
-
-    # Wake sleeping partner on contact with an awake dynamic body
-    if dynA and dynB:
-      if w.arena.isSleeping(ia) != w.arena.isSleeping(ib):
-        w.arena.setAwake(ia)
-        w.sleepTrackers[ia].resetSleepTracker()
-        w.arena.setAwake(ib)
-        w.sleepTrackers[ib].resetSleepTracker()
-      islandEdges.add((ia, ib))
-      colorEdges.add((ia, ib))
-    else:
-      let ca = if dynA: ia else: -1'i32
-      let cb = if dynB: ib else: -1'i32
-      colorEdges.add((ca, cb))
-
-    let key = makePairKey(ia, ib)
-    var cIdx: int
-    if w.cfg.enableWarmStarting:
-      cIdx = w.cache.transferWarmStart(key, m)
-    else:
-      cIdx = w.cache.curr.len
-      w.cache.curr.add(CachedContact[T](key: key, normal: m.normal, manifold: m))
-
-    contacts.add(buildSolverContact(w.arena, ia, ib, m, cIdx, w.cfg))
-
-  # Prepare joints & include joint edges in island / coloring graphs
-  prepareJoints(w.arena, w.joints)
-  for ji in 0 ..< w.joints.len:
-    if not w.joints[ji].alive or w.joints[ji].idxA < 0 or w.joints[ji].idxB < 0:
-      continue
-    let ia = w.joints[ji].idxA
-    let ib = w.joints[ji].idxB
-    let dynA = w.arena.sims[ia].kind == btDynamic
-    let dynB = w.arena.sims[ib].kind == btDynamic
-    if dynA and dynB:
-      if w.arena.isSleeping(ia) != w.arena.isSleeping(ib):
-        w.arena.setAwake(ia)
-        w.sleepTrackers[ia].resetSleepTracker()
-        w.arena.setAwake(ib)
-        w.sleepTrackers[ib].resetSleepTracker()
-      islandEdges.add((ia, ib))
-
-  # Build canonical islands & constraint graph coloring
-  w.lastIslands = buildIslands(nBodies, islandEdges)
-  for i in 0 ..< nBodies:
-    w.arena.metas[i].islandId = w.lastIslands.islandOf[i]
-  w.lastColors = colorConstraints(nBodies, colorEdges)
-
-  # Reset per-frame delta accumulators
-  for i in 0 ..< nBodies:
-    w.arena.states[i].deltaPos = zeroVec3[T]()
-    w.arena.states[i].deltaRotVec = zeroVec3[T]()
-
-  # 3. TGS_Soft Substep Loop
-  for s in 0 ..< substeps:
-    # 3a. Integrate external forces, gravity, gyroscopic term & damping
-    for i in 0 ..< nBodies:
-      if w.arena.sims[i].kind != btDynamic or w.arena.isSleeping(i):
-        continue
-      let im = w.arena.states[i].invMass
-      let acc = w.cfg.gravity * w.arena.sims[i].gravityScale + w.arena.sims[i].force * im
-      w.arena.states[i].linVel = w.arena.states[i].linVel + acc * h
-      if lengthSq(w.arena.sims[i].torque) > T(0):
-        w.arena.states[i].angVel = w.arena.states[i].angVel + (w.arena.sims[i].invInertiaWorld * w.arena.sims[i].torque) * h
-
-      # Gyroscopic torque integration (optional)
-      if w.cfg.gyroMode != gmNone and lengthSq(w.arena.states[i].angVel) > T(0):
-        let dInv = w.arena.sims[i].invInertiaBody
-        if dInv.x > T(0) and dInv.y > T(0) and dInv.z > T(0):
-          let iBody = vec3(T(1) / dInv.x, T(1) / dInv.y, T(1) / dInv.z)
-          let qCur =
-            if lengthSq(w.arena.states[i].deltaRotVec) > T(0):
-              normalize(quatFromRotationVector(w.arena.states[i].deltaRotVec) * w.arena.sims[i].rot)
-            else:
-              w.arena.sims[i].rot
-          let wBody = rotate(conj(qCur), w.arena.states[i].angVel)
-          let wBodyNext =
-            case w.cfg.gyroMode
-            of gmImplicitEuler: gyroImplicitEulerBody(wBody, iBody, h, 1)
-            of gmSplitting: (var qt = qCur; var wt = wBody; freeRigidSplitStep(qt, wt, iBody, h); wt)
-            of gmNone: wBody
-          w.arena.states[i].angVel = rotate(qCur, wBodyNext)
-
-      if w.arena.sims[i].linDamping > T(0):
-        w.arena.states[i].linVel = w.arena.states[i].linVel * (T(1) / (T(1) + h * w.arena.sims[i].linDamping))
-      if w.arena.sims[i].angDamping > T(0):
-        w.arena.states[i].angVel = w.arena.states[i].angVel * (T(1) / (T(1) + h * w.arena.sims[i].angDamping))
-
-    # 3a-bis. Per-substep warm-start
-    if w.cfg.enableWarmStarting:
-      warmStartContacts(w.arena, contacts)
-      warmStartJoints(w.arena, w.joints)
-
-    # 3b. Velocity constraint iterations (contacts + joints)
-    for iter in 0 ..< velIters:
-      solveContacts(w.arena, contacts, soft, h, w.cfg.maxPenetrationBias, true)
-      solveJoints(w.arena, w.joints, h, true)
-
-    # 3c. Integrate substep positions into deltaPos / deltaRotVec
-    for i in 0 ..< nBodies:
-      if w.arena.sims[i].kind != btDynamic or w.arena.isSleeping(i):
-        continue
-      w.arena.states[i].deltaPos = w.arena.states[i].deltaPos + w.arena.states[i].linVel * h
-      w.arena.states[i].deltaRotVec = w.arena.states[i].deltaRotVec + w.arena.states[i].angVel * h
-
-    # 3d. Velocity-only relaxation pass
-    if w.cfg.enableRelaxation:
-      solveContacts(w.arena, contacts, soft, h, w.cfg.maxPenetrationBias, false)
-      solveJoints(w.arena, w.joints, h, false)
-
-  # 3e. Post-substep single-shot restitution
-  applyRestitution(w.arena, contacts)
+proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
+  let nBodies = w.arena.len
 
   # 4. Opt-in Linear-Cast CCD clamp for fast bodies with ccdEnabled
   for i in 0 ..< nBodies:
@@ -455,6 +394,7 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           w.arena.states[i].linVel = w.arena.states[i].linVel - hit.normal * vn
 
   # 5. Commit positions, rotations, world inertia, clear forces, update persistent BVH
+  let m = w.cfg.speculativeMargin
   for i in 0 ..< nBodies:
     if w.arena.sims[i].kind != btDynamic or w.arena.isSleeping(i):
       w.arena.sims[i].force = zeroVec3[T]()
@@ -470,27 +410,29 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
     w.arena.sims[i].force = zeroVec3[T]()
     w.arena.sims[i].torque = zeroVec3[T]()
     let xf = transform(w.arena.sims[i].rot, w.arena.sims[i].pos)
-    let ab = computeAabb(w.arena.sims[i].shape, xf)
+    var ab = computeAabb(w.arena.sims[i].shape, xf)
+    if m > T(0):
+      ab.min = ab.min - vec3(m, m, m)
+      ab.max = ab.max + vec3(m, m, m)
     if w.arena.metas[i].proxyId != NullProxy:
       discard w.bvh.update(w.arena.metas[i].proxyId, ab, disp)
 
   # 6. Store solved impulses back into contact cache & swap buffers
-  for ci in 0 ..< contacts.len:
-    let cIdx = contacts[ci].cacheIdx
-    for pi in 0 ..< contacts[ci].count:
-      w.cache.curr[cIdx].manifold.points[pi].normalImpulse = contacts[ci].points[pi].normalImpulse
-      w.cache.curr[cIdx].manifold.points[pi].tangentImpulse1 = contacts[ci].points[pi].tImpulse1
-      w.cache.curr[cIdx].manifold.points[pi].tangentImpulse2 = contacts[ci].points[pi].tImpulse2
+  for ci in 0 ..< w.scratch.contacts.len:
+    let cIdx = w.scratch.contacts[ci].cacheIdx
+    for pi in 0 ..< w.scratch.contacts[ci].count:
+      w.cache.curr[cIdx].manifold.points[pi].normalImpulse = w.scratch.contacts[ci].points[pi].normalImpulse
+      w.cache.curr[cIdx].manifold.points[pi].tangentImpulse1 = w.scratch.contacts[ci].points[pi].tImpulse1
+      w.cache.curr[cIdx].manifold.points[pi].tangentImpulse2 = w.scratch.contacts[ci].points[pi].tImpulse2
   w.cache.endFrame()
 
   # 7. Per-island Jolt 3-point bounding-sphere sleeping
   if w.cfg.enableSleeping:
     for isl in 0 ..< w.lastIslands.islandCount:
-      let members = w.lastIslands.members[isl]
       var hasAwakeDyn = false
       var islandCanSleep = true
-      for mIdx in members:
-        let i = int(mIdx)
+      for k in 0 ..< w.lastIslands.members[isl].len:
+        let i = int(w.lastIslands.members[isl][k])
         if w.arena.sims[i].kind != btDynamic:
           continue
         if w.arena.isSleeping(i):
@@ -508,10 +450,417 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         if not canSleep:
           islandCanSleep = false
       if hasAwakeDyn and islandCanSleep:
-        for mIdx in members:
-          let i = int(mIdx)
+        for k in 0 ..< w.lastIslands.members[isl].len:
+          let i = int(w.lastIslands.members[isl][k])
           if w.arena.sims[i].kind == btDynamic:
             w.arena.setSleeping(i)
+
+proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
+  ## Advances the rigid-body world by dt seconds using TGS_Soft (zero steady-state allocs).
+  if dt <= T(0):
+    return
+
+  let nBodies = w.arena.len
+  let substeps = max(1, w.cfg.substeps)
+  let velIters = max(1, w.cfg.velocityIterations)
+  let h = dt / T(substeps)
+  let soft = computeSoftCoeffs(w.cfg.contactHertz, w.cfg.contactDampingRatio, h)
+
+  # 1. Incremental persistent BVH broadphase update & zero-alloc sorted pairs
+  w.refreshBroadphase(dt)
+
+  # 2. Narrowphase + sorted-merge contact cache + waking across contact edges
+  w.cache.beginFrame()
+  w.scratch.contacts.setLen(0)
+  w.scratch.islandEdges.setLen(0)
+  w.scratch.colorEdges.setLen(0)
+
+  let wPtr = addr w
+  for k in 0 ..< w.scratch.pairs.len:
+    var m: ContactManifold[T]
+    if not evalNarrowPair(wPtr, k, dt, m):
+      continue
+    let ia = w.scratch.pairs[k].a
+    let ib = w.scratch.pairs[k].b
+    let dynA = w.arena.sims[ia].kind == btDynamic
+    let dynB = w.arena.sims[ib].kind == btDynamic
+
+    if dynA and dynB:
+      if w.arena.isSleeping(ia) != w.arena.isSleeping(ib):
+        w.arena.setAwake(ia)
+        w.sleepTrackers[ia].resetSleepTracker()
+        w.arena.setAwake(ib)
+        w.sleepTrackers[ib].resetSleepTracker()
+      w.scratch.islandEdges.add((ia, ib))
+      w.scratch.colorEdges.add((ia, ib))
+    else:
+      let ca = if dynA: ia else: -1'i32
+      let cb = if dynB: ib else: -1'i32
+      w.scratch.colorEdges.add((ca, cb))
+
+    let key = makePairKey(ia, ib)
+    var cIdx: int
+    if w.cfg.enableWarmStarting:
+      cIdx = w.cache.transferWarmStart(key, m)
+    else:
+      cIdx = w.cache.curr.len
+      w.cache.curr.add(CachedContact[T](key: key, normal: m.normal, manifold: m))
+
+    w.scratch.contacts.add(buildSolverContact(w.arena, ia, ib, m, cIdx, w.cfg))
+
+  prepareJoints(w.arena, w.joints)
+  for ji in 0 ..< w.joints.len:
+    if not w.joints[ji].alive or w.joints[ji].idxA < 0 or w.joints[ji].idxB < 0:
+      continue
+    let ia = w.joints[ji].idxA
+    let ib = w.joints[ji].idxB
+    let dynA = w.arena.sims[ia].kind == btDynamic
+    let dynB = w.arena.sims[ib].kind == btDynamic
+    if dynA and dynB:
+      if w.arena.isSleeping(ia) != w.arena.isSleeping(ib):
+        w.arena.setAwake(ia)
+        w.sleepTrackers[ia].resetSleepTracker()
+        w.arena.setAwake(ib)
+        w.sleepTrackers[ib].resetSleepTracker()
+      w.scratch.islandEdges.add((ia, ib))
+
+  buildIslandsInto(
+    nBodies,
+    w.scratch.islandEdges,
+    w.lastIslands,
+    w.scratch.ufParent,
+    w.scratch.ufRank,
+    w.scratch.rootToIsland,
+  )
+  for i in 0 ..< nBodies:
+    w.arena.metas[i].islandId = w.lastIslands.islandOf[i]
+  colorConstraintsInto(nBodies, w.scratch.colorEdges, w.lastColors, w.scratch.bodyMask)
+
+  for i in 0 ..< nBodies:
+    w.arena.states[i].deltaPos = zeroVec3[T]()
+    w.arena.states[i].deltaRotVec = zeroVec3[T]()
+
+  # 3. TGS_Soft Substep Loop
+  for s in 0 ..< substeps:
+    for i in 0 ..< nBodies:
+      integrateBodyForces(w, i, h)
+
+    if w.cfg.enableWarmStarting:
+      warmStartContacts(w.arena, w.scratch.contacts)
+      warmStartJoints(w.arena, w.joints)
+
+    for iter in 0 ..< velIters:
+      solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, true)
+      solveJoints(w.arena, w.joints, h, true)
+
+    for i in 0 ..< nBodies:
+      integrateBodyPosition(w, i, h)
+
+    if w.cfg.enableRelaxation:
+      solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, false)
+      solveJoints(w.arena, w.joints, h, false)
+
+  applyRestitution(w.arena, w.scratch.contacts)
+  w.finishStepPostSolve(dt)
+
+# --- Deterministic Parallel World Step (Bitwise Identical to Serial step) ---
+
+type
+  NarrowTaskCtx[T: SomeFloat] = object
+    world: ptr PhysicsWorld[T]
+    dt: T
+
+  IslandTaskCtx[T: SomeFloat] = object
+    world: ptr PhysicsWorld[T]
+    substeps: int
+    velIters: int
+    h: T
+    soft: SoftCoeffs[T]
+
+proc narrowTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr NarrowTaskCtx[T]](ctx)
+  let w = c.world
+  let dt = c.dt
+  for k in startIdx ..< endIdx:
+    w[].scratch.narrowValid[k] = evalNarrowPair(w, k, dt, w[].scratch.narrowManifolds[k])
+
+proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr IslandTaskCtx[T]](ctx)
+  let w = c.world
+  let substeps = c.substeps
+  let velIters = c.velIters
+  let h = c.h
+  let soft = c.soft
+  let maxPenBias = w[].cfg.maxPenetrationBias
+  let warmStart = w[].cfg.enableWarmStarting
+  let relax = w[].cfg.enableRelaxation
+
+  for taskIdx in startIdx ..< endIdx:
+    let isl = int(w[].scratch.activeIslands[taskIdx])
+    let nMem = w[].lastIslands.members[isl].len
+    let nCon = w[].scratch.islandContacts[isl].len
+    let nJnt = w[].scratch.islandJoints[isl].len
+
+    for s in 0 ..< substeps:
+      for m in 0 ..< nMem:
+        integrateBodyForces(w[], int(w[].lastIslands.members[isl][m]), h)
+
+      if warmStart:
+        for k in 0 ..< nCon:
+          let ci = int(w[].scratch.islandContacts[isl][k])
+          warmStartOneContact(w[].arena, w[].scratch.contacts[ci])
+        for k in 0 ..< nJnt:
+          let ji = int(w[].scratch.islandJoints[isl][k])
+          warmStartOneJoint(w[].arena, w[].joints[ji])
+
+      for iter in 0 ..< velIters:
+        for k in 0 ..< nCon:
+          let ci = int(w[].scratch.islandContacts[isl][k])
+          solveOneContact(w[].arena, w[].scratch.contacts[ci], soft, h, maxPenBias, true)
+        for k in 0 ..< nJnt:
+          let ji = int(w[].scratch.islandJoints[isl][k])
+          solveOneJoint(w[].arena, w[].joints[ji], h, true)
+
+      for m in 0 ..< nMem:
+        integrateBodyPosition(w[], int(w[].lastIslands.members[isl][m]), h)
+
+      if relax:
+        for k in 0 ..< nCon:
+          let ci = int(w[].scratch.islandContacts[isl][k])
+          solveOneContact(w[].arena, w[].scratch.contacts[ci], soft, h, maxPenBias, false)
+        for k in 0 ..< nJnt:
+          let ji = int(w[].scratch.islandJoints[isl][k])
+          solveOneJoint(w[].arena, w[].joints[ji], h, false)
+
+    for k in 0 ..< nCon:
+      let ci = int(w[].scratch.islandContacts[isl][k])
+      applyRestitutionOneContact(w[].arena, w[].scratch.contacts[ci])
+
+proc sortActiveIslandsLpt(active: var seq[int32]; work: seq[int32]) =
+  ## In-place insertion sort descending by island work (LPT scheduling, 0 allocs).
+  for i in 1 ..< active.len:
+    let key = active[i]
+    let keyW = work[int(key)]
+    var j = i - 1
+    while j >= 0:
+      let aj = active[j]
+      let wj = work[int(aj)]
+      if wj < keyW or (wj == keyW and aj > key):
+        active[j + 1] = aj
+        dec j
+      else:
+        break
+    active[j + 1] = key
+
+proc stepParallel*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  dt: T;
+  pool: var ForkJoinPool;
+  pCfg: ParallelWorldConfig = defaultParallelWorldConfig();
+) =
+  ## Deterministic multi-threaded TGS_Soft step producing 100% bitwise-identical
+  ## worldStateHash to serial step(w, dt) across all thread counts.
+  if dt <= T(0):
+    return
+
+  let nBodies = w.arena.len
+  let substeps = max(1, w.cfg.substeps)
+  let velIters = max(1, w.cfg.velocityIterations)
+  let h = dt / T(substeps)
+  let soft = computeSoftCoeffs(w.cfg.contactHertz, w.cfg.contactDampingRatio, h)
+
+  # 1. Broadphase
+  w.refreshBroadphase(dt)
+
+  # 2. Parallel narrowphase (or inline below threshold)
+  let nPairs = w.scratch.pairs.len
+  w.cache.beginFrame()
+  w.scratch.contacts.setLen(0)
+  w.scratch.islandEdges.setLen(0)
+  w.scratch.colorEdges.setLen(0)
+
+  let wPtr = addr w
+  if nPairs > 0:
+    if nPairs >= pCfg.minParallelPairs and pool.threadCount() > 1:
+      if w.scratch.narrowManifolds.len < nPairs:
+        w.scratch.narrowManifolds.setLen(nPairs)
+      if w.scratch.narrowValid.len < nPairs:
+        w.scratch.narrowValid.setLen(nPairs)
+      var nCtx = NarrowTaskCtx[T](world: wPtr, dt: dt)
+      pool.parallelFor(nPairs, max(1, pCfg.narrowphaseChunk), narrowTaskWorker[T], addr nCtx)
+
+      # Deterministic serial merge in canonical pair order
+      for k in 0 ..< nPairs:
+        if not w.scratch.narrowValid[k]:
+          continue
+        let ia = w.scratch.pairs[k].a
+        let ib = w.scratch.pairs[k].b
+        let dynA = w.arena.sims[ia].kind == btDynamic
+        let dynB = w.arena.sims[ib].kind == btDynamic
+        if dynA and dynB:
+          if w.arena.isSleeping(ia) != w.arena.isSleeping(ib):
+            w.arena.setAwake(ia)
+            w.sleepTrackers[ia].resetSleepTracker()
+            w.arena.setAwake(ib)
+            w.sleepTrackers[ib].resetSleepTracker()
+          w.scratch.islandEdges.add((ia, ib))
+          w.scratch.colorEdges.add((ia, ib))
+        else:
+          let ca = if dynA: ia else: -1'i32
+          let cb = if dynB: ib else: -1'i32
+          w.scratch.colorEdges.add((ca, cb))
+
+        let key = makePairKey(ia, ib)
+        var cIdx: int
+        if w.cfg.enableWarmStarting:
+          cIdx = w.cache.transferWarmStart(key, w.scratch.narrowManifolds[k])
+        else:
+          cIdx = w.cache.curr.len
+          w.cache.curr.add(CachedContact[T](
+            key: key,
+            normal: w.scratch.narrowManifolds[k].normal,
+            manifold: w.scratch.narrowManifolds[k],
+          ))
+        w.scratch.contacts.add(buildSolverContact(w.arena, ia, ib, w.scratch.narrowManifolds[k], cIdx, w.cfg))
+    else:
+      for k in 0 ..< nPairs:
+        var m: ContactManifold[T]
+        if not evalNarrowPair(wPtr, k, dt, m):
+          continue
+        let ia = w.scratch.pairs[k].a
+        let ib = w.scratch.pairs[k].b
+        let dynA = w.arena.sims[ia].kind == btDynamic
+        let dynB = w.arena.sims[ib].kind == btDynamic
+        if dynA and dynB:
+          if w.arena.isSleeping(ia) != w.arena.isSleeping(ib):
+            w.arena.setAwake(ia)
+            w.sleepTrackers[ia].resetSleepTracker()
+            w.arena.setAwake(ib)
+            w.sleepTrackers[ib].resetSleepTracker()
+          w.scratch.islandEdges.add((ia, ib))
+          w.scratch.colorEdges.add((ia, ib))
+        else:
+          let ca = if dynA: ia else: -1'i32
+          let cb = if dynB: ib else: -1'i32
+          w.scratch.colorEdges.add((ca, cb))
+
+        let key = makePairKey(ia, ib)
+        var cIdx: int
+        if w.cfg.enableWarmStarting:
+          cIdx = w.cache.transferWarmStart(key, m)
+        else:
+          cIdx = w.cache.curr.len
+          w.cache.curr.add(CachedContact[T](key: key, normal: m.normal, manifold: m))
+        w.scratch.contacts.add(buildSolverContact(w.arena, ia, ib, m, cIdx, w.cfg))
+
+  prepareJoints(w.arena, w.joints)
+  for ji in 0 ..< w.joints.len:
+    if not w.joints[ji].alive or w.joints[ji].idxA < 0 or w.joints[ji].idxB < 0:
+      continue
+    let ia = w.joints[ji].idxA
+    let ib = w.joints[ji].idxB
+    let dynA = w.arena.sims[ia].kind == btDynamic
+    let dynB = w.arena.sims[ib].kind == btDynamic
+    if dynA and dynB:
+      if w.arena.isSleeping(ia) != w.arena.isSleeping(ib):
+        w.arena.setAwake(ia)
+        w.sleepTrackers[ia].resetSleepTracker()
+        w.arena.setAwake(ib)
+        w.sleepTrackers[ib].resetSleepTracker()
+      w.scratch.islandEdges.add((ia, ib))
+
+  buildIslandsInto(
+    nBodies,
+    w.scratch.islandEdges,
+    w.lastIslands,
+    w.scratch.ufParent,
+    w.scratch.ufRank,
+    w.scratch.rootToIsland,
+  )
+  for i in 0 ..< nBodies:
+    w.arena.metas[i].islandId = w.lastIslands.islandOf[i]
+  colorConstraintsInto(nBodies, w.scratch.colorEdges, w.lastColors, w.scratch.bodyMask)
+
+  for i in 0 ..< nBodies:
+    w.arena.states[i].deltaPos = zeroVec3[T]()
+    w.arena.states[i].deltaRotVec = zeroVec3[T]()
+
+  # 3. Partition contacts & joints by island and dispatch active islands in parallel
+  let nIsl = w.lastIslands.islandCount
+  if w.scratch.islandContacts.len < nIsl:
+    w.scratch.islandContacts.setLen(nIsl)
+  if w.scratch.islandJoints.len < nIsl:
+    w.scratch.islandJoints.setLen(nIsl)
+  if w.scratch.islandWork.len < nIsl:
+    w.scratch.islandWork.setLen(nIsl)
+  for isl in 0 ..< nIsl:
+    w.scratch.islandContacts[isl].setLen(0)
+    w.scratch.islandJoints[isl].setLen(0)
+    w.scratch.islandWork[isl] = 0'i32
+
+  for ci in 0 ..< w.scratch.contacts.len:
+    let ia = w.scratch.contacts[ci].bodyA
+    let ib = w.scratch.contacts[ci].bodyB
+    let dynA = w.arena.sims[ia].kind == btDynamic
+    let isl = if dynA: int(w.lastIslands.islandOf[ia]) else: int(w.lastIslands.islandOf[ib])
+    w.scratch.islandContacts[isl].add(int32(ci))
+
+  for ji in 0 ..< w.joints.len:
+    if not w.joints[ji].alive or w.joints[ji].idxA < 0 or w.joints[ji].idxB < 0:
+      continue
+    let ia = w.joints[ji].idxA
+    let ib = w.joints[ji].idxB
+    let dynA = w.arena.sims[ia].kind == btDynamic
+    let dynB = w.arena.sims[ib].kind == btDynamic
+    if not dynA and not dynB:
+      continue
+    let isl = if dynA: int(w.lastIslands.islandOf[ia]) else: int(w.lastIslands.islandOf[ib])
+    w.scratch.islandJoints[isl].add(int32(ji))
+
+  w.scratch.activeIslands.setLen(0)
+  for isl in 0 ..< nIsl:
+    var hasAwakeDyn = false
+    for m in 0 ..< w.lastIslands.members[isl].len:
+      let i = int(w.lastIslands.members[isl][m])
+      if w.arena.sims[i].kind == btDynamic and not w.arena.isSleeping(i):
+        hasAwakeDyn = true
+        break
+    if hasAwakeDyn:
+      w.scratch.activeIslands.add(int32(isl))
+      w.scratch.islandWork[isl] = int32(
+        w.scratch.islandContacts[isl].len * 4 +
+        w.scratch.islandJoints[isl].len * 4 +
+        w.lastIslands.members[isl].len
+      )
+
+  if w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
+    sortActiveIslandsLpt(w.scratch.activeIslands, w.scratch.islandWork)
+    var iCtx = IslandTaskCtx[T](
+      world: wPtr,
+      substeps: substeps,
+      velIters: velIters,
+      h: h,
+      soft: soft,
+    )
+    pool.parallelFor(w.scratch.activeIslands.len, 1, islandTaskWorker[T], addr iCtx)
+  else:
+    for s in 0 ..< substeps:
+      for i in 0 ..< nBodies:
+        integrateBodyForces(w, i, h)
+      if w.cfg.enableWarmStarting:
+        warmStartContacts(w.arena, w.scratch.contacts)
+        warmStartJoints(w.arena, w.joints)
+      for iter in 0 ..< velIters:
+        solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, true)
+        solveJoints(w.arena, w.joints, h, true)
+      for i in 0 ..< nBodies:
+        integrateBodyPosition(w, i, h)
+      if w.cfg.enableRelaxation:
+        solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, false)
+        solveJoints(w.arena, w.joints, h, false)
+    applyRestitution(w.arena, w.scratch.contacts)
+
+  w.finishStepPostSolve(dt)
 
 func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
   ## Canonical 64-bit FNV-1a hash of all body poses and velocities for

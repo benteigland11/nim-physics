@@ -176,34 +176,62 @@ proc stepParticleVerlet*[T: SomeFloat](
   field: ConservativeField[T];
   dt: T;
 ) =
-  let f = field
-  stepVerlet(state, proc (pos: Vec3[T]): Vec3[T] = evalAccel(f, pos), dt)
+  ## Zero-allocation 2nd-order Störmer-Verlet on ConservativeField[T].
+  let halfH = dt * T(0.5)
+  let a0 = evalAccel(field, state.x)
+  let vHalf = state.v + a0 * halfH
+  state.x = state.x + vHalf * dt
+  let a1 = evalAccel(field, state.x)
+  state.v = vHalf + a1 * halfH
 
 proc stepParticleVerlet*[T: SomeFloat](
   state: var ParticleState[T];
   field: CompositeConservativeField[T];
   dt: T;
 ) =
-  let f = field
-  stepVerlet(state, proc (pos: Vec3[T]): Vec3[T] = evalAccel(f, pos), dt)
+  ## Zero-allocation 2nd-order Störmer-Verlet on CompositeConservativeField[T].
+  let halfH = dt * T(0.5)
+  let a0 = evalAccel(field, state.x)
+  let vHalf = state.v + a0 * halfH
+  state.x = state.x + vHalf * dt
+  let a1 = evalAccel(field, state.x)
+  state.v = vHalf + a1 * halfH
 
 proc stepParticleYoshida4*[T: SomeFloat](
   state: var ParticleState[T];
   field: ConservativeField[T];
   dt: T;
 ) =
-  ## 4th-order symplectic Yoshida integrator — compile-time restricted to `ConservativeField[T]`.
-  let f = field
-  stepYoshida4(state, proc (pos: Vec3[T]): Vec3[T] = evalAccel(f, pos), dt)
+  ## Zero-allocation 4th-order symplectic Yoshida integrator on ConservativeField[T].
+  let c1 = T(YoshidaC1) * dt
+  let c2 = T(YoshidaC2) * dt
+  let d1 = T(YoshidaD1) * dt
+  let d2 = T(YoshidaD2) * dt
+  state.x = state.x + state.v * c1
+  state.v = state.v + evalAccel(field, state.x) * d1
+  state.x = state.x + state.v * c2
+  state.v = state.v + evalAccel(field, state.x) * d2
+  state.x = state.x + state.v * c2
+  state.v = state.v + evalAccel(field, state.x) * d1
+  state.x = state.x + state.v * c1
 
 proc stepParticleYoshida4*[T: SomeFloat](
   state: var ParticleState[T];
   field: CompositeConservativeField[T];
   dt: T;
 ) =
-  ## 4th-order symplectic Yoshida integrator — compile-time restricted to `CompositeConservativeField[T]`.
-  let f = field
-  stepYoshida4(state, proc (pos: Vec3[T]): Vec3[T] = evalAccel(f, pos), dt)
+  ## Zero-allocation 4th-order symplectic Yoshida integrator on CompositeConservativeField[T].
+  let c1 = T(YoshidaC1) * dt
+  let c2 = T(YoshidaC2) * dt
+  let d1 = T(YoshidaD1) * dt
+  let d2 = T(YoshidaD2) * dt
+  state.x = state.x + state.v * c1
+  state.v = state.v + evalAccel(field, state.x) * d1
+  state.x = state.x + state.v * c2
+  state.v = state.v + evalAccel(field, state.x) * d2
+  state.x = state.x + state.v * c2
+  state.v = state.v + evalAccel(field, state.x) * d1
+  state.x = state.x + state.v * c1
 
 # --- Dissipative Evaluation & Application ---
 

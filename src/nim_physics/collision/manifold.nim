@@ -20,6 +20,9 @@ type
     point*: Vec3[T]
     featureId*: uint64
 
+const
+  MaxClipVerts* = 32
+
 func packFeatureId*(refFace, incFace, inEdge, outEdge: uint8): uint64 {.inline.} =
   uint64(refFace) or
   (uint64(incFace) shl 8) or
@@ -32,18 +35,19 @@ func setInEdge(fid: uint64; edgeId: uint8): uint64 {.inline.} =
 func setOutEdge(fid: uint64; edgeId: uint8): uint64 {.inline.} =
   (fid and not (0xff'u64 shl 24)) or (uint64(edgeId) shl 24)
 
-func clipPolygonAgainstPlane*[T: SomeFloat](
+func clipPolygonAgainstPlaneInto*[T: SomeFloat](
   poly: openArray[ClipVertex[T]];
   planeNormal: Vec3[T];
   planeOffset: T;
   clipEdgeId: uint8;
-): seq[ClipVertex[T]] =
-  ## Sutherland-Hodgman polygon clip retaining the half-space
-  ## `dot(planeNormal, p) <= planeOffset`.
-  result = @[]
+  dst: var array[MaxClipVerts, ClipVertex[T]];
+): int =
+  ## Zero-allocation stack Sutherland-Hodgman polygon clip retaining the
+  ## half-space `dot(planeNormal, p) <= planeOffset`. Returns output vertex count.
   if poly.len == 0:
-    return
+    return 0
 
+  var count = 0
   var prev = poly[^1]
   var prevDist = dot(planeNormal, prev.point) - planeOffset
 
@@ -54,38 +58,61 @@ func clipPolygonAgainstPlane*[T: SomeFloat](
     let curIn = curDist <= T(0)
 
     if prevIn and curIn:
-      result.add(cur)
+      if count < MaxClipVerts:
+        dst[count] = cur
+        inc count
     elif prevIn and not curIn:
       let denom = prevDist - curDist
       let alpha = if abs(denom) > T(0): clamp(prevDist / denom, T(0), T(1)) else: T(0)
       let p = prev.point + (cur.point - prev.point) * alpha
-      result.add(ClipVertex[T](point: p, featureId: setOutEdge(prev.featureId, clipEdgeId)))
+      if count < MaxClipVerts:
+        dst[count] = ClipVertex[T](point: p, featureId: setOutEdge(prev.featureId, clipEdgeId))
+        inc count
     elif not prevIn and curIn:
       let denom = prevDist - curDist
       let alpha = if abs(denom) > T(0): clamp(prevDist / denom, T(0), T(1)) else: T(0)
       let p = prev.point + (cur.point - prev.point) * alpha
-      result.add(ClipVertex[T](point: p, featureId: setInEdge(cur.featureId, clipEdgeId)))
-      result.add(cur)
+      if count < MaxClipVerts:
+        dst[count] = ClipVertex[T](point: p, featureId: setInEdge(cur.featureId, clipEdgeId))
+        inc count
+      if count < MaxClipVerts:
+        dst[count] = cur
+        inc count
 
     prev = cur
     prevDist = curDist
+  count
 
-func reduceManifoldTo4*[T: SomeFloat](
+func clipPolygonAgainstPlane*[T: SomeFloat](
+  poly: openArray[ClipVertex[T]];
+  planeNormal: Vec3[T];
+  planeOffset: T;
+  clipEdgeId: uint8;
+): seq[ClipVertex[T]] =
+  ## Sutherland-Hodgman polygon clip retaining the half-space
+  ## `dot(planeNormal, p) <= planeOffset`.
+  var buf: array[MaxClipVerts, ClipVertex[T]]
+  let n = clipPolygonAgainstPlaneInto(poly, planeNormal, planeOffset, clipEdgeId, buf)
+  result = newSeq[ClipVertex[T]](n)
+  for i in 0 ..< n:
+    result[i] = buf[i]
+
+func reduceManifoldTo4Into*[T: SomeFloat](
   pts: openArray[Vec3[T]];
   depths: openArray[T];
   normal: Vec3[T];
-): seq[int] =
-  ## Reduces a candidate contact set to at most 4 indices:
+  chosen: var array[4, int];
+): int =
+  ## Zero-allocation reduction of a candidate contact set to at most 4 indices:
   ## 1. Deepest point `i0`
   ## 2. Farthest tangential point `i1` from `i0`
   ## 3. Point `i2` maximizing triangle area `(i0, i1, i2)`
   ## 4. Point `i3` maximizing convex quad area with `(i0, i1, i2)`
   let n = pts.len
   if n <= 4:
-    result = newSeq[int](n)
     for i in 0 ..< n:
-      result[i] = i
-    return
+      chosen[i] = i
+    return n
 
   # 1. Deepest point
   var i0 = 0
@@ -122,7 +149,9 @@ func reduceManifoldTo4*[T: SomeFloat](
       i2 = i
 
   if i2 < 0:
-    return @[i0, i1]
+    chosen[0] = i0
+    chosen[1] = i1
+    return 2
 
   # Order (a, b, c) so signed area with normal is positive (CCW around normal).
   var aIdx = i0
@@ -131,16 +160,15 @@ func reduceManifoldTo4*[T: SomeFloat](
   if bestSignedArea < T(0):
     swap(bIdx, cIdx)
 
-  # 4. Pick i3 maximizing extra area outside one of the three triangle edges.
-  var i3 = -1
-  var bestExtra = T(-1)
+  # 4. Find point i3 outside one of the three triangle edges maximizing added area
   let pa = pts[aIdx]
   let pb = pts[bIdx]
   let pc = pts[cIdx]
+  var i3 = -1
+  var bestExtra = T(0)
   for i in 0 ..< n:
-    if i == aIdx or i == bIdx or i == cIdx: continue
+    if i == i0 or i == i1 or i == i2: continue
     let p = pts[i]
-    # Negative signed area of (edge_start, edge_end, p) means p lies outside that CCW edge.
     let areaAB = -dot(cross(pb - pa, p - pa), normal)
     let areaBC = -dot(cross(pc - pb, p - pb), normal)
     let areaCA = -dot(cross(pa - pc, p - pc), normal)
@@ -150,8 +178,26 @@ func reduceManifoldTo4*[T: SomeFloat](
       i3 = i
 
   if i3 < 0:
-    return @[i0, i1, i2]
-  @[i0, i1, i2, i3]
+    chosen[0] = i0
+    chosen[1] = i1
+    chosen[2] = i2
+    return 3
+  chosen[0] = i0
+  chosen[1] = i1
+  chosen[2] = i2
+  chosen[3] = i3
+  4
+
+func reduceManifoldTo4*[T: SomeFloat](
+  pts: openArray[Vec3[T]];
+  depths: openArray[T];
+  normal: Vec3[T];
+): seq[int] =
+  var chosen: array[4, int]
+  let n = reduceManifoldTo4Into(pts, depths, normal, chosen)
+  result = newSeq[int](n)
+  for i in 0 ..< n:
+    result[i] = chosen[i]
 
 func clipFacesToManifold*[T: SomeFloat](
   refVerts: openArray[Vec3[T]];
@@ -162,11 +208,9 @@ func clipFacesToManifold*[T: SomeFloat](
   maxDist: T = T(0);
   flipNormal: bool = false;
 ): ContactManifold[T] =
-  ## Clips incident polygon `incVerts` against the side planes of CCW reference
-  ## polygon `refVerts` (whose outward face normal is `refNormal`), keeps points
-  ## with signed height `<= maxDist`, and reduces to <= 4 contact points.
-  ## If `flipNormal` is false, `refVerts` belongs to A and `manifold.normal = refNormal`.
-  ## If `flipNormal` is true, `refVerts` belongs to B and `manifold.normal = -refNormal`.
+  ## Zero-allocation stack clipping of incident polygon `incVerts` against the
+  ## side planes of CCW reference polygon `refVerts` (outward face normal `refNormal`),
+  ## keeping points with signed height `<= maxDist`, and reducing to <= 4 points.
   result = ContactManifold[T](
     normal: if flipNormal: -refNormal else: refNormal,
     count: 0,
@@ -174,12 +218,14 @@ func clipFacesToManifold*[T: SomeFloat](
   if refVerts.len < 3 or incVerts.len == 0:
     return
 
-  var poly = newSeq[ClipVertex[T]](incVerts.len)
-  for i in 0 ..< incVerts.len:
-    poly[i] = ClipVertex[T](
+  var bufA, bufB: array[MaxClipVerts, ClipVertex[T]]
+  var polyLen = min(incVerts.len, MaxClipVerts)
+  for i in 0 ..< polyLen:
+    bufA[i] = ClipVertex[T](
       point: incVerts[i],
       featureId: packFeatureId(refFaceId, incFaceId, uint8(i), uint8(i)),
     )
+  var useA = true
 
   for i in 0 ..< refVerts.len:
     let v0 = refVerts[i]
@@ -188,35 +234,51 @@ func clipFacesToManifold*[T: SomeFloat](
     if lengthSq(sideNormal) == T(0):
       continue
     let offset = dot(sideNormal, v0)
-    poly = clipPolygonAgainstPlane(poly, sideNormal, offset, uint8(i))
-    if poly.len == 0:
+    if useA:
+      polyLen = clipPolygonAgainstPlaneInto(
+        toOpenArray(bufA, 0, polyLen - 1), sideNormal, offset, uint8(i), bufB
+      )
+    else:
+      polyLen = clipPolygonAgainstPlaneInto(
+        toOpenArray(bufB, 0, polyLen - 1), sideNormal, offset, uint8(i), bufA
+      )
+    useA = not useA
+    if polyLen == 0:
       return
 
   let refOrigin = refVerts[0]
-  var keptPts: seq[Vec3[T]] = @[]
-  var keptDepths: seq[T] = @[]
-  var keptFids: seq[uint64] = @[]
+  var keptPts: array[MaxClipVerts, Vec3[T]]
+  var keptDepths: array[MaxClipVerts, T]
+  var keptFids: array[MaxClipVerts, uint64]
+  var keptLen = 0
 
-  for cv in poly:
+  for k in 0 ..< polyLen:
+    let cv = if useA: bufA[k] else: bufB[k]
     let dist = dot(cv.point - refOrigin, refNormal)
     if dist <= maxDist:
-      keptPts.add(cv.point)
-      keptDepths.add(-dist)
-      keptFids.add(cv.featureId)
+      keptPts[keptLen] = cv.point
+      keptDepths[keptLen] = -dist
+      keptFids[keptLen] = cv.featureId
+      inc keptLen
 
-  if keptPts.len == 0:
+  if keptLen == 0:
     return
 
-  let chosen = reduceManifoldTo4(keptPts, keptDepths, result.normal)
+  var chosen: array[4, int]
+  let nChosen = reduceManifoldTo4Into(
+    toOpenArray(keptPts, 0, keptLen - 1),
+    toOpenArray(keptDepths, 0, keptLen - 1),
+    result.normal,
+    chosen,
+  )
   let invA = inverse(xfA)
   let invB = inverse(xfB)
 
-  result.count = min(4, chosen.len)
+  result.count = min(4, nChosen)
   for k in 0 ..< result.count:
     let idx = chosen[k]
     let incPt = keptPts[idx]
     let depth = keptDepths[idx]
-    # Project incident point back onto reference plane along refNormal.
     let refPt = incPt + refNormal * depth
     let (wA, wB) =
       if not flipNormal:

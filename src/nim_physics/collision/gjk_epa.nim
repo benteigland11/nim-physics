@@ -644,3 +644,128 @@ proc gjkEpaConvexMargin*[T: SomeFloat](
 
   let epa = epaPenetration(outerA, outerB, gjk, maxIter = maxIter)
   (true, true, epa.normal, epa.depth, epa.pointA + origin, epa.pointB + origin, epa.status)
+
+proc gjkClosestShapes*[T: SomeFloat](
+  sA: ConvexShape[T];
+  xfA: Transform[T];
+  sB: ConvexShape[T];
+  xfB: Transform[T];
+  initDir: Vec3[T] = zeroVec3[T]();
+  relTol: T = T(0);
+  absTol: T = T(0);
+  maxIter: int = 64;
+): GjkResult[T] =
+  ## Zero-closure 3D GJK on Minkowski difference A - B directly over ConvexShape[T].
+  let rTol = if relTol > T(0): relTol else: sqrt(eps[T]()) * T(10)
+  let aTol = if absTol > T(0): absTol else: sqrt(eps[T]())
+  let aTolSq = aTol * aTol
+  let rTolSq = rTol * rTol
+
+  template queryShapes(d: Vec3[T]): GjkSimplexVertex[T] =
+    let pA = supportWorld(sA, xfA, d)
+    let pB = supportWorld(sB, xfB, -d)
+    GjkSimplexVertex[T](p: pA - pB, pA: pA, pB: pB)
+
+  var dir = if lengthSq(initDir) > T(0): initDir else: vec3(T(1), T(0), T(0))
+  var simplex: array[4, GjkSimplexVertex[T]]
+  var weights: array[4, T]
+  simplex[0] = queryShapes(dir)
+  weights[0] = T(1)
+  var count = 1
+  var v = simplex[0].p
+  var vLenSq = lengthSq(v)
+
+  if vLenSq <= aTolSq:
+    return GjkResult[T](
+      intersecting: true,
+      distance: T(0),
+      pointA: simplex[0].pA,
+      pointB: simplex[0].pB,
+      normal: zeroVec3[T](),
+      simplex: simplex,
+      simplexCount: 1,
+      iterations: 1,
+    )
+
+  var iter = 0
+  while iter < maxIter:
+    inc iter
+    let searchDir = -v
+    let w = queryShapes(searchDir)
+
+    var dup = false
+    for i in 0 ..< count:
+      if lengthSq(w.p - simplex[i].p) <= aTolSq * T(0.01):
+        dup = true
+        break
+
+    let vw = dot(v, w.p)
+    if dup or (vLenSq - vw <= rTolSq * vLenSq):
+      break
+
+    simplex[count] = w
+    inc count
+
+    var inside = false
+    var nextV = v
+    var nextVerts = simplex
+    var nextWeights = weights
+    var nextCount = count
+
+    case count
+    of 2:
+      let r = closestOnSegment(simplex[0], simplex[1])
+      nextV = r.v; nextVerts = r.verts; nextWeights = r.weights; nextCount = r.count
+    of 3:
+      let r = closestOnTriangle(simplex[0], simplex[1], simplex[2])
+      nextV = r.v; nextVerts = r.verts; nextWeights = r.weights; nextCount = r.count
+    of 4:
+      let r = closestOnTetrahedron(simplex[0], simplex[1], simplex[2], simplex[3])
+      inside = r.inside
+      nextV = r.v; nextVerts = r.verts; nextWeights = r.weights; nextCount = r.count
+    else:
+      discard
+
+    let nextLenSq = lengthSq(nextV)
+    if inside or nextLenSq <= aTolSq:
+      return GjkResult[T](
+        intersecting: true,
+        distance: T(0),
+        pointA: nextVerts[0].pA,
+        pointB: nextVerts[0].pB,
+        normal: zeroVec3[T](),
+        simplex: nextVerts,
+        simplexCount: nextCount,
+        iterations: iter,
+      )
+
+    if nextLenSq >= vLenSq * (T(1) - eps[T]() * T(4)):
+      break
+
+    v = nextV
+    vLenSq = nextLenSq
+    simplex = nextVerts
+    weights = nextWeights
+    count = nextCount
+
+  var pA = zeroVec3[T]()
+  var pB = zeroVec3[T]()
+  for i in 0 ..< count:
+    pA = pA + simplex[i].pA * weights[i]
+    pB = pB + simplex[i].pB * weights[i]
+
+  let diff = pB - pA
+  let dist = length(diff)
+  let (n, ok) = tryNormalize(diff)
+  let normal = if ok: n else: normalizeSafe(-v)
+
+  GjkResult[T](
+    intersecting: false,
+    distance: dist,
+    pointA: pA,
+    pointB: pB,
+    normal: normal,
+    simplex: simplex,
+    simplexCount: count,
+    iterations: iter,
+  )

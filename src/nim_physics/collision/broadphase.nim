@@ -368,22 +368,57 @@ proc queryAabb*[T: SomeFloat](tree: DynamicBvh[T]; bounds: Aabb[T]; outIds: var 
       stack.add(tree.nodes[idx].right)
       stack.add(tree.nodes[idx].left)
 
-proc queryPairs*[T: SomeFloat](tree: DynamicBvh[T]; outPairs: var seq[BodyPair]) =
-  ## Extracts all overlapping leaf pairs in canonical `a < b` form, sorted
-  ## lexicographically for strict determinism.
+proc heapsortBodyPairs*(arr: var seq[BodyPair]) =
+  ## In-place deterministic O(M log M) heapsort with 0 heap allocations.
+  let n = arr.len
+  if n <= 1:
+    return
+  template lessPair(x, y: BodyPair): bool =
+    (x.a < y.a) or (x.a == y.a and x.b < y.b)
+  template siftDown(startIdx, endIdx: int) =
+    var root = startIdx
+    while true:
+      let child = root * 2 + 1
+      if child > endIdx:
+        break
+      var swapIdx = root
+      if lessPair(arr[swapIdx], arr[child]):
+        swapIdx = child
+      if child + 1 <= endIdx and lessPair(arr[swapIdx], arr[child + 1]):
+        swapIdx = child + 1
+      if swapIdx == root:
+        break
+      swap(arr[root], arr[swapIdx])
+      root = swapIdx
+
+  var start = (n - 2) div 2
+  while start >= 0:
+    siftDown(start, n - 1)
+    dec start
+  var endPos = n - 1
+  while endPos > 0:
+    swap(arr[endPos], arr[0])
+    dec endPos
+    siftDown(0, endPos)
+
+proc queryPairs*[T: SomeFloat](
+  tree: DynamicBvh[T];
+  outPairs: var seq[BodyPair];
+  scratchStack: var seq[int32];
+) =
+  ## Zero-allocation steady-state pair extraction in canonical sorted a < b order.
   outPairs.setLen(0)
   if tree.root == NullNode:
     return
-  var stack = newSeqOfCap[int32](64)
   for pA in 0 ..< int32(tree.nodes.len):
     if tree.nodes[pA].height != 0:
       continue
     let boundsA = tree.nodes[pA].bounds
     let idA = tree.nodes[pA].userId
-    stack.setLen(0)
-    stack.add(tree.root)
-    while stack.len > 0:
-      let idx = stack.pop()
+    scratchStack.setLen(0)
+    scratchStack.add(tree.root)
+    while scratchStack.len > 0:
+      let idx = scratchStack.pop()
       if not overlaps(tree.nodes[idx].bounds, boundsA):
         continue
       if tree.nodes[idx].isLeaf:
@@ -394,9 +429,15 @@ proc queryPairs*[T: SomeFloat](tree: DynamicBvh[T]; outPairs: var seq[BodyPair])
           else:
             outPairs.add(BodyPair(a: idB, b: idA))
       else:
-        stack.add(tree.nodes[idx].right)
-        stack.add(tree.nodes[idx].left)
-  outPairs.sort()
+        scratchStack.add(tree.nodes[idx].right)
+        scratchStack.add(tree.nodes[idx].left)
+  heapsortBodyPairs(outPairs)
+
+proc queryPairs*[T: SomeFloat](tree: DynamicBvh[T]; outPairs: var seq[BodyPair]) =
+  ## Extracts all overlapping leaf pairs in canonical a < b form, sorted
+  ## lexicographically for strict determinism.
+  var stack = newSeqOfCap[int32](64)
+  tree.queryPairs(outPairs, stack)
 
 func rootNode*[T: SomeFloat](tree: DynamicBvh[T]): int32 {.inline.} =
   tree.root

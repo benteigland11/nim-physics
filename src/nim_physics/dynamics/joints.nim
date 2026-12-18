@@ -184,43 +184,122 @@ proc prepareJoints*[T: SomeFloat](
       joints[ji].idxA = ia
       joints[ji].idxB = ib
 
+proc warmStartOneJoint*[T: SomeFloat](
+  arena: var BodyArena[T];
+  j: JointState[T];
+) {.inline.} =
+  if not j.alive or j.idxA < 0 or j.idxB < 0:
+    return
+  let ia = j.idxA
+  let ib = j.idxB
+  if arena.sims[ia].kind != btDynamic and arena.sims[ib].kind != btDynamic:
+    return
+  let imA = arena.states[ia].invMass
+  let imB = arena.states[ib].invMass
+  let iIA = arena.sims[ia].invInertiaWorld
+  let iIB = arena.sims[ib].invInertiaWorld
+  let dynA = arena.sims[ia].kind == btDynamic
+  let dynB = arena.sims[ib].kind == btDynamic
+
+  let (pA, qA) = currentBodyPose(arena, ia)
+  let (pB, qB) = currentBodyPose(arena, ib)
+  let rA = rotate(qA, j.def.localAnchorA)
+  let rB = rotate(qB, j.def.localAnchorB)
+
+  case j.def.kind
+  of jkDistance:
+    let d = (pB + rB) - (pA + rA)
+    let (u, ok) = tryNormalize(d)
+    if ok:
+      let p = u * j.distImpulse
+      if dynA:
+        arena.states[ia].linVel = arena.states[ia].linVel - p * imA
+        arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, p))
+      if dynB:
+        arena.states[ib].linVel = arena.states[ib].linVel + p * imB
+        arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, p))
+  of jkBallSocket, jkHinge:
+    let p = j.linImpulse
+    if dynA:
+      arena.states[ia].linVel = arena.states[ia].linVel - p * imA
+      arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, p))
+    if dynB:
+      arena.states[ib].linVel = arena.states[ib].linVel + p * imB
+      arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, p))
+
+    if j.def.kind == jkHinge:
+      let axisA = normalize(rotate(qA, j.def.localAxisA))
+      let axisB = normalize(rotate(qB, j.def.localAxisB))
+      let (u1, u2) = duffOnb(axisA)
+      let b1 = cross(axisB, u1)
+      let b2 = cross(axisB, u2)
+      let angP = b1 * j.angImpulse1 + b2 * j.angImpulse2 +
+                 axisA * (j.motorImpulse + j.limitImpulse)
+      if dynA:
+        arena.states[ia].angVel = arena.states[ia].angVel - (iIA * angP)
+      if dynB:
+        arena.states[ib].angVel = arena.states[ib].angVel + (iIB * angP)
+
+
 proc warmStartJoints*[T: SomeFloat](
   arena: var BodyArena[T];
   joints: openArray[JointState[T]];
 ) =
   for ji in 0 ..< joints.len:
-    if not joints[ji].alive or joints[ji].idxA < 0 or joints[ji].idxB < 0:
-      continue
-    let ia = joints[ji].idxA
-    let ib = joints[ji].idxB
-    if arena.sims[ia].kind != btDynamic and arena.sims[ib].kind != btDynamic:
-      continue
-    let imA = arena.states[ia].invMass
-    let imB = arena.states[ib].invMass
-    let iIA = arena.sims[ia].invInertiaWorld
-    let iIB = arena.sims[ib].invInertiaWorld
-    let dynA = arena.sims[ia].kind == btDynamic
-    let dynB = arena.sims[ib].kind == btDynamic
+    warmStartOneJoint(arena, joints[ji])
 
-    let (pA, qA) = currentBodyPose(arena, ia)
-    let (pB, qB) = currentBodyPose(arena, ib)
-    let rA = rotate(qA, joints[ji].def.localAnchorA)
-    let rB = rotate(qB, joints[ji].def.localAnchorB)
+proc solveOneJoint*[T: SomeFloat](
+  arena: var BodyArena[T];
+  j: var JointState[T];
+  h: T;
+  useBias: bool;
+) {.inline.} =
+  if not j.alive or j.idxA < 0 or j.idxB < 0:
+    return
+  let ia = j.idxA
+  let ib = j.idxB
+  let dynA = arena.sims[ia].kind == btDynamic
+  let dynB = arena.sims[ib].kind == btDynamic
+  if not dynA and not dynB:
+    return
+  if (not dynA or arena.isSleeping(ia)) and (not dynB or arena.isSleeping(ib)):
+    return
 
-    case joints[ji].def.kind
-    of jkDistance:
-      let d = (pB + rB) - (pA + rA)
-      let (u, ok) = tryNormalize(d)
-      if ok:
-        let p = u * joints[ji].distImpulse
-        if dynA:
-          arena.states[ia].linVel = arena.states[ia].linVel - p * imA
-          arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, p))
-        if dynB:
-          arena.states[ib].linVel = arena.states[ib].linVel + p * imB
-          arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, p))
-    of jkBallSocket, jkHinge:
-      let p = joints[ji].linImpulse
+  let imA = arena.states[ia].invMass
+  let imB = arena.states[ib].invMass
+  let iIA = arena.sims[ia].invInertiaWorld
+  let iIB = arena.sims[ib].invInertiaWorld
+
+  # Recompute world poses and lever arms per substep (prevents pendulum energy blow-up)
+  let (pA, qA) = currentBodyPose(arena, ia)
+  let (pB, qB) = currentBodyPose(arena, ib)
+  let rA = rotate(qA, j.def.localAnchorA)
+  let rB = rotate(qB, j.def.localAnchorB)
+
+  let soft =
+    if useBias:
+      computeSoftCoeffs(j.def.hertz, j.def.dampingRatio, h)
+    else:
+      SoftCoeffs[T](biasRate: T(0), massCoeff: T(1), impulseCoeff: T(0))
+
+  case j.def.kind
+  of jkDistance:
+    let d = (pB + rB) - (pA + rA)
+    let curLen = length(d)
+    let u = if curLen > eps[T](): d * (T(1) / curLen) else: vec3(T(0), T(1), T(0))
+    let cErr = curLen - j.def.restLength
+    let ruA = cross(rA, u)
+    let ruB = cross(rB, u)
+    let k = imA + imB + dot(ruA, iIA * ruA) + dot(ruB, iIB * ruB)
+    if k > eps[T]() * eps[T]():
+      let effMass = T(1) / k
+      let vA = arena.states[ia].linVel + cross(arena.states[ia].angVel, rA)
+      let vB = arena.states[ib].linVel + cross(arena.states[ib].angVel, rB)
+      let vn = dot(vB - vA, u)
+      let bias = if useBias: soft.biasRate * cErr else: T(0)
+      let dLambda = -effMass * soft.massCoeff * (vn + bias) - soft.impulseCoeff * j.distImpulse
+      j.distImpulse = j.distImpulse + dLambda
+      let p = u * dLambda
       if dynA:
         arena.states[ia].linVel = arena.states[ia].linVel - p * imA
         arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, p))
@@ -228,18 +307,104 @@ proc warmStartJoints*[T: SomeFloat](
         arena.states[ib].linVel = arena.states[ib].linVel + p * imB
         arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, p))
 
-      if joints[ji].def.kind == jkHinge:
-        let axisA = normalize(rotate(qA, joints[ji].def.localAxisA))
-        let axisB = normalize(rotate(qB, joints[ji].def.localAxisB))
-        let (u1, u2) = duffOnb(axisA)
-        let b1 = cross(axisB, u1)
-        let b2 = cross(axisB, u2)
-        let angP = b1 * joints[ji].angImpulse1 + b2 * joints[ji].angImpulse2 +
-                   axisA * (joints[ji].motorImpulse + joints[ji].limitImpulse)
+  of jkBallSocket, jkHinge:
+    # 1. Exact 3x3 block linear point-to-point solve
+    let kMat = buildPointToPointMassMatrix(imA, imB, iIA, iIB, rA, rB)
+    let det = determinant(kMat)
+    if abs(det) > eps[T]() * eps[T]() * eps[T]():
+      let kInv = inverse(kMat)
+      let cErr = (pB + rB) - (pA + rA)
+      let vA = arena.states[ia].linVel + cross(arena.states[ia].angVel, rA)
+      let vB = arena.states[ib].linVel + cross(arena.states[ib].angVel, rB)
+      let vRel = vB - vA
+      let bias = if useBias: cErr * soft.biasRate else: zeroVec3[T]()
+      let dP = -(kInv * ((vRel + bias) * soft.massCoeff)) - j.linImpulse * soft.impulseCoeff
+      j.linImpulse = j.linImpulse + dP
+      if dynA:
+        arena.states[ia].linVel = arena.states[ia].linVel - dP * imA
+        arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, dP))
+      if dynB:
+        arena.states[ib].linVel = arena.states[ib].linVel + dP * imB
+        arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, dP))
+
+    if j.def.kind == jkHinge:
+      # 2. 2-DOF angular alignment (keep axisB aligned with axisA)
+      let axisA = normalize(rotate(qA, j.def.localAxisA))
+      let axisB = normalize(rotate(qB, j.def.localAxisB))
+      let (u1, u2) = duffOnb(axisA)
+      let b1 = cross(axisB, u1)
+      let b2 = cross(axisB, u2)
+      let c1 = dot(axisB, u1)
+      let c2 = dot(axisB, u2)
+
+      let k11 = dot(b1, iIA * b1) + dot(b1, iIB * b1)
+      let k22 = dot(b2, iIA * b2) + dot(b2, iIB * b2)
+      let k12 = dot(b1, iIA * b2) + dot(b1, iIB * b2)
+      let detA = k11 * k22 - k12 * k12
+      if detA > eps[T]() * eps[T]():
+        let wRel = arena.states[ib].angVel - arena.states[ia].angVel
+        let jv1 = dot(wRel, b1) + (if useBias: soft.biasRate * c1 else: T(0))
+        let jv2 = dot(wRel, b2) + (if useBias: soft.biasRate * c2 else: T(0))
+        let invDetA = T(1) / detA
+        let dL1 = -soft.massCoeff * (k22 * jv1 - k12 * jv2) * invDetA - soft.impulseCoeff * j.angImpulse1
+        let dL2 = -soft.massCoeff * (-k12 * jv1 + k11 * jv2) * invDetA - soft.impulseCoeff * j.angImpulse2
+        j.angImpulse1 = j.angImpulse1 + dL1
+        j.angImpulse2 = j.angImpulse2 + dL2
+        let angP = b1 * dL1 + b2 * dL2
         if dynA:
           arena.states[ia].angVel = arena.states[ia].angVel - (iIA * angP)
         if dynB:
           arena.states[ib].angVel = arena.states[ib].angVel + (iIB * angP)
+
+      # 3. Optional velocity motor about hinge axis
+      if j.def.enableMotor:
+        let kMot = dot(axisA, iIA * axisA) + dot(axisA, iIB * axisA)
+        if kMot > eps[T]() * eps[T]():
+          let wRel = dot(arena.states[ib].angVel - arena.states[ia].angVel, axisA)
+          let dL = -(wRel - j.def.motorSpeed) / kMot
+          let maxImp = j.def.maxMotorTorque * h
+          let oldImp = j.motorImpulse
+          let newImp = clamp(oldImp + dL, -maxImp, maxImp)
+          let deltaImp = newImp - oldImp
+          j.motorImpulse = newImp
+          let motP = axisA * deltaImp
+          if dynA:
+            arena.states[ia].angVel = arena.states[ia].angVel - (iIA * motP)
+          if dynB:
+            arena.states[ib].angVel = arena.states[ib].angVel + (iIB * motP)
+
+      # 4. Optional angular limits about hinge axis
+      if j.def.enableLimit and useBias:
+        let refA = normalize(rotate(qA, j.def.localRefA))
+        let refB = normalize(rotate(qB, j.def.localRefB))
+        let sinA = dot(cross(refA, refB), axisA)
+        let cosA = dot(refA, refB)
+        let angle = arctan2(sinA, cosA)
+        let kLim = dot(axisA, iIA * axisA) + dot(axisA, iIB * axisA)
+        if kLim > eps[T]() * eps[T]():
+          let wRel = dot(arena.states[ib].angVel - arena.states[ia].angVel, axisA)
+          if angle < j.def.lowerAngle:
+            let cLim = angle - j.def.lowerAngle
+            let dL = -(wRel + soft.biasRate * cLim) / kLim
+            let oldImp = j.limitImpulse
+            let newImp = max(oldImp + dL, T(0))
+            let deltaImp = newImp - oldImp
+            j.limitImpulse = newImp
+            let limP = axisA * deltaImp
+            if dynA: arena.states[ia].angVel = arena.states[ia].angVel - (iIA * limP)
+            if dynB: arena.states[ib].angVel = arena.states[ib].angVel + (iIB * limP)
+          elif angle > j.def.upperAngle:
+            let cLim = angle - j.def.upperAngle
+            let dL = -(wRel + soft.biasRate * cLim) / kLim
+            let oldImp = j.limitImpulse
+            let newImp = min(oldImp + dL, T(0))
+            let deltaImp = newImp - oldImp
+            j.limitImpulse = newImp
+            let limP = axisA * deltaImp
+            if dynA: arena.states[ia].angVel = arena.states[ia].angVel - (iIA * limP)
+            if dynB: arena.states[ib].angVel = arena.states[ib].angVel + (iIB * limP)
+          else:
+            j.limitImpulse = T(0)
 
 proc solveJoints*[T: SomeFloat](
   arena: var BodyArena[T];
@@ -247,156 +412,6 @@ proc solveJoints*[T: SomeFloat](
   h: T;
   useBias: bool;
 ) =
-  ## Solves all active joints for one velocity iteration inside a `TGS_Soft` substep.
   for ji in 0 ..< joints.len:
-    if not joints[ji].alive or joints[ji].idxA < 0 or joints[ji].idxB < 0:
-      continue
-    let ia = joints[ji].idxA
-    let ib = joints[ji].idxB
-    let dynA = arena.sims[ia].kind == btDynamic
-    let dynB = arena.sims[ib].kind == btDynamic
-    if not dynA and not dynB:
-      continue
-    if (not dynA or arena.isSleeping(ia)) and (not dynB or arena.isSleeping(ib)):
-      continue
+    solveOneJoint(arena, joints[ji], h, useBias)
 
-    let imA = arena.states[ia].invMass
-    let imB = arena.states[ib].invMass
-    let iIA = arena.sims[ia].invInertiaWorld
-    let iIB = arena.sims[ib].invInertiaWorld
-
-    # Recompute world poses and lever arms per substep (prevents pendulum energy blow-up)
-    let (pA, qA) = currentBodyPose(arena, ia)
-    let (pB, qB) = currentBodyPose(arena, ib)
-    let rA = rotate(qA, joints[ji].def.localAnchorA)
-    let rB = rotate(qB, joints[ji].def.localAnchorB)
-
-    let soft =
-      if useBias:
-        computeSoftCoeffs(joints[ji].def.hertz, joints[ji].def.dampingRatio, h)
-      else:
-        SoftCoeffs[T](biasRate: T(0), massCoeff: T(1), impulseCoeff: T(0))
-
-    case joints[ji].def.kind
-    of jkDistance:
-      let d = (pB + rB) - (pA + rA)
-      let curLen = length(d)
-      let u = if curLen > eps[T](): d * (T(1) / curLen) else: vec3(T(0), T(1), T(0))
-      let cErr = curLen - joints[ji].def.restLength
-      let ruA = cross(rA, u)
-      let ruB = cross(rB, u)
-      let k = imA + imB + dot(ruA, iIA * ruA) + dot(ruB, iIB * ruB)
-      if k > eps[T]() * eps[T]():
-        let effMass = T(1) / k
-        let vA = arena.states[ia].linVel + cross(arena.states[ia].angVel, rA)
-        let vB = arena.states[ib].linVel + cross(arena.states[ib].angVel, rB)
-        let vn = dot(vB - vA, u)
-        let bias = if useBias: soft.biasRate * cErr else: T(0)
-        let dLambda = -effMass * soft.massCoeff * (vn + bias) - soft.impulseCoeff * joints[ji].distImpulse
-        joints[ji].distImpulse = joints[ji].distImpulse + dLambda
-        let p = u * dLambda
-        if dynA:
-          arena.states[ia].linVel = arena.states[ia].linVel - p * imA
-          arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, p))
-        if dynB:
-          arena.states[ib].linVel = arena.states[ib].linVel + p * imB
-          arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, p))
-
-    of jkBallSocket, jkHinge:
-      # 1. Exact 3x3 block linear point-to-point solve
-      let kMat = buildPointToPointMassMatrix(imA, imB, iIA, iIB, rA, rB)
-      let det = determinant(kMat)
-      if abs(det) > eps[T]() * eps[T]() * eps[T]():
-        let kInv = inverse(kMat)
-        let cErr = (pB + rB) - (pA + rA)
-        let vA = arena.states[ia].linVel + cross(arena.states[ia].angVel, rA)
-        let vB = arena.states[ib].linVel + cross(arena.states[ib].angVel, rB)
-        let vRel = vB - vA
-        let bias = if useBias: cErr * soft.biasRate else: zeroVec3[T]()
-        let dP = -(kInv * ((vRel + bias) * soft.massCoeff)) - joints[ji].linImpulse * soft.impulseCoeff
-        joints[ji].linImpulse = joints[ji].linImpulse + dP
-        if dynA:
-          arena.states[ia].linVel = arena.states[ia].linVel - dP * imA
-          arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, dP))
-        if dynB:
-          arena.states[ib].linVel = arena.states[ib].linVel + dP * imB
-          arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, dP))
-
-      if joints[ji].def.kind == jkHinge:
-        # 2. 2-DOF angular alignment (keep axisB aligned with axisA)
-        let axisA = normalize(rotate(qA, joints[ji].def.localAxisA))
-        let axisB = normalize(rotate(qB, joints[ji].def.localAxisB))
-        let (u1, u2) = duffOnb(axisA)
-        let b1 = cross(axisB, u1)
-        let b2 = cross(axisB, u2)
-        let c1 = dot(axisB, u1)
-        let c2 = dot(axisB, u2)
-
-        let k11 = dot(b1, iIA * b1) + dot(b1, iIB * b1)
-        let k22 = dot(b2, iIA * b2) + dot(b2, iIB * b2)
-        let k12 = dot(b1, iIA * b2) + dot(b1, iIB * b2)
-        let detA = k11 * k22 - k12 * k12
-        if detA > eps[T]() * eps[T]():
-          let wRel = arena.states[ib].angVel - arena.states[ia].angVel
-          let jv1 = dot(wRel, b1) + (if useBias: soft.biasRate * c1 else: T(0))
-          let jv2 = dot(wRel, b2) + (if useBias: soft.biasRate * c2 else: T(0))
-          let invDetA = T(1) / detA
-          let dL1 = -soft.massCoeff * (k22 * jv1 - k12 * jv2) * invDetA - soft.impulseCoeff * joints[ji].angImpulse1
-          let dL2 = -soft.massCoeff * (-k12 * jv1 + k11 * jv2) * invDetA - soft.impulseCoeff * joints[ji].angImpulse2
-          joints[ji].angImpulse1 = joints[ji].angImpulse1 + dL1
-          joints[ji].angImpulse2 = joints[ji].angImpulse2 + dL2
-          let angP = b1 * dL1 + b2 * dL2
-          if dynA:
-            arena.states[ia].angVel = arena.states[ia].angVel - (iIA * angP)
-          if dynB:
-            arena.states[ib].angVel = arena.states[ib].angVel + (iIB * angP)
-
-        # 3. Optional velocity motor about hinge axis
-        if joints[ji].def.enableMotor:
-          let kMot = dot(axisA, iIA * axisA) + dot(axisA, iIB * axisA)
-          if kMot > eps[T]() * eps[T]():
-            let wRel = dot(arena.states[ib].angVel - arena.states[ia].angVel, axisA)
-            let dL = -(wRel - joints[ji].def.motorSpeed) / kMot
-            let maxImp = joints[ji].def.maxMotorTorque * h
-            let oldImp = joints[ji].motorImpulse
-            let newImp = clamp(oldImp + dL, -maxImp, maxImp)
-            let deltaImp = newImp - oldImp
-            joints[ji].motorImpulse = newImp
-            let motP = axisA * deltaImp
-            if dynA:
-              arena.states[ia].angVel = arena.states[ia].angVel - (iIA * motP)
-            if dynB:
-              arena.states[ib].angVel = arena.states[ib].angVel + (iIB * motP)
-
-        # 4. Optional angular limits about hinge axis
-        if joints[ji].def.enableLimit and useBias:
-          let refA = normalize(rotate(qA, joints[ji].def.localRefA))
-          let refB = normalize(rotate(qB, joints[ji].def.localRefB))
-          let sinA = dot(cross(refA, refB), axisA)
-          let cosA = dot(refA, refB)
-          let angle = arctan2(sinA, cosA)
-          let kLim = dot(axisA, iIA * axisA) + dot(axisA, iIB * axisA)
-          if kLim > eps[T]() * eps[T]():
-            let wRel = dot(arena.states[ib].angVel - arena.states[ia].angVel, axisA)
-            if angle < joints[ji].def.lowerAngle:
-              let cLim = angle - joints[ji].def.lowerAngle
-              let dL = -(wRel + soft.biasRate * cLim) / kLim
-              let oldImp = joints[ji].limitImpulse
-              let newImp = max(oldImp + dL, T(0))
-              let deltaImp = newImp - oldImp
-              joints[ji].limitImpulse = newImp
-              let limP = axisA * deltaImp
-              if dynA: arena.states[ia].angVel = arena.states[ia].angVel - (iIA * limP)
-              if dynB: arena.states[ib].angVel = arena.states[ib].angVel + (iIB * limP)
-            elif angle > joints[ji].def.upperAngle:
-              let cLim = angle - joints[ji].def.upperAngle
-              let dL = -(wRel + soft.biasRate * cLim) / kLim
-              let oldImp = joints[ji].limitImpulse
-              let newImp = min(oldImp + dL, T(0))
-              let deltaImp = newImp - oldImp
-              joints[ji].limitImpulse = newImp
-              let limP = axisA * deltaImp
-              if dynA: arena.states[ia].angVel = arena.states[ia].angVel - (iIA * limP)
-              if dynB: arena.states[ib].angVel = arena.states[ib].angVel + (iIB * limP)
-            else:
-              joints[ji].limitImpulse = T(0)
