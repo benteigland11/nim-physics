@@ -30,14 +30,15 @@ Answered in `007-determinism-and-slice2-preflight.md` (Box2D v3 / Jolt / Rapier 
 
 Implemented Layer 1 (`config.nims`, `src/nim_physics/{determinism,integrators,rotation_dynamics}.nim`, `tests/test_integrators_and_rotation.nim`), verified all I-1..I-5, R-1..R-7, D-1..D-3 invariants across f32/f64/ARC/ORC and bitwise Debug/Release/`-march=native` equality, and extracted `universal-fp-state-hash-nim`, `universal-symplectic-integrators-nim`, and `universal-rigid-rotation-nim` to Cartograph. Recorded in `008-slice2-build-results.md`.
 
-## Next: Cycle 8–10 (Slots 0–2) → Cycle 11 (Slot 3, Build Slice 3: Collision & Broadphase)
+## Done: Cycle 8 (Slot 0) — Islands, sleeping & graph-colored SIMD batches
 
-- Research soft bodies / fields (XPBD with `deltaPos`), islands / sleeping / graph-colored SIMD batches, and finalize Build Slice 3 pre-flight checklist (Dynamic AABB Tree, GJK/EPA, SAT/clipping 4-point contact manifolds per Note 003).
+Answered in `009-islands-sleeping-and-graph-coloring.md` (Union-Find vs Box2D v3 persistent islands, Jolt 3-point bounding-sphere per-island sleeping, Box2D v3 24-color bitmask graph coloring with static-last priority, and Nim 2.4.4 ARC empirical benchmarks showing naive `array[4, T]` auto-vec is slower than scalar-colored while proving `0.000e+00` bitwise equivalence).
 
-## Backlog (later cycles)
+## Next: Cycle 9–10 (Slots 1–2) → Cycle 11 (Slot 3, Build Slice 3: Collision & Broadphase)
 
-8. **Soft bodies / fields layer** (XPBD with `deltaPos`, coupled to rigid bodies).
-9. **Islands, sleeping & graph-colored SIMD batches.**
+- **Cycle 9 (Slot 1):** Soft bodies / fields layer (XPBD with `deltaPos`, distance/volume/bending constraints, two-way rigid–soft coupling).
+- **Cycle 10 (Slot 2):** Build Slice 3 Pre-Flight checklist (Dynamic AABB Tree, GJK/EPA with float64 polytope promotion test, SAT/clipping 4-point contact manifolds, Cartograph extraction plan).
+- **Cycle 11 (Slot 3):** Build Slice 3 implementation & invariant verification.
 
 ## Discovered in Cycle 0
 
@@ -80,3 +81,9 @@ Implemented Layer 1 (`config.nims`, `src/nim_physics/{determinism,integrators,ro
 
 - On Nim 2.4.4 + GCC 14.2.0 (x86-64), `-d:release --passC:"-march=native"` silently contracts `a*b + c` into FMA and diverges bitwise from Debug/Release; adding `--passC:"-ffp-contract=off"` restores 100% bitwise equality across Debug, `-d:release`, `-d:danger`, and `-march=native` for both `float32` and `float64`.
 - Cross-platform bitwise determinism (Tier 2) will eventually need pure-Nim `sin`/`cos`/`atan2`/`acos` behind `math/scalar.nim` (`sqrt` is already IEEE-754 exact across platforms).
+
+## Discovered in Cycle 8
+
+- Nim 2.4.4 + GCC 14.2.0 does not profitably auto-vectorize naive `array[4, T]` gather-solve-scatter constraint kernels (0.73×–0.84× in f32, 0.22×–0.77× in f64 on baseline SSE2), independently reproducing Erin Catto's Box2D v3 finding; future SIMD batching must use explicit SSE2/AVX2/NEON intrinsics on full 3D 4-point contact manifolds.
+- Dynamic–static constraints should be colored into reserved high-index priority colors (`20..22` out of `24`) so ground/wall contacts solve last in Gauss-Seidel order, reducing floor push-through.
+- Cartograph extraction candidates for Layer 3: `universal-union-find-nim` and `universal-graph-coloring-nim`.

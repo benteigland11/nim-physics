@@ -85,6 +85,7 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 | Constraint solver | `TGS_Soft` (Soft Step): 4 substeps, per-substep warm starting, Ross Nordby / Catto soft constraints, `deltaPos` precision, relaxation pass, 2D Coulomb disk friction; XPBD reserved for Layer 5 soft bodies | Note 006 §§2–4 (Catto 2024; Nim ARC benchmark: 60 Hz `TGS_Soft` hit 1.2 mm pen & 5.9e-29 J KE on 10-box stack and stayed stable at 100:1 mass ratio) |
 | Anti-tunneling / CCD | Native speculative contacts inside `TGS_Soft` by default; opt-in per-body linear-cast CCD for extreme-speed bodies | Note 006 §4 (Jolt `LinearCast` + Box2D v3 speculative model) |
 | Determinism | Tier 1 default: `-ffp-contract=off` in `config.nims`, ban `-ffast-math`, zero internal RNG, canonical ID ordering, FNV-1a 64-bit state hashing (`-0.0` normalized); Tier 2 future opt-in pure-Nim transcendentals | Note 007 §§2–3 (Box2D v3 / Jolt / Rapier; empirically verified bitwise identity across Debug, Release, Danger, and `-march=native` on Nim 2.4.4 + GCC 14.2.0) |
+| Islands, sleeping & graph coloring | Serial Union-Find (upgradeable to Box2D v3 persistent islands); Jolt 3-point bounding-sphere per-island sleeping; Box2D v3 24-color greedy bitmask constraint graph (20 dyn + 3 static-last + 1 overflow), scalar-colored first + explicit SIMD later | Note 009 §§1–3 (Nim 2.4.4 ARC bench: 12 µs coloring, 17 µs UF on 1k bodies; scalar-colored 1.04–1.15x faster & bitwise identical to wide-4; naive `array[4, T]` auto-vec slower) |
 
 ## Current Implemented Surface
 
@@ -98,4 +99,8 @@ Source: MuJoCo documentation, "Computation" and "Overview".
   - `inertia.nim`: `inertiaWorld`, `inertiaWorldInv`, `diagonalInertia`, `boxInertia`, `sphereInertia`.
 - **Tests:** `tests/test_smoke.nim` (12 checks) + `tests/test_math_invariants.nim` (all M-V1..M-D1 invariants across float32 and float64; verified under `--mm:arc` and `--mm:orc`).
 - **Cartograph widgets extracted:** `universal-quat3d-nim` v1.0.0, `universal-aabb3d-nim` v1.0.0.
-- **Next build (Cycle 7):** Build Slice 2 (integrators, rotational dynamics, `config.nims` `-ffp-contract=off`, and `determinism.nim`, per `002-integrators-and-rotational-dynamics.md` & `007-determinism-and-slice2-preflight.md`).
+- **Layer 1 Dynamics & Determinism (`src/nim_physics/`, Build Slice 2 — complete & verified):**
+  - `config.nims` (`-ffp-contract=off`), `determinism.nim` (`StateHasher`, FNV-1a 64-bit with `-0.0` normalization), `integrators.nim` (Symplectic Euler, Velocity Verlet, Yoshida4, RK4), `rotation_dynamics.nim` (`gmImplicitEuler`, `gmSplitting`, `gmNone`).
+  - Verified in `tests/test_integrators_and_rotation.nim` across float32/float64, ARC/ORC, and bitwise Debug/Release/`-march=native`.
+  - Cartograph widgets extracted: `universal-fp-state-hash-nim`, `universal-symplectic-integrators-nim`, `universal-rigid-rotation-nim`.
+- **Next build (Cycle 11):** Build Slice 3 (Collision & Broadphase: Dynamic AABB Tree, GJK/EPA, SAT/clipping 4-point contact manifolds, per `003-collision-and-broadphase.md`).
