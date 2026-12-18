@@ -366,3 +366,14 @@ Implemented `spatial.nim`, `articulation.nim`, `mat3.nim` additions, `PhysicsWor
 1. **Global `collideWithSpeculative` exact-grazing dead zone:** `collideShapes` (strict penetration) and `gjkClosestShapes` (`distance > 0`) leave a zero-measure dead zone at `dist == 0` (up to `~1e-3` in `f32` on large boxes). Guarded for articulations via `collideArtConvex`; evaluate a clean narrowphase fix for maximal bodies as well.
 2. **Parallel per-articulation dispatch & articulation spatial queries:** Dispatch independent articulations across `ForkJoinPool` threads when not sharing dynamic maximal-body islands, and add `world.raycast` / `world.sweepShape` support for articulated link colliders.
 3. **Articulation contact warm-starting & loop-closure constraints:** Add persistent contact impulse warm-starting for articulated links and bilateral loop-closure constraints (e.g., four-bar linkages, closed robotic mechanisms) coupled via `queryPairSpatialInvMass`.
+
+## Done: Cycle 48 (Slot 0) — Rotational Swept CCD & Quadratic Axial-Projection Conservative Advancement (Q-APCA)
+
+Answered in `049-rotational-swept-ccd-and-conservative-advancement.md`:
+- Derived and proved unconditionally conservative **Axial-Projection CA (APCA)** and **Quadratic Taylor APCA (Q-APCA)** using exact time-invariant body-local axial radius $r_{\text{axis}}$ and 2-support-call instantaneous approach rate $V_0$ + centripetal acceleration bound $A_{\max}$, plus **Exact Cylinder + Sagitta Rotational Swept AABBs** (`sweptRotationalAabb`).
+- Empirically verified in Nim 2.4.4 (`vault/prototypes/rot_ccd_proto.nim`, `rot_ccd_qapca.nim`): 0/2,000 swept-AABB violations (`f32`/`f64`, 35% tighter volume vs bounding sphere); Q-APCA cuts iterations **10.9×** on long-axis spin, **54.5×** on in-plane spin, eliminates grazing Zeno stalls (**128 timeout → 28 iters `tsSeparated`**), and runs at **14.46 µs (`f32`) / 15.96 µs (`f64`)** per bilateral tumbling query.
+- Uncovered a latent coplanar-tetrahedron degeneracy bug in `src/nim_physics/collision/gjk_epa.nim` (`pointOutsidePlane` comparing volume to `eps^2`), causing 3/20,200 false-positive GJK intersections in `f32` (and 4/250,000 in `f64` at 12.86 cm separation); scheduled scale-aware fix for Build Slice 13.
+- Audited Cartograph: confirmed no rigid rotational CA/TOI widget exists; planned reuse of `universal-quat3d-nim`/`universal-aabb3d-nim`/`universal-gjk-epa3d-nim` and extraction of `universal-rotational-ccd3d-nim` v1.0.0.
+
+### Next: Cycle 49 (Slot 1 — World-Level Rotational CCD Integration, Compound/TriMesh Sweeps & Post-TOI Response)
+- Design dynamic–dynamic bilateral TOI ordering, rotational sweeps against `ckTriMesh`/`ckHeightField`/`ckCompound`, joint `deltaPos`+`deltaRotVec` clamping & impact velocity projection, and zero-allocation scratch layout.
