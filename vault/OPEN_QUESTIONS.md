@@ -252,7 +252,12 @@ Answered in `037-extended-joint-suite-prismatic-weld-swing-twist-motors-breakabl
 - Breakable joints: static `|λ_last|/h = mg` exactly and substep-independent; impact spikes only visible in per-substep peak `|λ|/h` (`489.810 N` vs end-of-frame `9.810 N` for `Δv = -2 m/s`).
 - Open for Slot 1/2: anchor-separation transient when limits engage (`0.105 m`), prismatic limit rebound, break threshold semantics (force vs impulse), 180° singularity policy, gravity-loaded twist excess with f32/f64 divergence.
 
-### Slot 1 (Cycle 37) — queued
-- Diagnose the anchor-separation transient when swing/twist limits engage and the gravity-loaded twist-limit excess; verify limit warm-start axis reconstruction; refine prismatic limit response.
+## Done: Cycle 37 (Slot 1) — Coupled Schur-Complement Joints, Exact Analytical Swing-Twist Jacobians & Speculative Limits
+
+Answered in `038-coupled-joints-exact-swing-twist-jacobians-and-speculative-limits.md`:
+- Diagnosed `0.105 m` swing-twist anchor separation and `0.116 m` prismatic lateral drift as uncoupled effective-mass softening (`m r²/I = 38.5–151` drops effective `30 Hz` frequency to `2.4–4.8 Hz`). Exact Schur-complement coupling cuts Weld cantilever sag **7.27×** (`2.761e-4 m`, `0.000000 rad`), Prismatic lateral drift **33.8×** (`3.429e-3 m`, late `6.13e-20 m`), and Swing-Twist `6 m/s` kick anchor separation **19.0×** (`5.546e-3 m`, matching unlimited ball-socket `5.5455e-3 m`; `swExc = 0.74°`).
+- Diagnosed `scGrav 80°×20°` `37°` twist excess, `+24.1 J` energy explosion, and `f32`/`f64` divergence: naive `rotate(cA·sw, x̂)` twist axis is off by **`25.54°`** at 50° swing and radial/chord ellipse axes violate `J ∥ ∇C`. Exact analytical Jacobians (FD-verified to `2.27e-10` / `7.37e-09`, zero Newton ellipse solver) give zero energy gain (`maxE = -0.004 J`), `sep = 0.7239 mm`, `swExc = 1.85°`, `twExc = 0.62°`, and 4-digit `f32`/`f64` identity.
+- Box2D-v3-style speculative prismatic limits + `useBias = false` relaxation eliminate overshoot and rebound completely (`maxX = 0.500000 m`, `minAfterHit = 0.500000 m`, `finalVx = 0.000000`).
+- Frame-averaged breakable force `|∑_s λ_s| / dt` captures both static load (`9.810 N`) and `Δv = -2 m/s` impact (`129.810 N`) identically across `substeps = 2, 4, 8`; `swW >= 0.05` singularity guard handles `170°×170°` cones cleanly.
 ### Slot 2 (Cycle 38) — queued
 - Freeze Build Slice 10 pre-flight spec: exact `JointDef`/`JointState` layout, APIs for prismatic/weld/swing-twist/motors/breakable joints, break semantics, JX-1..JX-9 gates, Cartograph extraction spec for `universal-swing-twist3d-nim`.
