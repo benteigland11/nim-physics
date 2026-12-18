@@ -386,3 +386,15 @@ Answered in `050-world-rotational-ccd-pipeline-and-post-toi-response.md`:
 ### Next: Cycle 50 (Slot 2 — Build Slice 13 Pre-Flight Spec, `gjk_epa.nim` Fix Audit & `CCD-1..CCD-10` Invariant Plan)
 - Audit live `gjk_epa.nim`, `queries.nim`, `world.nim`, `arena.nim`, and `cg/universal_gjk_epa3d_nim` for integration traps.
 - Freeze exact module APIs (`collision/rotational_ccd.nim`, `PhysicsWorld` `finishStepPostSolve` CCD pass, `WorldScratch` fields, `SolverConfig` CCD knobs), `CCD-1..CCD-10` numerical invariant gates, and `universal-rotational-ccd3d-nim` Cartograph extraction spec.
+
+## Done: Cycle 50 (Slot 2) — Build Slice 13 Pre-Flight Spec
+
+Answered in `051-slice13-preflight.md`:
+- Audited live `gjk_epa.nim`, `cg/universal_gjk_epa3d_nim`, `shapes.nim`, `broadphase.nim`, `static_bvh.nim`, `heightfield.nim`, `compound.nim`, `tri_narrowphase.nim`, `queries.nim`, `arena.nim`, `solver.nim`, `world.nim`, `tests/test_dynamics.nim`, and `benchmarks/bench_suite.nim`; caught and resolved 10 concrete integration traps before coding.
+- Frozen exact public APIs for `src/nim_physics/collision/rotational_ccd.nim`, `WorldScratch` CCD buffers, `world.sweepShapeRotational`, and `finishStepPostSolve` bilateral rotational TOI pipeline, plus `RCCD-1..RCCD-10` numerical invariant gates and Cartograph extraction/update plan (`universal-rotational-ccd3d-nim` v1.0.0 & `universal-gjk-epa3d-nim` v1.1.1).
+
+### Next: Cycle 51 (Slot 3 — Build Slice 13)
+- Sync scale-aware `pointOutsidePlane` coplanar-tetrahedron fix in `gjk_epa.nim` & `cg/universal_gjk_epa3d_nim` (validate & check in v1.1.1).
+- Export `classifyPointOnTriangle*` in `tri_narrowphase.nim`, implement `src/nim_physics/collision/rotational_ccd.nim`, and integrate the zero-alloc bilateral rotational CCD pipeline + `sweepShapeRotational` in `world.nim` (and export in `nim_physics.nim`).
+- Implement `tests/test_slice13_rotational_ccd.nim` (`RCCD-1..RCCD-10` across `f32`/`f64`) and `rotational_ccd_blades` benchmark (`0.00 allocs/step`, exact `T=1..8` hashes).
+- Verify full `nimble test` (Debug, Release ARC, Release ORC) and extract, validate, and check in `universal-rotational-ccd3d-nim` v1.0.0 in Cartograph.
