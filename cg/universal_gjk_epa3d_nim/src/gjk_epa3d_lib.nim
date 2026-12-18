@@ -1,0 +1,510 @@
+## Self-contained generic 3D GJK closest-points and float64-promoted EPA
+## penetration depth parameterized over `T: SomeFloat`.
+##
+## Features exact Voronoi-region simplex closest points (1..4 vertices),
+## barycentric witness-point reconstruction, strict GJK monotonicity guard,
+## float64 EPA polytope promotion, centroid-outward initial tetrahedron
+## orientation, and strict CCW horizon winding.
+
+import std/[fenv, math]
+
+type
+  Vec3*[T: SomeFloat] = object
+    x*, y*, z*: T
+
+  SupportFn*[T: SomeFloat] = proc (dir: Vec3[T]): Vec3[T] {.closure.}
+
+  GjkSimplexVertex*[T: SomeFloat] = object
+    p*, pA*, pB*: Vec3[T]
+
+  GjkResult*[T: SomeFloat] = object
+    intersecting*: bool
+    distance*: T
+    pointA*, pointB*, normal*: Vec3[T]
+    simplex*: array[4, GjkSimplexVertex[T]]
+    simplexCount*: int
+    iterations*: int
+
+  EpaStatus* = enum
+    esConverged
+    esMaxIterations
+    esDegenerate
+
+  EpaResult*[T: SomeFloat] = object
+    status*: EpaStatus
+    normal*: Vec3[T]
+    depth*: T
+    pointA*, pointB*: Vec3[T]
+    iterations*: int
+
+func vec3*[T: SomeFloat](x, y, z: T): Vec3[T] {.inline.} =
+  Vec3[T](x: x, y: y, z: z)
+
+func zeroVec3*[T: SomeFloat](): Vec3[T] {.inline.} =
+  Vec3[T](x: T(0), y: T(0), z: T(0))
+
+func `+`*[T: SomeFloat](a, b: Vec3[T]): Vec3[T] {.inline.} =
+  Vec3[T](x: a.x + b.x, y: a.y + b.y, z: a.z + b.z)
+
+func `-`*[T: SomeFloat](a, b: Vec3[T]): Vec3[T] {.inline.} =
+  Vec3[T](x: a.x - b.x, y: a.y - b.y, z: a.z - b.z)
+
+func `-`*[T: SomeFloat](v: Vec3[T]): Vec3[T] {.inline.} =
+  Vec3[T](x: -v.x, y: -v.y, z: -v.z)
+
+func `*`*[T: SomeFloat](v: Vec3[T]; s: T): Vec3[T] {.inline.} =
+  Vec3[T](x: v.x * s, y: v.y * s, z: v.z * s)
+
+func dot*[T: SomeFloat](a, b: Vec3[T]): T {.inline.} =
+  a.x * b.x + a.y * b.y + a.z * b.z
+
+func cross*[T: SomeFloat](a, b: Vec3[T]): Vec3[T] {.inline.} =
+  Vec3[T](
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  )
+
+func lengthSq*[T: SomeFloat](v: Vec3[T]): T {.inline.} =
+  dot(v, v)
+
+func length*[T: SomeFloat](v: Vec3[T]): T {.inline.} =
+  sqrt(lengthSq(v))
+
+func tryNormalize[T: SomeFloat](v: Vec3[T]): tuple[v: Vec3[T], ok: bool] {.inline.} =
+  let maxAbs = max(abs(v.x), max(abs(v.y), abs(v.z)))
+  if maxAbs == T(0) or classify(maxAbs) in {fcNan, fcInf, fcNegInf}:
+    return (zeroVec3[T](), false)
+  let invMax = T(1) / maxAbs
+  let sx = v.x * invMax
+  let sy = v.y * invMax
+  let sz = v.z * invMax
+  let invLen = T(1) / sqrt(sx * sx + sy * sy + sz * sz)
+  (vec3(sx * invLen, sy * invLen, sz * invLen), true)
+
+func normalizeSafe[T: SomeFloat](v: Vec3[T]): Vec3[T] {.inline.} =
+  tryNormalize(v).v
+
+func toVec64[T: SomeFloat](v: Vec3[T]): Vec3[float64] {.inline.} =
+  vec3(float64(v.x), float64(v.y), float64(v.z))
+
+func fromVec64[T: SomeFloat](v: Vec3[float64]): Vec3[T] {.inline.} =
+  vec3(T(v.x), T(v.y), T(v.z))
+
+proc queryMinkowski[T: SomeFloat](
+  suppA, suppB: SupportFn[T];
+  dir: Vec3[T];
+): GjkSimplexVertex[T] {.inline.} =
+  let pA = suppA(dir)
+  let pB = suppB(-dir)
+  GjkSimplexVertex[T](p: pA - pB, pA: pA, pB: pB)
+
+func closestOnSegment[T: SomeFloat](
+  a, b: GjkSimplexVertex[T];
+): tuple[v: Vec3[T], verts: array[4, GjkSimplexVertex[T]], weights: array[4, T], count: int] =
+  let ab = b.p - a.p
+  let abSq = dot(ab, ab)
+  let e = epsilon(T)
+  if abSq <= e * e:
+    result.v = a.p
+    result.verts[0] = a
+    result.weights[0] = T(1)
+    result.count = 1
+    return
+  let t = dot(-a.p, ab) / abSq
+  if t <= T(0):
+    result.v = a.p; result.verts[0] = a; result.weights[0] = T(1); result.count = 1
+  elif t >= T(1):
+    result.v = b.p; result.verts[0] = b; result.weights[0] = T(1); result.count = 1
+  else:
+    result.v = a.p + ab * t
+    result.verts[0] = a; result.verts[1] = b
+    result.weights[0] = T(1) - t; result.weights[1] = t
+    result.count = 2
+
+func closestOnTriangle[T: SomeFloat](
+  a, b, c: GjkSimplexVertex[T];
+): tuple[v: Vec3[T], verts: array[4, GjkSimplexVertex[T]], weights: array[4, T], count: int] =
+  let ab = b.p - a.p
+  let ac = c.p - a.p
+  let ao = -a.p
+
+  let d1 = dot(ab, ao)
+  let d2 = dot(ac, ao)
+  if d1 <= T(0) and d2 <= T(0):
+    result.v = a.p; result.verts[0] = a; result.weights[0] = T(1); result.count = 1
+    return
+
+  let bo = -b.p
+  let d3 = dot(ab, bo)
+  let d4 = dot(ac, bo)
+  if d3 >= T(0) and d4 <= d3:
+    result.v = b.p; result.verts[0] = b; result.weights[0] = T(1); result.count = 1
+    return
+
+  let vc = d1 * d4 - d3 * d2
+  if vc <= T(0) and d1 >= T(0) and d3 <= T(0):
+    let denom = d1 - d3
+    let v = if abs(denom) > T(0): d1 / denom else: T(0)
+    result.v = a.p + ab * v
+    result.verts[0] = a; result.verts[1] = b
+    result.weights[0] = T(1) - v; result.weights[1] = v
+    result.count = 2
+    return
+
+  let co = -c.p
+  let d5 = dot(ab, co)
+  let d6 = dot(ac, co)
+  if d6 >= T(0) and d5 <= d6:
+    result.v = c.p; result.verts[0] = c; result.weights[0] = T(1); result.count = 1
+    return
+
+  let vb = d5 * d2 - d1 * d6
+  if vb <= T(0) and d2 >= T(0) and d6 <= T(0):
+    let denom = d2 - d6
+    let w = if abs(denom) > T(0): d2 / denom else: T(0)
+    result.v = a.p + ac * w
+    result.verts[0] = a; result.verts[1] = c
+    result.weights[0] = T(1) - w; result.weights[1] = w
+    result.count = 2
+    return
+
+  let va = d3 * d6 - d5 * d4
+  if va <= T(0) and (d4 - d3) >= T(0) and (d5 - d6) >= T(0):
+    let denom = (d4 - d3) + (d5 - d6)
+    let w = if abs(denom) > T(0): (d4 - d3) / denom else: T(0)
+    result.v = b.p + (c.p - b.p) * w
+    result.verts[0] = b; result.verts[1] = c
+    result.weights[0] = T(1) - w; result.weights[1] = w
+    result.count = 2
+    return
+
+  let denomSum = va + vb + vc
+  let e = epsilon(T)
+  if abs(denomSum) <= e * e:
+    let e0 = closestOnSegment(a, b)
+    let e1 = closestOnSegment(b, c)
+    let e2 = closestOnSegment(c, a)
+    let d0 = lengthSq(e0.v)
+    let d1s = lengthSq(e1.v)
+    let d2s = lengthSq(e2.v)
+    if d0 <= d1s and d0 <= d2s: return e0
+    elif d1s <= d2s: return e1
+    else: return e2
+
+  let invDenom = T(1) / denomSum
+  let v = vb * invDenom
+  let w = vc * invDenom
+  let u = T(1) - v - w
+  result.v = a.p * u + b.p * v + c.p * w
+  result.verts[0] = a; result.verts[1] = b; result.verts[2] = c
+  result.weights[0] = u; result.weights[1] = v; result.weights[2] = w
+  result.count = 3
+
+func pointOutsidePlane[T: SomeFloat](a, b, c, opp: Vec3[T]): int {.inline.} =
+  let n = cross(b - a, c - a)
+  let signO = dot(-a, n)
+  let signD = dot(opp - a, n)
+  let e = epsilon(T)
+  if abs(signD) <= e * e: return 0
+  if signO * signD < T(0): 1 else: -1
+
+func closestOnTetrahedron[T: SomeFloat](
+  a, b, c, d: GjkSimplexVertex[T];
+): tuple[inside: bool, v: Vec3[T], verts: array[4, GjkSimplexVertex[T]], weights: array[4, T], count: int] =
+  let faces: array[4, tuple[i, j, k, l: GjkSimplexVertex[T]]] = [
+    (a, b, c, d), (a, c, d, b), (a, d, b, c), (b, d, c, a),
+  ]
+  var anyOutside = false
+  var anyDegenerate = false
+  var bestSq = T(1e30)
+  var bestV = zeroVec3[T]()
+  var bestVerts: array[4, GjkSimplexVertex[T]]
+  var bestWeights: array[4, T]
+  var bestCount = 0
+
+  for f in faces:
+    let side = pointOutsidePlane(f.i.p, f.j.p, f.k.p, f.l.p)
+    if side == 0: anyDegenerate = true
+    if side >= 0:
+      if side == 1: anyOutside = true
+      let tri = closestOnTriangle(f.i, f.j, f.k)
+      let sq = lengthSq(tri.v)
+      if sq < bestSq:
+        bestSq = sq; bestV = tri.v; bestVerts = tri.verts
+        bestWeights = tri.weights; bestCount = tri.count
+
+  if not anyOutside and not anyDegenerate:
+    return (true, zeroVec3[T](), [a, b, c, d], [T(0.25), T(0.25), T(0.25), T(0.25)], 4)
+  (false, bestV, bestVerts, bestWeights, bestCount)
+
+proc gjkClosestPoints*[T: SomeFloat](
+  suppA, suppB: SupportFn[T];
+  initDir: Vec3[T] = zeroVec3[T]();
+  relTol: T = T(0);
+  absTol: T = T(0);
+  maxIter: int = 64;
+): GjkResult[T] =
+  let e = epsilon(T)
+  let rTol = if relTol > T(0): relTol else: sqrt(e) * T(10)
+  let aTol = if absTol > T(0): absTol else: sqrt(e)
+  let aTolSq = aTol * aTol
+  let rTolSq = rTol * rTol
+
+  let dir = if lengthSq(initDir) > T(0): initDir else: vec3(T(1), T(0), T(0))
+  var simplex: array[4, GjkSimplexVertex[T]]
+  var weights: array[4, T]
+  simplex[0] = queryMinkowski(suppA, suppB, dir)
+  weights[0] = T(1)
+  var count = 1
+  var v = simplex[0].p
+  var vLenSq = lengthSq(v)
+
+  if vLenSq <= aTolSq:
+    return GjkResult[T](
+      intersecting: true, distance: T(0),
+      pointA: simplex[0].pA, pointB: simplex[0].pB,
+      normal: zeroVec3[T](), simplex: simplex, simplexCount: 1, iterations: 1,
+    )
+
+  var iter = 0
+  while iter < maxIter:
+    inc iter
+    let w = queryMinkowski(suppA, suppB, -v)
+    var dup = false
+    for i in 0 ..< count:
+      if lengthSq(w.p - simplex[i].p) <= aTolSq * T(0.01):
+        dup = true
+        break
+    if dup or (vLenSq - dot(v, w.p) <= rTolSq * vLenSq):
+      break
+
+    simplex[count] = w
+    inc count
+
+    var inside = false
+    var nextV = v
+    var nextVerts = simplex
+    var nextWeights = weights
+    var nextCount = count
+
+    case count
+    of 2:
+      let r = closestOnSegment(simplex[0], simplex[1])
+      nextV = r.v; nextVerts = r.verts; nextWeights = r.weights; nextCount = r.count
+    of 3:
+      let r = closestOnTriangle(simplex[0], simplex[1], simplex[2])
+      nextV = r.v; nextVerts = r.verts; nextWeights = r.weights; nextCount = r.count
+    of 4:
+      let r = closestOnTetrahedron(simplex[0], simplex[1], simplex[2], simplex[3])
+      inside = r.inside
+      nextV = r.v; nextVerts = r.verts; nextWeights = r.weights; nextCount = r.count
+    else:
+      discard
+
+    let nextLenSq = lengthSq(nextV)
+    if inside or nextLenSq <= aTolSq:
+      return GjkResult[T](
+        intersecting: true, distance: T(0),
+        pointA: nextVerts[0].pA, pointB: nextVerts[0].pB,
+        normal: zeroVec3[T](), simplex: nextVerts, simplexCount: nextCount, iterations: iter,
+      )
+
+    if nextLenSq >= vLenSq * (T(1) - e * T(4)):
+      break
+
+    v = nextV; vLenSq = nextLenSq
+    simplex = nextVerts; weights = nextWeights; count = nextCount
+
+  var pA = zeroVec3[T]()
+  var pB = zeroVec3[T]()
+  for i in 0 ..< count:
+    pA = pA + simplex[i].pA * weights[i]
+    pB = pB + simplex[i].pB * weights[i]
+
+  let diff = pB - pA
+  let dist = length(diff)
+  let (n, ok) = tryNormalize(diff)
+  GjkResult[T](
+    intersecting: false, distance: dist,
+    pointA: pA, pointB: pB,
+    normal: if ok: n else: normalizeSafe(-v),
+    simplex: simplex, simplexCount: count, iterations: iter,
+  )
+
+type
+  EpaVert = object
+    p, pA, pB: Vec3[float64]
+
+  EpaFace = object
+    a, b, c: int
+    normal: Vec3[float64]
+    dist: float64
+    alive: bool
+
+func makeFaceCCW(verts: seq[EpaVert]; a, b, c: int): tuple[face: EpaFace, ok: bool] =
+  let va = verts[a].p
+  let rawN = cross(verts[b].p - va, verts[c].p - va)
+  let (n, ok) = tryNormalize(rawN)
+  if not ok: return (EpaFace(alive: false), false)
+  (EpaFace(a: a, b: b, c: c, normal: n, dist: dot(n, va), alive: true), true)
+
+func makeFaceOutward(verts: seq[EpaVert]; a, b, c: int; centroid: Vec3[float64]): tuple[face: EpaFace, ok: bool] =
+  var i0 = a; var i1 = b; var i2 = c
+  let va = verts[i0].p
+  var rawN = cross(verts[i1].p - va, verts[i2].p - va)
+  if dot(rawN, va - centroid) < 0.0:
+    swap(i1, i2)
+    rawN = -rawN
+  let (n, ok) = tryNormalize(rawN)
+  if not ok: return (EpaFace(alive: false), false)
+  (EpaFace(a: i0, b: i1, c: i2, normal: n, dist: dot(n, va), alive: true), true)
+
+func barycentric64(p, a, b, c: Vec3[float64]): tuple[u, v, w: float64] =
+  let v0 = b - a; let v1 = c - a; let v2 = p - a
+  let d00 = dot(v0, v0); let d01 = dot(v0, v1); let d11 = dot(v1, v1)
+  let d20 = dot(v2, v0); let d21 = dot(v2, v1)
+  let denom = d00 * d11 - d01 * d01
+  if abs(denom) <= 1e-24: return (1.0/3.0, 1.0/3.0, 1.0/3.0)
+  let inv = 1.0 / denom
+  let v = clamp((d11 * d20 - d01 * d21) * inv, 0.0, 1.0)
+  let w = clamp((d00 * d21 - d01 * d20) * inv, 0.0, 1.0)
+  let u = clamp(1.0 - v - w, 0.0, 1.0)
+  let s = u + v + w
+  if s > 0.0: (u/s, v/s, w/s) else: (1.0/3.0, 1.0/3.0, 1.0/3.0)
+
+proc queryMinkowski64[T: SomeFloat](
+  suppA, suppB: SupportFn[T];
+  dir64: Vec3[float64];
+): EpaVert {.inline.} =
+  let v = queryMinkowski(suppA, suppB, fromVec64[T](dir64))
+  EpaVert(p: toVec64(v.p), pA: toVec64(v.pA), pB: toVec64(v.pB))
+
+proc epaPenetration*[T: SomeFloat](
+  suppA, suppB: SupportFn[T];
+  gjk: GjkResult[T];
+  tol: T = T(0);
+  maxIter: int = 64;
+): EpaResult[T] =
+  let tol64 =
+    if tol > T(0): float64(tol)
+    elif sizeof(T) == 4: 1e-5
+    else: 1e-10
+
+  var verts = newSeqOfCap[EpaVert](64)
+  for i in 0 ..< gjk.simplexCount:
+    let sv = gjk.simplex[i]
+    verts.add(EpaVert(p: toVec64(sv.p), pA: toVec64(sv.pA), pB: toVec64(sv.pB)))
+
+  let axes = [
+    vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0),
+    vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0),
+    vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, -1.0),
+  ]
+
+  if verts.len == 0:
+    verts.add(queryMinkowski64(suppA, suppB, axes[0]))
+  if verts.len == 1:
+    for ax in axes:
+      let cand = queryMinkowski64(suppA, suppB, ax)
+      if lengthSq(cand.p - verts[0].p) > 1e-18:
+        verts.add(cand); break
+    if verts.len < 2:
+      return EpaResult[T](status: esDegenerate, normal: vec3(T(1), T(0), T(0)), depth: T(0))
+  if verts.len == 2:
+    let e = verts[1].p - verts[0].p
+    var bestV: EpaVert
+    var bestAreaSq = -1.0
+    for ax in axes:
+      let dir = cross(e, ax)
+      if lengthSq(dir) <= 1e-18: continue
+      for sgn in [1.0, -1.0]:
+        let cand = queryMinkowski64(suppA, suppB, dir * sgn)
+        let aSq = lengthSq(cross(e, cand.p - verts[0].p))
+        if aSq > bestAreaSq:
+          bestAreaSq = aSq; bestV = cand
+    if bestAreaSq <= 1e-24:
+      return EpaResult[T](status: esDegenerate, normal: vec3(T(1), T(0), T(0)), depth: T(0))
+    verts.add(bestV)
+  if verts.len == 3:
+    let (nUnit, nOk) = tryNormalize(cross(verts[1].p - verts[0].p, verts[2].p - verts[0].p))
+    if not nOk:
+      return EpaResult[T](status: esDegenerate, normal: vec3(T(1), T(0), T(0)), depth: T(0))
+    let cPos = queryMinkowski64(suppA, suppB, nUnit)
+    let cNeg = queryMinkowski64(suppA, suppB, -nUnit)
+    let hPos = abs(dot(cPos.p - verts[0].p, nUnit))
+    let hNeg = abs(dot(cNeg.p - verts[0].p, nUnit))
+    if max(hPos, hNeg) <= 1e-14:
+      return EpaResult[T](status: esDegenerate, normal: fromVec64[T](nUnit), depth: T(0))
+    verts.add(if hPos >= hNeg: cPos else: cNeg)
+
+  let centroid = (verts[0].p + verts[1].p + verts[2].p + verts[3].p) * 0.25
+  var faces = newSeqOfCap[EpaFace](128)
+  for t in [(0, 1, 2), (0, 2, 3), (0, 3, 1), (1, 3, 2)]:
+    let (f, ok) = makeFaceOutward(verts, t[0], t[1], t[2], centroid)
+    if not ok:
+      return EpaResult[T](status: esDegenerate, normal: vec3(T(1), T(0), T(0)), depth: T(0))
+    faces.add(f)
+
+  var bestIdx = 0
+  var iter = 0
+  var status = esMaxIterations
+  var horizon = newSeqOfCap[tuple[u, v: int]](64)
+
+  while iter < maxIter:
+    inc iter
+    bestIdx = -1
+    var bestDist = 1e300
+    for i in 0 ..< faces.len:
+      if faces[i].alive and faces[i].dist < bestDist:
+        bestDist = faces[i].dist; bestIdx = i
+    if bestIdx < 0:
+      status = esDegenerate; break
+
+    let bf = faces[bestIdx]
+    let w = queryMinkowski64(suppA, suppB, bf.normal)
+    if dot(w.p, bf.normal) - bf.dist <= tol64:
+      status = esConverged; break
+
+    let wIdx = verts.len
+    verts.add(w)
+    horizon.setLen(0)
+    for i in 0 ..< faces.len:
+      if not faces[i].alive: continue
+      let f = faces[i]
+      if (i == bestIdx) or (dot(f.normal, w.p - verts[f.a].p) > 1e-12):
+        faces[i].alive = false
+        for e in [(f.a, f.b), (f.b, f.c), (f.c, f.a)]:
+          var matched = -1
+          for hIdx in 0 ..< horizon.len:
+            if horizon[hIdx].u == e[1] and horizon[hIdx].v == e[0]:
+              matched = hIdx; break
+          if matched >= 0: horizon.del(matched)
+          else: horizon.add((e[0], e[1]))
+
+    if horizon.len < 3:
+      faces[bestIdx].alive = true; status = esConverged; break
+
+    var added = 0
+    for e in horizon:
+      let (nf, ok) = makeFaceCCW(verts, e.u, e.v, wIdx)
+      if ok: faces.add(nf); inc added
+    if added == 0:
+      faces[bestIdx].alive = true; status = esConverged; break
+
+  if bestIdx < 0:
+    return EpaResult[T](status: esDegenerate, normal: vec3(T(1), T(0), T(0)), depth: T(0), iterations: iter)
+
+  let bf = faces[bestIdx]
+  let (bu, bv, bw) = barycentric64(bf.normal * bf.dist, verts[bf.a].p, verts[bf.b].p, verts[bf.c].p)
+  let pA64 = verts[bf.a].pA * bu + verts[bf.b].pA * bv + verts[bf.c].pA * bw
+  let pB64 = verts[bf.a].pB * bu + verts[bf.b].pB * bv + verts[bf.c].pB * bw
+
+  EpaResult[T](
+    status: status,
+    normal: fromVec64[T](bf.normal),
+    depth: max(T(0), T(bf.dist)),
+    pointA: fromVec64[T](pA64),
+    pointB: fromVec64[T](pB64),
+    iterations: iter,
+  )

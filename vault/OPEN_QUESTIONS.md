@@ -106,3 +106,12 @@ Answered in `011-collision-slice3-preflight.md` (Catto 2025 single-descent greed
 - EPA `float64` polytope promotion alone does not protect `float32` shapes far from the origin (`10,000 m` still loses `4.79e-4 m` if support points are formed in world coords); local-origin shifting (`centerA = 0`) is mandatory and restores `7.07e-8 m` mean accuracy.
 - Flipping new EPA horizon face normals via `if dot(n, v0) < 0` corrupts grazing-contact hulls (`maxErr = 1.82 m`); EPA must seed strictly from GJK's origin-containing simplex, orient initial tet faces outward from the interior centroid, and preserve CCW horizon winding `(u, v, w)`.
 - Cartograph extraction targets for Build Slice 3 (Cycle 11): `universal-dynamic-bvh3d-nim`, `universal-gjk-epa3d-nim`, and stretch `universal-contact-manifold3d-nim`.
+
+## Discovered in Cycle 11 (Build Slice 3)
+
+- Layer 2 (`collision/`) is complete and bitwise-deterministic across ARC/ORC/Release/`-march=native`.
+- Next major milestone for Cycles 12–15: **Build Slice 4 (Layer 3 Rigid Body World & TGS_Soft Constraint Solver)** — combine Hot/Cold Split AoS storage (Note 005), TGS_Soft mass-independent soft constraints + speculative contacts (Note 006), and islands/sleeping/graph-coloring (Note 009) with Layer 2's `DynamicBvh` and `ContactManifold`.
+- Remaining open questions to research in Cycles 12–14 before Build Slice 4:
+  - Raycast & convex-sweep (linear-cast CCD) queries on `DynamicBvh` + GJK conservative advancement.
+  - Persistent contact-manifold warm-start cache (`BodyPair -> ContactManifold[T]` keyed by `featureId`, impulse transfer + stale contact eviction).
+  - Exact Build Slice 4 module layout, TGS_Soft resting-stack / restitution / friction / mass-ratio invariant tolerances, and Cartograph widget plan (`universal-gen-arena-nim`, `universal-union-find-nim`, `universal-graph-coloring-nim`).

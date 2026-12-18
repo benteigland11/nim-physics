@@ -1,0 +1,17 @@
+import dynamic_bvh3d_lib
+
+var tree = initDynamicBvh3D[float64](fatMargin = 0.1, displacementMultiplier = 2.0)
+let p0 = tree.insert(0'i32, aabb3(vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0)))
+let p1 = tree.insert(1'i32, aabb3(vec3(0.8, 0.0, 0.0), vec3(1.8, 1.0, 1.0)))
+let p2 = tree.insert(2'i32, aabb3(vec3(5.0, 0.0, 0.0), vec3(6.0, 1.0, 1.0)))
+
+var pairs: seq[OverlapPair] = @[]
+tree.queryPairs(pairs)
+echo "Initial overlap pairs: ", pairs.len, " (", pairs[0].a, ", ", pairs[0].b, ")"
+
+discard tree.update(p2, aabb3(vec3(1.2, 0.0, 0.0), vec3(2.2, 1.0, 1.0)), vec3(-3.8, 0.0, 0.0))
+tree.queryPairs(pairs)
+echo "Updated overlap pairs: ", pairs.len
+tree.remove(p0)
+tree.remove(p1)
+echo "Remaining leaves: ", tree.leafCount

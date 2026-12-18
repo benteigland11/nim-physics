@@ -1,0 +1,53 @@
+import std/[algorithm, unittest]
+import dynamic_bvh3d_lib
+
+proc runSuite[T: SomeFloat](label: string) =
+  suite "DynamicBvh3D (" & label & ")":
+    test "insert, queryAabb, update, remove, and zero false negatives":
+      var tree = initDynamicBvh3D[T](initialCapacity = 16, fatMargin = T(0.1), displacementMultiplier = T(2))
+      var boxes: seq[Aabb3[T]] = @[]
+      var proxies: seq[ProxyId] = @[]
+      for i in 0 ..< 40:
+        let x = T(i mod 10) * T(0.9)
+        let y = T(i div 10) * T(0.9)
+        let b = aabb3(vec3(x, y, T(0)), vec3(x + T(1.0), y + T(1.0), T(1.0)))
+        boxes.add(b)
+        proxies.add(tree.insert(int32(i), b))
+
+      check tree.leafCount == 40
+      var pairs: seq[OverlapPair] = @[]
+      tree.queryPairs(pairs)
+      for i in 0 ..< boxes.len:
+        for j in (i + 1) ..< boxes.len:
+          if overlaps(boxes[i], boxes[j]):
+            check pairs.binarySearch(OverlapPair(a: int32(i), b: int32(j))) >= 0
+
+      # Move item 0 slightly inside fat margin (no reinsert) then far away (reinsert)
+      let smallMove = aabb3(boxes[0].min + vec3(T(0.02), T(0), T(0)), boxes[0].max + vec3(T(0.02), T(0), T(0)))
+      check not tree.update(proxies[0], smallMove, vec3(T(0.02), T(0), T(0)))
+      let bigMove = aabb3(vec3(T(50), T(50), T(0)), vec3(T(51), T(51), T(1)))
+      check tree.update(proxies[0], bigMove, vec3(T(50), T(50), T(0)))
+
+      var hits: seq[int32] = @[]
+      tree.queryAabb(bigMove, hits)
+      check 0'i32 in hits
+
+      tree.remove(proxies[0])
+      check tree.leafCount == 39
+      tree.queryAabb(bigMove, hits)
+      check 0'i32 notin hits
+
+    test "SAH rotations reduce or match internal surface area":
+      var tRot = initDynamicBvh3D[T](fatMargin = T(0.05))
+      var tNoRot = initDynamicBvh3D[T](fatMargin = T(0.05))
+      for i in 0 ..< 50:
+        let x = T((i * 17) mod 23)
+        let y = T((i * 31) mod 19)
+        let z = T((i * 13) mod 17)
+        let b = aabb3(vec3(x, y, z), vec3(x + T(1), y + T(1), z + T(1)))
+        discard tRot.insert(int32(i), b, doRotate = true)
+        discard tNoRot.insert(int32(i), b, doRotate = false)
+      check tRot.totalInternalSurfaceArea() <= tNoRot.totalInternalSurfaceArea() * T(1.01)
+
+runSuite[float32]("float32")
+runSuite[float64]("float64")

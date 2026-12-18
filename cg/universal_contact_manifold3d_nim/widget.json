@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-contact-manifold3d-nim",
+    "name": "ContactManifold3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "contact-manifold",
+      "sutherland-hodgman",
+      "polygon-clipping",
+      "3d-geometry",
+      "generic-float"
+    ]
+  },
+  "description": "Generic 3D Sutherland-Hodgman face clipping with feature-ID tracking and 4-point maximal-area contact manifold reduction (float32/float64).",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T01:22:42.445302+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}
