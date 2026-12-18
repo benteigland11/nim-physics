@@ -42,10 +42,19 @@ Answered in `010-soft-bodies-xpbd-and-fields.md` (Small Steps XPBD vs multi-iter
 
 Answered in `011-collision-slice3-preflight.md` (Catto 2025 single-descent greedy SAH + local SAH rotations, empirical Nim 2.4.4 EPA `float64` polytope promotion & local-origin shift benchmark achieving 800/800 convergence, finalized `src/nim_physics/collision/` API & C-1..C-9 tolerances, Cartograph search & extraction plan).
 
-## Next: Cycle 11 (Slot 3, Build Slice 3: Collision & Broadphase) → Cycle 12–15 (Layer 3 Rigid Body Dynamics & TGS_Soft Solver)
+## Done: Cycle 11 (Slot 3) — Build Slice 3
 
-- **Cycle 11 (Slot 3):** Implement Build Slice 3 (`src/nim_physics/collision/{shapes,broadphase,manifold,gjk_epa,analytic}.nim`, `tests/test_collision.nim`), verify C-1..C-9 across f32/f64/ARC/ORC/Release, and extract `universal-dynamic-bvh3d-nim` and `universal-gjk-epa3d-nim` to Cartograph.
-- **Cycle 12 (Slot 0):** Research & spec for Layer 3 Rigid Body World & `TGS_Soft` contact solver integration (bridging `005`, `006`, `009` into Build Slice 4).
+Implemented Layer 2 (`src/nim_physics/collision/{shapes,broadphase,manifold,gjk_epa,analytic}.nim`, `tests/test_collision.nim`), verified C-1..C-9 across f32/f64/ARC/ORC/Release/`-march=native`, and extracted `universal-dynamic-bvh3d-nim`, `universal-gjk-epa3d-nim`, and `universal-contact-manifold3d-nim` to Cartograph. Recorded in `012-slice3-build-results.md`.
+
+## Done: Cycle 12 (Slot 0) — Contact Cache, Tangent Re-Projection, Isotropic Friction & TGS_Soft Restitution
+
+Answered in `013-contact-cache-friction-and-restitution.md` (double-buffered sorted-merge contact cache 6.71× faster than Table+sort, Duff 2017 ONB equator-flip fix via world-space tangent impulse re-projection, 2×2 block + 2D Coulomb disk friction eliminating -29.6% / 11.6° box-clamp error, and single-shot rigid-mass restitution in `TGS_Soft`).
+
+## Next: Cycle 13–15 (Layer 3 Rigid Body Dynamics, Queries/Joints & Build Slice 4)
+
+- **Cycle 13 (Slot 1):** Raycast & convex-sweep (linear-cast CCD / GJK conservative advancement) queries on `DynamicBvh`, plus core joint constraints (distance, ball-socket, hinge) in `TGS_Soft`.
+- **Cycle 14 (Slot 2):** Build Slice 4 Pre-Flight — exact `src/nim_physics/dynamics/` module layout, API spec, numerical invariant tolerances (resting stack, 100:1 mass ratio, bounce `e^2`, isotropic friction, momentum conservation, sleeping, determinism), and Cartograph widget plan.
+- **Cycle 15 (Slot 3):** Build Slice 4 implementation, full `nimble test` verification, and Cartograph widget extractions.
 
 ## Discovered in Cycle 0
 
@@ -115,3 +124,10 @@ Answered in `011-collision-slice3-preflight.md` (Catto 2025 single-descent greed
   - Raycast & convex-sweep (linear-cast CCD) queries on `DynamicBvh` + GJK conservative advancement.
   - Persistent contact-manifold warm-start cache (`BodyPair -> ContactManifold[T]` keyed by `featureId`, impulse transfer + stale contact eviction).
   - Exact Build Slice 4 module layout, TGS_Soft resting-stack / restitution / friction / mass-ratio invariant tolerances, and Cartograph widget plan (`universal-gen-arena-nim`, `universal-union-find-nim`, `universal-graph-coloring-nim`).
+
+## Discovered in Cycle 12
+
+- Duff et al. (2017) branchless ONB flips `t1`/`t2` across `n.z = 0` (`dot(t1Old, t1New) = -0.9231`): raw scalar tangent warm-starting injects an `8.00 N·s` reversal error on a `4.08 N·s` impulse; world-space tangent re-projection eliminates it (`6.28e-16 N·s` on 5° tilt).
+- Independent 1D tangent box clamping causes `-29.62%` stopping-distance error at 45° and `11.61°` trajectory curvature at 30°; coupled 2D Coulomb disk clamping achieves `0.000°` path deviation across all azimuths.
+- Soft-bias restitution inside `TGS_Soft` loses >50% of rebound height (`e = 1.0 -> h1/h0 = 0.463`); single-shot rigid-mass restitution gated by `vn0 < -1.0 m/s` hits `0.985` while resting stacks settle to `1.19e-27 J`.
+- Double-buffered sorted-merge contact cache is 6.71× faster than `Table` + canonical re-order on 5,000 active pairs (`0.0645 ms/frame`) with guaranteed 0-bit determinism.
