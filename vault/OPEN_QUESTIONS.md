@@ -190,11 +190,15 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 
 Implemented Layer 5 soft bodies (`src/nim_physics/soft/{mesh,spatial_hash,constraints,soft_body,xpbd,coupling}.nim`) and compile-time split 3D force fields (`src/nim_physics/fields/fields.nim`), verified all S-1..S-9 invariants across `float32`/`float64` and Debug/Release ARC/ORC (exact bitwise determinism), and extracted 3 validated Cartograph widgets (`universal-spatial-hash3d-nim`, `universal-snh-xpbd-nim`, `universal-cloth-bending-nim`). Recorded in `020-slice5-build-results.md`.
 
-## Next Queue (Cycles 20–22 -> Build Slice 6)
+## Done: Cycles 20–22 (Slots 0–2) — Benchmark Suite, Deterministic Parallelism & Build Slice 6 Pre-Flight
 
-1. **Reproducible Physics Benchmark Suite (`benchmarks/`):** Standard scenes (rigid stacks, broadphase scaling, Coupled 2×2 SNH tet cubes, cloth + SpatialHash3D self-collision, Yoshida4 force fields) measuring frame time, memory/ARC behavior, and `float32` vs `float64` throughput.
-2. **Deterministic Parallelism & Hypergraph Coloring:** Thread-safe deterministic island stepping for Layer 3 `PhysicsWorld` + 4-vertex hypergraph coloring for Layer 5 XPBD constraints without breaking bitwise determinism.
-3. **Swept Thin-Shell / Cloth CCD:** Vertex–triangle and continuous self-collision bounds for high-speed soft bodies.
+Answered in `021-benchmark-suite-and-alloc-audit.md`, `022-deterministic-parallelism-and-hypergraph-coloring.md`, and `023-slice6-preflight-bench-parallel-spec.md`. Build Slice 6 spec, zero-alloc refactoring plan, PAR-1..5 / ALLOC-1..3 / BENCH-1..2 verification plan, and 3 Cartograph widget specs are finalized for Cycle 23.
+
+## Post-Slice-6 Queue (Cycles 24–26 -> Build Slice 7)
+
+1. **Swept Thin-Shell / Cloth CCD:** Continuous vertex–triangle and edge–edge self-collision bounds (cubic/interval root-finding or conservative advancement) for high-speed cloth and thin shells.
+2. **Wide-4 SIMD Constraint Kernels:** Explicit AVX2/SSE2/NEON wide-4 lane packing over colored 24-color rigid contact buckets and hypergraph-colored SNH tet buckets to unlock true `float32` throughput gains over scalar `float64`.
+3. **Scientific-Mode Exact Angular Momentum & Speculative Restitution Calibration:** Optional per-substep lever-arm refresh in `solveOneContact` and pre-impact velocity calibration for speculative-contact restitution.
 
 ## Discovered in Cycle 20
 
@@ -214,3 +218,9 @@ Implemented Layer 5 soft bodies (`src/nim_physics/soft/{mesh,spatial_hash,constr
 - 6-tet Freudenthal meshes need **6–8 fewer hypergraph colors** (29–30) than 5-tet Kuhn meshes (37–38); cloth 4-vertex dihedral hinges stay constant at **18 colors** across `16×16` to `64×64`.
 - Parallel colored Coupled 2×2 Block SNH XPBD is 100% bitwise-deterministic across `T = 1, 2, 4, 8` (`ARC/ORC`), reaching `2.60×` at 8,640 tets and `3.64×` at 20,480 tets; use `minParallelBucket = 128` to avoid false-sharing slowdowns on small color buckets.
 - Cartograph extraction candidates for Build Slice 6: `universal-fork-join-pool-nim` and `universal-hypergraph-coloring-nim` (neither exists in `.cartograph/library/`; `universal-graph-coloring-nim` is 2-endpoint 64-color only).
+
+## Discovered in Cycle 22 (Build Slice 6 Pre-Flight)
+
+- Nim 2.4.4 enables `--threads:on` **by default** (`compileOption("threads") == true`), and all 6 existing test suites compile and pass cleanly under both `--mm:arc` and `--mm:orc` with `config.nims` unchanged.
+- `getOccupiedMem()` returns `0` under `--mm:arc`/`--mm:orc`, whereas `getAllocStats()` under `-d:nimAllocStats` uses **process-global atomic counters** that accurately track allocations across worker threads (`4 workers × 25 seqs -> (100, 100)`).
+- `broadphase.nim:queryPairs` accounts for `2.0 allocs/step` via its local `stack = newSeqOfCap[int32](64)` and `std/algorithm.sort`'s merge buffer; passing a reusable `scratchStack` and using an in-place deterministic heapsort eliminates both.
