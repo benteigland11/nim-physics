@@ -259,5 +259,12 @@ Answered in `038-coupled-joints-exact-swing-twist-jacobians-and-speculative-limi
 - Diagnosed `scGrav 80°×20°` `37°` twist excess, `+24.1 J` energy explosion, and `f32`/`f64` divergence: naive `rotate(cA·sw, x̂)` twist axis is off by **`25.54°`** at 50° swing and radial/chord ellipse axes violate `J ∥ ∇C`. Exact analytical Jacobians (FD-verified to `2.27e-10` / `7.37e-09`, zero Newton ellipse solver) give zero energy gain (`maxE = -0.004 J`), `sep = 0.7239 mm`, `swExc = 1.85°`, `twExc = 0.62°`, and 4-digit `f32`/`f64` identity.
 - Box2D-v3-style speculative prismatic limits + `useBias = false` relaxation eliminate overshoot and rebound completely (`maxX = 0.500000 m`, `minAfterHit = 0.500000 m`, `finalVx = 0.000000`).
 - Frame-averaged breakable force `|∑_s λ_s| / dt` captures both static load (`9.810 N`) and `Δv = -2 m/s` impact (`129.810 N`) identically across `substeps = 2, 4, 8`; `swW >= 0.05` singularity guard handles `170°×170°` cones cleanly.
-### Slot 2 (Cycle 38) — queued
-- Freeze Build Slice 10 pre-flight spec: exact `JointDef`/`JointState` layout, APIs for prismatic/weld/swing-twist/motors/breakable joints, break semantics, JX-1..JX-9 gates, Cartograph extraction spec for `universal-swing-twist3d-nim`.
+## Done: Cycle 38 (Slot 2) — Build Slice 10 Pre-Flight Spec
+
+Answered in `039-slice10-preflight.md`:
+- Audited `src/nim_physics/dynamics/{joints,world}.nim` and `math/mat3.nim`, catching 7 live codebase traps: (1) immutable `warmStartOneJoint`/`warmStartJoints` preventing stale unilateral limit clearing, (2) 8 distinct substep loops in `world.nim` requiring breakable impulse accumulation, (3) `addJoint` `q0` auto-capture from live poses, (4) `mat3.inverse` `eps^2` silent-zero cutoff vs `joints.nim` `eps^3` guard (scale-invariant `invertSym3x3`/`invertSym2x2`), (5) waking sleeping bodies on motor/servo/limit/break mutators and break events, (6) `jkHinge` backwards compatibility, (7) zero-alloc `lastBrokenJoints` & automatic `collideConnected` re-enable on break.
+- Froze flat `JointDef[T]`/`JointState[T]` layout, constructors, `PhysicsWorld` accessors/mutators, tightened `JX-1..JX-10` verification gates (`f32` & `f64`), and `universal-swing-twist3d-nim` Cartograph extraction spec.
+
+### Plan: Cycle 39 (Slot 3 — Build Slice 10 Implementation)
+- Create/validate/check in `universal-swing-twist3d-nim` via Cartograph and import from `cg/` in `joints.nim`.
+- Implement `jkWeld`, `jkPrismatic`, `jkSwingTwist`, motors/servos, and breakable joints in `joints.nim` + `world.nim`, verify `JX-1..JX-10` and full `nimble test` across `f32`/`f64`/Debug/Release/ARC/ORC.
