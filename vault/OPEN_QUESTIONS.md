@@ -478,3 +478,15 @@ Answered in `058-fluid-soft-and-articulation-coupling.md` (prototype-level, scra
 
 ### Next: Cycle 58 (Slot 2 — Build Slice 15 Pre-Flight: Morton Z-order fluid locality + Fluid–Soft Body & Fluid–Articulation two-way coupling)
 - Freeze Slice 15 APIs and gates (FSC/FAC drafts in note 058), resolving: thread-safe articulation impulse-response scratch, zero-alloc articulation coupler scratch, density-dependent hydrodynamic inset policy, cross-link terms in articulation S, cloth–fluid validation, and soft-body angular drift at high stiffness.
+
+## Done: Cycle 58 (Slot 2) — Build Slice 15 Pre-Flight Spec
+
+Frozen in `059-slice15-preflight.md` and empirically verified on Nim 2.4.4 (Release ARC & ORC, `-ffp-contract=off`) via `vault/prototypes/slice15_preflight_verify.nim`:
+- Resolved all 7 Cycle 57 open issues: exact precomputed $L\times L$ cross-link $K_{b,a}$ (`maxCrossErr=3.841e-14` f64) gives **100% bitwise-exact `serial, T=1, 2, 4, 8`** articulation parallel Pass A and **`0.00 allocs/step`** (serial, T=4, T=8, ARC & ORC).
+- Caught critical live codebase traps: `initPbfFluid` ghost-particle `scratch.pred.len != n` asymmetry trap, Nim ARC `let s = fieldSeq` 12-alloc/step copy trap, unilateral $\lambda_i \le 0$ sign trap, and `ArtLinkDef.shape` auto-sampling.
+- Validated cloth–fluid coupling (`FSC-4`): free vertical cloth curtain struck by 3 m/s fluid jet deflects `1.2993 m` with `|dP| = 5.380e-14` (f64) / `1.790e-05` (f32).
+
+### Next: Cycle 59 (Slot 3 — Build Slice 15)
+- Implement `universal-morton3d-nim` v1.0.0 + `src/nim_physics/math/morton3d.nim`, periodic Morton Z-sort in `pbf_solver.nim`, `precomputeSpatialInvInertia` in `articulation.nim`, and `FluidSoftCoupler[T]` / `FluidArticulationCoupler[T]` in `src/nim_physics/fluid/fluid_multiphysics.nim` (+ umbrella exports).
+- Verify `MRT-1..3`, `FSC-1..5`, `FAC-1..4` and all existing `nimble test` suites across `f32`/`f64`/ARC/ORC.
+- Validate & check in Cartograph widgets (`universal-morton3d-nim` v1.0.0; evaluate `universal-fluid-coupling3d-nim` v1.0.0 after gates pass).
