@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "id": "universal-rigid-rotation-nim",
+    "name": "Rigid Rotation",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "rigid-body",
+      "rotation",
+      "gyroscopic",
+      "lie-poisson",
+      "quaternion",
+      "generic-float"
+    ]
+  },
+  "description": "Generic 3D rigid-body rotational dynamics (float32/float64): Catto/Bullet body-frame implicit Euler gyroscopic solver and McLachlan 2nd-order Lie-Poisson splitting.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T00:22:40.764502+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

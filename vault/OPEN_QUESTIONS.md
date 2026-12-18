@@ -26,12 +26,13 @@ Answered in `006-constraint-solver-architecture.md` (`TGS_Soft` / Soft Step with
 
 Answered in `007-determinism-and-slice2-preflight.md` (Box2D v3 / Jolt / Rapier determinism synthesis, empirical Nim 2.4.4 + GCC 14.2.0 FMA contraction test proving `-ffp-contract=off` yields bitwise identity across Debug/Release/Danger/`-march=native`, canonical FNV-1a float state hashing, and finalized Build Slice 2 pre-flight checklist).
 
-## Next: Cycle 7 (Slot 3) — Build Slice 2
+## Done: Cycle 7 (Slot 3) — Build Slice 2
 
-Execute Build Slice 2 per `002-integrators-and-rotational-dynamics.md` and `007-determinism-and-slice2-preflight.md` §5:
-- Add root `config.nims` (`-ffp-contract=off`), `src/nim_physics/determinism.nim`, `src/nim_physics/integrators.nim`, `src/nim_physics/rotation_dynamics.nim`, and `tests/test_integrators_and_rotation.nim` (I-1..I-5, R-1..R-7, D-1..D-3).
-- Verify `nimble test` under both `--mm:arc` and `--mm:orc`, and Debug vs Release hash equality.
-- Extract `universal-symplectic-integrators-nim` and `universal-rigid-rotation-nim` (and optionally `universal-fp-state-hash-nim`) to Cartograph.
+Implemented Layer 1 (`config.nims`, `src/nim_physics/{determinism,integrators,rotation_dynamics}.nim`, `tests/test_integrators_and_rotation.nim`), verified all I-1..I-5, R-1..R-7, D-1..D-3 invariants across f32/f64/ARC/ORC and bitwise Debug/Release/`-march=native` equality, and extracted `universal-fp-state-hash-nim`, `universal-symplectic-integrators-nim`, and `universal-rigid-rotation-nim` to Cartograph. Recorded in `008-slice2-build-results.md`.
+
+## Next: Cycle 8–10 (Slots 0–2) → Cycle 11 (Slot 3, Build Slice 3: Collision & Broadphase)
+
+- Research soft bodies / fields (XPBD with `deltaPos`), islands / sleeping / graph-colored SIMD batches, and finalize Build Slice 3 pre-flight checklist (Dynamic AABB Tree, GJK/EPA, SAT/clipping 4-point contact manifolds per Note 003).
 
 ## Backlog (later cycles)
 

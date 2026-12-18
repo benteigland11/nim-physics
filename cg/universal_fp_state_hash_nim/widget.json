@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-fp-state-hash-nim",
+    "name": "Fp State Hash",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "hash",
+      "fnv1a",
+      "ieee754",
+      "determinism",
+      "generic-float"
+    ]
+  },
+  "description": "Canonical 64-bit FNV-1a floating-point state hasher (float32/float64) with IEEE-754 signed-zero (-0.0 -> +0.0) normalization for deterministic state fingerprinting.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T00:22:38.572933+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}
