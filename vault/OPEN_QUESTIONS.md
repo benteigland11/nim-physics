@@ -326,3 +326,15 @@ Answered in `044-slice11-build-results.md`:
 1. **Reduced-Coordinate Articulations (Featherstone ABA)** — Articulated-Body Algorithm (ABA) / multi-body reduced-coordinate solver for high-mass-ratio robotic arms, ragdolls, and zero-stretch chains, coupled cleanly with `TGS_Soft` contact impulses and `ckCompound` link inertia.
 2. **Conservative Advancement / Rotational Swept CCD for Compound & Convex Bodies** — Extending `finishStepPostSolve` beyond linear sphere-cast to handle fast-spinning slender bodies and compound assemblies without tunneling.
 3. **Serialization / Snapshot & Determinism Replay** — Zero-loss binary/JSON world state snapshot & restore for deterministic replay, debugging, and scientific simulation checkpointing.
+
+## Done: Cycle 44 (Slot 0) — Reduced-Coordinate Articulations: 6D Spatial Algebra & Featherstone ABA
+
+Answered in `045-featherstone-aba-spatial-algebra-and-articulations.md`:
+- Designed and prototyped generic `T: SomeFloat` 6D Plücker spatial algebra (symmetric 3×3 block inertia congruence) and unified fixed/floating-base $O(n)$ Featherstone ABA + RNEA (`vault/prototypes/aba_proto.nim`, `aba_rk4_bench.nim`).
+- Verified exact ABA/RNEA inverse to `1.11e-15` (`f64`) / `4.77e-07` (`f32`), 10,000:1 mass-ratio chain (`0.00` stretch, `7.36e-11` energy drift in RK4), floating-base momentum conservation under internal torques (`P 1.08e-07`, `L 1.89e-07`), stiff implicit PD servos ($k_p=10^5, k_d=10^3$ @ 60 Hz), and `1.94–3.31 µs/ABA` throughput.
+- Searched Cartograph: confirmed no existing Featherstone/ABA/spatial-algebra widget; planned reuse of `universal-inertia3d-nim`, `universal-quat3d-nim`, `universal-swing-twist3d-nim` and extraction of `universal-featherstone-aba-nim`.
+
+### Next: Cycle 45 (Slot 1 — Articulation Impulse Coupling, Joint Limits & World Integration)
+- Prototype $O(n)$ impulse-response / operational-space inverse inertia ($J M^{-1} J^T$ via Featherstone impulse propagation) to couple reduced-coordinate articulations with `TGS_Soft` contacts (static/trimesh/heightfield/compound/maximal rigid bodies).
+- Design 1-DOF joint limits & 3-DOF spherical swing-twist cone limits (reusing `universal-swing-twist3d-nim`) inside the impulse loop.
+- Benchmark coupled articulation–contact stacks/ragdolls and verify `0.00 allocs/step` scratch layout.
