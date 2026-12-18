@@ -185,3 +185,13 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 - Exact continuum SNH energy at $F = 0$ satisfies $\Psi(0) - \Psi(I) = (\lambda - \mu)/2$; for $\nu < 0.25$, $F = 0$ is strictly lower in energy than $F = I$, explaining Cycle 16's lateral collapse. Build Slice 5 must enforce $\nu \in [0.25, 0.499]$ (or clamp $\lambda_{\text{eff}} \ge \mu$) for SNH.
 - Velocity-only friction on soft bodies creeps on inclined ramps; Müller (2020) §3.5 positional Coulomb friction requires 2 interleaved passes of SNH + normal projection per substep so upper-layer weight propagates into bottom-vertex normal penetration (`slideDist = 2.5 mm` at `μ = 0.5` vs `1.72 m` at `μ = 0.2` on a 20° ramp).
 - Flat prefix-sum 3D Spatial Hash with timestamp deduplication (zero `Table` allocs) is 2.28×–3.09× faster than `DynamicBvh` for uniform-radius vertex self-collision ($N = 256\text{–}4096$, 100% exact pair match) and is a prime Cartograph widget candidate (`universal-spatial-hash3d-nim`).
+
+## Done: Cycle 19 (Slot 3) — Build Slice 5
+
+Implemented Layer 5 soft bodies (`src/nim_physics/soft/{mesh,spatial_hash,constraints,soft_body,xpbd,coupling}.nim`) and compile-time split 3D force fields (`src/nim_physics/fields/fields.nim`), verified all S-1..S-9 invariants across `float32`/`float64` and Debug/Release ARC/ORC (exact bitwise determinism), and extracted 3 validated Cartograph widgets (`universal-spatial-hash3d-nim`, `universal-snh-xpbd-nim`, `universal-cloth-bending-nim`). Recorded in `020-slice5-build-results.md`.
+
+## Next Queue (Cycles 20–22 -> Build Slice 6)
+
+1. **Reproducible Physics Benchmark Suite (`benchmarks/`):** Standard scenes (rigid stacks, broadphase scaling, Coupled 2×2 SNH tet cubes, cloth + SpatialHash3D self-collision, Yoshida4 force fields) measuring frame time, memory/ARC behavior, and `float32` vs `float64` throughput.
+2. **Deterministic Parallelism & Hypergraph Coloring:** Thread-safe deterministic island stepping for Layer 3 `PhysicsWorld` + 4-vertex hypergraph coloring for Layer 5 XPBD constraints without breaking bitwise determinism.
+3. **Swept Thin-Shell / Cloth CCD:** Vertex–triangle and continuous self-collision bounds for high-speed soft bodies.

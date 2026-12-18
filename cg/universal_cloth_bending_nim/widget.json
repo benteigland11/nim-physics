@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-cloth-bending-nim",
+    "name": "Cloth Bending",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "cloth",
+      "bending",
+      "dihedral-angle",
+      "isometric-bending",
+      "xpbd"
+    ]
+  },
+  "description": "Generic T: SomeFloat singularity-free signed-atan2 dihedral bending (Bridson 2003 / Tamstorf & Grinspun 2013) and Bergou et al. (2006) rank-1 isometric bending XPBD constraints.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T03:44:53.204457+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

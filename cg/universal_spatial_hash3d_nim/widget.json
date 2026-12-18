@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-spatial-hash3d-nim",
+    "name": "Spatial Hash3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "spatial-hash",
+      "broadphase",
+      "3d-grid",
+      "point-query",
+      "deterministic"
+    ]
+  },
+  "description": "Generic T: SomeFloat deterministic zero-Table 3D spatial hash grid with flat prefix-sum buckets and timestamp deduplication for fast uniform-radius neighbor pair queries.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T03:44:50.980646+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

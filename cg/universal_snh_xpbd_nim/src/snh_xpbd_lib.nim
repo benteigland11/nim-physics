@@ -1,0 +1,207 @@
+## Coupled 2x2 Block Stable Neo-Hookean XPBD Tetrahedral Elasticity Solver
+## parameterized over `T: SomeFloat` (Macklin & Mueller 2021, ACM SIGGRAPH MIG '21 §3.2).
+##
+## Self-contained 3D math + Kuhn 5-tet box mesh builder + coupled 2x2 block projector
+## enforcing `lambda_eff = max(lambda, mu)` (`nu >= 0.25`) for global rest stability.
+
+import std/math
+
+type
+  Vec3*[T: SomeFloat] = object
+    x*, y*, z*: T
+
+  Mat3*[T: SomeFloat] = object
+    c0*, c1*, c2*: Vec3[T]
+
+  TetElement*[T: SomeFloat] = object
+    v*: array[4, int32]
+    dmInv*: Mat3[T]
+    restVol*: T
+    alphaD*: T
+    alphaH*: T
+
+  TetBoxMesh*[T: SomeFloat] = object
+    verts*: seq[Vec3[T]]
+    tets*: seq[array[4, int32]]
+
+func vec3*[T: SomeFloat](x, y, z: T): Vec3[T] {.inline.} =
+  Vec3[T](x: x, y: y, z: z)
+
+func zeroVec3*[T: SomeFloat](): Vec3[T] {.inline.} =
+  vec3(T(0), T(0), T(0))
+
+func `+`*[T: SomeFloat](a, b: Vec3[T]): Vec3[T] {.inline.} =
+  vec3(a.x + b.x, a.y + b.y, a.z + b.z)
+
+func `-`*[T: SomeFloat](a, b: Vec3[T]): Vec3[T] {.inline.} =
+  vec3(a.x - b.x, a.y - b.y, a.z - b.z)
+
+func `-`*[T: SomeFloat](a: Vec3[T]): Vec3[T] {.inline.} =
+  vec3(-a.x, -a.y, -a.z)
+
+func `*`*[T: SomeFloat](a: Vec3[T]; s: T): Vec3[T] {.inline.} =
+  vec3(a.x * s, a.y * s, a.z * s)
+
+func dot*[T: SomeFloat](a, b: Vec3[T]): T {.inline.} =
+  a.x * b.x + a.y * b.y + a.z * b.z
+
+func lengthSq*[T: SomeFloat](a: Vec3[T]): T {.inline.} =
+  dot(a, a)
+
+func cross*[T: SomeFloat](a, b: Vec3[T]): Vec3[T] {.inline.} =
+  vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+
+func mat3FromColumns*[T: SomeFloat](c0, c1, c2: Vec3[T]): Mat3[T] {.inline.} =
+  Mat3[T](c0: c0, c1: c1, c2: c2)
+
+func `*`*[T: SomeFloat](m: Mat3[T]; v: Vec3[T]): Vec3[T] {.inline.} =
+  m.c0 * v.x + m.c1 * v.y + m.c2 * v.z
+
+func `*`*[T: SomeFloat](a, b: Mat3[T]): Mat3[T] {.inline.} =
+  mat3FromColumns(a * b.c0, a * b.c1, a * b.c2)
+
+func transpose*[T: SomeFloat](m: Mat3[T]): Mat3[T] {.inline.} =
+  mat3FromColumns(
+    vec3(m.c0.x, m.c1.x, m.c2.x),
+    vec3(m.c0.y, m.c1.y, m.c2.y),
+    vec3(m.c0.z, m.c1.z, m.c2.z),
+  )
+
+func determinant*[T: SomeFloat](m: Mat3[T]): T {.inline.} =
+  dot(m.c0, cross(m.c1, m.c2))
+
+func inverse*[T: SomeFloat](m: Mat3[T]): Mat3[T] =
+  let r0 = cross(m.c1, m.c2)
+  let r1 = cross(m.c2, m.c0)
+  let r2 = cross(m.c0, m.c1)
+  let det = dot(m.c0, r0)
+  let invDet = T(1) / det
+  transpose(mat3FromColumns(r0 * invDet, r1 * invDet, r2 * invDet))
+
+func signedSixVol*[T: SomeFloat](a, b, c, d: Vec3[T]): T {.inline.} =
+  dot(b - a, cross(c - a, d - a))
+
+func tetVolume*[T: SomeFloat](a, b, c, d: Vec3[T]): T {.inline.} =
+  signedSixVol(a, b, c, d) / T(6)
+
+func lameParams*[T: SomeFloat](youngsModulus, poissonRatio: T): tuple[mu, lambdaEff, gamma: T] =
+  let nuClamped = clamp(poissonRatio, T(0.25), T(0.499))
+  let mu = youngsModulus / (T(2) * (T(1) + nuClamped))
+  let lamRaw = youngsModulus * nuClamped / ((T(1) + nuClamped) * (T(1) - T(2) * nuClamped))
+  let lamEff = max(lamRaw, mu)
+  let gamma = T(1) + mu / lamEff
+  (mu, lamEff, gamma)
+
+func buildKuhnBoxTetMesh*[T: SomeFloat](
+  nx, ny, nz: int;
+  size: Vec3[T];
+  origin: Vec3[T] = zeroVec3[T]();
+): TetBoxMesh[T] =
+  doAssert nx >= 1 and ny >= 1 and nz >= 1
+  for k in 0 .. nz:
+    for j in 0 .. ny:
+      for i in 0 .. nx:
+        result.verts.add origin + vec3(
+          size.x * T(i) / T(nx),
+          size.y * T(j) / T(ny),
+          size.z * T(k) / T(nz),
+        )
+  template vid(ii, jj, kk: int): int32 =
+    int32(ii + (nx + 1) * (jj + (ny + 1) * kk))
+  for k in 0 ..< nz:
+    for j in 0 ..< ny:
+      for i in 0 ..< nx:
+        let
+          c000 = vid(i, j, k)
+          c100 = vid(i + 1, j, k)
+          c010 = vid(i, j + 1, k)
+          c110 = vid(i + 1, j + 1, k)
+          c001 = vid(i, j, k + 1)
+          c101 = vid(i + 1, j, k + 1)
+          c011 = vid(i, j + 1, k + 1)
+          c111 = vid(i + 1, j + 1, k + 1)
+        if ((i + j + k) and 1) == 0:
+          result.tets.add [c000, c100, c010, c001]
+          result.tets.add [c110, c100, c111, c010]
+          result.tets.add [c101, c100, c001, c111]
+          result.tets.add [c011, c010, c111, c001]
+          result.tets.add [c100, c010, c111, c001]
+        else:
+          result.tets.add [c100, c110, c000, c101]
+          result.tets.add [c010, c000, c110, c011]
+          result.tets.add [c001, c000, c101, c011]
+          result.tets.add [c111, c110, c011, c101]
+          result.tets.add [c000, c110, c011, c101]
+  for t in mitems(result.tets):
+    if signedSixVol(result.verts[t[0]], result.verts[t[1]], result.verts[t[2]], result.verts[t[3]]) < T(0):
+      swap(t[2], t[3])
+
+func initTetElement*[T: SomeFloat](
+  verts: openArray[Vec3[T]];
+  indices: array[4, int32];
+  mu, lambdaEff: T;
+): TetElement[T] =
+  let x0 = verts[indices[0]]
+  let dm = mat3FromColumns(verts[indices[1]] - x0, verts[indices[2]] - x0, verts[indices[3]] - x0)
+  let vol = determinant(dm) / T(6)
+  doAssert vol > T(0), "Tetrahedron must have positive rest volume"
+  TetElement[T](
+    v: indices,
+    dmInv: inverse(dm),
+    restVol: vol,
+    alphaD: T(1) / (mu * vol),
+    alphaH: T(1) / (lambdaEff * vol),
+  )
+
+func solveSnhCoupled*[T: SomeFloat](
+  pos: var openArray[Vec3[T]];
+  invMass: openArray[T];
+  tet: TetElement[T];
+  gamma, dtSub: T;
+) =
+  let h2 = dtSub * dtSub
+  let x0 = pos[tet.v[0]]
+  let ds = mat3FromColumns(pos[tet.v[1]] - x0, pos[tet.v[2]] - x0, pos[tet.v[3]] - x0)
+  let f = ds * tet.dmInv
+  let rs = sqrt(lengthSq(f.c0) + lengthSq(f.c1) + lengthSq(f.c2))
+  let qT = transpose(tet.dmInv)
+
+  var gd0, gd1, gd2, gd3: Vec3[T]
+  var cD = T(0)
+  if rs > T(1e-12):
+    let invR = T(1) / rs
+    let mD = f * qT
+    gd1 = mD.c0 * invR
+    gd2 = mD.c1 * invR
+    gd3 = mD.c2 * invR
+    gd0 = -(gd1 + gd2 + gd3)
+    cD = rs
+
+  let cH = determinant(f) - gamma
+  let cof = mat3FromColumns(cross(f.c1, f.c2), cross(f.c2, f.c0), cross(f.c0, f.c1))
+  let mH = cof * qT
+  let gh1 = mH.c0
+  let gh2 = mH.c1
+  let gh3 = mH.c2
+  let gh0 = -(gh1 + gh2 + gh3)
+
+  let w0 = invMass[tet.v[0]]
+  let w1 = invMass[tet.v[1]]
+  let w2 = invMass[tet.v[2]]
+  let w3 = invMass[tet.v[3]]
+
+  let a11 = w0 * lengthSq(gd0) + w1 * lengthSq(gd1) + w2 * lengthSq(gd2) + w3 * lengthSq(gd3) + tet.alphaD / h2
+  let a22 = w0 * lengthSq(gh0) + w1 * lengthSq(gh1) + w2 * lengthSq(gh2) + w3 * lengthSq(gh3) + tet.alphaH / h2
+  let a12 = w0 * dot(gd0, gh0) + w1 * dot(gd1, gh1) + w2 * dot(gd2, gh2) + w3 * dot(gd3, gh3)
+
+  let det = a11 * a22 - a12 * a12
+  if det <= T(1e-30) or classify(det) in {fcNan, fcInf, fcNegInf}:
+    return
+  let invDet = T(1) / det
+  let dlD = (-a22 * cD + a12 * cH) * invDet
+  let dlH = (a12 * cD - a11 * cH) * invDet
+
+  pos[tet.v[0]] = pos[tet.v[0]] + (gd0 * dlD + gh0 * dlH) * w0
+  pos[tet.v[1]] = pos[tet.v[1]] + (gd1 * dlD + gh1 * dlH) * w1
+  pos[tet.v[2]] = pos[tet.v[2]] + (gd2 * dlD + gh2 * dlH) * w2
+  pos[tet.v[3]] = pos[tet.v[3]] + (gd3 * dlD + gh3 * dlH) * w3

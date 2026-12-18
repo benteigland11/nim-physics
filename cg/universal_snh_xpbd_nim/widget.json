@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-snh-xpbd-nim",
+    "name": "Snh Xpbd",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "xpbd",
+      "stable-neo-hookean",
+      "tetrahedral-mesh",
+      "elasticity",
+      "simulation"
+    ]
+  },
+  "description": "Generic T: SomeFloat Coupled 2x2 Block Stable Neo-Hookean XPBD tetrahedral elasticity solver (Macklin & Mueller 2021) with Kuhn 5-tet box mesh builder and inversion recovery.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T03:44:52.096196+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}
