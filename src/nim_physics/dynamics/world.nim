@@ -76,6 +76,7 @@ type
     staticMeshes*: seq[StaticTriMesh[T]]
     heightFields*: seq[HeightField[T]]
     joints*: seq[JointState[T]]
+    lastBrokenJoints*: seq[JointHandle]
     sleepTrackers: seq[SleepTracker[T]]
     lastIslands*: IslandResult
     lastColors*: GraphColorResult
@@ -118,6 +119,7 @@ proc reserveScratch*[T: SomeFloat](
   w.scratch.narrowCounts = newSeqOfCap[uint8](pCap)
   w.scratch.activeIslands = newSeqOfCap[int32](bCap)
   w.scratch.islandWork = newSeqOfCap[int32](bCap)
+  w.lastBrokenJoints = newSeqOfCap[JointHandle](max(16, bCap))
 
   w.cache.prev = newSeqOfCap[CachedContact[T]](cCap)
   w.cache.curr = newSeqOfCap[CachedContact[T]](cCap)
@@ -151,6 +153,7 @@ proc initWorld*[T: SomeFloat](
     staticMeshes: @[],
     heightFields: @[],
     joints: @[],
+    lastBrokenJoints: @[],
     sleepTrackers: newSeqOfCap[SleepTracker[T]](initialBodyCap),
   )
   result.reserveScratch(initialBodyCap, initialBodyCap * 4, initialBodyCap * 4)
@@ -293,18 +296,28 @@ proc applyImpulse*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; impulse:
     w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + impulse * w.arena.states[dIdx].invMass
 
 proc addJoint*[T: SomeFloat](w: var PhysicsWorld[T]; def: JointDef[T]): JointHandle =
+  var resolvedDef = def
+  if resolvedDef.autoRefRot:
+    let ia = w.arena.denseIndex(resolvedDef.bodyA)
+    let ib = w.arena.denseIndex(resolvedDef.bodyB)
+    if ia >= 0 and ib >= 0:
+      let cA = w.arena.sims[ia].rot * resolvedDef.localFrameA
+      let cB = w.arena.sims[ib].rot * resolvedDef.localFrameB
+      resolvedDef.refRot = normalize(conj(cA) * cB)
+    resolvedDef.autoRefRot = false
+
   for i in 0 ..< w.joints.len:
     if not w.joints[i].alive:
       let nextGen = if w.joints[i].gen == high(uint32): 1'u32 else: w.joints[i].gen + 1'u32
-      w.joints[i] = JointState[T](alive: true, gen: nextGen, def: def, idxA: -1, idxB: -1)
-      w.wakeBody(def.bodyA)
-      w.wakeBody(def.bodyB)
+      w.joints[i] = JointState[T](alive: true, broken: false, gen: nextGen, def: resolvedDef, idxA: -1, idxB: -1)
+      w.wakeBody(resolvedDef.bodyA)
+      w.wakeBody(resolvedDef.bodyB)
       return JointHandle(index: uint32(i), gen: nextGen)
 
   let idx = uint32(w.joints.len)
-  w.joints.add(JointState[T](alive: true, gen: 1'u32, def: def, idxA: -1, idxB: -1))
-  w.wakeBody(def.bodyA)
-  w.wakeBody(def.bodyB)
+  w.joints.add(JointState[T](alive: true, broken: false, gen: 1'u32, def: resolvedDef, idxA: -1, idxB: -1))
+  w.wakeBody(resolvedDef.bodyA)
+  w.wakeBody(resolvedDef.bodyB)
   JointHandle(index: idx, gen: 1'u32)
 
 proc removeJoint*[T: SomeFloat](w: var PhysicsWorld[T]; h: JointHandle): bool =
@@ -312,6 +325,112 @@ proc removeJoint*[T: SomeFloat](w: var PhysicsWorld[T]; h: JointHandle): bool =
   if idx < 0 or idx >= w.joints.len or not w.joints[idx].alive or w.joints[idx].gen != h.gen:
     return false
   w.joints[idx].alive = false
+  w.wakeBody(w.joints[idx].def.bodyA)
+  w.wakeBody(w.joints[idx].def.bodyB)
+  true
+
+func isJointAlive*[T: SomeFloat](w: PhysicsWorld[T]; h: JointHandle): bool {.inline.} =
+  let idx = int(h.index)
+  idx >= 0 and idx < w.joints.len and w.joints[idx].alive and w.joints[idx].gen == h.gen
+
+func isJointBroken*[T: SomeFloat](w: PhysicsWorld[T]; h: JointHandle): bool {.inline.} =
+  let idx = int(h.index)
+  idx >= 0 and idx < w.joints.len and w.joints[idx].broken and w.joints[idx].gen == h.gen
+
+func jointForce*[T: SomeFloat](w: PhysicsWorld[T]; h: JointHandle): T {.inline.} =
+  let idx = int(h.index)
+  if idx >= 0 and idx < w.joints.len and w.joints[idx].gen == h.gen:
+    return w.joints[idx].lastForce
+  T(0)
+
+func jointTorque*[T: SomeFloat](w: PhysicsWorld[T]; h: JointHandle): T {.inline.} =
+  let idx = int(h.index)
+  if idx >= 0 and idx < w.joints.len and w.joints[idx].gen == h.gen:
+    return w.joints[idx].lastTorque
+  T(0)
+
+proc setJointMotor*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  h: JointHandle;
+  enable: bool;
+  speed: T;
+  maxEffort: T;
+): bool =
+  let idx = int(h.index)
+  if idx < 0 or idx >= w.joints.len or not w.joints[idx].alive or w.joints[idx].gen != h.gen:
+    return false
+  w.joints[idx].def.enableMotor = enable
+  w.joints[idx].def.motorMode = jmmVelocity
+  w.joints[idx].def.motorSpeed = speed
+  w.joints[idx].def.maxMotorTorque = maxEffort
+  w.joints[idx].def.maxMotorForce = maxEffort
+  w.wakeBody(w.joints[idx].def.bodyA)
+  w.wakeBody(w.joints[idx].def.bodyB)
+  true
+
+proc setJointServo*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  h: JointHandle;
+  enable: bool;
+  target: T;
+  maxEffort: T;
+  hertz: T = T(5.0);
+  dampingRatio: T = T(1.0);
+): bool =
+  let idx = int(h.index)
+  if idx < 0 or idx >= w.joints.len or not w.joints[idx].alive or w.joints[idx].gen != h.gen:
+    return false
+  w.joints[idx].def.enableMotor = enable
+  w.joints[idx].def.motorMode = jmmServo
+  w.joints[idx].def.motorTarget = target
+  w.joints[idx].def.maxMotorTorque = maxEffort
+  w.joints[idx].def.maxMotorForce = maxEffort
+  w.joints[idx].def.servoHertz = hertz
+  w.joints[idx].def.servoDampingRatio = dampingRatio
+  w.wakeBody(w.joints[idx].def.bodyA)
+  w.wakeBody(w.joints[idx].def.bodyB)
+  true
+
+proc setJointLimits*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  h: JointHandle;
+  enable: bool;
+  lower, upper: T;
+): bool =
+  let idx = int(h.index)
+  if idx < 0 or idx >= w.joints.len or not w.joints[idx].alive or w.joints[idx].gen != h.gen:
+    return false
+  case w.joints[idx].def.kind
+  of jkPrismatic:
+    w.joints[idx].def.enableLimit = enable
+    w.joints[idx].def.lowerTranslation = lower
+    w.joints[idx].def.upperTranslation = upper
+  of jkHinge:
+    w.joints[idx].def.enableLimit = enable
+    w.joints[idx].def.lowerAngle = lower
+    w.joints[idx].def.upperAngle = upper
+  of jkSwingTwist:
+    w.joints[idx].def.enableTwistLimit = enable
+    w.joints[idx].def.twistMin = lower
+    w.joints[idx].def.twistMax = upper
+  else:
+    w.joints[idx].def.enableLimit = enable
+  w.wakeBody(w.joints[idx].def.bodyA)
+  w.wakeBody(w.joints[idx].def.bodyB)
+  true
+
+proc setJointBreakThresholds*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  h: JointHandle;
+  breakForce, breakTorque: T;
+): bool =
+  let idx = int(h.index)
+  if idx < 0 or idx >= w.joints.len or not w.joints[idx].alive or w.joints[idx].gen != h.gen:
+    return false
+  w.joints[idx].def.breakForce = breakForce
+  w.joints[idx].def.breakTorque = breakTorque
+  w.wakeBody(w.joints[idx].def.bodyA)
+  w.wakeBody(w.joints[idx].def.bodyB)
   true
 
 proc collideWithSpeculative[T: SomeFloat](
@@ -679,6 +798,32 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
       w.cache.curr[cIdx].manifold.points[pi].tangentImpulse2 = w.scratch.contacts[ci].points[pi].tImpulse2
   w.cache.endFrame()
 
+  # 6b. Evaluate substep-invariant breakable joints (|sum_s lambda_s| / dt)
+  let invDt = if dt > eps[T](): T(1) / dt else: T(0)
+  for ji in 0 ..< w.joints.len:
+    if not w.joints[ji].alive:
+      continue
+    let ia = w.joints[ji].idxA
+    let ib = w.joints[ji].idxB
+    if ia < 0 or ib < 0:
+      continue
+    let dynA = w.arena.sims[ia].kind == btDynamic
+    let dynB = w.arena.sims[ib].kind == btDynamic
+    if (not dynA or w.arena.isSleeping(ia)) and (not dynB or w.arena.isSleeping(ib)):
+      continue
+    let f = length(w.joints[ji].frameLinImpulse) * invDt
+    let tq = length(w.joints[ji].frameAngImpulse) * invDt
+    w.joints[ji].lastForce = f
+    w.joints[ji].lastTorque = tq
+    let bf = w.joints[ji].def.breakForce
+    let bt = w.joints[ji].def.breakTorque
+    if (bf > T(0) and f > bf) or (bt > T(0) and tq > bt):
+      w.joints[ji].broken = true
+      w.joints[ji].alive = false
+      w.lastBrokenJoints.add(JointHandle(index: uint32(ji), gen: w.joints[ji].gen))
+      w.wakeBody(w.joints[ji].def.bodyA)
+      w.wakeBody(w.joints[ji].def.bodyB)
+
   # 7. Per-island Jolt 3-point bounding-sphere sleeping
   if w.cfg.enableSleeping:
     for isl in 0 ..< w.lastIslands.islandCount:
@@ -969,6 +1114,7 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   ## Advances the rigid-body world by dt seconds using TGS_Soft (zero steady-state allocs).
   if dt <= T(0):
     return
+  w.lastBrokenJoints.setLen(0)
 
   let nBodies = w.arena.len
   let substeps = max(1, w.cfg.substeps)
@@ -1076,6 +1222,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, false)
         solveJoints(w.arena, w.joints, h, false)
 
+      accumulateJointSubstepImpulses(w.arena, w.joints)
+
     applyRestitution(w.arena, w.scratch.contacts)
   of soColoredScalar:
     for s in 0 ..< substeps:
@@ -1096,6 +1244,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
       if w.cfg.enableRelaxation:
         runColorPhaseScalarSerial(w, soft, h, cpSolveRelax)
         solveJoints(w.arena, w.joints, h, false)
+
+      accumulateJointSubstepImpulses(w.arena, w.joints)
 
     runColorPhaseScalarSerial(w, soft, h, cpRestitution)
   of soColoredSimd:
@@ -1120,6 +1270,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           runColorPhaseSimdSerial(w, soft, h, cpSolveRelax)
           solveJoints(w.arena, w.joints, h, false)
 
+        accumulateJointSubstepImpulses(w.arena, w.joints)
+
       runColorPhaseSimdSerial(w, soft, h, cpRestitution)
       unpackColorBucketsWide4(w.scratch.contacts, w.scratch.simdScratch)
     else:
@@ -1141,6 +1293,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         if w.cfg.enableRelaxation:
           runColorPhaseScalarSerial(w, soft, h, cpSolveRelax)
           solveJoints(w.arena, w.joints, h, false)
+
+        accumulateJointSubstepImpulses(w.arena, w.joints)
 
       runColorPhaseScalarSerial(w, soft, h, cpRestitution)
 
@@ -1366,6 +1520,9 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
       solveJoints(w[].arena, w[].joints, h, false)
     bar[].wait(sense)
 
+  if tid == 0:
+    accumulateJointSubstepImpulses(w[].arena, w[].joints)
+
 proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcall, gcsafe.} =
   let c = cast[ptr IslandTaskCtx[T]](ctx)
   let w = c.world
@@ -1414,6 +1571,10 @@ proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
           let ji = int(w[].scratch.islandJoints[isl][k])
           solveOneJoint(w[].arena, w[].joints[ji], h, false)
 
+      for k in 0 ..< nJnt:
+        let ji = int(w[].scratch.islandJoints[isl][k])
+        accumulateOneJointSubstepImpulse(w[].arena, w[].joints[ji])
+
     for k in 0 ..< nCon:
       let ci = int(w[].scratch.islandContacts[isl][k])
       applyRestitutionOneContact(w[].arena, w[].scratch.contacts[ci])
@@ -1444,6 +1605,7 @@ proc stepParallel*[T: SomeFloat](
   ## worldStateHash to serial step(w, dt) across all thread counts.
   if dt <= T(0):
     return
+  w.lastBrokenJoints.setLen(0)
 
   let nBodies = w.arena.len
   let substeps = max(1, w.cfg.substeps)
@@ -1663,6 +1825,7 @@ proc stepParallel*[T: SomeFloat](
         if w.cfg.enableRelaxation:
           solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, false)
           solveJoints(w.arena, w.joints, h, false)
+        accumulateJointSubstepImpulses(w.arena, w.joints)
       applyRestitution(w.arena, w.scratch.contacts)
     of soColoredScalar, soColoredSimd:
       let useWide4 = (w.cfg.solveOrder == soColoredSimd) and useWide4Kernel(T)
@@ -1707,6 +1870,7 @@ proc stepParallel*[T: SomeFloat](
             else:
               runColorPhaseScalarSerial(w, soft, h, cpSolveRelax)
             solveJoints(w.arena, w.joints, h, false)
+          accumulateJointSubstepImpulses(w.arena, w.joints)
         if useWide4:
           runColorPhaseSimdSerial(w, soft, h, cpRestitution)
         else:

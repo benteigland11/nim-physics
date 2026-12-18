@@ -268,3 +268,15 @@ Answered in `039-slice10-preflight.md`:
 ### Plan: Cycle 39 (Slot 3 — Build Slice 10 Implementation)
 - Create/validate/check in `universal-swing-twist3d-nim` via Cartograph and import from `cg/` in `joints.nim`.
 - Implement `jkWeld`, `jkPrismatic`, `jkSwingTwist`, motors/servos, and breakable joints in `joints.nim` + `world.nim`, verify `JX-1..JX-10` and full `nimble test` across `f32`/`f64`/Debug/Release/ARC/ORC.
+
+## Done: Cycle 39 (Slot 3) — Build Slice 10 (Extended Joint Suite)
+
+Completed in `040-slice10-build-results.md`:
+- Extracted, validated, and checked in `universal-swing-twist3d-nim` v1.0.0 and imported directly in `src/nim_physics/dynamics/joints.nim`.
+- Implemented `jkWeld`, `jkPrismatic`, `jkSwingTwist`, `jmmVelocity`/`jmmServo` motors, and substep-invariant breakable joints across all 8 substep loops in `world.nim`, resolving all 7 pre-flight traps.
+- Verified 221/221 tests across Debug, Release ARC, and Release ORC, `JX-1..JX-10` in `float32` & `float64`, bitwise `step == stepParallel(4)`, and `0.00 allocs/step`.
+
+## Open: Cycle 40+ (Slice 11 Research Window)
+
+1. **Compound Shapes & Multi-Shape Bodies** — `skCompound` (static/dynamic multi-convex assemblies with per-child local transforms, exact composite inertia via parallel-axis theorem, BVH/leaf narrowphase dispatch) vs **Reduced-Coordinate Articulations (Featherstone ABA)** for high-mass-ratio robotics & zero-stretch chains.
+2. **Exact-Momentum Anisotropic Rigid-Body Rotation in `PhysicsWorld`** — investigate why `gmSplitting` diverged in `world.nim` `integrateBodyForces` (it discarded the updated `qt` and only kept `wt`!) and whether symplectic splitting can restore `< 1e-6` angular-momentum conservation for free anisotropic tumbling bodies.

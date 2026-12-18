@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-swing-twist3d-nim",
+    "name": "Swing-Twist 3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "quaternion",
+      "swing-twist",
+      "jacobian",
+      "3d-math",
+      "generic-float"
+    ]
+  },
+  "description": "Pure-Nim generic (float32/float64) 3D quaternion swing-twist decomposition, canonicalized quaternion logarithm, and exact analytical swing-ellipse and twist-angle limit Jacobians with near-180-degree singularity guard.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T10:04:53.015497+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}
