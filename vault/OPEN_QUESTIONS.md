@@ -69,9 +69,12 @@ Answered in `017-soft-mesh-topology-neohookean-bending.md`. Build Slice 5 chosen
 
 Answered in `018-soft-rigid-coupling-snh-coupled-and-self-collision.md`. Coupled 2×2 Block SNH eliminates Cycle 16's rest-state drift to machine epsilon (`5.4e-17 m` f64, `5.1e-8 m` f32); exact continuum proof shows `Ψ(0) - Ψ(I) = (λ - μ)/2 < 0` for `ν < 0.25` (root cause of low-ν collapse); verified analytic soft-vertex vs `ConvexShape` narrowphase, Müller 2020 / Jolt two-way coupling (`|dP| = 0`, `|dL| = 7.97e-17` single impulse), interleaved positional Coulomb friction on 20° ramp, and Flat 3D Spatial Hash (2.28×–3.09× faster than `DynamicBvh` for uniform-radius self-collision).
 
-## Plan: Cycles 18–19 (Build Slice 5 window)
-- **Cycle 18 (Slot 2):** Force fields (conservative vs dissipative), settling/contact friction, f32 signed-`atan2` dihedral check, Build Slice 5 pre-flight: final `soft/` API, calibrated S-1..S-9 tolerances, Cartograph extraction plan.
-- **Cycle 19 (Slot 3):** Build Slice 5 implementation in `src/nim_physics/soft/`, `nimble test` invariants across f32/f64/ARC/ORC/Release, Cartograph extractions (`universal-xpbd-constraints-nim`, `universal-tet-mesh-topology-nim`, stretch cloth topology).
+## Done: Cycle 18 (Slot 2) — Force fields, singularity-free dihedral bending & Build Slice 5 Pre-Flight
+
+Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free signed-`atan2` dihedral bending cuts `float32` flat-angle FD error by $3.4 \times 10^{13}\times$ (`8.678e-05` vs `2.971e+09`, `symErr = 0`, `|L| = 0`); diagnosed Cycle 16's `f32` isometric FD error as step-size cancellation (`f32` vs `f64` analytical grad `2.598e-08`); verified compile-time split `ConservativeField[T]` (`Yoshida4` 100 s `max|dE/E0| = 5.492e-07`) and `DissipativeField[T]` (quad-drag `relErr = 6.448e-11`, buoyancy `absErr = 0.0`); froze Build Slice 5 API, `S-1..S-9` tolerances, and Cartograph extraction plan.
+
+## Plan: Cycle 19 (Slot 3 — Build Slice 5 Implementation)
+- **Cycle 19 (Slot 3):** Implement `src/nim_physics/soft/{mesh,spatial_hash,constraints,soft_body,xpbd,coupling}.nim` and `src/nim_physics/fields/fields.nim`, verify `S-1..S-9` via `nimble test` across `float32`/`float64`/ARC/ORC/Release/`-march=native`, and extract 3 Cartograph widgets (`universal-spatial-hash3d-nim`, `universal-snh-xpbd-nim`, `universal-cloth-bending-nim`).
 
 ## Discovered in Cycle 0
 
