@@ -466,3 +466,15 @@ Answered in `057-morton-z-order-fluid-locality-and-scaling.md`:
 ### Next: Cycle 57 (Slot 1 — Multi-Physics Two-Way Fluid–Soft Body & Fluid–Articulation Coupling)
 - Research and prototype variational two-way coupling between Layer 6 `PbfFluidSystem[T]` and Layer 5 `SoftBody[T]` (cloth/tet-mesh Akinci surface particles & vertex impulses) and Layer 3 `Articulation[T]` (Featherstone $O(d)/O(n)$ impulse propagation on submerged/swimming articulated links).
 - Verify linear/angular momentum conservation (`|dP|`, `|dL|`), Archimedes buoyancy on soft/articulated bodies, bitwise `T = 1..8` determinism, and `0.00 allocs/step`.
+
+## Done: Cycle 57 (Slot 1) — Multi-Physics Two-Way Fluid–Soft Body & Fluid–Articulation Coupling
+
+Answered in `058-fluid-soft-and-articulation-coupling.md` (prototype-level, scratch only):
+- Soft coupling conserves linear momentum to roundoff in f64 (|dP| ~1e-12); angular drift ~1e-2 at E=1e4, dominated by the SNH solve at E>=1e5.
+- Soft buoyancy: triangle-centroid samples with inset 0.65 dx give 49.5% vs 50% (f64, rho 0.5); rho 0.8 prefers inset 0.5 dx (78.9%).
+- Articulation coupling floats with inset 0.5 dx, errors mostly within ~10 pp; positional impulses need the 1/dt_sub factor.
+- Soft coupling is bitwise-exact across T=1..8. Articulation parallel pass A is not (shared scratch in `querySpatialImpulseResponse`); serial pass A is exact.
+- Allocations: soft serial 0.00/step; articulation 4.00/step. Cloth patch did not wet.
+
+### Next: Cycle 58 (Slot 2 — Build Slice 15 Pre-Flight: Morton Z-order fluid locality + Fluid–Soft Body & Fluid–Articulation two-way coupling)
+- Freeze Slice 15 APIs and gates (FSC/FAC drafts in note 058), resolving: thread-safe articulation impulse-response scratch, zero-alloc articulation coupler scratch, density-dependent hydrodynamic inset policy, cross-link terms in articulation S, cloth–fluid validation, and soft-body angular drift at high stiffness.
