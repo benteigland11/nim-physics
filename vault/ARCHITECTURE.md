@@ -131,3 +131,6 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - **Parallel Broadphase + Read-Only Narrowphase (`collision/broadphase.nim`, `dynamics/contact_cache.nim`, `dynamics/world.nim`):** Read-only `DynamicBvh.queryLeafRange` (`universal-dynamic-bvh3d-nim` v1.1.0) + LSD radix merge + read-only binary-search `ContactCache.lookupPrevIndex` fused into `narrowTaskWorker`.
 - **Zero-Alloc Stack EPA (`collision/gjk_epa.nim` -> `universal-gjk-epa3d-nim` v1.1.0):** 15.6 KB fixed-stack `epaPenetration` (`72` verts, `256` faces with order-preserving compaction, `128` horizon edges, 0 heap allocs).
 - **Two-Phase Parallel Cloth CCD & `f64` Auto-Dispatch (`soft/{soft_body,xpbd}.nim`, `math/simd4.nim`):** Deterministic detect-then-project `resolveSweptThinShellCcdParallel` (exact hash across T=1..8) and `useWide4Kernel(T)` gating Wide-4 AoSoA pack/unpack.
+
+### Build Slice 9 Research (Cycle 32 — In Progress)
+- **Static Triangle-Mesh Midphase (Note 033):** Flat binned-SAH `StaticBvh[T]` (`32 B` f32 / `56 B` f64 nodes, 0-alloc stack traversal), Woop–Benthin–Wald (2013) watertight ray–triangle, and Jolt `ActiveEdges` + Terdiman face-priority internal-edge voiding (`universal-static-bvh3d-nim` & `universal-tri-mesh-active-edges-nim` Cartograph candidates).

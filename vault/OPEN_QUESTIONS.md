@@ -208,3 +208,16 @@ Answered in `021-benchmark-suite-and-alloc-audit.md`, `022-deterministic-paralle
 1. **Triangle-Mesh & Heightfield Static Terrain Collision (Layer 2 Midphase):** Static BVH triangle-mesh and heightfield shapes with internal-edge ghost-collision avoidance (Ericson / Jolt active-edge flags) and GJK/EPA + analytic sphere/capsule/box narrowphase.
 2. **Articulated Multibody / Reduced-Coordinate Joints or Extended Joint Suite:** Prismatic (slider), fixed/weld, cone-twist/swing-twist ragdoll limits, and breakable joints in `TGS_Soft`.
 3. **Residual Allocation Polish & Parallel Cloth CCD Benchmark:** Eliminate the remaining `0.60 allocs/step` in `rigid_ragdolls_8x6` and add multi-threaded `cloth_swept_ccd_par` (32×32 / 48×48) to `benchmarks/bench_suite.nim`.
+
+## Done: Cycle 32 (Slot 0) — Static Triangle-Mesh Midphase, Watertight Ray–Triangle & Active Edges
+
+Answered in `033-trimesh-bvh-midphase-and-active-edges.md`:
+- Flat binned-SAH static BVH (`32 B` f32 / `56 B` f64 nodes, `B=12`, `maxLeafTris=4`) is **2.23×–3.14× faster** on AABB overlap queries than `DynamicBvh3D` (`205–370 ns/q` on 2k–50k tris, `exact = true`) at `20–24 B/tri` (`f32`).
+- Woop–Benthin–Wald (2013) ray–triangle achieves **`0 / 100,000`** shared-edge seam misses (vs `3,863` f32 / `7,212` f64 for Möller–Trumbore) and is **faster** (`23.9 ns/pair` vs `31.1 ns/pair` in `f64`).
+- Layering Jolt `ActiveEdges::FixNormal` + Terdiman/Jolt face-priority feature voiding eliminates ghost-collision launches (`2.985 m/s → 0.667 m/s = |g|dt`) and trailing-edge forward kicks (`Δvx: +0.0164 → +0.0001 m/s`, 19,900× cleaner than raw) while preserving 90° convex ledges.
+
+## Next: Cycle 33 (Slot 1) — Heightfield `O(1)` Midphase, Convex–Triangle Narrowphase & Ragdoll Alloc Audit
+
+- Benchmark `HeightField[T]` `O(1)` grid-cell overlap + 2D DDA raycast + on-the-fly active edges vs `TriMesh` BVH.
+- Design & benchmark `ConvexShape[T]`–`Triangle` narrowphase (analytic Sphere/Capsule–Tri, Box/Hull–Tri) + multi-triangle contact manifold clustering (4-point cap).
+- Diagnose `rigid_ragdolls_8x6` residual `0.60 allocs/step` from Cycle 31.
