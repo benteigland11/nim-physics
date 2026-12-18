@@ -216,8 +216,15 @@ Answered in `033-trimesh-bvh-midphase-and-active-edges.md`:
 - Woop–Benthin–Wald (2013) ray–triangle achieves **`0 / 100,000`** shared-edge seam misses (vs `3,863` f32 / `7,212` f64 for Möller–Trumbore) and is **faster** (`23.9 ns/pair` vs `31.1 ns/pair` in `f64`).
 - Layering Jolt `ActiveEdges::FixNormal` + Terdiman/Jolt face-priority feature voiding eliminates ghost-collision launches (`2.985 m/s → 0.667 m/s = |g|dt`) and trailing-edge forward kicks (`Δvx: +0.0164 → +0.0001 m/s`, 19,900× cleaner than raw) while preserving 90° convex ledges.
 
-## Next: Cycle 33 (Slot 1) — Heightfield `O(1)` Midphase, Convex–Triangle Narrowphase & Ragdoll Alloc Audit
+## Done: Cycle 33 (Slot 1) — HeightField `O(1)` Midphase, Convex–Triangle Narrowphase & Ragdoll Alloc Audit
 
-- Benchmark `HeightField[T]` `O(1)` grid-cell overlap + 2D DDA raycast + on-the-fly active edges vs `TriMesh` BVH.
-- Design & benchmark `ConvexShape[T]`–`Triangle` narrowphase (analytic Sphere/Capsule–Tri, Box/Hull–Tri) + multi-triangle contact manifold clustering (4-point cap).
-- Diagnose `rigid_ragdolls_8x6` residual `0.60 allocs/step` from Cycle 31.
+Answered in `034-heightfield-convex-tri-and-ragdoll-alloc-audit.md`:
+- `HeightField[T]` uses **14.1×–19.7× less memory** (`2.02 B/tri` f32, `4.03 B/tri` f64) than `StaticBvh`, is **3.18×–7.89× faster** on `O(1)` AABB overlap (100% exact), **2.22×–2.72× faster** on 2D Amanatides–Woo DDA + Woop (2013) raycasts (`0/500` mismatches, `0/2,523` seam misses), and achieves **`0/7,938` mismatches** on analytical `O(1)` active edges at `0 B/tri` storage.
+- Analytic Capsule–Tri parallel segment clipping yields stable **2-point** flat contacts; Box–Tri SAT+Clip is **2.71×–2.94× faster** than GJK+EPA (`334–353 ns` vs `956–980 ns`) while emitting full clipped face contacts; 15° normal-clustered 4-point reduction collapses 64 raw contacts on a 32-tri flat floor into **1 manifold (4 pts)** while preserving **2 manifolds (`dot=0.0000`)** in a 90° V-trough, all at **0 heap allocs**.
+- `rigid_ragdolls_8x6` `0.60 allocs/step` diagnosed as 12 one-time `WorldScratch`/`ContactCache` first-impact growths at frame 24 (`deallocs=0`), plus latent `seq[seq[int32]]` shrink hazard in `islands.nim:127` and `world.nim:1325`; fixed by pre-reserving scratch buffers and monotonic high-water-marking.
+
+## Next: Cycle 34 (Slot 2) — Build Slice 9 Pre-Flight Spec
+
+- Finalize exact Layer 2 static terrain API (`static_bvh.nim`, `heightfield.nim`, `tri_narrowphase.nim`), `PhysicsWorld` multi-manifold `ContactCache` keying (`clusterId`), and `S9-1..S9-8` numerical invariant gates.
+- Finalize `WorldScratch` pre-reservation + monotonic `seq[seq[int32]]` fix and `cloth_swept_ccd_par` benchmark spec.
+- Confirm Cartograph reuse (`universal-contact-manifold3d-nim`, `universal-gjk-epa3d-nim`, `universal-aabb3d-nim`) and extraction specs (`universal-static-bvh3d-nim`, `universal-heightfield3d-nim`).
