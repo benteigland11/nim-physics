@@ -20,6 +20,8 @@ import ./contact_cache
 import ./solver
 import ./solver_simd
 import ./joints
+import ./spatial
+import ./articulation
 
 type
   WorldRayHit*[T: SomeFloat] = object
@@ -47,6 +49,38 @@ type
     minParallelBroadphaseLeaves*: int
     substepBarrierSpinIters*: int
 
+  ArtContactKind* = enum
+    ackWorldBody       ## Articulated link vs PhysicsWorld body (static/kinematic/dynamic)
+    ackArtPair         ## Articulated link vs link on same or another articulation
+
+  ArtContact*[T: SomeFloat] = object
+    kind*: ArtContactKind
+    artA*: int32       ## Articulation index for link A (or -1 if ackWorldBody)
+    linkA*: int32      ## Link index A (or dense bodyIdx in w.arena if ackWorldBody)
+    artB*: int32       ## Articulation index for link B
+    linkB*: int32      ## Link index B
+    point*: Vec3[T]    ## World contact point
+    normal*: Vec3[T]   ## Unit normal pointing A -> B
+    t1*, t2*: Vec3[T]  ## Duff 2017 ONB tangent basis
+    penetration*: T
+    vn0*: T            ## Pre-solve normal velocity (for restitution)
+    friction*: T
+    restitution*: T
+    jn*, jt1*, jt2*: T ## Accumulated impulses
+    effMassN*, effMassT1*, effMassT2*: T
+    wNA*, wNB*, wT1A*, wT1B*, wT2A*, wT2B*: SpatialVec[T]
+    rA*: Vec3[T]
+
+  ArtLimitRow*[T: SomeFloat] = object
+    artIdx*: int32
+    linkIdx*: int32
+    isSpherical*: bool
+    jBody*: Vec3[T]    ## Unit-scaled body-frame angular Jacobian (spherical) or +/-1 in x (1-DOF)
+    violation*: T      ## >= 0 when violated
+    baumgarte*: T
+    jAccum*: T
+    effMass*: T
+
   WorldScratch*[T: SomeFloat] = object
     pairs*: seq[BodyPair]
     bvhStack*: seq[int32]
@@ -68,6 +102,11 @@ type
     activeIslands*: seq[int32]
     islandWork*: seq[int32]
     simdScratch*: ColoredSimdScratch[T]
+    artContacts*: seq[ArtContact[T]]
+    artLimits*: seq[ArtLimitRow[T]]
+    artBvhIds*: seq[int32]
+    artBvhStack*: seq[int32]
+    artDdq*: seq[T]
 
   PhysicsWorld*[T: SomeFloat] = object
     cfg*: SolverConfig[T]
@@ -84,6 +123,8 @@ type
     lastIslands*: IslandResult
     lastColors*: GraphColorResult
     scratch*: WorldScratch[T]
+    articulations*: seq[Articulation[T]]
+    artGenCounter: uint32
 
 func defaultParallelWorldConfig*(): ParallelWorldConfig {.inline.} =
   ParallelWorldConfig(
@@ -142,6 +183,12 @@ proc reserveScratch*[T: SomeFloat](
   for i in 0 ..< 24:
     w.lastColors.buckets[i] = newSeqOfCap[int32](max(16, cCap div 4))
 
+  w.scratch.artContacts = newSeqOfCap[ArtContact[T]](max(64, cCap))
+  w.scratch.artLimits = newSeqOfCap[ArtLimitRow[T]](max(64, bCap * 2))
+  w.scratch.artBvhIds = newSeqOfCap[int32](max(64, bCap))
+  w.scratch.artBvhStack = newSeqOfCap[int32](max(64, bCap * 2))
+  w.scratch.artDdq = newSeqOfCap[T](max(64, bCap))
+
 proc initWorld*[T: SomeFloat](
   cfg: SolverConfig[T] = defaultSolverConfig[T]();
   sleepCfg: SleepConfig[T] = defaultSleepConfig[T]();
@@ -159,6 +206,8 @@ proc initWorld*[T: SomeFloat](
     joints: @[],
     lastBrokenJoints: @[],
     sleepTrackers: newSeqOfCap[SleepTracker[T]](initialBodyCap),
+    articulations: @[],
+    artGenCounter: 1'u32,
   )
   result.reserveScratch(initialBodyCap, initialBodyCap * 4, initialBodyCap * 4)
 
@@ -1280,6 +1329,543 @@ proc runColorPhaseParallel[T: SomeFloat](
     for k in 0 ..< ovLen:
       applyRestitutionOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[ov][k])])
 
+
+# --- Reduced-Coordinate Articulation Management & Substep Coupling ---
+
+proc addArticulation*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  art: sink Articulation[T];
+): ArtHandle =
+  ## Registers a reduced-coordinate articulation in the world, pre-allocating
+  ## all scratch buffers for zero steady-state allocations.
+  var a = art
+  a.finalizeArticulation()
+  if w.artGenCounter == 0'u32:
+    w.artGenCounter = 1'u32
+  let gen = w.artGenCounter
+  inc w.artGenCounter
+  let idx = uint32(w.articulations.len)
+  let h = ArtHandle(index: idx, gen: gen)
+  a.handle = h
+  a.alive = true
+  if w.scratch.artDdq.len < a.nV:
+    w.scratch.artDdq.setLen(a.nV)
+  w.articulations.add(a)
+  h
+
+proc getArticulationIdx*[T: SomeFloat](w: PhysicsWorld[T]; h: ArtHandle): int {.inline.} =
+  ## Returns the dense index into `w.articulations`, or -1 if invalid/destroyed.
+  let idx = int(h.index)
+  if idx < 0 or idx >= w.articulations.len:
+    return -1
+  if not w.articulations[idx].alive or w.articulations[idx].handle.gen != h.gen:
+    return -1
+  idx
+
+proc destroyArticulation*[T: SomeFloat](w: var PhysicsWorld[T]; h: ArtHandle): bool =
+  ## Marks an articulation handle as destroyed (returns false if already invalid).
+  let idx = w.getArticulationIdx(h)
+  if idx < 0:
+    return false
+  w.articulations[idx].alive = false
+  true
+
+proc insertionSortInt32(a: var seq[int32]) {.inline.} =
+  for i in 1 ..< a.len:
+    let key = a[i]
+    var j = i - 1
+    while j >= 0 and a[j] > key:
+      a[j + 1] = a[j]
+      dec j
+    a[j + 1] = key
+
+func bodySubstepTransform[T: SomeFloat](w: PhysicsWorld[T]; ib: int): Transform[T] {.inline.} =
+  let sim = w.arena.sims[ib]
+  let st = w.arena.states[ib]
+  let pos = sim.pos + st.deltaPos
+  let rot =
+    if lengthSq(st.deltaRotVec) > T(0):
+      normalize(quatFromRotationVector(st.deltaRotVec) * sim.rot)
+    else:
+      sim.rot
+  transform(rot, pos)
+
+func bodyPointVelocity[T: SomeFloat](w: PhysicsWorld[T]; ib: int; pointWorld: Vec3[T]): Vec3[T] {.inline.} =
+  if w.arena.sims[ib].kind == btStatic:
+    return zeroVec3[T]()
+  let pos = w.arena.sims[ib].pos + w.arena.states[ib].deltaPos
+  let r = pointWorld - pos
+  w.arena.states[ib].linVel + cross(w.arena.states[ib].angVel, r)
+
+func bodyPointInvMass[T: SomeFloat](w: PhysicsWorld[T]; ib: int; r: Vec3[T]; dir: Vec3[T]): T {.inline.} =
+  if w.arena.sims[ib].kind != btDynamic:
+    return T(0)
+  let rn = cross(r, dir)
+  w.arena.sims[ib].invMass + dot(rn, w.arena.sims[ib].invInertiaWorld * rn)
+
+proc applyBodyWorldImpulse[T: SomeFloat](w: var PhysicsWorld[T]; ib: int; r: Vec3[T]; imp: Vec3[T]) {.inline.} =
+  if w.arena.sims[ib].kind != btDynamic:
+    return
+  w.arena.states[ib].linVel = w.arena.states[ib].linVel + imp * w.arena.sims[ib].invMass
+  w.arena.states[ib].angVel = w.arena.states[ib].angVel + w.arena.sims[ib].invInertiaWorld * cross(r, imp)
+
+proc collideArtConvex[T: SomeFloat](
+  sA: ConvexShape[T]; xfA: Transform[T];
+  sB: ConvexShape[T]; xfB: Transform[T];
+  specMargin: T;
+): ContactManifold[T] =
+  result = collideWithSpeculative(sA, xfA, sB, xfB, specMargin)
+  if result.count > 0 or specMargin <= T(0):
+    return
+  # Guard against the exact-grazing dead zone (dist == 0 where collideShapes < 0 and GJK > 0 both miss)
+  let nudge = min(specMargin, when T is float32: T(2e-3) else: T(1e-5))
+  var sB2 = sB
+  case sB2.kind
+  of skSphere: sB2.radius += nudge
+  of skCapsule: sB2.capsuleRadius += nudge
+  of skBox: sB2.halfExtents = sB2.halfExtents + vec3(nudge, nudge, nudge)
+  of skConvexHull: sB2.convexRadius += nudge
+  result = collideShapes(sA, xfA, sB2, xfB)
+  for i in 0 ..< result.count:
+    result.points[i].penetration -= nudge
+
+proc stepArticulationsSubstep[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  h: T;
+  velIters: int;
+) =
+  ## Advances all alive reduced-coordinate articulations by one substep `h`:
+  ## 1. Pass 1-3 Featherstone ABA (with implicit PD `dtImplicit = h`) + velocity integration
+  ## 2. Deterministic broadphase/narrowphase against all 4 world collider kinds + art pairs
+  ## 3. 1-DOF & 3-DOF spherical swing-twist joint limit gathering
+  ## 4. Coupled Gauss-Seidel impulse pass (normal + restitution + 2x2 Coulomb disk + limits)
+  ## 5. Generalized coordinate integration
+  let nArt = w.articulations.len
+  if nArt == 0:
+    return
+
+  # 1. ABA forward dynamics + velocity integration (caches M_tilde^-1 factors in art)
+  for ai in 0 ..< nArt:
+    if not w.articulations[ai].alive or w.articulations[ai].links.len == 0:
+      continue
+    var baseAcc = zeroSpatialVec[T]()
+    computeAba(w.articulations[ai], w.cfg.gravity, baseAcc, w.scratch.artDdq, dtImplicit = h)
+    if w.articulations[ai].floatingBase:
+      w.articulations[ai].baseVel = w.articulations[ai].baseVel + baseAcc * h
+    for j in 0 ..< w.articulations[ai].nV:
+      w.articulations[ai].dq[j] += w.scratch.artDdq[j] * h
+    w.articulations[ai].recomputeLinkVelocities()
+
+  # 2. Gather articulation contacts (world bodies + art-vs-art / self-collision)
+  w.scratch.artContacts.setLen(0)
+  let spec = w.cfg.speculativeMargin
+  let invMassTol = when T is float32: T(1e-5) else: T(1e-10)
+  var ms: array[MaxTerrainManifolds, ContactManifold[T]]
+
+  for ai in 0 ..< nArt:
+    if not w.articulations[ai].alive:
+      continue
+    let nLinksA = w.articulations[ai].links.len
+    for li in 0 ..< nLinksA:
+      if not w.articulations[ai].links[li].hasCollider:
+        continue
+      let linkXf = linkColliderTransform(w.articulations[ai], li)
+      let linkSpeed = length(w.articulations[ai].v[li].lin)
+      let linkSpec = if spec > T(0): max(spec, linkSpeed * h * T(1.5)) else: T(0)
+      var linkAb = computeAabb(w.articulations[ai].links[li].shape, linkXf)
+      if linkSpec > T(0):
+        linkAb.min = linkAb.min - vec3(linkSpec, linkSpec, linkSpec)
+        linkAb.max = linkAb.max + vec3(linkSpec, linkSpec, linkSpec)
+
+      # 2a. World bodies via read-only DynamicBvh query (canonical sorted order)
+      w.scratch.artBvhIds.setLen(0)
+      w.bvh.queryAabb(linkAb, w.scratch.artBvhIds, w.scratch.artBvhStack)
+      insertionSortInt32(w.scratch.artBvhIds)
+
+      let linkShape = w.articulations[ai].links[li].shape
+      let linkFric = w.articulations[ai].links[li].friction
+      let linkRest = w.articulations[ai].links[li].restitution
+
+      for bi in 0 ..< w.scratch.artBvhIds.len:
+        let ib = int(w.scratch.artBvhIds[bi])
+        if ib < 0 or ib >= w.arena.len:
+          continue
+        let bodyXf = w.bodySubstepTransform(ib)
+        let ck = w.arena.sims[ib].colliderKind
+        var nM = 0
+        case ck
+        of ckConvex:
+          let m = collideArtConvex(w.arena.sims[ib].shape, bodyXf, linkShape, linkXf, linkSpec)
+          if m.count > 0:
+            ms[0] = m
+            nM = 1
+        of ckTriMesh:
+          nM = collideConvexVsTriMesh(
+            linkShape, linkXf,
+            w.staticMeshes[int(w.arena.sims[ib].staticColliderIdx)], bodyXf,
+            linkSpec, ms,
+          )
+        of ckHeightField:
+          nM = collideConvexVsHeightField(
+            linkShape, linkXf,
+            w.heightFields[int(w.arena.sims[ib].staticColliderIdx)], bodyXf,
+            linkSpec, ms,
+          )
+        of ckCompound:
+          nM = collideCompoundVsConvex(
+            w.compounds[int(w.arena.sims[ib].staticColliderIdx)], bodyXf,
+            linkShape, linkXf,
+            linkSpec, ms,
+          )
+
+        if nM == 0:
+          continue
+
+        if w.arena.sims[ib].kind == btDynamic and w.arena.isSleeping(ib):
+          w.arena.setAwake(ib)
+          w.sleepTrackers[ib].resetSleepTracker()
+
+        let fric = sqrt(max(T(0), w.arena.sims[ib].friction * linkFric))
+        let rest = max(w.arena.sims[ib].restitution, linkRest)
+        let bodyPosCur = w.arena.sims[ib].pos + w.arena.states[ib].deltaPos
+
+        for cIdx in 0 ..< nM:
+          let m = ms[cIdx]
+          let n = m.normal
+          let (t1, t2) = duffOnb(n)
+          for pi in 0 ..< m.count:
+            let cp = m.points[pi]
+            let pt = (cp.worldA + cp.worldB) * T(0.5)
+            let rA = pt - bodyPosCur
+            let vA = w.bodyPointVelocity(ib, pt)
+            let vB = linkWorldPointVel(w.articulations[ai], li, pt)
+            let vn0 = dot(vB - vA, n)
+
+            let wNB = worldPointWrenchInLink(w.articulations[ai], li, pt, n)
+            let wT1B = worldPointWrenchInLink(w.articulations[ai], li, pt, t1)
+            let wT2B = worldPointWrenchInLink(w.articulations[ai], li, pt, t2)
+
+            let kNA = w.bodyPointInvMass(ib, rA, n)
+            let kNB = dot(wNB, querySpatialImpulseResponse(w.articulations[ai], li, wNB))
+            let kT1A = w.bodyPointInvMass(ib, rA, t1)
+            let kT1B = dot(wT1B, querySpatialImpulseResponse(w.articulations[ai], li, wT1B))
+            let kT2A = w.bodyPointInvMass(ib, rA, t2)
+            let kT2B = dot(wT2B, querySpatialImpulseResponse(w.articulations[ai], li, wT2B))
+
+            w.scratch.artContacts.add(ArtContact[T](
+              kind: ackWorldBody,
+              artA: -1'i32,
+              linkA: int32(ib),
+              artB: int32(ai),
+              linkB: int32(li),
+              point: pt,
+              normal: n,
+              t1: t1,
+              t2: t2,
+              penetration: cp.penetration,
+              vn0: vn0,
+              friction: fric,
+              restitution: rest,
+              jn: T(0),
+              jt1: T(0),
+              jt2: T(0),
+              effMassN: if kNA + kNB > invMassTol: T(1) / (kNA + kNB) else: T(0),
+              effMassT1: if kT1A + kT1B > invMassTol: T(1) / (kT1A + kT1B) else: T(0),
+              effMassT2: if kT2A + kT2B > invMassTol: T(1) / (kT2A + kT2B) else: T(0),
+              wNB: wNB,
+              wT1B: wT1B,
+              wT2B: wT2B,
+              rA: rA,
+            ))
+
+      # 2b. Articulation-vs-Articulation & Self-Collision pairs
+      for aj in ai ..< nArt:
+        if not w.articulations[aj].alive:
+          continue
+        let startLj = if aj == ai: li + 1 else: 0
+        let nLinksB = w.articulations[aj].links.len
+        for lj in startLj ..< nLinksB:
+          if not w.articulations[aj].links[lj].hasCollider:
+            continue
+          if aj == ai:
+            if not (w.articulations[ai].links[li].selfCollide and w.articulations[aj].links[lj].selfCollide):
+              continue
+            if w.articulations[aj].links[lj].parent == int32(li) or w.articulations[ai].links[li].parent == int32(lj):
+              continue
+          let xfB = linkColliderTransform(w.articulations[aj], lj)
+          var abB = computeAabb(w.articulations[aj].links[lj].shape, xfB)
+          if spec > T(0):
+            abB.min = abB.min - vec3(spec, spec, spec)
+            abB.max = abB.max + vec3(spec, spec, spec)
+          if not overlaps(linkAb, abB):
+            continue
+          let m = collideArtConvex(linkShape, linkXf, w.articulations[aj].links[lj].shape, xfB, linkSpec)
+          if m.count == 0:
+            continue
+          let n = m.normal
+          let (t1, t2) = duffOnb(n)
+          let fric = sqrt(max(T(0), linkFric * w.articulations[aj].links[lj].friction))
+          let rest = max(linkRest, w.articulations[aj].links[lj].restitution)
+          for pi in 0 ..< m.count:
+            let cp = m.points[pi]
+            let pt = (cp.worldA + cp.worldB) * T(0.5)
+            let vA = linkWorldPointVel(w.articulations[ai], li, pt)
+            let vB = linkWorldPointVel(w.articulations[aj], lj, pt)
+            let vn0 = dot(vB - vA, n)
+
+            let wNA = worldPointWrenchInLink(w.articulations[ai], li, pt, n)
+            let wNB = worldPointWrenchInLink(w.articulations[aj], lj, pt, n)
+            let wT1A = worldPointWrenchInLink(w.articulations[ai], li, pt, t1)
+            let wT1B = worldPointWrenchInLink(w.articulations[aj], lj, pt, t1)
+            let wT2A = worldPointWrenchInLink(w.articulations[ai], li, pt, t2)
+            let wT2B = worldPointWrenchInLink(w.articulations[aj], lj, pt, t2)
+
+            var kN, kT1, kT2: T
+            if aj == ai:
+              kN = queryPairSpatialInvMass(w.articulations[ai], li, wNA, lj, wNB)
+              kT1 = queryPairSpatialInvMass(w.articulations[ai], li, wT1A, lj, wT1B)
+              kT2 = queryPairSpatialInvMass(w.articulations[ai], li, wT2A, lj, wT2B)
+            else:
+              kN = dot(wNA, querySpatialImpulseResponse(w.articulations[ai], li, wNA)) +
+                   dot(wNB, querySpatialImpulseResponse(w.articulations[aj], lj, wNB))
+              kT1 = dot(wT1A, querySpatialImpulseResponse(w.articulations[ai], li, wT1A)) +
+                    dot(wT1B, querySpatialImpulseResponse(w.articulations[aj], lj, wT1B))
+              kT2 = dot(wT2A, querySpatialImpulseResponse(w.articulations[ai], li, wT2A)) +
+                    dot(wT2B, querySpatialImpulseResponse(w.articulations[aj], lj, wT2B))
+
+            w.scratch.artContacts.add(ArtContact[T](
+              kind: ackArtPair,
+              artA: int32(ai),
+              linkA: int32(li),
+              artB: int32(aj),
+              linkB: int32(lj),
+              point: pt,
+              normal: n,
+              t1: t1,
+              t2: t2,
+              penetration: cp.penetration,
+              vn0: vn0,
+              friction: fric,
+              restitution: rest,
+              jn: T(0),
+              jt1: T(0),
+              jt2: T(0),
+              effMassN: if kN > invMassTol: T(1) / kN else: T(0),
+              effMassT1: if kT1 > invMassTol: T(1) / kT1 else: T(0),
+              effMassT2: if kT2 > invMassTol: T(1) / kT2 else: T(0),
+              wNA: wNA,
+              wNB: wNB,
+              wT1A: wT1A,
+              wT1B: wT1B,
+              wT2A: wT2A,
+              wT2B: wT2B,
+            ))
+
+  # 3. Gather active 1-DOF & 3-DOF spherical swing-twist joint limits
+  w.scratch.artLimits.setLen(0)
+  let limMargin = T(0.05)
+  for ai in 0 ..< nArt:
+    if not w.articulations[ai].alive:
+      continue
+    let nLinks = w.articulations[ai].links.len
+    for li in 0 ..< nLinks:
+      if li == 0 and w.articulations[ai].floatingBase:
+        continue
+      let lim = w.articulations[ai].links[li].limit
+      if not lim.enabled:
+        continue
+      let jk = w.articulations[ai].links[li].jointKind
+      if jk in {ajRevolute, ajPrismatic} and lim.upper > lim.lower:
+        let qv = w.articulations[ai].q[w.articulations[ai].qOffset[li]]
+        if qv < lim.lower + limMargin:
+          let kL = queryJointInvMass1(w.articulations[ai], li)
+          w.scratch.artLimits.add(ArtLimitRow[T](
+            artIdx: int32(ai),
+            linkIdx: int32(li),
+            isSpherical: false,
+            jBody: vec3(T(1), T(0), T(0)),
+            violation: lim.lower - qv,
+            baumgarte: lim.baumgarte,
+            jAccum: T(0),
+            effMass: if kL > eps[T](): T(1) / kL else: T(0),
+          ))
+        elif qv > lim.upper - limMargin:
+          let kL = queryJointInvMass1(w.articulations[ai], li)
+          w.scratch.artLimits.add(ArtLimitRow[T](
+            artIdx: int32(ai),
+            linkIdx: int32(li),
+            isSpherical: false,
+            jBody: vec3(T(-1), T(0), T(0)),
+            violation: qv - lim.upper,
+            baumgarte: lim.baumgarte,
+            jAccum: T(0),
+            effMass: if kL > eps[T](): T(1) / kL else: T(0),
+          ))
+      elif jk == ajSpherical:
+        let qOff = w.articulations[ai].qOffset[li]
+        let qi = quat(
+          w.articulations[ai].q[qOff],
+          w.articulations[ai].q[qOff + 1],
+          w.articulations[ai].q[qOff + 2],
+          w.articulations[ai].q[qOff + 3],
+        )
+        let ev = evalSphericalLimits(qi, lim, limMargin)
+        if ev.swingActive:
+          let kL = queryJointInvMass3(w.articulations[ai], li, ev.swingJBody)
+          w.scratch.artLimits.add(ArtLimitRow[T](
+            artIdx: int32(ai),
+            linkIdx: int32(li),
+            isSpherical: true,
+            jBody: ev.swingJBody,
+            violation: ev.swingViolation,
+            baumgarte: lim.baumgarte,
+            jAccum: T(0),
+            effMass: if kL > eps[T](): T(1) / kL else: T(0),
+          ))
+        if ev.twistLowerActive:
+          let kL = queryJointInvMass3(w.articulations[ai], li, ev.twistJBody)
+          w.scratch.artLimits.add(ArtLimitRow[T](
+            artIdx: int32(ai),
+            linkIdx: int32(li),
+            isSpherical: true,
+            jBody: ev.twistJBody,
+            violation: lim.twistLower - ev.twistAngle,
+            baumgarte: lim.baumgarte,
+            jAccum: T(0),
+            effMass: if kL > eps[T](): T(1) / kL else: T(0),
+          ))
+        elif ev.twistUpperActive:
+          let jNeg = -ev.twistJBody
+          let kL = queryJointInvMass3(w.articulations[ai], li, jNeg)
+          w.scratch.artLimits.add(ArtLimitRow[T](
+            artIdx: int32(ai),
+            linkIdx: int32(li),
+            isSpherical: true,
+            jBody: jNeg,
+            violation: ev.twistAngle - lim.twistUpper,
+            baumgarte: lim.baumgarte,
+            jAccum: T(0),
+            effMass: if kL > eps[T](): T(1) / kL else: T(0),
+          ))
+
+  # 4. Coupled Gauss-Seidel impulse pass (limits + normal/restitution + 2x2 Coulomb disk friction)
+  let maxPenBias = w.cfg.maxPenetrationBias
+  let restThresh = w.cfg.restitutionThreshold
+  for iter in 0 ..< velIters:
+    for ri in 0 ..< w.scratch.artLimits.len:
+      let ai = int(w.scratch.artLimits[ri].artIdx)
+      let li = int(w.scratch.artLimits[ri].linkIdx)
+      let effM = w.scratch.artLimits[ri].effMass
+      if effM <= T(0):
+        continue
+      let vOff = w.articulations[ai].vOffset[li]
+      let vRel =
+        if w.scratch.artLimits[ri].isSpherical:
+          let wB = vec3(
+            w.articulations[ai].dq[vOff],
+            w.articulations[ai].dq[vOff + 1],
+            w.articulations[ai].dq[vOff + 2],
+          )
+          dot(w.scratch.artLimits[ri].jBody, wB)
+        else:
+          w.scratch.artLimits[ri].jBody.x * w.articulations[ai].dq[vOff]
+      let viol = w.scratch.artLimits[ri].violation
+      let bias =
+        if viol > T(0):
+          -min(w.scratch.artLimits[ri].baumgarte * viol / h, T(10.0))
+        else:
+          -viol / h
+      var dJ = -effM * (vRel + bias)
+      let newJ = max(w.scratch.artLimits[ri].jAccum + dJ, T(0))
+      dJ = newJ - w.scratch.artLimits[ri].jAccum
+      w.scratch.artLimits[ri].jAccum = newJ
+      if dJ != T(0):
+        if w.scratch.artLimits[ri].isSpherical:
+          applyJointImpulse3(w.articulations[ai], li, w.scratch.artLimits[ri].jBody * dJ)
+        else:
+          applyJointImpulse1(w.articulations[ai], li, w.scratch.artLimits[ri].jBody.x * dJ)
+
+    for ci in 0 ..< w.scratch.artContacts.len:
+      let kind = w.scratch.artContacts[ci].kind
+      let ai = int(w.scratch.artContacts[ci].artA)
+      let liA = int(w.scratch.artContacts[ci].linkA)
+      let aj = int(w.scratch.artContacts[ci].artB)
+      let liB = int(w.scratch.artContacts[ci].linkB)
+      let pt = w.scratch.artContacts[ci].point
+      let n = w.scratch.artContacts[ci].normal
+
+      # 2x2 Coulomb disk friction (solved before normal so non-penetration holds at end of iter)
+      let fric = w.scratch.artContacts[ci].friction
+      let maxF = fric * w.scratch.artContacts[ci].jn
+      if maxF > T(0) or w.scratch.artContacts[ci].jt1 != T(0) or w.scratch.artContacts[ci].jt2 != T(0):
+        let vA =
+          if kind == ackWorldBody: w.bodyPointVelocity(liA, pt)
+          else: linkWorldPointVel(w.articulations[ai], liA, pt)
+        let vB = linkWorldPointVel(w.articulations[aj], liB, pt)
+        let vRel = vB - vA
+        let t1 = w.scratch.artContacts[ci].t1
+        let t2 = w.scratch.artContacts[ci].t2
+        var cand1 = w.scratch.artContacts[ci].jt1 - w.scratch.artContacts[ci].effMassT1 * dot(vRel, t1)
+        var cand2 = w.scratch.artContacts[ci].jt2 - w.scratch.artContacts[ci].effMassT2 * dot(vRel, t2)
+        let magSq = cand1 * cand1 + cand2 * cand2
+        if magSq > maxF * maxF:
+          if maxF <= T(0):
+            cand1 = T(0)
+            cand2 = T(0)
+          else:
+            let sc = maxF / sqrt(magSq)
+            cand1 *= sc
+            cand2 *= sc
+        let dJt1 = cand1 - w.scratch.artContacts[ci].jt1
+        let dJt2 = cand2 - w.scratch.artContacts[ci].jt2
+        w.scratch.artContacts[ci].jt1 = cand1
+        w.scratch.artContacts[ci].jt2 = cand2
+        if dJt1 != T(0) or dJt2 != T(0):
+          let wTB = w.scratch.artContacts[ci].wT1B * dJt1 + w.scratch.artContacts[ci].wT2B * dJt2
+          applyImpulseFullTree(w.articulations[aj], liB, wTB)
+          if kind == ackWorldBody:
+            let impT = t1 * dJt1 + t2 * dJt2
+            w.applyBodyWorldImpulse(liA, w.scratch.artContacts[ci].rA, -impT)
+          else:
+            let wTA = w.scratch.artContacts[ci].wT1A * dJt1 + w.scratch.artContacts[ci].wT2A * dJt2
+            applyImpulseFullTree(w.articulations[ai], liA, -wTA)
+
+      # Normal impulse (solved second so vn + bias >= 0 holds after friction coupling)
+      let effMN = w.scratch.artContacts[ci].effMassN
+      if effMN > T(0):
+        let vA =
+          if kind == ackWorldBody: w.bodyPointVelocity(liA, pt)
+          else: linkWorldPointVel(w.articulations[ai], liA, pt)
+        let vB = linkWorldPointVel(w.articulations[aj], liB, pt)
+        let vn = dot(vB - vA, n)
+        let pen = w.scratch.artContacts[ci].penetration
+        let rest = w.scratch.artContacts[ci].restitution
+        let vn0 = w.scratch.artContacts[ci].vn0
+        let bias =
+          if pen > T(0):
+            if rest > T(0) and vn0 < -restThresh:
+              rest * vn0
+            else:
+              -min(T(0.2) * pen / h, maxPenBias)
+          else:
+            -pen / h
+        var dJn = -effMN * (vn + bias)
+        let newJn = max(w.scratch.artContacts[ci].jn + dJn, T(0))
+        dJn = newJn - w.scratch.artContacts[ci].jn
+        w.scratch.artContacts[ci].jn = newJn
+        if dJn != T(0):
+          applyImpulseFullTree(w.articulations[aj], liB, w.scratch.artContacts[ci].wNB * dJn)
+          if kind == ackWorldBody:
+            w.applyBodyWorldImpulse(liA, w.scratch.artContacts[ci].rA, -n * dJn)
+          else:
+            applyImpulseFullTree(w.articulations[ai], liA, w.scratch.artContacts[ci].wNA * (-dJn))
+
+  # 5. Position integration
+  for ai in 0 ..< nArt:
+    if not w.articulations[ai].alive or w.articulations[ai].links.len == 0:
+      continue
+    w.articulations[ai].integrateArticulationPositions(h)
+
 proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   ## Advances the rigid-body world by dt seconds using TGS_Soft (zero steady-state allocs).
   if dt <= T(0):
@@ -1393,6 +1979,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         solveJoints(w.arena, w.joints, h, false)
 
       accumulateJointSubstepImpulses(w.arena, w.joints)
+      if w.articulations.len > 0:
+        w.stepArticulationsSubstep(h, velIters)
 
     applyRestitution(w.arena, w.scratch.contacts)
   of soColoredScalar:
@@ -1416,6 +2004,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         solveJoints(w.arena, w.joints, h, false)
 
       accumulateJointSubstepImpulses(w.arena, w.joints)
+      if w.articulations.len > 0:
+        w.stepArticulationsSubstep(h, velIters)
 
     runColorPhaseScalarSerial(w, soft, h, cpRestitution)
   of soColoredSimd:
@@ -1441,6 +2031,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           solveJoints(w.arena, w.joints, h, false)
 
         accumulateJointSubstepImpulses(w.arena, w.joints)
+        if w.articulations.len > 0:
+          w.stepArticulationsSubstep(h, velIters)
 
       runColorPhaseSimdSerial(w, soft, h, cpRestitution)
       unpackColorBucketsWide4(w.scratch.contacts, w.scratch.simdScratch)
@@ -1465,6 +2057,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           solveJoints(w.arena, w.joints, h, false)
 
         accumulateJointSubstepImpulses(w.arena, w.joints)
+        if w.articulations.len > 0:
+          w.stepArticulationsSubstep(h, velIters)
 
       runColorPhaseScalarSerial(w, soft, h, cpRestitution)
 
@@ -1967,7 +2561,7 @@ proc stepParallel*[T: SomeFloat](
         w.lastIslands.members[isl].len
       )
 
-  if w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
+  if w.articulations.len == 0 and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
     sortActiveIslandsLpt(w.scratch.activeIslands, w.scratch.islandWork)
     var iCtx = IslandTaskCtx[T](
       world: wPtr,
@@ -1995,6 +2589,8 @@ proc stepParallel*[T: SomeFloat](
           solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, false)
           solveJoints(w.arena, w.joints, h, false)
         accumulateJointSubstepImpulses(w.arena, w.joints)
+        if w.articulations.len > 0:
+          w.stepArticulationsSubstep(h, velIters)
       applyRestitution(w.arena, w.scratch.contacts)
     of soColoredScalar, soColoredSimd:
       let useWide4 = (w.cfg.solveOrder == soColoredSimd) and useWide4Kernel(T)
@@ -2014,6 +2610,8 @@ proc stepParallel*[T: SomeFloat](
         for s in 0 ..< substeps:
           barPtr[].reset()
           pool.parallelTeam(substepTeamWorker[T], addr sCtx)
+          if w.articulations.len > 0:
+            w.stepArticulationsSubstep(h, velIters)
         runColorPhaseParallel(w, soft, h, cpRestitution, pool, pCfg)
       else:
         for s in 0 ..< substeps:
@@ -2040,6 +2638,8 @@ proc stepParallel*[T: SomeFloat](
               runColorPhaseScalarSerial(w, soft, h, cpSolveRelax)
             solveJoints(w.arena, w.joints, h, false)
           accumulateJointSubstepImpulses(w.arena, w.joints)
+          if w.articulations.len > 0:
+            w.stepArticulationsSubstep(h, velIters)
         if useWide4:
           runColorPhaseSimdSerial(w, soft, h, cpRestitution)
         else:
@@ -2059,4 +2659,8 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     h.update(w.arena.sims[i].rot)
     h.update(w.arena.states[i].linVel)
     h.update(w.arena.states[i].angVel)
+  if w.articulations.len > 0:
+    h.updateUint64(uint64(w.articulations.len))
+    for i in 0 ..< w.articulations.len:
+      hashArticulation(h, w.articulations[i])
   h.finish()

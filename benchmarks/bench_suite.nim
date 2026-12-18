@@ -767,6 +767,137 @@ proc runCompoundTablesBench[T: SomeFloat](
       hashHex: toHex(h, 16),
     ))
 
+
+proc buildBenchRagdoll[T: SomeFloat](basePos: Vec3[T]): Articulation[T] =
+  proc bInertia(mass, hx, hy, hz: T): Mat3[T] =
+    let sx = T(2) * hx; let sy = T(2) * hy; let sz = T(2) * hz
+    mat3FromColumns(
+      vec3(mass * (sy * sy + sz * sz) / T(12), T(0), T(0)),
+      vec3(T(0), mass * (sx * sx + sz * sz) / T(12), T(0)),
+      vec3(T(0), T(0), mass * (sx * sx + sy * sy) / T(12)),
+    )
+  result = initArticulation[T](floatingBase = true, basePos = basePos, baseRot = identityQuat[T]())
+  var torso = defaultArtLinkDef[T](-1'i32, ajFixed, T(8.0), bInertia(T(8.0), T(0.18), T(0.28), T(0.12)))
+  torso.hasCollider = true; torso.shape = boxShape(vec3(T(0.18), T(0.28), T(0.12))); torso.friction = T(0.6)
+  let iTorso = result.addLink(torso)
+
+  var head = defaultArtLinkDef[T](iTorso, ajSpherical, T(2.5), bInertia(T(2.5), T(0.11), T(0.11), T(0.11)),
+    xTree = SpatialTransform[T](E: identity3[T](), r: vec3(T(0), T(0.30), T(0))), com = vec3(T(0), T(0.12), T(0)))
+  head.damping = T(0.5); head.armature = T(0.01)
+  head.limit = ArtLimitConfig[T](enabled: true, swingLimitY: T(0.7), swingLimitZ: T(0.6), twistLower: T(-0.8), twistUpper: T(0.8), baumgarte: T(0.2))
+  head.hasCollider = true; head.shape = sphereShape(T(0.11)); head.colliderOffset = transform(identityQuat[T](), vec3(T(0), T(0.12), T(0))); head.friction = T(0.5)
+  discard result.addLink(head)
+
+  var lArm = defaultArtLinkDef[T](iTorso, ajSpherical, T(2.0), bInertia(T(2.0), T(0.15), T(0.06), T(0.06)),
+    xTree = SpatialTransform[T](E: identity3[T](), r: vec3(T(-0.22), T(0.20), T(0))), com = vec3(T(-0.15), T(0), T(0)))
+  lArm.damping = T(0.4); lArm.armature = T(0.01)
+  lArm.limit = ArtLimitConfig[T](enabled: true, swingLimitY: T(1.1), swingLimitZ: T(1.0), twistLower: T(-1.0), twistUpper: T(1.0), baumgarte: T(0.2))
+  lArm.hasCollider = true; lArm.shape = boxShape(vec3(T(0.14), T(0.055), T(0.055))); lArm.colliderOffset = transform(identityQuat[T](), vec3(T(-0.15), T(0), T(0))); lArm.friction = T(0.6)
+  let iLArm = result.addLink(lArm)
+
+  var lFore = defaultArtLinkDef[T](iLArm, ajRevolute, T(1.5), bInertia(T(1.5), T(0.14), T(0.05), T(0.05)),
+    xTree = SpatialTransform[T](E: identity3[T](), r: vec3(T(-0.30), T(0), T(0))), axis = vec3(T(0), T(0), T(1)), com = vec3(T(-0.14), T(0), T(0)))
+  lFore.damping = T(0.3); lFore.armature = T(0.01)
+  lFore.limit = ArtLimitConfig[T](enabled: true, lower: T(-0.1), upper: T(2.2), baumgarte: T(0.2))
+  lFore.hasCollider = true; lFore.shape = boxShape(vec3(T(0.13), T(0.05), T(0.05))); lFore.colliderOffset = transform(identityQuat[T](), vec3(T(-0.14), T(0), T(0))); lFore.friction = T(0.6)
+  discard result.addLink(lFore)
+
+  var rArm = defaultArtLinkDef[T](iTorso, ajSpherical, T(2.0), bInertia(T(2.0), T(0.15), T(0.06), T(0.06)),
+    xTree = SpatialTransform[T](E: identity3[T](), r: vec3(T(0.22), T(0.20), T(0))), com = vec3(T(0.15), T(0), T(0)))
+  rArm.damping = T(0.4); rArm.armature = T(0.01)
+  rArm.limit = ArtLimitConfig[T](enabled: true, swingLimitY: T(1.1), swingLimitZ: T(1.0), twistLower: T(-1.0), twistUpper: T(1.0), baumgarte: T(0.2))
+  rArm.hasCollider = true; rArm.shape = boxShape(vec3(T(0.14), T(0.055), T(0.055))); rArm.colliderOffset = transform(identityQuat[T](), vec3(T(0.15), T(0), T(0))); rArm.friction = T(0.6)
+  discard result.addLink(rArm)
+
+  var lThigh = defaultArtLinkDef[T](iTorso, ajSpherical, T(3.5), bInertia(T(3.5), T(0.07), T(0.18), T(0.07)),
+    xTree = SpatialTransform[T](E: identity3[T](), r: vec3(T(-0.10), T(-0.30), T(0))), com = vec3(T(0), T(-0.18), T(0)))
+  lThigh.damping = T(0.5); lThigh.armature = T(0.01)
+  lThigh.limit = ArtLimitConfig[T](enabled: true, swingLimitY: T(1.0), swingLimitZ: T(0.9), twistLower: T(-0.7), twistUpper: T(0.7), baumgarte: T(0.2))
+  lThigh.hasCollider = true; lThigh.shape = boxShape(vec3(T(0.065), T(0.17), T(0.065))); lThigh.colliderOffset = transform(identityQuat[T](), vec3(T(0), T(-0.18), T(0))); lThigh.friction = T(0.6)
+  let iLThigh = result.addLink(lThigh)
+
+  var lShin = defaultArtLinkDef[T](iLThigh, ajRevolute, T(2.5), bInertia(T(2.5), T(0.06), T(0.18), T(0.06)),
+    xTree = SpatialTransform[T](E: identity3[T](), r: vec3(T(0), T(-0.36), T(0))), axis = vec3(T(1), T(0), T(0)), com = vec3(T(0), T(-0.18), T(0)))
+  lShin.damping = T(0.4); lShin.armature = T(0.01)
+  lShin.limit = ArtLimitConfig[T](enabled: true, lower: T(-2.1), upper: T(0.05), baumgarte: T(0.2))
+  lShin.hasCollider = true; lShin.shape = boxShape(vec3(T(0.055), T(0.17), T(0.055))); lShin.colliderOffset = transform(identityQuat[T](), vec3(T(0), T(-0.18), T(0))); lShin.friction = T(0.6)
+  discard result.addLink(lShin)
+  result.finalizeArticulation()
+
+proc runArticulationRagdollsBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildRagdollsWorld(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.enableSleeping = false
+    cfg.substeps = 4
+    result = initWorld[T](cfg = cfg, initialBodyCap = 32)
+    result.reserveScratch(32, 256, 512)
+    var fl = defaultBodyDef[T](boxShape(vec3(T(50), T(1), T(50))), btStatic, pos = vec3(T(0), T(-1), T(0))); fl.friction = T(0.6); discard result.createBody(fl)
+    for k in 0 ..< 8:
+      let x = T(k mod 4) * T(2.5) - T(3.75)
+      let z = T(k div 4) * T(2.5) - T(1.25)
+      var bx = defaultBodyDef[T](boxShape(vec3(T(0.25), T(0.25), T(0.25))), btDynamic,
+        pos = vec3(x + T(0.45), T(0.25), z), mass = T(1.5)); bx.friction = T(0.6); discard result.createBody(bx)
+      discard result.addArticulation(buildBenchRagdoll[T](vec3(x, T(1.15), z)))
+
+  let dt = T(1.0 / 60.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+  var refHash = 0'u64
+
+  block:
+    var w = buildRagdollsWorld()
+    for _ in 0 ..< warmup:
+      w.step(dt)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.step(dt)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    refHash = worldStateHash(w)
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "articulation_ragdolls_8",
+      prec: precName,
+      threads: 1,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(refHash, 16),
+    ))
+
+  for nt in selectedThreadCounts(opt):
+    var w = buildRagdollsWorld()
+    var pool = initForkJoinPool(nt)
+    for _ in 0 ..< warmup:
+      w.stepParallel(dt, pool)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.stepParallel(dt, pool)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    let h = worldStateHash(w)
+    pool.shutdown()
+    if opt.validateHashes and h != refHash:
+      echo "HASH MISMATCH articulation_ragdolls_8 (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "articulation_ragdolls_8_par",
+      prec: precName,
+      threads: nt,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(h, 16),
+    ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -801,6 +932,8 @@ proc runAllForPrec[T: SomeFloat](
     runTerrainHeightFieldBench[T](precName, opt, records)
   if shouldRunScene(opt, "compound_tables_8"):
     runCompoundTablesBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "articulation_ragdolls_8"):
+    runArticulationRagdollsBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

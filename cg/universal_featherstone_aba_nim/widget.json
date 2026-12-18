@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-featherstone-aba-nim",
+    "name": "Featherstone ABA",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "featherstone",
+      "aba",
+      "rnea",
+      "spatial-algebra",
+      "articulation"
+    ]
+  },
+  "description": "Pure-Nim generic (float32/float64) 6D Plucker spatial algebra, unified fixed/floating-base Featherstone O(n) Articulated Body Algorithm (ABA) & O(n) RNEA inverse dynamics, implicit PD servos, O(d)/O(n) impulse propagation, and Symplectic Euler / 4-component Quaternion-ODE RK4 integrators.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T12:49:48.659300+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

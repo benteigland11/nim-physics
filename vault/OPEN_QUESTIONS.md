@@ -356,3 +356,13 @@ Answered in `047-slice12-preflight.md`:
 - Implement `mat3.nim` ops, `spatial.nim`, `articulation.nim`, and `world.nim` articulation integration.
 - Implement `tests/test_slice12_articulations.nim` (`ART-1..ART-10` across `f32`/`f64`) and `articulation_ragdolls_8` benchmark (`0.00 allocs/step`, exact `T=1..8` hashes).
 - Verify full `nimble test`, extract & validate `universal-featherstone-aba-nim` v1.0.0 in Cartograph.
+
+## Done: Cycle 47 (Slot 3) — Build Slice 12 (Reduced-Coordinate Articulations)
+
+Implemented `spatial.nim`, `articulation.nim`, `mat3.nim` additions, `PhysicsWorld` articulation integration, `ART-1..ART-10` (`tests/test_slice12_articulations.nim`), `articulation_ragdolls_8` benchmark (`0.00 allocs/step`, exact `T=1..8` hashes), reused `universal-swing-twist3d-nim`, and extracted `universal-featherstone-aba-nim` v1.0.0. Recorded in `048-slice12-build-results.md`.
+
+## Discovered in Cycle 47 (Build Slice 12) — Next Research Queue
+
+1. **Global `collideWithSpeculative` exact-grazing dead zone:** `collideShapes` (strict penetration) and `gjkClosestShapes` (`distance > 0`) leave a zero-measure dead zone at `dist == 0` (up to `~1e-3` in `f32` on large boxes). Guarded for articulations via `collideArtConvex`; evaluate a clean narrowphase fix for maximal bodies as well.
+2. **Parallel per-articulation dispatch & articulation spatial queries:** Dispatch independent articulations across `ForkJoinPool` threads when not sharing dynamic maximal-body islands, and add `world.raycast` / `world.sweepShape` support for articulated link colliders.
+3. **Articulation contact warm-starting & loop-closure constraints:** Add persistent contact impulse warm-starting for articulated links and bilateral loop-closure constraints (e.g., four-bar linkages, closed robotic mechanisms) coupled via `queryPairSpatialInvMass`.

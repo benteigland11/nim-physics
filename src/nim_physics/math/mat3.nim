@@ -111,3 +111,40 @@ func maxAbsDiff*[T: SomeFloat](a, b: Mat3[T]): T {.inline.} =
 
 func frobeniusNorm*[T: SomeFloat](m: Mat3[T]): T {.inline.} =
   sqrt(lengthSq(m.cols[0]) + lengthSq(m.cols[1]) + lengthSq(m.cols[2]))
+
+func `+`*[T: SomeFloat](a, b: Mat3[T]): Mat3[T] {.inline.} =
+  Mat3[T](cols: [
+    a.cols[0] + b.cols[0],
+    a.cols[1] + b.cols[1],
+    a.cols[2] + b.cols[2],
+  ])
+
+func `-`*[T: SomeFloat](a, b: Mat3[T]): Mat3[T] {.inline.} =
+  Mat3[T](cols: [
+    a.cols[0] - b.cols[0],
+    a.cols[1] - b.cols[1],
+    a.cols[2] - b.cols[2],
+  ])
+
+func `*`*[T: SomeFloat](m: Mat3[T]; s: T): Mat3[T] {.inline.} =
+  Mat3[T](cols: [
+    m.cols[0] * s,
+    m.cols[1] * s,
+    m.cols[2] * s,
+  ])
+
+func skew*[T: SomeFloat](v: Vec3[T]): Mat3[T] {.inline.} =
+  ## Skew-symmetric cross-product matrix [v]_x such that skew(v) * u == cross(v, u).
+  Mat3[T](cols: [
+    vec3(T(0), v.z, -v.y),
+    vec3(-v.z, T(0), v.x),
+    vec3(v.y, -v.x, T(0)),
+  ])
+
+func outer*[T: SomeFloat](a, b: Vec3[T]): Mat3[T] {.inline.} =
+  ## Outer product a * b^T (column j is a * b[j]).
+  Mat3[T](cols: [
+    a * b.x,
+    a * b.y,
+    a * b.z,
+  ])
