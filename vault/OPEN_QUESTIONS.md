@@ -22,14 +22,19 @@ Answered in `005-rigid-body-storage-and-memory-layout.md` (generational 64-bit h
 
 Answered in `006-constraint-solver-architecture.md` (`TGS_Soft` / Soft Step with per-substep warm starting, Ross Nordby mass-independent soft constraints, `deltaPos` precision, isotropic 2D Coulomb disk friction, speculative contacts default + opt-in linear-cast CCD; empirically benchmarked in Nim 2.4.4 ARC against PGS+Baumgarte, PGS+NGS, and XPBD).
 
-## Next: Cycle 6 (Slot 2) — Determinism & Build Slice 2 Pre-Flight
+## Done: Cycle 6 (Slot 2) — Determinism & Build Slice 2 Pre-Flight
 
-1. Research **Backlog Item 7 (Determinism)**: ordering rules, Nim/GCC/Clang floating-point contraction (`-ffp-contract=off`, FMA, `-O3` vs `-ffast-math`), replay tests, cross-precision invariants.
-2. Finalize Build Slice 2 pre-flight checklist (`002-integrators-and-rotational-dynamics.md`) so **Cycle 7 (Slot 3)** executes Build Slice 2 cleanly.
+Answered in `007-determinism-and-slice2-preflight.md` (Box2D v3 / Jolt / Rapier determinism synthesis, empirical Nim 2.4.4 + GCC 14.2.0 FMA contraction test proving `-ffp-contract=off` yields bitwise identity across Debug/Release/Danger/`-march=native`, canonical FNV-1a float state hashing, and finalized Build Slice 2 pre-flight checklist).
+
+## Next: Cycle 7 (Slot 3) — Build Slice 2
+
+Execute Build Slice 2 per `002-integrators-and-rotational-dynamics.md` and `007-determinism-and-slice2-preflight.md` §5:
+- Add root `config.nims` (`-ffp-contract=off`), `src/nim_physics/determinism.nim`, `src/nim_physics/integrators.nim`, `src/nim_physics/rotation_dynamics.nim`, and `tests/test_integrators_and_rotation.nim` (I-1..I-5, R-1..R-7, D-1..D-3).
+- Verify `nimble test` under both `--mm:arc` and `--mm:orc`, and Debug vs Release hash equality.
+- Extract `universal-symplectic-integrators-nim` and `universal-rigid-rotation-nim` (and optionally `universal-fp-state-hash-nim`) to Cartograph.
 
 ## Backlog (later cycles)
 
-7. **Determinism:** ordering rules, platform/compiler floating-point flags, replay tests (Jolt requires identical API call order).
 8. **Soft bodies / fields layer** (XPBD with `deltaPos`, coupled to rigid bodies).
 9. **Islands, sleeping & graph-colored SIMD batches.**
 
@@ -69,3 +74,8 @@ Answered in `006-constraint-solver-architecture.md` (`TGS_Soft` / Soft Step with
 - Per-substep warm-starting trap in `TGS_Soft`: caching full-step accumulated impulse across 4 substeps and warm-starting substep 0 without scaling by `1/substeps` injects 4× excess impulse (`KE = 1.46e-2 J` jitter); warm-starting per-substep impulse drops resting `KE` to `5.94e-29 J` (`float64`).
 - `PGS+Baumgarte` blew up on the 100:1 heavy-on-light stack (`KE = 1.06e+03 J`), whereas `TGS_Soft` (4 substeps, 60 Hz, $zeta=1.0$) held `maxPen = 6.97 mm` and `KE = 7.96e-15 J` with zero separate NGS position solver.
 - Cartograph extraction candidates for Layer 4: `universal-onb3d-nim` (Duff et al. 2017 branchless ONB) and `universal-soft-constraint-nim`.
+
+## Discovered in Cycle 6
+
+- On Nim 2.4.4 + GCC 14.2.0 (x86-64), `-d:release --passC:"-march=native"` silently contracts `a*b + c` into FMA and diverges bitwise from Debug/Release; adding `--passC:"-ffp-contract=off"` restores 100% bitwise equality across Debug, `-d:release`, `-d:danger`, and `-march=native` for both `float32` and `float64`.
+- Cross-platform bitwise determinism (Tier 2) will eventually need pure-Nim `sin`/`cos`/`atan2`/`acos` behind `math/scalar.nim` (`sqrt` is already IEEE-754 exact across platforms).

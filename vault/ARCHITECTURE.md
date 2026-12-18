@@ -84,6 +84,7 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 | Contact manifolds | SAT with face-over-edge bias + Sutherland–Hodgman clipping + 4-point area/depth reduction + feature-ID warm-start cache | Note 003 §4 (Gregorius GDC 2015; Jolt `ManifoldBetweenTwoFaces`) |
 | Constraint solver | `TGS_Soft` (Soft Step): 4 substeps, per-substep warm starting, Ross Nordby / Catto soft constraints, `deltaPos` precision, relaxation pass, 2D Coulomb disk friction; XPBD reserved for Layer 5 soft bodies | Note 006 §§2–4 (Catto 2024; Nim ARC benchmark: 60 Hz `TGS_Soft` hit 1.2 mm pen & 5.9e-29 J KE on 10-box stack and stayed stable at 100:1 mass ratio) |
 | Anti-tunneling / CCD | Native speculative contacts inside `TGS_Soft` by default; opt-in per-body linear-cast CCD for extreme-speed bodies | Note 006 §4 (Jolt `LinearCast` + Box2D v3 speculative model) |
+| Determinism | Tier 1 default: `-ffp-contract=off` in `config.nims`, ban `-ffast-math`, zero internal RNG, canonical ID ordering, FNV-1a 64-bit state hashing (`-0.0` normalized); Tier 2 future opt-in pure-Nim transcendentals | Note 007 §§2–3 (Box2D v3 / Jolt / Rapier; empirically verified bitwise identity across Debug, Release, Danger, and `-march=native` on Nim 2.4.4 + GCC 14.2.0) |
 
 ## Current Implemented Surface
 
@@ -97,4 +98,4 @@ Source: MuJoCo documentation, "Computation" and "Overview".
   - `inertia.nim`: `inertiaWorld`, `inertiaWorldInv`, `diagonalInertia`, `boxInertia`, `sphereInertia`.
 - **Tests:** `tests/test_smoke.nim` (12 checks) + `tests/test_math_invariants.nim` (all M-V1..M-D1 invariants across float32 and float64; verified under `--mm:arc` and `--mm:orc`).
 - **Cartograph widgets extracted:** `universal-quat3d-nim` v1.0.0, `universal-aabb3d-nim` v1.0.0.
-- **Next build:** Build Slice 2 (integrators & rotational dynamics, per `002-integrators-and-rotational-dynamics.md`).
+- **Next build (Cycle 7):** Build Slice 2 (integrators, rotational dynamics, `config.nims` `-ffp-contract=off`, and `determinism.nim`, per `002-integrators-and-rotational-dynamics.md` & `007-determinism-and-slice2-preflight.md`).

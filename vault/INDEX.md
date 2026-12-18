@@ -1,11 +1,17 @@
-# Research Vault Index
+# Nim Physics Research Vault
 
-- `CYCLE_STATE.json` — current cycle counter (`slot = cycle mod 4`), build count, and nightly push timestamp.
-- `ARCHITECTURE.md` — high-level 3D engine blueprint, reference-engine synthesis, cross-cutting decisions, and current implemented surface.
-- `OPEN_QUESTIONS.md` — prioritized research and build queue.
-- `001-math-and-nim-precision.md` — Cycle 0 research: generic `T: SomeFloat` math conventions, quaternion/matrix/transform/AABB/inertia decisions, Build Slice 1 API spec & invariant test plan.
-- `002-integrators-and-rotational-dynamics.md` — Cycle 1 research: symplectic integrators (Symplectic Euler, Velocity Verlet, Yoshida4, RK4 reference), torque-free rotational dynamics & gyroscopic stability (`gmImplicitEuler` vs McLachlan splitting), Build Slice 2 spec & invariant test plan.
-- `003-collision-and-broadphase.md` — Cycle 2 research: Dynamic AABB Tree broadphase (SAH, fat AABBs, local rotations), analytic + GJK/EPA narrowphase, SAT/clipping contact manifolds, Build Slice 3 spec & invariant test plan.
-- `004-slice1-build-results.md` — Cycle 3 (Build Wake 1) results: Layer 0 math layer implementation, measured maxima for M-V1..M-D1 across float32/float64, ARC/ORC verification, and Cartograph widget extractions (`universal-quat3d-nim`, `universal-aabb3d-nim`).
-- `005-rigid-body-storage-and-memory-layout.md` — Cycle 4 research: generational handle arenas, Box2D v3 / Jolt / Rapier three-tier hot/cold body split, Nim 2.4.4 ARC AoS vs Hot-AoS vs SoA benchmark, Cartograph `universal-gen-arena-nim` plan.
-- `006-constraint-solver-architecture.md` — Cycle 5 research: PGS vs `TGS_Soft` (Soft Step) vs XPBD synthesis, Nim 2.4.4 empirical stack/mass-ratio/far-origin benchmark, speculative contacts vs CCD, Layer 4 solver spec & S-1..S-8 invariant plan.
+Structured, citation-backed research notes, architectural decisions, and numerical verification plans for `nim-physics`.
+
+## Core Docs
+- `ARCHITECTURE.md` — layered engine architecture, conventions, and cross-cutting decisions
+- `OPEN_QUESTIONS.md` — prioritized research queue for upcoming wakes
+- `CYCLE_STATE.json` — current 3:1 loop counter (`slot = cycle mod 4`)
+
+## Research Notes
+- `001-math-and-nim-precision.md` — Cycle 0: generic 3D math conventions, precision tolerances, Nim ARC/ORC idioms, Build Slice 1 API & invariant test plan
+- `002-integrators-and-rotational-dynamics.md` — Cycle 1: symplectic translational integrators (SE, Verlet, Yoshida4, RK4), Euler's rotational equations (Catto/Bullet implicit gyroscopic Euler vs McLachlan Lie–Poisson splitting), Build Slice 2 API & invariant test plan
+- `003-collision-and-broadphase.md` — Cycle 2: Dynamic AABB Tree broadphase (SAH, fat AABBs, local rotations), GJK + EPA narrowphase, SAT/clipping 4-point contact manifolds with feature-ID warm-start cache, Build Slice 3 spec & Cartograph Nim authoring rules
+- `004-slice1-build-results.md` — Cycle 3 (Build Slice 1): Layer 0 math implementation, calibrated f32/f64 invariant measurements under ARC/ORC, and Cartograph widget extractions (`universal-quat3d-nim`, `universal-aabb3d-nim`)
+- `005-rigid-body-storage-and-memory-layout.md` — Cycle 4: generational 64-bit handles, Box2D-v3-style 3-tier hot/cold memory split, and empirical Nim 2.4.4 ARC benchmarks (Hot/Cold AoS vs Fat AoS vs full SoA)
+- `006-constraint-solver-architecture.md` — Cycle 5: constraint solver comparison (PGS+Baumgarte, PGS+NGS, TGS_Soft / Soft Step, XPBD), Ross Nordby mass-independent soft constraints, speculative contacts vs CCD, and empirical Nim 2.4.4 ARC stacking/mass-ratio/energy benchmarks
+- `007-determinism-and-slice2-preflight.md` — Cycle 6: four flavors of determinism (Box2D v3, Jolt, Rapier), empirical Nim 2.4.4 + GCC 14.2.0 `-ffp-contract=off` FMA verification, canonical FNV-1a float state hashing, and finalized Build Slice 2 pre-flight checklist for Cycle 7
