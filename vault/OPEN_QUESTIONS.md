@@ -454,3 +454,15 @@ Implemented `src/nim_physics/fluid/{kernels,boundary,pbf_solver,fluid_coupling}.
 
 1. **Morton Z-order Fluid Particle Re-Sorting (`universal-radix-sort64-nim`):** Periodic Z-order re-sorting for turbulent `N >= 8,192` particle fluid scenes to maintain L1/L2 cache locality in CSR neighbor search and Jacobi passes with `0.00 allocs/step`.
 2. **Multi-Physics Fluid–Soft & Fluid–Articulation Coupling:** Coupling Layer 6 Akinci boundary particles with Layer 5 deformable meshes (`SoftBody[T]`) and Layer 3 Featherstone articulated trees (`Articulation[T]`).
+
+## Done: Cycle 56 (Slot 0) — 3D Morton Z-Order Spatial Re-Sorting & Cache-Locality Scaling for XPBD-PBF Fluids
+
+Answered in `057-morton-z-order-fluid-locality-and-scaling.md`:
+- Verified 21-bit unsigned and signed-biased `[-1048576, 1048575]` 3D Morton round-trip exactness; 1 KB `Lut8` tiered encoder reaches `0.94 ns/op` (**4.85×** faster than magic-bit `4.56 ns/op`).
+- Empirically confirmed $O(1)$ `FluidHashGrid[T]` + periodic Z-sort beats hash-free Morton binary-search CSR by **1.33×–1.42×** across `N = 1,728..16,896`.
+- Measured full turbulent dam-break speedups on live `PbfFluidSystem[T]`: **1.12×–1.20×** at `N = 8,000..16,896` and **1.19×–1.26×** (`T = 1`) / **1.24×** (`T = 8`, `-12.71 ms/step` f32, `-13.08 ms/step` f64) at `N = 32,768` (`1,032,562` CSR edges), with optimal cadence `K = 8` (**40–70× ROI**).
+- Verified **100% bitwise-exact** `T = 1, 2, 4, 8` hashes (`f32` & `f64`) and **`0.00 allocs/step`** under `-d:nimAllocStats`. Planned Cartograph extraction: `universal-morton3d-nim` v1.0.0 + `universal-pbf-fluid3d-nim` v1.1.0.
+
+### Next: Cycle 57 (Slot 1 — Multi-Physics Two-Way Fluid–Soft Body & Fluid–Articulation Coupling)
+- Research and prototype variational two-way coupling between Layer 6 `PbfFluidSystem[T]` and Layer 5 `SoftBody[T]` (cloth/tet-mesh Akinci surface particles & vertex impulses) and Layer 3 `Articulation[T]` (Featherstone $O(d)/O(n)$ impulse propagation on submerged/swimming articulated links).
+- Verify linear/angular momentum conservation (`|dP|`, `|dL|`), Archimedes buoyancy on soft/articulated bodies, bitwise `T = 1..8` determinism, and `0.00 allocs/step`.
