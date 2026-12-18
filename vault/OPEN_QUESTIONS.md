@@ -502,3 +502,16 @@ Verified in `060-slice15-build-results.md`:
 1. **Unified 4-Paradigm Multi-Physics Orchestrator:** Single coupled `step` combining Rigid + Soft + Articulation + Fluid in one shared dynamic-boundary pressure solve (zero steady-state allocs, bitwise-exact `T=1..8`).
 2. **Akinci Boundary Viscosity / Hydrodynamic Drag & Large-Scale Morton Benchmarks ($N = 8,192..32,768$):** Add tangential fluid-solid boundary viscosity and benchmark Morton Z-order cache locality speedup in `benchmarks/bench_suite.nim`.
 3. **Rigid–Soft–Articulation Cross-Coupling / Broadphase Integration:** Direct Soft $\leftrightarrow$ Articulation contact coupling alongside Fluid coupling.
+
+## Done: Cycle 60 (Slot 0) — Unified 4-Paradigm Multi-Physics Coupling Architecture (`MultiPhysicsWorld[T]`)
+
+Answered in `061-unified-4paradigm-multiphysics-architecture.md` and empirically verified via `vault/prototypes/cycle60_multiphysics_proto.nim` (Nim 2.4.4, Release ARC & ORC, `-ffp-contract=off`):
+- Proved and verified the **Additive 4-Paradigm Schur-Complement Theorem** ($S_i = S_i^{\text{fluid}} + S_i^{\text{rigid}} + S_i^{\text{soft}} + S_i^{\text{art}}$) through a single tagged dynamic-boundary SoA buffer and single parallel CSR query.
+- Caught and resolved two critical traps: (1) link-local Plücker wrench transforms (`xW.E * g` in Pass A, `worldPointWrenchInLink` in reactions) + calling `computeAba` before `precomputeSpatialInvInertia`; (2) floating-base `stepArticulationSE` Coriolis drift vs `stepArticulationRk4` — RK4 improves 4-paradigm `float64` linear momentum conservation by **10 orders of magnitude** (`1.13e-4` -> **`8.273e-14`**, rel `9.13e-15`).
+- Caught `stepArticulationRk4`'s `20.00 allocs/step` (vs `0.00 allocs/step` for SE) — planned zero-alloc `ArtRk4Scratch[T]` overload for Slice 16.
+- Verified simultaneous 4-paradigm Archimedes buoyancy (Rigid + Soft + Articulation all within 8 mm of waterline `0.419 m`), **100% bitwise-exact `serial, T=1, 2, 4, 8`** across ARC & ORC, and **`4.65–5.00×`** speedup at `T=8`.
+
+### Next: Cycle 61 (Slot 1 — Hydrodynamic Boundary Viscosity, Surface Tension/Drag & Direct Solid–Solid Unification)
+- Research & prototype Akinci (2012) tangential fluid–solid boundary viscosity (conserving total `P` and `L` across rigid/soft/articulated bodies) and Akinci (2013) surface tension / Morris shear viscosity.
+- Prototype direct Rigid–Soft (`soft/coupling.nim`) and Rigid–Articulation contact alongside unified fluid coupling inside `MultiPhysicsWorld[T]`, plus zero-alloc `ArtRk4Scratch[T]`.
+- Design the large-scale Morton Z-order cache-locality benchmark (`N = 8,192..32,768`) for `benchmarks/bench_suite.nim`.
