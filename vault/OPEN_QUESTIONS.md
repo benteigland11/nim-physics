@@ -195,3 +195,13 @@ Implemented Layer 5 soft bodies (`src/nim_physics/soft/{mesh,spatial_hash,constr
 1. **Reproducible Physics Benchmark Suite (`benchmarks/`):** Standard scenes (rigid stacks, broadphase scaling, Coupled 2×2 SNH tet cubes, cloth + SpatialHash3D self-collision, Yoshida4 force fields) measuring frame time, memory/ARC behavior, and `float32` vs `float64` throughput.
 2. **Deterministic Parallelism & Hypergraph Coloring:** Thread-safe deterministic island stepping for Layer 3 `PhysicsWorld` + 4-vertex hypergraph coloring for Layer 5 XPBD constraints without breaking bitwise determinism.
 3. **Swept Thin-Shell / Cloth CCD:** Vertex–triangle and continuous self-collision bounds for high-speed soft bodies.
+
+## Discovered in Cycle 20
+
+- `stepParticleYoshida4` with `CompositeConservativeField` allocates **2,000 heap blocks/step** for 1,000 particles (1 seq copy + 1 `{.closure.}` env per particle); eliminating the closure/copy brings it to 0 allocs/step.
+- `PhysicsWorld.step` allocates **180–547 heap blocks/step** on Pyramid-10/15 due to rebuilding a fresh `frameBvh` every frame (`world.nim:275`), creating 2 `SupportFn` closures per speculative pair (`world.nim:177–179`), and allocating per-frame scratch seqs.
+- `stepSoftBody` allocates **3–7 heap blocks/step** (`penAccum`/`penNormal`/`penMu` + `initSpatialHash3D` per frame); persistent scratch workspace brings it to 0 allocs/step.
+- Scalar `float64` outperforms `float32` by 3.6%–13.7% on `SoftCube`, `Cloth`, and `BVH` under scalar SSE2 due to `cvtss2sd`/`cvtsd2ss` promotions on `float32` paths.
+- Nim 2.4.4 `system.AllocStats` has unexported `allocCount`/`deallocCount` fields; parse `$(getAllocStats() - s0)` under `-d:nimAllocStats`, and always separate allocation-audit runs from timing runs (+13% atomic overhead on high-alloc loops).
+- All 18/18 Layer 1–5 benchmark scenes are bit-for-bit identical between `--mm:arc` and `--mm:orc`.
+- Cartograph extraction candidate for Build Slice 6: `universal-bench-stats-nim` (zero benchmarking/stats widgets exist in `.cartograph/library/`).
