@@ -58,8 +58,17 @@ Answered in `014-raycast-sweep-ccd-and-core-joints.md` (IEEE-754 safe + Ize 2013
 
 Answered in `015-dynamics-slice4-preflight.md` (end-to-end 3D `TGS_Soft` prototype against real Layer 0–2 modules; caught 4 critical integration traps including `iCoeff * normalImpulse` units, post-substep restitution placement, speculative warm-start gating, and dynamic speculative margin; finalized `collision/queries.nim` + `dynamics/*.nim` API spec, calibrated `DYN-1..DYN-10` / `Q-1..Q-3` / `J-1..J-3` tolerances, and Cartograph widget plan).
 
-## Next: Cycle 15 (Slot 3) — Build Slice 4 Implementation
+## Done: Cycle 15 (Slot 3) — Build Slice 4 Implementation
 - **Cycle 15 (Slot 3):** Implement `collision/queries.nim` and `dynamics/{arena,islands,graph_color,sleeping,contact_cache,joints,solver,world}.nim`, verify `DYN-1..DYN-10`, `Q-1..Q-3`, `J-1..J-3` via `nimble test` across `float32`/`float64`/ARC/ORC/Release/`-march=native`, and extract 4 Cartograph widgets (`universal-gen-arena-nim`, `universal-union-find-nim`, `universal-graph-coloring-nim`, `universal-onb3d-nim`).
+
+## Done: Cycle 16 (Slot 0) — Layer 5 mesh topology, Stable Neo-Hookean rest stability/inversion & XPBD cloth bending
+
+Answered in `017-soft-mesh-topology-neohookean-bending.md`. Build Slice 5 chosen as Layer 5 Soft Bodies (parallel dispatch deferred as performance-only). Findings: `γ = 1 + μ/λ` mandatory (γ = 1 collapses unloaded ν = 0.3 cube through inversion); SNH & signed volume recover inverted tets from −2·6V₀ where unsigned fails; ν ≤ 0.25 resting cubes collapse laterally on frictionless floors (prevented by friction or 10× E); isometric bending ~2.3× cheaper than dihedral with comparable drape; `acos` dihedral ill-conditioned near flat in f32.
+
+## Plan: Cycles 17–19 (Build Slice 5 window)
+- **Cycle 17 (Slot 1):** Two-way rigid–soft coupling & soft–rigid narrowphase contact generation against Layer 3 `TGS_Soft` (vertex–shape contacts, Müller 2020 generalized inverse mass, friction, impulse accumulation), soft self-collision broadphase via `DynamicBvh`; investigate rest-state residual motion and low-ν collapse root cause.
+- **Cycle 18 (Slot 2):** Force fields (conservative vs dissipative), settling/contact friction, f32 signed-`atan2` dihedral check, Build Slice 5 pre-flight: final `soft/` API, calibrated S-1..S-9 tolerances, Cartograph extraction plan.
+- **Cycle 19 (Slot 3):** Build Slice 5 implementation in `src/nim_physics/soft/`, `nimble test` invariants across f32/f64/ARC/ORC/Release, Cartograph extractions (`universal-xpbd-constraints-nim`, `universal-tet-mesh-topology-nim`, stretch cloth topology).
 
 ## Discovered in Cycle 0
 
@@ -154,3 +163,12 @@ Answered in `015-dynamics-slice4-preflight.md` (end-to-end 3D `TGS_Soft` prototy
 - Speculative-contact restitution pre-impact velocity: when `speculativeMargin > 0` with velocity-scaled `pairSpec`, `vn0` is sampled before the final frame's gravity acceleration; evaluate predicting impact speed or gating restitution on `sep0 <= 0` so `e^2` bounce height is exact even with speculative contacts active.
 - Parallelism & SIMD over `lastIslands` / `lastColors`: `PhysicsWorld` computes canonical islands and 24-color edge buckets each frame; benchmark multi-threaded island dispatch and wide-4 SIMD contact solving.
 - Layer 5 Soft Bodies & Fields (Build Slice 5): finalize pre-flight spec for Small Steps XPBD cloth/tetrahedral meshes, Stable Neo-Hookean, two-way rigid–soft coupling, and force fields (building on Note 010).
+
+## Discovered in Cycle 16
+
+- Stable Neo-Hookean without the Smith rest-stability shift (`γ = 1`) shrinks an unloaded cube and at ν = 0.3 collapses through inversion (vol ratio −0.0446); `γ = 1 + μ/λ` keeps vol ratio ≥ 0.99898.
+- Even stable SNH leaves residual rest motion after 1 s: up to 4.7e-4 m (f64) and 7.9e-3 m (f32) on a 1 m unloaded cube.
+- Resting soft cubes with ν ≤ 0.25 on a frictionless floor collapse laterally to ~zero volume (ν = 0.2 half-width 0.0001 m); floor friction 0.5 or E = 1e6 prevents it; not cured by S = 80.
+- `acos`-based dihedral bend gradients are ill-conditioned near flat in f32 (angle ≈ 3.1412 hinges); prefer signed `atan2`.
+- Vertex-disjoint greedy coloring: cloth hinges 18 colors (408 and 3008 hinges), 5-tet n=4 mesh 34 colors.
+- No Cartograph soft-body/XPBD/mesh widgets exist; `universal-graph-coloring-nim` only colors 2-endpoint edges (partial fit).
