@@ -432,3 +432,16 @@ Answered in `054-pbf-hydrostatic-two-way-coupling-and-parallelism.md`:
 ### Next: Cycle 54 (Slot 2 — Build Slice 14 Pre-Flight Spec)
 - Audit live `world.nim`, `arena.nim`, `shapes.nim`, `pool.nim`, `radix_sort.nim`, `determinism.nim`, and `benchmarks/bench_suite.nim` for integration traps (especially deterministic parallel two-way fluid–rigid impulse reduction across `T=1..8` and 2-pass parallel CSR neighbor search).
 - Freeze exact public APIs for `src/nim_physics/fluid/{kernels,boundary,pbf_solver,coupling}.nim`, `FLD-1..FLD-10` numerical invariant gates, `pbf_dam_break_1728` benchmark, and `universal-pbf-fluid3d-nim` v1.0.0 Cartograph extraction spec.
+
+## Done: Cycle 54 (Slot 2) — Build Slice 14 Pre-Flight Spec (Layer 6: 3D XPBD-PBF Fluids & Two-Way Rigid Coupling)
+
+Answered in `055-slice14-preflight.md`:
+- Audited live `world.nim`, `arena.nim`, `shapes.nim`, `soft/coupling.nim`, `pool.nim`, `radix_sort.nim`, `determinism.nim`, `nim_physics.nim`, `benchmarks/bench_suite.nim`, and `cg/universal_spatial_hash3d_nim` — caught and resolved **10 integration traps** before coding.
+- Empirically verified thread-safe **2-pass parallel CSR neighbor search** (stack-27 bucket dedup + power-of-two bitmask, zero `seenStamp`) in `vault/prototypes/pbf_parallel_csr_and_coupling_preflight.nim`: **1.880 ms (`T=1`) -> 0.562 ms (`T=4`, `3.34×`) -> 0.312 ms (`T=8`, `6.02×`)** on 1,728 particles (`46,216` CSR edges) with 100% bitwise-identical hash `0x4C112E3E0F3D453F`.
+- Froze exact public APIs for `src/nim_physics/fluid/{kernels,boundary,pbf_solver,fluid_coupling}.nim`, `FLD-1..FLD-10` numerical invariant gates, `pbf_dam_break_1728` benchmark (`0.00 allocs/step`), and `universal-pbf-fluid3d-nim` v1.0.0 Cartograph extraction spec.
+
+### Next: Cycle 55 (Slot 3 — Build Slice 14)
+- Implement `src/nim_physics/fluid/{kernels,boundary,pbf_solver,fluid_coupling}.nim` and export in `src/nim_physics.nim`.
+- Implement `tests/test_slice14_pbf_fluid.nim` (`FLD-1..FLD-10` across `f32`/`f64`) and add `pbf_dam_break_1728` to `benchmarks/bench_suite.nim` (`0.00 allocs/step`, exact `T=1..8` hashes).
+- Verify full `nimble test` (Debug, Release ARC, Release ORC) + `nimble bench_allocs`.
+- Extract, validate (`cartograph validate`), and check in (`cartograph checkin`) `universal-pbf-fluid3d-nim` v1.0.0 in Cartograph.
