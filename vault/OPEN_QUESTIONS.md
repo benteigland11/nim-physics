@@ -65,8 +65,11 @@ Answered in `015-dynamics-slice4-preflight.md` (end-to-end 3D `TGS_Soft` prototy
 
 Answered in `017-soft-mesh-topology-neohookean-bending.md`. Build Slice 5 chosen as Layer 5 Soft Bodies (parallel dispatch deferred as performance-only). Findings: `γ = 1 + μ/λ` mandatory (γ = 1 collapses unloaded ν = 0.3 cube through inversion); SNH & signed volume recover inverted tets from −2·6V₀ where unsigned fails; ν ≤ 0.25 resting cubes collapse laterally on frictionless floors (prevented by friction or 10× E); isometric bending ~2.3× cheaper than dihedral with comparable drape; `acos` dihedral ill-conditioned near flat in f32.
 
-## Plan: Cycles 17–19 (Build Slice 5 window)
-- **Cycle 17 (Slot 1):** Two-way rigid–soft coupling & soft–rigid narrowphase contact generation against Layer 3 `TGS_Soft` (vertex–shape contacts, Müller 2020 generalized inverse mass, friction, impulse accumulation), soft self-collision broadphase via `DynamicBvh`; investigate rest-state residual motion and low-ν collapse root cause.
+## Done: Cycle 17 (Slot 1) — Two-way rigid–soft coupling, Coupled 2×2 SNH stability & self-collision broadphase
+
+Answered in `018-soft-rigid-coupling-snh-coupled-and-self-collision.md`. Coupled 2×2 Block SNH eliminates Cycle 16's rest-state drift to machine epsilon (`5.4e-17 m` f64, `5.1e-8 m` f32); exact continuum proof shows `Ψ(0) - Ψ(I) = (λ - μ)/2 < 0` for `ν < 0.25` (root cause of low-ν collapse); verified analytic soft-vertex vs `ConvexShape` narrowphase, Müller 2020 / Jolt two-way coupling (`|dP| = 0`, `|dL| = 7.97e-17` single impulse), interleaved positional Coulomb friction on 20° ramp, and Flat 3D Spatial Hash (2.28×–3.09× faster than `DynamicBvh` for uniform-radius self-collision).
+
+## Plan: Cycles 18–19 (Build Slice 5 window)
 - **Cycle 18 (Slot 2):** Force fields (conservative vs dissipative), settling/contact friction, f32 signed-`atan2` dihedral check, Build Slice 5 pre-flight: final `soft/` API, calibrated S-1..S-9 tolerances, Cartograph extraction plan.
 - **Cycle 19 (Slot 3):** Build Slice 5 implementation in `src/nim_physics/soft/`, `nimble test` invariants across f32/f64/ARC/ORC/Release, Cartograph extractions (`universal-xpbd-constraints-nim`, `universal-tet-mesh-topology-nim`, stretch cloth topology).
 
@@ -172,3 +175,10 @@ Answered in `017-soft-mesh-topology-neohookean-bending.md`. Build Slice 5 chosen
 - `acos`-based dihedral bend gradients are ill-conditioned near flat in f32 (angle ≈ 3.1412 hinges); prefer signed `atan2`.
 - Vertex-disjoint greedy coloring: cloth hinges 18 colors (408 and 3008 hinges), 5-tet n=4 mesh 34 colors.
 - No Cartograph soft-body/XPBD/mesh widgets exist; `universal-graph-coloring-nim` only colors 2-endpoint edges (partial fit).
+
+## Discovered in Cycle 17
+
+- Coupled 2×2 Block SNH (Macklin & Müller 2021 §3.2) cancels sequential GS operator-splitting error identically at rest ($F = I$), reducing 1 s unloaded cube drift from `1.25e-4 m` to `5.4e-17 m` (f64) and `2.29e-3 m` to `5.1e-8 m` (f32) with identical 17-substep inversion recovery.
+- Exact continuum SNH energy at $F = 0$ satisfies $\Psi(0) - \Psi(I) = (\lambda - \mu)/2$; for $\nu < 0.25$, $F = 0$ is strictly lower in energy than $F = I$, explaining Cycle 16's lateral collapse. Build Slice 5 must enforce $\nu \in [0.25, 0.499]$ (or clamp $\lambda_{\text{eff}} \ge \mu$) for SNH.
+- Velocity-only friction on soft bodies creeps on inclined ramps; Müller (2020) §3.5 positional Coulomb friction requires 2 interleaved passes of SNH + normal projection per substep so upper-layer weight propagates into bottom-vertex normal penetration (`slideDist = 2.5 mm` at `μ = 0.5` vs `1.72 m` at `μ = 0.2` on a 20° ramp).
+- Flat prefix-sum 3D Spatial Hash with timestamp deduplication (zero `Table` allocs) is 2.28×–3.09× faster than `DynamicBvh` for uniform-radius vertex self-collision ($N = 256\text{–}4096$, 100% exact pair match) and is a prime Cartograph widget candidate (`universal-spatial-hash3d-nim`).
