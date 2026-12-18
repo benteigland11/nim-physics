@@ -397,3 +397,21 @@ proc queryPairs*[T: SomeFloat](tree: DynamicBvh[T]; outPairs: var seq[BodyPair])
         stack.add(tree.nodes[idx].right)
         stack.add(tree.nodes[idx].left)
   outPairs.sort()
+
+func rootNode*[T: SomeFloat](tree: DynamicBvh[T]): int32 {.inline.} =
+  tree.root
+
+func nodeBounds*[T: SomeFloat](tree: DynamicBvh[T]; idx: int32): Aabb[T] {.inline.} =
+  tree.nodes[idx].bounds
+
+func nodeLeft*[T: SomeFloat](tree: DynamicBvh[T]; idx: int32): int32 {.inline.} =
+  tree.nodes[idx].left
+
+func nodeRight*[T: SomeFloat](tree: DynamicBvh[T]; idx: int32): int32 {.inline.} =
+  tree.nodes[idx].right
+
+func nodeUserId*[T: SomeFloat](tree: DynamicBvh[T]; idx: int32): int32 {.inline.} =
+  tree.nodes[idx].userId
+
+func nodeIsLeaf*[T: SomeFloat](tree: DynamicBvh[T]; idx: int32): bool {.inline.} =
+  tree.nodes[idx].left == NullNode

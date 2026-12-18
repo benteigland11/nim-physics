@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-graph-coloring-nim",
+    "name": "Graph Coloring",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "graph-coloring",
+      "bitmask",
+      "parallel-scheduling",
+      "edges",
+      "greedy"
+    ]
+  },
+  "description": "Greedy 64-bit bitmask undirected edge graph colorer with configurable priority ranges and overflow bucket.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T02:24:50.466042+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

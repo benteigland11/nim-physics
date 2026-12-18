@@ -148,3 +148,9 @@ Answered in `015-dynamics-slice4-preflight.md` (end-to-end 3D `TGS_Soft` prototy
 ## Discovered in Cycle 14
 
 - Optional scientific-mode per-substep lever-arm refresh (`rA = midCur - (posA + deltaPosA)` inside `solveContacts`) to reduce free-space 3D off-center collision `|ΔL|` from `~4.8e-2` down to machine epsilon when exact angular momentum conservation during penetration is required.
+
+## Discovered in Cycle 15 (Build Slice 4)
+
+- Speculative-contact restitution pre-impact velocity: when `speculativeMargin > 0` with velocity-scaled `pairSpec`, `vn0` is sampled before the final frame's gravity acceleration; evaluate predicting impact speed or gating restitution on `sep0 <= 0` so `e^2` bounce height is exact even with speculative contacts active.
+- Parallelism & SIMD over `lastIslands` / `lastColors`: `PhysicsWorld` computes canonical islands and 24-color edge buckets each frame; benchmark multi-threaded island dispatch and wide-4 SIMD contact solving.
+- Layer 5 Soft Bodies & Fields (Build Slice 5): finalize pre-flight spec for Small Steps XPBD cloth/tetrahedral meshes, Stable Neo-Hookean, two-way rigid–soft coupling, and force fields (building on Note 010).

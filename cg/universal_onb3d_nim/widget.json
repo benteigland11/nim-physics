@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-onb3d-nim",
+    "name": "Onb3d",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "onb",
+      "orthonormal-basis",
+      "duff2017",
+      "3d-math",
+      "generic-float"
+    ]
+  },
+  "description": "Duff et al. (2017) branchless singularity-free 3D orthonormal basis construction and tangent-plane re-projection for float32/float64.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T02:24:51.522410+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

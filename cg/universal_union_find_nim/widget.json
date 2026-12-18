@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-union-find-nim",
+    "name": "Union Find",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "union-find",
+      "disjoint-set",
+      "connected-components",
+      "graph",
+      "deterministic"
+    ]
+  },
+  "description": "Path-halving and union-by-rank disjoint-set forest with deterministic canonical connected-component labeling.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T02:24:49.445718+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-gen-arena-nim",
+    "name": "Gen Arena",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "arena",
+      "generational-handle",
+      "slot-map",
+      "swap-remove",
+      "data-structure"
+    ]
+  },
+  "description": "Generic 64-bit generational handle arena with FIFO slot recycling and O(1) swap-remove dense backing storage.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T02:24:48.401696+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}
