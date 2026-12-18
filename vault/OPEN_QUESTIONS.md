@@ -346,6 +346,13 @@ Answered in `046-articulation-impulse-coupling-limits-and-world-integration.md`:
 - Verified 3-DOF spherical swing-twist limit Jacobians reusing Cartograph `universal-swing-twist3d-nim` (`jBody = rotate(conj(qi), axisLocal * scale)`) against central finite differences (`2.60e-9` swing, `1.44e-10` twist in `f64`).
 - Verified elastic floating-base articulation ↔ free maximal rigid body collision (`vnErr 5.21e-16`, `dP 5.78e-16`, `dL 3.10e-16`, `dKE 6.75e-16`), 7-link floating ragdoll drop with 1-DOF + 3-DOF limits & 2×2 Coulomb friction (`2.60 mm` max pen, `0.064 ms/frame` `f32`), and proved keeping implicit $\tilde{M}^{-1}$ in the impulse pass cuts stiff-PD contact sag **6.4×** (`63.8 mm` vs `407.8 mm`, or `0.00 mm` with hard Baumgarte) at zero extra factorizations.
 
-### Next: Cycle 46 (Slot 2 — Build Slice 12 Pre-Flight Spec)
-- Audit live `world.nim`, `arena.nim`, `determinism.nim`, and `bench_suite.nim` for exact `Articulation[T]` integration points and traps.
-- Freeze public APIs for `spatial.nim`, `articulation.nim`, `PhysicsWorld` articulation hooks, `ART-1..ART-10` invariant gates, and `universal-featherstone-aba-nim` Cartograph extraction.
+## Done: Cycle 46 (Slot 2) — Build Slice 12 Pre-Flight Spec
+
+Answered in `047-slice12-preflight.md`:
+- Audited live `mat3.nim`, `quat.nim`, `broadphase.nim`, `arena.nim`, `joints.nim`, `world.nim`, and `bench_suite.nim`; caught and resolved 9 integration traps before coding.
+- Frozen exact public APIs for `mat3.nim` additions, `spatial.nim`, `articulation.nim`, and `PhysicsWorld` articulation hooks, plus `ART-1..ART-10` numerical invariant gates and `universal-featherstone-aba-nim` Cartograph extraction plan.
+
+### Next: Cycle 47 (Slot 3 — Build Slice 12)
+- Implement `mat3.nim` ops, `spatial.nim`, `articulation.nim`, and `world.nim` articulation integration.
+- Implement `tests/test_slice12_articulations.nim` (`ART-1..ART-10` across `f32`/`f64`) and `articulation_ragdolls_8` benchmark (`0.00 allocs/step`, exact `T=1..8` hashes).
+- Verify full `nimble test`, extract & validate `universal-featherstone-aba-nim` v1.0.0 in Cartograph.
