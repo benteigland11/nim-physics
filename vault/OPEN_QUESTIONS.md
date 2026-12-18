@@ -302,3 +302,14 @@ Answered in `042-compound-narrowphase-dual-bvh-kallay-and-gmsplitting.md`:
 1. Audit all `arena.nim`, `world.nim`, `queries.nim`, and `determinism.nim` touchpoints for `ckCompound` (body creation, broadphase AABB refresh, serial & parallel narrowphase, raycast/sweep/overlap `subShapeIdx`, `reserveScratch` 0.00 allocs/step, sleeping, `gmSplitting` Fix A).
 2. Freeze exact `CompoundChild[T]`, `CompoundShape[T]`, `createCompoundBody`, and `universal-inertia3d-nim` Cartograph extraction APIs.
 3. Finalize `CMP-1..CMP-9` numerical invariant gates for Cycle 43 (Build Slice 11).
+
+## Done: Cycle 42 (Slot 2) — Build Slice 11 Pre-Flight Spec
+
+Answered in `043-slice11-preflight.md`:
+- Audited live `arena.nim`, `shapes.nim`, `world.nim`, and `tri_narrowphase.nim`, catching 8 concrete integration traps before coding (3 dynamic broadphase `computeAabb(sim.shape)` bypasses at `world.nim:663, 785, 1351`; CCD dummy-sphere sweep at `world.nim:761`; post-cluster parent-COM `localA`/`localB`; 7-branch `evalNarrowPairMulti` normal sign table; `skConvexHull` optional `hullTris` + tight-AABB fallback; `stepParallel` stack-only `gcsafe` scratch; `destroyBody` swap-remove `staticColliderIdx`; and `gmSplitting` 3-line Fix A at `world.nim:638`).
+- Froze exact APIs for `math/inertia.nim`, `collision/compound.nim`, `collision/compound_narrowphase.nim`, `PhysicsWorld.createCompoundBody`, `WorldRayHit`/`WorldSweepHit` `subShapeIdx`, `CMP-1..CMP-10` invariant gates, and Cartograph plan (reuse `universal-contact-manifold3d-nim` v1.1.0; honestly skip `universal-static-bvh3d-nim` as triangle-mesh-specific; extract `universal-inertia3d-nim` v1.0.0).
+
+### Next: Cycle 43 (Slot 3 — Build Slice 11)
+1. Implement `math/inertia.nim` extensions, `collision/compound.nim`, `collision/compound_narrowphase.nim`, `arena.nim` & `world.nim` `ckCompound` integration + `gmSplitting` Fix A, `tests/test_compound_and_inertia.nim`, and `compound_tables_8` in `benchmarks/bench_suite.nim`.
+2. Verify all `nimble test`, Release ARC/ORC, `CMP-1..CMP-10`, and `nimble bench_allocs` (`0.00 allocs/step`, `T=1..8` bitwise hashes).
+3. Extract, validate, and check in `universal-inertia3d-nim` via Cartograph.
