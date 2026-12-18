@@ -445,3 +445,12 @@ Answered in `055-slice14-preflight.md`:
 - Implement `tests/test_slice14_pbf_fluid.nim` (`FLD-1..FLD-10` across `f32`/`f64`) and add `pbf_dam_break_1728` to `benchmarks/bench_suite.nim` (`0.00 allocs/step`, exact `T=1..8` hashes).
 - Verify full `nimble test` (Debug, Release ARC, Release ORC) + `nimble bench_allocs`.
 - Extract, validate (`cartograph validate`), and check in (`cartograph checkin`) `universal-pbf-fluid3d-nim` v1.0.0 in Cartograph.
+
+## Done: Cycle 55 (Slot 3) — Build Slice 14 (Layer 6: 3D XPBD-PBF Fluids & Two-Way Rigid Coupling)
+
+Implemented `src/nim_physics/fluid/{kernels,boundary,pbf_solver,fluid_coupling}.nim` + umbrella exports in `src/nim_physics.nim`, verified `FLD-1..FLD-10` (`tests/test_slice14_pbf_fluid.nim`) and full 15/15 `nimble test` suite across `f32`/`f64`/Debug/ARC/ORC, added `pbf_dam_break_1728` benchmark (`3.53 ms` f32 `6.27×` / `3.74 ms` f64 `5.90×` at `T=8`, `0.00 allocs/step`, bitwise-exact `T=1..8` hashes), and extracted/validated/checked in Cartograph `universal-pbf-fluid3d-nim` v1.0.0. Recorded in `056-slice14-build-results.md`.
+
+## Discovered in Cycle 55 (Build Slice 14) — Next Research Queue
+
+1. **Morton Z-order Fluid Particle Re-Sorting (`universal-radix-sort64-nim`):** Periodic Z-order re-sorting for turbulent `N >= 8,192` particle fluid scenes to maintain L1/L2 cache locality in CSR neighbor search and Jacobi passes with `0.00 allocs/step`.
+2. **Multi-Physics Fluid–Soft & Fluid–Articulation Coupling:** Coupling Layer 6 Akinci boundary particles with Layer 5 deformable meshes (`SoftBody[T]`) and Layer 3 Featherstone articulated trees (`Articulation[T]`).

@@ -1006,6 +1006,86 @@ proc runRotationalCcdBladesBench[T: SomeFloat](
       hashHex: toHex(h, 16),
     ))
 
+
+proc runPbfDamBreak1728Bench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildDamBreakFluid(): PbfFluidSystem[T] =
+    let sp = T(0.05)
+    var cfg = defaultPbfConfig[T](sp)
+    cfg.supportScale = T(2.1)
+    cfg.kernelKind = fkWendlandC2
+    cfg.solverMode = psmJacobi
+    cfg.substeps = 2
+    cfg.iterations = 6
+    cfg.vorticityEps = T(0.01)
+    result = initPbfFluid[T](cfg, 1728)
+    result.addFluidBox(zeroVec3[T](), 12, 12, 12)
+    let tank = sampleTankBoundary(
+      zeroVec3[T](),
+      vec3(T(24) * sp, T(16) * sp, T(12) * sp),
+      sp, layers = 2, openTop = true,
+    )
+    result.setStaticBoundaries(tank)
+    result.reserveFluidScratch(result.pos.len, tank.len, 16)
+
+  let dt = T(1.0 / 60.0)
+  let warmup = min(opt.warmup, 10)
+  let frames = min(opt.frames, 30)
+  var refHash = 0'u64
+
+  block:
+    var f = buildDamBreakFluid()
+    for _ in 0 ..< warmup:
+      f.step(dt)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for fr in 0 ..< frames:
+        let t0 = getMonoTime()
+        f.step(dt)
+        let t1 = getMonoTime()
+        samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    refHash = fluidStateHash(f)
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "pbf_dam_break_1728",
+      prec: precName,
+      threads: 1,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(refHash, 16),
+    ))
+
+  for nt in selectedThreadCounts(opt):
+    var f = buildDamBreakFluid()
+    var pool = initForkJoinPool(nt)
+    for _ in 0 ..< warmup:
+      f.stepParallel(dt, pool)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for fr in 0 ..< frames:
+        let t0 = getMonoTime()
+        f.stepParallel(dt, pool)
+        let t1 = getMonoTime()
+        samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    let h = fluidStateHash(f)
+    pool.shutdown()
+    if opt.validateHashes and h != refHash:
+      echo "HASH MISMATCH pbf_dam_break_1728 (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "pbf_dam_break_1728_par",
+      prec: precName,
+      threads: nt,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(h, 16),
+    ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -1044,6 +1124,8 @@ proc runAllForPrec[T: SomeFloat](
     runArticulationRagdollsBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "rotational_ccd_blades"):
     runRotationalCcdBladesBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "pbf_dam_break_1728"):
+    runPbfDamBreak1728Bench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

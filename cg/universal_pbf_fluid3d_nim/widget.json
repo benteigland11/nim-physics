@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-pbf-fluid3d-nim",
+    "name": "Pbf Fluid3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "fluid",
+      "pbf",
+      "xpbd",
+      "sph",
+      "3d-simulation"
+    ]
+  },
+  "description": "Generic 3D XPBD Position-Based Fluids (PBF) solver over float32/float64 with Wendland C2, Cubic Spline, and Poly6+Spiky kernels, power-of-two CSR spatial-hash neighbor search, Akinci (2012) boundary-mass samplers, Jacobi/Gauss-Seidel density constraints, XSPH viscosity, vorticity confinement, and canonical FNV-1a state hashing.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T18:54:16.002551+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

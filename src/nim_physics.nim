@@ -12,6 +12,10 @@
 ## Layer 5 (soft & fields) provides XPBD soft bodies (Coupled 2x2 Stable Neo-Hookean tets,
 ## singularity-free signed-atan2 dihedral & isometric cloth bending, SpatialHash3D self-collision,
 ## two-way rigid-soft coupling) and compile-time split conservative/dissipative 3D force fields.
+## Layer 6 (fluid) provides generic 3D XPBD-PBF particle fluids (Wendland C2 / Cubic Spline /
+## Poly6+Spiky kernels, Akinci boundary samplers & Psi_b, thread-safe 2-pass parallel CSR
+## neighbor search, Jacobi & Gauss-Seidel solvers, XSPH + vorticity confinement, and
+## deterministic two-way rigid-body coupling).
 
 import ./nim_physics/math/[scalar, vec3, mat3, quat, transform, aabb, inertia]
 import ./nim_physics/[integrators, rotation_dynamics, determinism]
@@ -20,6 +24,7 @@ import ./nim_physics/dynamics/[arena, islands, graph_color, sleeping, contact_ca
 import ./nim_physics/soft/[mesh, spatial_hash, constraints, soft_body, xpbd, coupling]
 import ./nim_physics/fields/fields
 import ./nim_physics/parallel/[pool, hypergraph_color]
+import ./nim_physics/fluid/[kernels, boundary, pbf_solver, fluid_coupling]
 
 export scalar, vec3, mat3, quat, transform, aabb, inertia
 export integrators, rotation_dynamics, determinism
@@ -28,3 +33,4 @@ export arena, islands, graph_color, sleeping, contact_cache, solver, joints, spa
 export mesh, spatial_hash, constraints, soft_body, xpbd, coupling
 export fields
 export pool, hypergraph_color
+export kernels, boundary, pbf_solver, fluid_coupling
