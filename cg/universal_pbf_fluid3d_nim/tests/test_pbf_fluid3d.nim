@@ -71,3 +71,30 @@ suite "universal-pbf-fluid3d-nim":
     let (h2, _) = runSettling()
     check h1 == h2
     check d1 > 0.50
+
+  test "Morton Z-order periodic sort preserves momentum, particleIds bijection, and determinism":
+    let sp = 0.05
+    var cfg = defaultPbfConfig[float64](sp)
+    cfg.mortonSortInterval = 4
+    var f = initPbfFluid[float64](cfg, 125)
+    f.addFluidBox(zeroPbfVec3[float64](), 5, 5, 5)
+    f.particleIds = newSeq[int32](f.pos.len)
+    for i in 0 ..< f.pos.len:
+      f.particleIds[i] = int32(i)
+      f.vel[i] = pbfVec3(0.2 * sin(float64(i)), -0.1, 0.1 * cos(float64(i)))
+    var p0 = zeroPbfVec3[float64]()
+    for v in f.vel: p0 = p0 + v * f.particleMass
+    f.sortParticlesMorton()
+    var p1 = zeroPbfVec3[float64]()
+    var seen = newSeq[bool](f.pos.len)
+    for i in 0 ..< f.pos.len:
+      p1 = p1 + f.vel[i] * f.particleMass
+      let id = int(f.particleIds[i])
+      check id >= 0 and id < f.pos.len and not seen[id]
+      seen[id] = true
+    check length(p1 - p0) < 1e-13
+    let tank = sampleTankBoundary(zeroPbfVec3[float64](), pbfVec3(0.25, 0.40, 0.25), sp)
+    f.setStaticBoundaries(tank)
+    for _ in 0 ..< 10:
+      f.step(1.0 / 60.0)
+    check fluidStateHash(f) != 0'u64

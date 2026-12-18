@@ -1059,6 +1059,161 @@ proc applyJointImpulse3*[T: SomeFloat](
   applyImpulseInternal(art, linkIdx, zeroSpatialVec[T](), T(0), jBody)
 
 # ---------------------------------------------------------------------------
+# Thread-Safe Exact 6x6 Spatial Inverse Inertia K_L & Cross-Link K_{b,a}
+# ---------------------------------------------------------------------------
+
+type
+  Mat6*[T: SomeFloat] = array[6, array[6, T]]
+
+func spatialToArr[T: SomeFloat](v: SpatialVec[T]): array[6, T] {.inline.} =
+  [v.ang.x, v.ang.y, v.ang.z, v.lin.x, v.lin.y, v.lin.z]
+
+func arrToSpatial[T: SomeFloat](a: array[6, T]): SpatialVec[T] {.inline.} =
+  spatialVec(vec3(a[0], a[1], a[2]), vec3(a[3], a[4], a[5]))
+
+func basisSpatial[T: SomeFloat](axis: int): SpatialVec[T] {.inline.} =
+  var a: array[6, T]
+  a[axis] = T(1)
+  arrToSpatial(a)
+
+func mulMat6Vec*[T: SomeFloat](m: Mat6[T]; v: SpatialVec[T]): SpatialVec[T] {.inline.} =
+  ## Multiplies a 6x6 spatial matrix by a spatial vector `[ang, lin]`.
+  let x = spatialToArr(v)
+  var y: array[6, T]
+  for r in 0 ..< 6:
+    var s = T(0)
+    for c in 0 ..< 6:
+      s += m[r][c] * x[c]
+    y[r] = s
+  arrToSpatial(y)
+
+func quadFormMat6*[T: SomeFloat](m: Mat6[T]; v: SpatialVec[T]): T {.inline.} =
+  ## Evaluates the quadratic form `v^T * m * v`.
+  let x = spatialToArr(v)
+  var total = T(0)
+  for r in 0 ..< 6:
+    var s = T(0)
+    for c in 0 ..< 6:
+      s += m[r][c] * x[c]
+    total += x[r] * s
+  total
+
+func crossQuadFormMat6*[T: SomeFloat](m: Mat6[T]; u, v: SpatialVec[T]): T {.inline.} =
+  ## Evaluates the bilinear form `u^T * m * v`.
+  let xu = spatialToArr(u)
+  let xv = spatialToArr(v)
+  var total = T(0)
+  for r in 0 ..< 6:
+    var s = T(0)
+    for c in 0 ..< 6:
+      s += m[r][c] * xv[c]
+    total += xu[r] * s
+  total
+
+proc queryFullTreeImpulseResponse*[T: SomeFloat](
+  art: var Articulation[T];
+  srcLink: int;
+  fLink: SpatialVec[T];
+  outDv: var seq[SpatialVec[T]];
+) =
+  ## Exact O(n) single upward+downward sweep computing `outDv[0..<n]` for all links
+  ## caused by spatial impulse `fLink` on `srcLink`, using cached ABA Pass 2 factors.
+  ## Zero steady-state allocations when `outDv` is pre-sized to `art.links.len`.
+  let n = art.links.len
+  if outDv.len < n:
+    outDv.setLen(n)
+  for i in 0 ..< n:
+    art.fImp[i] = zeroSpatialVec[T]()
+    art.impMu1[i] = T(0)
+    art.impMu3[i] = zeroVec3[T]()
+  var cur = srcLink
+  var first = true
+  while cur >= 0:
+    let link = art.links[cur]
+    let Y = if first: -fLink else: art.fImp[cur]
+    if first:
+      art.fImp[cur] = Y
+    let p = int(link.parent)
+    if cur == 0 and art.floatingBase:
+      break
+    var Yparent = Y
+    case link.jointKind
+    of ajFixed:
+      discard
+    of ajRevolute, ajPrismatic:
+      let S = jointSubspace1(link)
+      let mu = -dot(S, Y)
+      art.impMu1[cur] = mu
+      Yparent = Y + art.U1[cur] * (mu / art.D1[cur])
+    of ajSpherical:
+      let mu3 = -Y.ang
+      art.impMu3[cur] = mu3
+      let dInvMu = art.D3inv[cur] * mu3
+      Yparent = Y + art.U3[cur][0] * dInvMu.x + art.U3[cur][1] * dInvMu.y + art.U3[cur][2] * dInvMu.z
+    if p >= 0:
+      art.fImp[p] = applyForceInv(art.xParent[cur], Yparent)
+    first = false
+    cur = p
+
+  for i in 0 ..< n:
+    let link = art.links[i]
+    if i == 0 and art.floatingBase:
+      outDv[0] = solveChol6(art.cholBase, -art.fImp[0])
+    else:
+      let p = int(link.parent)
+      let dvPrime = if p < 0: zeroSpatialVec[T]() else: applyMotion(art.xParent[i], outDv[p])
+      case link.jointKind
+      of ajFixed:
+        outDv[i] = dvPrime
+      of ajRevolute, ajPrismatic:
+        let dqDelta = (art.impMu1[i] - dot(art.U1[i], dvPrime)) / art.D1[i]
+        outDv[i] = dvPrime + jointSubspace1(link) * dqDelta
+      of ajSpherical:
+        let uDot = vec3(
+          dot(art.U3[i][0], dvPrime),
+          dot(art.U3[i][1], dvPrime),
+          dot(art.U3[i][2], dvPrime),
+        )
+        let dq3 = art.D3inv[i] * (art.impMu3[i] - uDot)
+        outDv[i] = dvPrime + spatialVec(dq3, zeroVec3[T]())
+
+proc precomputeSpatialInvInertia*[T: SomeFloat](
+  art: var Articulation[T];
+  kDiag: var seq[Mat6[T]];
+  kFull: var seq[Mat6[T]];
+  dvBuf: var seq[SpatialVec[T]];
+  computeCrossLinks: bool = true;
+) =
+  ## Precomputes exact 6x6 per-link spatial inverse inertia `kDiag[a]` (and optional
+  ## full `L x L` cross-link block matrix `kFull[b * n + a]` where `dV[b] = K_{b,a} * f_a`)
+  ## from cached ABA Pass 2 factors. Result is 100% read-only for thread-safe parallel
+  ## Pass A fluid coupling. Zero steady-state allocations when buffers are pre-sized.
+  let n = art.links.len
+  if kDiag.len < n:
+    kDiag.setLen(n)
+  if dvBuf.len < n:
+    dvBuf.setLen(n)
+  if computeCrossLinks:
+    if kFull.len < n * n:
+      kFull.setLen(n * n)
+    for a in 0 ..< n:
+      for col in 0 ..< 6:
+        queryFullTreeImpulseResponse(art, a, basisSpatial[T](col), dvBuf)
+        for b in 0 ..< n:
+          let vArr = spatialToArr(dvBuf[b])
+          for r in 0 ..< 6:
+            kFull[b * n + a][r][col] = vArr[r]
+            if a == b:
+              kDiag[a][r][col] = vArr[r]
+  else:
+    for a in 0 ..< n:
+      for col in 0 ..< 6:
+        let dv = querySpatialImpulseResponse(art, a, basisSpatial[T](col))
+        let vArr = spatialToArr(dv)
+        for r in 0 ..< 6:
+          kDiag[a][r][col] = vArr[r]
+
+# ---------------------------------------------------------------------------
 # 3-DOF Spherical Swing-Twist Limit Evaluation (reusing Cartograph widget)
 # ---------------------------------------------------------------------------
 

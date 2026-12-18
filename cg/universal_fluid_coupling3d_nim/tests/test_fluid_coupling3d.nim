@@ -1,0 +1,57 @@
+import std/[unittest, math]
+import fluid_coupling3d_lib
+
+suite "universal-fluid-coupling3d-nim":
+  test "tetrahedral exterior face extraction":
+    # Single tetrahedron has 4 exterior faces
+    let oneTet = @[[0'i32, 1'i32, 2'i32, 3'i32]]
+    check extractTetBoundaryTris(oneTet).len == 4
+    # Two tetrahedra sharing face (0,1,2) have 6 exterior faces
+    let twoTets = @[[0'i32, 1'i32, 2'i32, 3'i32], [0'i32, 2'i32, 1'i32, 4'i32]]
+    check extractTetBoundaryTris(twoTets).len == 6
+
+  test "barycentric Akinci binding, inset, and exact momentum conservation (f32 & f64)":
+    proc runCheck[T: SomeFloat]() =
+      let verts = @[
+        fcVec3(T(0), T(0), T(0)),
+        fcVec3(T(0.1), T(0), T(0)),
+        fcVec3(T(0.1), T(0.1), T(0)),
+        fcVec3(T(0), T(0.1), T(0)),
+      ]
+      let tris = @[[0'i32, 1'i32, 2'i32], [0'i32, 2'i32, 3'i32]]
+      let bnd = buildDeformableSurfaceBinding(verts, tris, T(0.105), T(1000.0), dskTriCentroid, T(0))
+      check bnd.triVerts.len == 2
+      check bnd.restPsi.len == 2
+      for psi in bnd.restPsi:
+        check psi > T(0)
+
+      var samplePos: seq[FcVec3[T]]
+      updateDeformableSamplePositions(bnd, verts, samplePos)
+      check samplePos.len == 2
+
+      let invMass = @[T(2), T(2), T(2), T(2)]
+      # Shared vertices 0 and 2 between tri 0 and tri 1
+      let sVal = computeSharedVertexInvMass(
+        bnd, invMass,
+        @[0'i32, 1'i32],
+        @[fcVec3(T(1), T(0), T(0)), fcVec3(T(1), T(0), T(0))],
+      )
+      check sVal > T(0)
+
+      var pos = verts
+      let imp = fcVec3(T(0.3), T(-0.2), T(0.5))
+      applyCanonicalBarycentricReactions(
+        bnd, invMass,
+        @[FcContactReaction[T](sampleIdx: 0'i32, impulse: imp)],
+        pos,
+      )
+      # Total mass-weighted displacement must equal imp exactly
+      var totalP = zeroFcVec3[T]()
+      for i in 0 ..< pos.len:
+        let m = T(1) / invMass[i]
+        totalP = totalP + (pos[i] - verts[i]) * m
+      let tol = when T is float64: T(1e-14) else: T(1e-6)
+      check length(totalP - imp) < tol
+
+    runCheck[float32]()
+    runCheck[float64]()

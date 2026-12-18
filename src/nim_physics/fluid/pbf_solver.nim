@@ -10,9 +10,9 @@
 ## - Canonical `fluidStateHash` via `determinism.nim` `StateHasher`
 
 import std/math
-import ../math/vec3
+import ../math/[vec3, morton3d]
 import ../determinism
-import ../parallel/pool
+import ../parallel/[pool, radix_sort]
 import ./kernels
 import ./boundary
 
@@ -37,6 +37,7 @@ type
     gravity*: Vec3[T]         ## Default: (0, -9.81, 0)
     enableDomainClamp*: bool  ## Optional safety AABB clamp (default: false)
     domainMin*, domainMax*: Vec3[T]
+    mortonSortInterval*: int  ## Default: 0 (disabled). Recommended: 8 for N >= 4,096.
 
   FluidHashGrid*[T: SomeFloat] = object
     invH*: T
@@ -52,6 +53,11 @@ type
     ffCounts*, ffOff*, ffIdx*: seq[int32]
     sbCounts*, sbOff*, sbIdx*: seq[int32]
     dbCounts*, dbOff*, dbIdx*: seq[int32]
+    mortonEntries*: seq[tuple[key: uint64, idx: int32]]
+    mortonRadixScratch*: seq[tuple[key: uint64, idx: int32]]
+    mortonTmpPos*: seq[Vec3[T]]
+    mortonTmpVel*: seq[Vec3[T]]
+    mortonTmpIds*: seq[int32]
 
   PbfFluidSystem*[T: SomeFloat] = object
     cfg*: PbfConfig[T]
@@ -65,6 +71,8 @@ type
     staticGrid*: FluidHashGrid[T]
     staticGridDirty*: bool
     scratch*: PbfScratch[T]
+    particleIds*: seq[int32]  ## Optional; permuted alongside pos/vel if len == pos.len
+    stepCounter*: int         ## Incremented once per top-level step
 
 func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T] =
   let eps = when T is float32: T(1e-6) else: T(1e-12)
@@ -85,6 +93,7 @@ func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T]
     enableDomainClamp: false,
     domainMin: vec3(T(-1e6), T(-1e6), T(-1e6)),
     domainMax: vec3(T(1e6), T(1e6), T(1e6)),
+    mortonSortInterval: 0,
   )
 
 func nextPow2Fluid(x: int): int {.inline.} =
@@ -359,6 +368,12 @@ proc reserveFluidScratch*[T: SomeFloat](
   f.scratch.dbOff = newSeq[int32](nf + 1)
   f.scratch.dbIdx = newSeqOfCap[int32](min(nf * 32, nf * nd))
 
+  f.scratch.mortonEntries = newSeqOfCap[tuple[key: uint64, idx: int32]](nf)
+  f.scratch.mortonRadixScratch = newSeqOfCap[tuple[key: uint64, idx: int32]](nf)
+  f.scratch.mortonTmpPos = newSeqOfCap[Vec3[T]](nf)
+  f.scratch.mortonTmpVel = newSeqOfCap[Vec3[T]](nf)
+  f.scratch.mortonTmpIds = newSeqOfCap[int32](nf)
+
 proc initPbfFluid*[T: SomeFloat](
   cfg: PbfConfig[T] = defaultPbfConfig[T]();
   particleCap: int = 1024;
@@ -425,9 +440,108 @@ proc appendStaticBoundaries*[T: SomeFloat](f: var PbfFluidSystem[T]; pts: openAr
     f.staticGrid = initFluidHashGrid[T](f.kernel.h, max(256, f.staticBoundaryPos.len))
   f.staticGridDirty = true
 
+func mortonEntryKey(item: tuple[key: uint64, idx: int32]): uint64 {.nimcall, gcsafe.} =
+  item.key
+
+proc sortParticlesMorton*[T: SomeFloat](f: var PbfFluidSystem[T]) =
+  ## Reorders fluid particles (`pos`, `vel`, and optional `particleIds`) along a
+  ## 3D Morton Z-order curve using cell coordinates relative to the current AABB minimum.
+  ## Uses deterministic 64-bit LSD radix sort with zero steady-state allocations.
+  let n = f.pos.len
+  if n <= 1:
+    return
+  let invH = f.kernel.invH
+  var minX = int32(floor(f.pos[0].x * invH))
+  var minY = int32(floor(f.pos[0].y * invH))
+  var minZ = int32(floor(f.pos[0].z * invH))
+  for i in 1 ..< n:
+    let ix = int32(floor(f.pos[i].x * invH))
+    let iy = int32(floor(f.pos[i].y * invH))
+    let iz = int32(floor(f.pos[i].z * invH))
+    if ix < minX: minX = ix
+    if iy < minY: minY = iy
+    if iz < minZ: minZ = iz
+
+  if f.scratch.mortonEntries.len != n:
+    f.scratch.mortonEntries.setLen(n)
+  if f.scratch.mortonRadixScratch.len < n:
+    f.scratch.mortonRadixScratch.setLen(n)
+  if f.scratch.mortonTmpPos.len < n:
+    f.scratch.mortonTmpPos.setLen(n)
+  if f.scratch.mortonTmpVel.len < n:
+    f.scratch.mortonTmpVel.setLen(n)
+
+  for i in 0 ..< n:
+    let ix = int32(floor(f.pos[i].x * invH))
+    let iy = int32(floor(f.pos[i].y * invH))
+    let iz = int32(floor(f.pos[i].z * invH))
+    f.scratch.mortonEntries[i] = (mortonCellKeyRelative(ix, iy, iz, minX, minY, minZ), int32(i))
+
+  radixSortByKey(f.scratch.mortonEntries, f.scratch.mortonRadixScratch, mortonEntryKey)
+
+  for i in 0 ..< n:
+    let src = int(f.scratch.mortonEntries[i].idx)
+    f.scratch.mortonTmpPos[i] = f.pos[src]
+    f.scratch.mortonTmpVel[i] = f.vel[src]
+  for i in 0 ..< n:
+    f.pos[i] = f.scratch.mortonTmpPos[i]
+    f.vel[i] = f.scratch.mortonTmpVel[i]
+
+  if f.particleIds.len == n:
+    if f.scratch.mortonTmpIds.len < n:
+      f.scratch.mortonTmpIds.setLen(n)
+    for i in 0 ..< n:
+      let src = int(f.scratch.mortonEntries[i].idx)
+      f.scratch.mortonTmpIds[i] = f.particleIds[src]
+    for i in 0 ..< n:
+      f.particleIds[i] = f.scratch.mortonTmpIds[i]
+
+proc sortStaticBoundariesMortonInternal[T: SomeFloat](f: var PbfFluidSystem[T]) =
+  let n = f.staticBoundaryPos.len
+  if n <= 1:
+    return
+  let invH = f.kernel.invH
+  var minX = int32(floor(f.staticBoundaryPos[0].x * invH))
+  var minY = int32(floor(f.staticBoundaryPos[0].y * invH))
+  var minZ = int32(floor(f.staticBoundaryPos[0].z * invH))
+  for i in 1 ..< n:
+    let ix = int32(floor(f.staticBoundaryPos[i].x * invH))
+    let iy = int32(floor(f.staticBoundaryPos[i].y * invH))
+    let iz = int32(floor(f.staticBoundaryPos[i].z * invH))
+    if ix < minX: minX = ix
+    if iy < minY: minY = iy
+    if iz < minZ: minZ = iz
+
+  var entries = newSeq[tuple[key: uint64, idx: int32]](n)
+  var scratch = newSeq[tuple[key: uint64, idx: int32]](n)
+  for i in 0 ..< n:
+    let ix = int32(floor(f.staticBoundaryPos[i].x * invH))
+    let iy = int32(floor(f.staticBoundaryPos[i].y * invH))
+    let iz = int32(floor(f.staticBoundaryPos[i].z * invH))
+    entries[i] = (mortonCellKeyRelative(ix, iy, iz, minX, minY, minZ), int32(i))
+
+  radixSortByKey(entries, scratch, mortonEntryKey)
+
+  var newPos = newSeq[Vec3[T]](n)
+  var newPsi = newSeq[T](n)
+  for i in 0 ..< n:
+    let src = int(entries[i].idx)
+    newPos[i] = f.staticBoundaryPos[src]
+    newPsi[i] = f.staticBoundaryPsi[src]
+  f.staticBoundaryPos = newPos
+  f.staticBoundaryPsi = newPsi
+
+proc sortStaticBoundariesMorton*[T: SomeFloat](f: var PbfFluidSystem[T]) =
+  ## Reorders static boundary particles (`staticBoundaryPos` and `staticBoundaryPsi`)
+  ## along a 3D Morton Z-order curve and marks the static grid dirty.
+  sortStaticBoundariesMortonInternal(f)
+  f.staticGridDirty = true
+
 proc refreshStaticGridIfDirty*[T: SomeFloat](f: var PbfFluidSystem[T]) =
   if f.staticGridDirty:
     if f.staticBoundaryPos.len > 0:
+      if f.cfg.mortonSortInterval > 0:
+        sortStaticBoundariesMortonInternal(f)
       if f.staticGrid.tableSize < f.staticBoundaryPos.len * 2:
         f.staticGrid = initFluidHashGrid[T](f.kernel.h, f.staticBoundaryPos.len)
       f.staticGrid.rebuildFluidGrid(f.staticBoundaryPos)
@@ -623,6 +737,9 @@ proc stepImpl[T: SomeFloat](f: var PbfFluidSystem[T]; dt: T; poolPtr: ptr ForkJo
 
   f.ensureFluidScratch()
   f.refreshStaticGridIfDirty()
+  if f.cfg.mortonSortInterval > 0 and (f.stepCounter mod f.cfg.mortonSortInterval) == 0:
+    f.sortParticlesMorton()
+  inc f.stepCounter
   if f.fluidGrid.tableSize < nf * 2:
     f.fluidGrid = initFluidHashGrid[T](f.kernel.h, nf)
 

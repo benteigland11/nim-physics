@@ -49,12 +49,18 @@ type
     gravity*: PbfVec3[T]
     enableDomainClamp*: bool
     domainMin*, domainMax*: PbfVec3[T]
+    mortonSortInterval*: int
 
   PbfScratch*[T: SomeFloat] = object
     pred*, dp*, vort*: seq[PbfVec3[T]]
     lam*, dLam*, rho*, vortMag*: seq[T]
     ffCounts*, ffOff*, ffIdx*: seq[int32]
     sbCounts*, sbOff*, sbIdx*: seq[int32]
+    mortonEntries*: seq[tuple[key: uint64, idx: int32]]
+    mortonRadixScratch*: seq[tuple[key: uint64, idx: int32]]
+    mortonTmpPos*: seq[PbfVec3[T]]
+    mortonTmpVel*: seq[PbfVec3[T]]
+    mortonTmpIds*: seq[int32]
 
   PbfFluidSystem*[T: SomeFloat] = object
     cfg*: PbfConfig[T]
@@ -66,6 +72,8 @@ type
     fluidGrid*, staticGrid*: FluidHashGrid[T]
     staticGridDirty*: bool
     scratch*: PbfScratch[T]
+    particleIds*: seq[int32]
+    stepCounter*: int
 
 # --- 3D Vector Math ---
 
@@ -485,6 +493,7 @@ func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T]
     enableDomainClamp: false,
     domainMin: pbfVec3(T(-1e6), T(-1e6), T(-1e6)),
     domainMax: pbfVec3(T(1e6), T(1e6), T(1e6)),
+    mortonSortInterval: 0,
   )
 
 func reserveFluidScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; maxFluid, maxStaticB: int) =
@@ -506,6 +515,11 @@ func reserveFluidScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; maxFluid, maxS
   f.scratch.sbCounts = newSeq[int32](nf)
   f.scratch.sbOff = newSeq[int32](nf + 1)
   f.scratch.sbIdx = newSeqOfCap[int32](nf * 32)
+  f.scratch.mortonEntries = newSeqOfCap[tuple[key: uint64, idx: int32]](nf)
+  f.scratch.mortonRadixScratch = newSeqOfCap[tuple[key: uint64, idx: int32]](nf)
+  f.scratch.mortonTmpPos = newSeqOfCap[PbfVec3[T]](nf)
+  f.scratch.mortonTmpVel = newSeqOfCap[PbfVec3[T]](nf)
+  f.scratch.mortonTmpIds = newSeqOfCap[int32](nf)
 
 func initPbfFluid*[T: SomeFloat](
   cfg: PbfConfig[T] = defaultPbfConfig[T]();
@@ -565,6 +579,171 @@ func setStaticBoundaries*[T: SomeFloat](f: var PbfFluidSystem[T]; pts: openArray
     f.staticGrid = initFluidHashGrid[T](f.kernel.h, max(256, f.staticBoundaryPos.len))
   f.staticGridDirty = true
 
+
+# --- Self-Contained 21-bit 3D Morton Z-Order & 64-bit LSD Radix Sort ---
+
+const
+  PbfMortonMaxCoord = 0x1FFFFF'u32
+
+func buildPbfMortonLut8(): array[256, uint32] =
+  for v in 0 ..< 256:
+    var outBits = 0'u32
+    for b in 0 ..< 8:
+      if ((v shr b) and 1) != 0:
+        outBits = outBits or (1'u32 shl (3 * b))
+    result[v] = outBits
+
+const
+  PbfMortonLut8 = buildPbfMortonLut8()
+
+func pbfSplitBy3(v: uint32): uint64 {.inline.} =
+  let u = v and PbfMortonMaxCoord
+  uint64(PbfMortonLut8[u and 0xFF'u32]) or
+    (uint64(PbfMortonLut8[(u shr 8) and 0xFF'u32]) shl 24) or
+    (uint64(PbfMortonLut8[(u shr 16) and 0x1F'u32]) shl 48)
+
+func pbfClampRel(v, minV: int32): uint32 {.inline.} =
+  let diff = int64(v) - int64(minV)
+  if diff <= 0'i64: 0'u32
+  elif diff >= int64(PbfMortonMaxCoord): PbfMortonMaxCoord
+  else: uint32(diff)
+
+func pbfMortonCellKeyRel(ix, iy, iz, minX, minY, minZ: int32): uint64 {.inline.} =
+  pbfSplitBy3(pbfClampRel(ix, minX)) or
+    (pbfSplitBy3(pbfClampRel(iy, minY)) shl 1) or
+    (pbfSplitBy3(pbfClampRel(iz, minZ)) shl 2)
+
+func pbfRadixSortMorton(
+  items: var seq[tuple[key: uint64, idx: int32]];
+  scratch: var seq[tuple[key: uint64, idx: int32]];
+) =
+  let n = items.len
+  if n <= 1:
+    return
+  var counts: array[8, array[256, int]]
+  for i in 0 ..< n:
+    let k = items[i].key
+    inc counts[0][int(k and 0xFF'u64)]
+    inc counts[1][int((k shr 8) and 0xFF'u64)]
+    inc counts[2][int((k shr 16) and 0xFF'u64)]
+    inc counts[3][int((k shr 24) and 0xFF'u64)]
+    inc counts[4][int((k shr 32) and 0xFF'u64)]
+    inc counts[5][int((k shr 40) and 0xFF'u64)]
+    inc counts[6][int((k shr 48) and 0xFF'u64)]
+    inc counts[7][int((k shr 56) and 0xFF'u64)]
+  if scratch.len < n:
+    scratch.setLen(n)
+  let firstKey = items[0].key
+  var srcIsItems = true
+  for b in 0 ..< 8:
+    let shift = b * 8
+    let firstByte = int((firstKey shr shift) and 0xFF'u64)
+    if counts[b][firstByte] == n:
+      continue
+    var offsets: array[256, int]
+    var sum = 0
+    for c in 0 ..< 256:
+      offsets[c] = sum
+      sum += counts[b][c]
+    if srcIsItems:
+      for i in 0 ..< n:
+        let bucket = int((items[i].key shr shift) and 0xFF'u64)
+        scratch[offsets[bucket]] = items[i]
+        inc offsets[bucket]
+    else:
+      for i in 0 ..< n:
+        let bucket = int((scratch[i].key shr shift) and 0xFF'u64)
+        items[offsets[bucket]] = scratch[i]
+        inc offsets[bucket]
+    srcIsItems = not srcIsItems
+  if not srcIsItems:
+    for i in 0 ..< n:
+      items[i] = scratch[i]
+
+func sortParticlesMorton*[T: SomeFloat](f: var PbfFluidSystem[T]) =
+  ## Reorders fluid particles (pos, vel, and optional particleIds) in 3D Morton Z-order
+  ## using deterministic 64-bit LSD radix sort with zero steady-state allocations.
+  let n = f.pos.len
+  if n <= 1:
+    return
+  let invH = f.kernel.invH
+  var minX = int32(floor(f.pos[0].x * invH))
+  var minY = int32(floor(f.pos[0].y * invH))
+  var minZ = int32(floor(f.pos[0].z * invH))
+  for i in 1 ..< n:
+    let ix = int32(floor(f.pos[i].x * invH))
+    let iy = int32(floor(f.pos[i].y * invH))
+    let iz = int32(floor(f.pos[i].z * invH))
+    if ix < minX: minX = ix
+    if iy < minY: minY = iy
+    if iz < minZ: minZ = iz
+  if f.scratch.mortonEntries.len != n:
+    f.scratch.mortonEntries.setLen(n)
+  if f.scratch.mortonRadixScratch.len < n:
+    f.scratch.mortonRadixScratch.setLen(n)
+  if f.scratch.mortonTmpPos.len < n:
+    f.scratch.mortonTmpPos.setLen(n)
+  if f.scratch.mortonTmpVel.len < n:
+    f.scratch.mortonTmpVel.setLen(n)
+  for i in 0 ..< n:
+    let ix = int32(floor(f.pos[i].x * invH))
+    let iy = int32(floor(f.pos[i].y * invH))
+    let iz = int32(floor(f.pos[i].z * invH))
+    f.scratch.mortonEntries[i] = (pbfMortonCellKeyRel(ix, iy, iz, minX, minY, minZ), int32(i))
+  pbfRadixSortMorton(f.scratch.mortonEntries, f.scratch.mortonRadixScratch)
+  for i in 0 ..< n:
+    let src = int(f.scratch.mortonEntries[i].idx)
+    f.scratch.mortonTmpPos[i] = f.pos[src]
+    f.scratch.mortonTmpVel[i] = f.vel[src]
+  for i in 0 ..< n:
+    f.pos[i] = f.scratch.mortonTmpPos[i]
+    f.vel[i] = f.scratch.mortonTmpVel[i]
+  if f.particleIds.len == n:
+    if f.scratch.mortonTmpIds.len < n:
+      f.scratch.mortonTmpIds.setLen(n)
+    for i in 0 ..< n:
+      let src = int(f.scratch.mortonEntries[i].idx)
+      f.scratch.mortonTmpIds[i] = f.particleIds[src]
+    for i in 0 ..< n:
+      f.particleIds[i] = f.scratch.mortonTmpIds[i]
+
+func sortStaticBoundariesMortonInternal[T: SomeFloat](f: var PbfFluidSystem[T]) =
+  let n = f.staticBoundaryPos.len
+  if n <= 1:
+    return
+  let invH = f.kernel.invH
+  var minX = int32(floor(f.staticBoundaryPos[0].x * invH))
+  var minY = int32(floor(f.staticBoundaryPos[0].y * invH))
+  var minZ = int32(floor(f.staticBoundaryPos[0].z * invH))
+  for i in 1 ..< n:
+    let ix = int32(floor(f.staticBoundaryPos[i].x * invH))
+    let iy = int32(floor(f.staticBoundaryPos[i].y * invH))
+    let iz = int32(floor(f.staticBoundaryPos[i].z * invH))
+    if ix < minX: minX = ix
+    if iy < minY: minY = iy
+    if iz < minZ: minZ = iz
+  var entries = newSeq[tuple[key: uint64, idx: int32]](n)
+  var scratch = newSeq[tuple[key: uint64, idx: int32]](n)
+  for i in 0 ..< n:
+    let ix = int32(floor(f.staticBoundaryPos[i].x * invH))
+    let iy = int32(floor(f.staticBoundaryPos[i].y * invH))
+    let iz = int32(floor(f.staticBoundaryPos[i].z * invH))
+    entries[i] = (pbfMortonCellKeyRel(ix, iy, iz, minX, minY, minZ), int32(i))
+  pbfRadixSortMorton(entries, scratch)
+  var newPos = newSeq[PbfVec3[T]](n)
+  var newPsi = newSeq[T](n)
+  for i in 0 ..< n:
+    let src = int(entries[i].idx)
+    newPos[i] = f.staticBoundaryPos[src]
+    newPsi[i] = f.staticBoundaryPsi[src]
+  f.staticBoundaryPos = newPos
+  f.staticBoundaryPsi = newPsi
+
+func sortStaticBoundariesMorton*[T: SomeFloat](f: var PbfFluidSystem[T]) =
+  ## Reorders static boundary particles in 3D Morton Z-order and marks the static grid dirty.
+  sortStaticBoundariesMortonInternal(f)
+  f.staticGridDirty = true
+
 func ensureScratch[T: SomeFloat](f: var PbfFluidSystem[T]) =
   let nf = f.pos.len
   if f.scratch.pred.len < nf: f.scratch.pred.setLen(nf)
@@ -586,10 +765,15 @@ func step*[T: SomeFloat](f: var PbfFluidSystem[T]; dt: T) =
   f.ensureScratch()
   if f.staticGridDirty:
     if f.staticBoundaryPos.len > 0:
+      if f.cfg.mortonSortInterval > 0:
+        sortStaticBoundariesMortonInternal(f)
       if f.staticGrid.tableSize < f.staticBoundaryPos.len * 2:
         f.staticGrid = initFluidHashGrid[T](f.kernel.h, f.staticBoundaryPos.len)
       f.staticGrid.rebuildFluidGrid(f.staticBoundaryPos)
     f.staticGridDirty = false
+  if f.cfg.mortonSortInterval > 0 and (f.stepCounter mod f.cfg.mortonSortInterval) == 0:
+    f.sortParticlesMorton()
+  inc f.stepCounter
   if f.fluidGrid.tableSize < nf * 2:
     f.fluidGrid = initFluidHashGrid[T](f.kernel.h, nf)
 

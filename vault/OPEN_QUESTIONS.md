@@ -490,3 +490,15 @@ Frozen in `059-slice15-preflight.md` and empirically verified on Nim 2.4.4 (Rele
 - Implement `universal-morton3d-nim` v1.0.0 + `src/nim_physics/math/morton3d.nim`, periodic Morton Z-sort in `pbf_solver.nim`, `precomputeSpatialInvInertia` in `articulation.nim`, and `FluidSoftCoupler[T]` / `FluidArticulationCoupler[T]` in `src/nim_physics/fluid/fluid_multiphysics.nim` (+ umbrella exports).
 - Verify `MRT-1..3`, `FSC-1..5`, `FAC-1..4` and all existing `nimble test` suites across `f32`/`f64`/ARC/ORC.
 - Validate & check in Cartograph widgets (`universal-morton3d-nim` v1.0.0; evaluate `universal-fluid-coupling3d-nim` v1.0.0 after gates pass).
+
+## Done: Cycle 59 (Slot 3) — Build Slice 15 (Morton Z-Order Fluid Locality & Two-Way Fluid–Soft / Fluid–Articulation Coupling)
+
+Verified in `060-slice15-build-results.md`:
+- Implemented `universal-morton3d-nim` v1.0.0 + `src/nim_physics/math/morton3d.nim`, periodic Morton Z-sort + `particleIds` in `pbf_solver.nim`, `Mat6[T]` + `precomputeSpatialInvInertia` in `articulation.nim`, and `FluidSoftCoupler[T]` / `FluidArticulationCoupler[T]` in `src/nim_physics/fluid/fluid_multiphysics.nim`.
+- Passed **16/16 `nimble test` suites** (preserving all Slice 14 golden hashes) and all 12 Slice 15 gates (`MRT-1..3`, `FSC-1..5`, `FAC-1..4`) across `float32`/`float64`, Debug, Release ARC, and Release ORC with `0.00 allocs/step` and 100% bitwise-exact `serial = T1 = T2 = T4 = T8` hashes.
+- Upgraded `universal-pbf-fluid3d-nim` to v1.1.0 and extracted `universal-fluid-coupling3d-nim` v1.0.0 (all 3 widgets validated with 0 warnings and checked in).
+
+### Next Queue (Cycles 60–62 -> Build Slice 16)
+1. **Unified 4-Paradigm Multi-Physics Orchestrator:** Single coupled `step` combining Rigid + Soft + Articulation + Fluid in one shared dynamic-boundary pressure solve (zero steady-state allocs, bitwise-exact `T=1..8`).
+2. **Akinci Boundary Viscosity / Hydrodynamic Drag & Large-Scale Morton Benchmarks ($N = 8,192..32,768$):** Add tangential fluid-solid boundary viscosity and benchmark Morton Z-order cache locality speedup in `benchmarks/bench_suite.nim`.
+3. **Rigid–Soft–Articulation Cross-Coupling / Broadphase Integration:** Direct Soft $\leftrightarrow$ Articulation contact coupling alongside Fluid coupling.

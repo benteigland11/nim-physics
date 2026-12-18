@@ -1,0 +1,367 @@
+## Pure-Nim, zero-dependency generic 3D barycentric Akinci deformable surface
+## sampling and canonical reaction reduction over `T: SomeFloat`.
+##
+## Features:
+## - Automatic exterior surface triangle extraction from tetrahedral meshes
+## - Barycentric surface sample construction (triangle centroid or surface vertex)
+## - Configurable inward-normal hydrodynamic inset (e.g. 0.5 * spacing for solids, 0.0 for shells)
+## - O(N) spatial-hash Akinci et al. (2012) effective boundary mass `Psi_b` (Wendland C2)
+## - Exact shared-vertex generalized inverse mass evaluation & canonical barycentric
+##   reaction distribution (exact linear momentum conservation)
+
+import std/[math, algorithm]
+
+type
+  FcVec3*[T: SomeFloat] = object
+    x*, y*, z*: T
+
+  DeformableSampleKind* = enum
+    dskTriCentroid
+    dskVertex
+
+  DeformableSurfaceBinding*[T: SomeFloat] = object
+    kind*: DeformableSampleKind
+    triVerts*: seq[array[3, int32]]
+    baryWeights*: seq[array[3, T]]
+    restPsi*: seq[T]
+    insetDistance*: T
+
+  FcContactReaction*[T: SomeFloat] = object
+    sampleIdx*: int32
+    impulse*: FcVec3[T]
+
+func fcVec3*[T: SomeFloat](x, y, z: T): FcVec3[T] {.inline.} =
+  FcVec3[T](x: x, y: y, z: z)
+
+func zeroFcVec3*[T: SomeFloat](): FcVec3[T] {.inline.} =
+  FcVec3[T](x: T(0), y: T(0), z: T(0))
+
+func `+`*[T: SomeFloat](a, b: FcVec3[T]): FcVec3[T] {.inline.} =
+  FcVec3[T](x: a.x + b.x, y: a.y + b.y, z: a.z + b.z)
+
+func `-`*[T: SomeFloat](a, b: FcVec3[T]): FcVec3[T] {.inline.} =
+  FcVec3[T](x: a.x - b.x, y: a.y - b.y, z: a.z - b.z)
+
+func `-`*[T: SomeFloat](a: FcVec3[T]): FcVec3[T] {.inline.} =
+  FcVec3[T](x: -a.x, y: -a.y, z: -a.z)
+
+func `*`*[T: SomeFloat](a: FcVec3[T]; s: T): FcVec3[T] {.inline.} =
+  FcVec3[T](x: a.x * s, y: a.y * s, z: a.z * s)
+
+func dot*[T: SomeFloat](a, b: FcVec3[T]): T {.inline.} =
+  a.x * b.x + a.y * b.y + a.z * b.z
+
+func cross*[T: SomeFloat](a, b: FcVec3[T]): FcVec3[T] {.inline.} =
+  FcVec3[T](
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  )
+
+func lengthSq*[T: SomeFloat](a: FcVec3[T]): T {.inline.} =
+  dot(a, a)
+
+func length*[T: SomeFloat](a: FcVec3[T]): T {.inline.} =
+  sqrt(lengthSq(a))
+
+func evalWendlandC2*[T: SomeFloat](r, h: T): T {.inline.} =
+  ## Normalized 3D Wendland C2 kernel W(r, h) with compact support [0, h].
+  if r >= h or h <= T(0):
+    return T(0)
+  let q = r / h
+  let u = T(1) - q
+  let u2 = u * u
+  let c = T(21) / (T(2) * T(PI) * h * h * h)
+  c * u2 * u2 * (T(1) + T(4) * q)
+
+func nextPow2Fc(x: int): int {.inline.} =
+  var p = 64
+  while p < x:
+    p = p shl 1
+  p
+
+func hashCellFc(ix, iy, iz: int32; mask: uint32): int {.inline.} =
+  let h = (uint32(ix) * 73856093'u32) xor
+          (uint32(iy) * 19349663'u32) xor
+          (uint32(iz) * 83492791'u32)
+  int(h and mask)
+
+func computeAkinciPsiWendland*[T: SomeFloat](
+  pts: openArray[FcVec3[T]];
+  supportRadius: T;
+  restDensity: T;
+): seq[T] =
+  ## O(N) power-of-two spatial hash computation of Akinci et al. (2012)
+  ## effective boundary particle mass: Psi_b = restDensity / sum_l W(|x_b - x_l|, h).
+  let n = pts.len
+  result = newSeq[T](n)
+  if n == 0 or supportRadius <= T(0):
+    return
+  let invH = T(1) / supportRadius
+  let h2 = supportRadius * supportRadius
+  let tSize = nextPow2Fc(max(256, n * 2))
+  let mask = uint32(tSize - 1)
+  var cellStarts = newSeq[int32](tSize + 1)
+  var cellIdx = newSeq[int32](n)
+  var entries = newSeq[int32](n)
+
+  for i in 0 ..< n:
+    let hc = hashCellFc(
+      int32(floor(pts[i].x * invH)),
+      int32(floor(pts[i].y * invH)),
+      int32(floor(pts[i].z * invH)),
+      mask,
+    )
+    cellIdx[i] = int32(hc)
+    inc cellStarts[hc]
+
+  var sum = 0'i32
+  for c in 0 ..< tSize:
+    let cnt = cellStarts[c]
+    cellStarts[c] = sum
+    sum += cnt
+  cellStarts[tSize] = sum
+
+  var cursor = cellStarts
+  for i in 0 ..< n:
+    let hc = int(cellIdx[i])
+    entries[cursor[hc]] = int32(i)
+    inc cursor[hc]
+
+  for i in 0 ..< n:
+    let pi = pts[i]
+    let cx = int32(floor(pi.x * invH))
+    let cy = int32(floor(pi.y * invH))
+    let cz = int32(floor(pi.z * invH))
+    var seenBuckets: array[27, int32]
+    var nSeen = 0
+    var wSum = T(0)
+    for dz in -1'i32 .. 1'i32:
+      for dy in -1'i32 .. 1'i32:
+        for dx in -1'i32 .. 1'i32:
+          let hc = int32(hashCellFc(cx + dx, cy + dy, cz + dz, mask))
+          var dup = false
+          for s in 0 ..< nSeen:
+            if seenBuckets[s] == hc:
+              dup = true
+              break
+          if dup:
+            continue
+          seenBuckets[nSeen] = hc
+          inc nSeen
+          for k in int(cellStarts[hc]) ..< int(cellStarts[hc + 1]):
+            let j = int(entries[k])
+            let d2 = lengthSq(pi - pts[j])
+            if d2 < h2:
+              wSum += evalWendlandC2(sqrt(d2), supportRadius)
+    if wSum > T(0):
+      result[i] = restDensity / wSum
+
+func extractTetBoundaryTris*(tets: openArray[array[4, int32]]): seq[array[3, int32]] =
+  ## Extracts exterior boundary surface triangles from a tetrahedral mesh (faces shared
+  ## by exactly one tetrahedron).
+  let nTets = tets.len
+  if nTets == 0:
+    return @[]
+  type FaceKey = object
+    k0, k1, k2: int32
+    tri: array[3, int32]
+  var faces = newSeqOfCap[FaceKey](nTets * 4)
+  const localFaces = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]]
+  for ti in 0 ..< nTets:
+    let v = tets[ti]
+    for lf in localFaces:
+      let a = v[lf[0]]
+      let b = v[lf[1]]
+      let c = v[lf[2]]
+      var s0 = a; var s1 = b; var s2 = c
+      if s0 > s1: swap(s0, s1)
+      if s1 > s2: swap(s1, s2)
+      if s0 > s1: swap(s0, s1)
+      faces.add(FaceKey(k0: s0, k1: s1, k2: s2, tri: [a, b, c]))
+  faces.sort(proc(x, y: FaceKey): int =
+    if x.k0 != y.k0: return cmp(x.k0, y.k0)
+    if x.k1 != y.k1: return cmp(x.k1, y.k1)
+    cmp(x.k2, y.k2)
+  )
+  result = @[]
+  var i = 0
+  while i < faces.len:
+    var j = i + 1
+    while j < faces.len and
+          faces[j].k0 == faces[i].k0 and
+          faces[j].k1 == faces[i].k1 and
+          faces[j].k2 == faces[i].k2:
+      inc j
+    if j - i == 1:
+      result.add(faces[i].tri)
+    i = j
+
+func computeCentroid[T: SomeFloat](verts: openArray[FcVec3[T]]): FcVec3[T] {.inline.} =
+  if verts.len == 0:
+    return zeroFcVec3[T]()
+  var acc = zeroFcVec3[T]()
+  for p in verts:
+    acc = acc + p
+  acc * (T(1) / T(verts.len))
+
+func triInsetOffset[T: SomeFloat](p0, p1, p2, centroid: FcVec3[T]; inset: T): FcVec3[T] {.inline.} =
+  if inset <= T(0):
+    return zeroFcVec3[T]()
+  let nRaw = cross(p1 - p0, p2 - p0)
+  let nLen = length(nRaw)
+  let epsN = when T is float32: T(1e-7) else: T(1e-12)
+  if nLen <= epsN:
+    return zeroFcVec3[T]()
+  var nUnit = nRaw * (T(1) / nLen)
+  let mid = (p0 + p1 + p2) * (T(1) / T(3))
+  if dot(nUnit, mid - centroid) < T(0):
+    nUnit = -nUnit
+  -nUnit * inset
+
+func buildDeformableSurfaceBinding*[T: SomeFloat](
+  verts: openArray[FcVec3[T]];
+  surfaceTris: openArray[array[3, int32]];
+  supportRadius: T;
+  restDensity: T;
+  kind: DeformableSampleKind = dskTriCentroid;
+  insetDistance: T = T(0);
+): DeformableSurfaceBinding[T] =
+  ## Builds a barycentric Akinci surface binding from vertex positions and surface triangles.
+  result.kind = kind
+  result.insetDistance = max(T(0), insetDistance)
+  let centroid = computeCentroid(verts)
+  var restPts: seq[FcVec3[T]] = @[]
+
+  case kind
+  of dskTriCentroid:
+    let third = T(1) / T(3)
+    result.triVerts.setLen(surfaceTris.len)
+    result.baryWeights.setLen(surfaceTris.len)
+    restPts.setLen(surfaceTris.len)
+    for t in 0 ..< surfaceTris.len:
+      let tr = surfaceTris[t]
+      result.triVerts[t] = tr
+      result.baryWeights[t] = [third, third, third]
+      let p0 = verts[tr[0]]
+      let p1 = verts[tr[1]]
+      let p2 = verts[tr[2]]
+      restPts[t] = (p0 + p1 + p2) * third + triInsetOffset(p0, p1, p2, centroid, result.insetDistance)
+  of dskVertex:
+    var seen = newSeq[bool](verts.len)
+    var sVerts: seq[int32] = @[]
+    for tr in surfaceTris:
+      for k in 0 ..< 3:
+        let vi = int(tr[k])
+        if vi >= 0 and vi < seen.len and not seen[vi]:
+          seen[vi] = true
+          sVerts.add(tr[k])
+    result.triVerts.setLen(sVerts.len)
+    result.baryWeights.setLen(sVerts.len)
+    restPts.setLen(sVerts.len)
+    for i in 0 ..< sVerts.len:
+      let vi = sVerts[i]
+      result.triVerts[i] = [vi, vi, vi]
+      result.baryWeights[i] = [T(1), T(0), T(0)]
+      var p = verts[vi]
+      if result.insetDistance > T(0):
+        let d = p - centroid
+        let dl = length(d)
+        if dl > result.insetDistance:
+          p = p - d * (result.insetDistance / dl)
+      restPts[i] = p
+
+  result.restPsi = computeAkinciPsiWendland(restPts, supportRadius, restDensity)
+
+func updateDeformableSamplePositions*[T: SomeFloat](
+  binding: DeformableSurfaceBinding[T];
+  verts: openArray[FcVec3[T]];
+  outPositions: var seq[FcVec3[T]];
+) =
+  ## Recomputes world-space boundary sample positions from current deformed vertex positions.
+  ## Zero steady-state allocations when `outPositions` is pre-sized.
+  let n = binding.triVerts.len
+  if outPositions.len != n:
+    outPositions.setLen(n)
+  let inset = binding.insetDistance
+  let centroid = if inset > T(0): computeCentroid(verts) else: zeroFcVec3[T]()
+  for i in 0 ..< n:
+    let tr = binding.triVerts[i]
+    let bw = binding.baryWeights[i]
+    let p0 = verts[tr[0]]
+    let p1 = verts[tr[1]]
+    let p2 = verts[tr[2]]
+    var pos = p0 * bw[0] + p1 * bw[1] + p2 * bw[2]
+    if inset > T(0):
+      if binding.kind == dskTriCentroid:
+        pos = pos + triInsetOffset(p0, p1, p2, centroid, inset)
+      else:
+        let d = pos - centroid
+        let dl = length(d)
+        if dl > inset:
+          pos = pos - d * (inset / dl)
+    outPositions[i] = pos
+
+func computeSharedVertexInvMass*[T: SomeFloat](
+  binding: DeformableSurfaceBinding[T];
+  invMass: openArray[T];
+  sampleIndices: openArray[int32];
+  sampleGrads: openArray[FcVec3[T]];
+  maxStackVerts: static[int] = 32;
+): T =
+  ## Evaluates exact shared-vertex generalized inverse mass:
+  ##   S = sum_{unique vertex v} invMass[v] * || sum_{s touching v} (-w_{s,v} * g_s) ||^2
+  ## using a stack buffer for up to `maxStackVerts` unique vertices (zero heap allocations).
+  var tVert: array[maxStackVerts, int32]
+  var tGrad: array[maxStackVerts, FcVec3[T]]
+  var nTouched = 0
+  var sumG = T(0)
+  let count = min(sampleIndices.len, sampleGrads.len)
+  for k in 0 ..< count:
+    let si = int(sampleIndices[k])
+    let g = sampleGrads[k]
+    let tr = binding.triVerts[si]
+    let bw = binding.baryWeights[si]
+    for m in 0 ..< 3:
+      let wv = bw[m]
+      if wv <= T(0): continue
+      let vi = tr[m]
+      let im = invMass[vi]
+      if im <= T(0): continue
+      let gv = g * (-wv)
+      var found = -1
+      for t in 0 ..< nTouched:
+        if tVert[t] == vi:
+          found = t
+          break
+      if found >= 0:
+        tGrad[found] = tGrad[found] + gv
+      elif nTouched < maxStackVerts:
+        tVert[nTouched] = vi
+        tGrad[nTouched] = gv
+        inc nTouched
+      else:
+        sumG += im * lengthSq(gv)
+  for t in 0 ..< nTouched:
+    sumG += invMass[tVert[t]] * lengthSq(tGrad[t])
+  sumG
+
+func applyCanonicalBarycentricReactions*[T: SomeFloat](
+  binding: DeformableSurfaceBinding[T];
+  invMass: openArray[T];
+  reactions: openArray[FcContactReaction[T]];
+  vertexPos: var openArray[FcVec3[T]];
+) =
+  ## Applies a canonical sequence of positional impulses at barycentric surface samples
+  ## directly to vertex positions, conserving total linear momentum exactly.
+  for r in reactions:
+    let si = int(r.sampleIdx)
+    let tr = binding.triVerts[si]
+    let bw = binding.baryWeights[si]
+    for m in 0 ..< 3:
+      let wv = bw[m]
+      if wv > T(0):
+        let vi = tr[m]
+        let im = invMass[vi]
+        if im > T(0):
+          vertexPos[vi] = vertexPos[vi] + r.impulse * (wv * im)

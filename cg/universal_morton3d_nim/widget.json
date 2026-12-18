@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-morton3d-nim",
+    "name": "Morton3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "morton",
+      "z-order",
+      "spatial-indexing",
+      "bit-interleaving",
+      "cache-locality"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency 21-bit 3D Morton (Z-order curve) encoder and decoder with a 1 KB LUT8 fast path, magic-bit inverse, signed biased coordinates, and relative-origin cell keys.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T22:43:48.551581+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}
