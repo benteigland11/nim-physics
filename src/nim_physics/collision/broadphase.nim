@@ -351,22 +351,32 @@ func totalInternalSurfaceArea*[T: SomeFloat](tree: DynamicBvh[T]): T =
     if tree.nodes[i].height > 0:
       result += surfaceArea(tree.nodes[i].bounds)
 
-proc queryAabb*[T: SomeFloat](tree: DynamicBvh[T]; bounds: Aabb[T]; outIds: var seq[int32]) =
-  ## Appends all active leaf `userId` values whose fat AABB overlaps `bounds`.
+proc queryAabb*[T: SomeFloat](
+  tree: DynamicBvh[T];
+  bounds: Aabb[T];
+  outIds: var seq[int32];
+  scratchStack: var seq[int32];
+) =
+  ## Zero-allocation AABB overlap query reusing `scratchStack`.
   outIds.setLen(0)
+  scratchStack.setLen(0)
   if tree.root == NullNode:
     return
-  var stack = newSeqOfCap[int32](64)
-  stack.add(tree.root)
-  while stack.len > 0:
-    let idx = stack.pop()
+  scratchStack.add(tree.root)
+  while scratchStack.len > 0:
+    let idx = scratchStack.pop()
     if not overlaps(tree.nodes[idx].bounds, bounds):
       continue
     if tree.nodes[idx].isLeaf:
       outIds.add(tree.nodes[idx].userId)
     else:
-      stack.add(tree.nodes[idx].right)
-      stack.add(tree.nodes[idx].left)
+      scratchStack.add(tree.nodes[idx].right)
+      scratchStack.add(tree.nodes[idx].left)
+
+proc queryAabb*[T: SomeFloat](tree: DynamicBvh[T]; bounds: Aabb[T]; outIds: var seq[int32]) =
+  ## Appends all active leaf `userId` values whose fat AABB overlaps `bounds`.
+  var stack = newSeqOfCap[int32](64)
+  queryAabb(tree, bounds, outIds, stack)
 
 proc heapsortBodyPairs*(arr: var seq[BodyPair]) =
   ## In-place deterministic O(M log M) heapsort with 0 heap allocations.

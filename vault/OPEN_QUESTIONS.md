@@ -205,3 +205,9 @@ Answered in `021-benchmark-suite-and-alloc-audit.md`, `022-deterministic-paralle
 - **Single-large-island parallelism + Wide-4 SIMD:** Multi-island `stepParallel` scales 2.6–4.3× on independent islands, but a single large connected pile forms 1 island. Next: graph-colored intra-island parallel batches + Box2D-v3-style wide-4 SIMD solver while preserving bitwise determinism.
 - **EPA zero-alloc stack buffers:** `clipFacesToManifold` is now 0-alloc, leaving `epaPenetration` (`verts`/`faces`/`horizon` `seq`s) as the remaining heap allocation path for deep general-convex penetrations.
 - **Parallel broadphase at 4k+ bodies:** `bvh_scaling_4096` takes 2.3–2.5 ms single-threaded; parallel AABB refit + batch pair queries are a natural next optimization.
+
+## Discovered in Cycle 27 (Build Slice 7)
+
+- **Auto-skip AoSoA packing for `float64` without `-d:useAvx2`:** Since `soColoredScalar` and `soColoredSimd` are 100% bitwise-identical, skipping AoSoA packing when `T is float64 and not useAvx2F64` avoids the 1.36× T=1 packing overhead while keeping full T=8 intra-island scaling and identical hashes.
+- **Giant-island serial Amdahl bottleneck:** Broadphase pair-query, contact-cache merge, and 24-color graph coloring now dominate ~8–10 ms of a 1,000-body single-island pile step after Wide-4 SIMD + T=8 intra-island solve. Parallel broadphase + persistent/incremental coloring are the next speed multiplier.
+- **Parallel swept thin-shell CCD query phase:** Parallelizing VF/EE ACCD narrowphase candidate evaluation into a deterministically sorted contact buffer before XPBD projection will unlock real-time 64×64+ self-colliding cloth.

@@ -16,6 +16,11 @@ import ./arena
 import ./contact_cache
 
 type
+  SolveOrder* = enum
+    soCanonical     ## Original pair-sorted contact order (default)
+    soColoredScalar ## 24-color bucket order, scalar kernel
+    soColoredSimd   ## 24-color bucket order, Wide-4 SIMD AoSoA kernel + scalar tail
+
   SoftCoeffs*[T: SomeFloat] = object
     biasRate*: T
     massCoeff*: T
@@ -34,6 +39,7 @@ type
     enableRelaxation*: bool
     enableSleeping*: bool
     gyroMode*: GyroMode
+    solveOrder*: SolveOrder
 
   SolverPoint*[T: SomeFloat] = object
     rA*, rB*: Vec3[T]
@@ -67,6 +73,7 @@ func defaultSolverConfig*[T: SomeFloat](): SolverConfig[T] {.inline.} =
     enableRelaxation: true,
     enableSleeping: false,
     gyroMode: gmImplicitEuler,
+    solveOrder: soCanonical,
   )
 
 func computeSoftCoeffs*[T: SomeFloat](hertz, zeta, h: T): SoftCoeffs[T] {.inline.} =

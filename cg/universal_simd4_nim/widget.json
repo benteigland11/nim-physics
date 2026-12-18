@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-simd4-nim",
+    "name": "Simd4",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "simd",
+      "aosoa",
+      "vector-math",
+      "float32",
+      "float64"
+    ]
+  },
+  "description": "Portable generic T: SomeFloat 4-wide AoSoA SIMD vector, mask, 3D vector (Vec3x4), and 3x3 matrix (Mat3x4) primitives with branchless masked selection and bitwise-deterministic scalar arithmetic.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T06:01:31.469500+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

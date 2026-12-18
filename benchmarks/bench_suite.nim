@@ -447,6 +447,139 @@ proc runFieldsYoshida4[T: SomeFloat](
     hashHex: toHex(h.finish(), 16),
   ))
 
+
+proc runSingleIslandPileSimd[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc makePile(order: SolveOrder): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.solveOrder = order
+    cfg.enableSleeping = false
+    cfg.substeps = 4
+    cfg.velocityIterations = 2
+    result = initWorld[T](cfg = cfg, initialBodyCap = 1004)
+    var gDef = defaultBodyDef[T](boxShape(vec3(T(30), T(0.5), T(30))), kind = btStatic, pos = vec3(T(0), T(-0.5), T(0)))
+    gDef.friction = T(0.6)
+    discard result.createBody(gDef)
+    let hx = T(0.25)
+    let step = T(0.495)
+    let off = -T(9) * step * T(0.5)
+    for y in 0 ..< 10:
+      for z in 0 ..< 10:
+        for x in 0 ..< 10:
+          var bd = defaultBodyDef[T](
+            boxShape(vec3(hx, hx, hx)),
+            kind = btDynamic,
+            pos = vec3(off + T(x) * step, hx + T(y) * step, off + T(z) * step),
+            mass = T(1.0),
+          )
+          bd.friction = T(0.5)
+          bd.restitution = T(0.1)
+          discard result.createBody(bd)
+
+  let dt = T(1.0 / 60.0)
+  var pCfg = defaultParallelWorldConfig()
+  pCfg.minIntraIslandContacts = 64
+  pCfg.minColorBucketParallel = 16
+  let warmup = min(opt.warmup, 5)
+  let frames = min(opt.frames, 20)
+
+  # Baseline: soColoredScalar T=1
+  var refHash = 0'u64
+  block:
+    var w = makePile(soColoredScalar)
+    for _ in 0 ..< warmup:
+      w.step(dt)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.step(dt)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    refHash = worldStateHash(w)
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "single_island_pile_scalar",
+      prec: precName,
+      threads: 1,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(refHash, 16),
+    ))
+
+  # Wide-4 SIMD across selected thread counts
+  for nt in selectedThreadCounts(opt):
+    var w = makePile(soColoredSimd)
+    var pool = initForkJoinPool(nt)
+    for _ in 0 ..< warmup:
+      if nt == 1: w.step(dt) else: w.stepParallel(dt, pool, pCfg)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        if nt == 1: w.step(dt) else: w.stepParallel(dt, pool, pCfg)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    pool.shutdown()
+    let h = worldStateHash(w)
+    if opt.validateHashes and h != refHash:
+      echo "HASH MISMATCH in single_island_pile_simd (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "single_island_pile_simd",
+      prec: precName,
+      threads: nt,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(h, 16),
+    ))
+
+proc runClothSweptCcd[T: SomeFloat](
+  precName: string;
+  nGrid: int;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+) =
+  let cm = clothGrid[T](nGrid, nGrid, T(1.5), T(1.5), vec3(T(0), T(0.6), T(0)))
+  var sb = initClothSoftBody(cm, T(0.5), T(0.0), T(1e-3), T(0.01))
+  sb.pinVertex(0)
+  sb.pinVertex(nGrid)
+  var cfg = defaultSoftSolverConfig[T]()
+  cfg.substeps = 4
+  cfg.contactPasses = 1
+  cfg.enableSweptCcd = true
+  cfg.friction = T(0.4)
+  let floorPl = [softPlane(vec3(T(0), T(1), T(0)), T(0))]
+  let dt = T(1.0 / 60.0)
+  let warmup = min(opt.warmup, 5)
+  let frames = min(opt.frames, 25)
+
+  for _ in 0 ..< warmup:
+    stepSoftBody(sb, dt, planes = floorPl, cfg = cfg)
+
+  var samples = newSeq[float64](frames)
+  let allocs = measureAllocDelta:
+    for f in 0 ..< frames:
+      let t0 = getMonoTime()
+      stepSoftBody(sb, dt, planes = floorPl, cfg = cfg)
+      let t1 = getMonoTime()
+      samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "cloth_swept_ccd_" & $nGrid & "x" & $nGrid,
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(hashSoftBody(sb), 16),
+  ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -471,6 +604,10 @@ proc runAllForPrec[T: SomeFloat](
     runClothSelfCollision[T](precName, 24, opt, records)
   if shouldRunScene(opt, "fields_yoshida4"):
     runFieldsYoshida4[T](precName, opt, records)
+  if shouldRunScene(opt, "single_island_pile_simd"):
+    runSingleIslandPileSimd[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "cloth_swept_ccd"):
+    runClothSweptCcd[T](precName, 16, opt, records)
 
 proc main() =
   let opt = parseBenchCli()

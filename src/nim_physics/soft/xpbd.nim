@@ -6,10 +6,13 @@
 ## zero steady-state allocations, and deterministic hypergraph-colored parallel stepping.
 
 import std/math
-import ../math/vec3
+import ../math/[vec3, aabb]
+import ../collision/broadphase
 import ../parallel/pool
 import ./spatial_hash
 import ./constraints
+import ./thin_shell_ccd
+import ./xpbd_simd
 import ./soft_body
 
 type
@@ -26,6 +29,10 @@ type
     enableSelfCollision*: bool
     friction*: T
     useDihedralBend*: bool
+    enableSweptCcd*: bool
+    ccdGapFactor*: T
+    ccdMaxIters*: int
+    useSimdSnh*: bool
 
 func defaultSoftSolverConfig*[T: SomeFloat](): SoftSolverConfig[T] {.inline.} =
   SoftSolverConfig[T](
@@ -35,6 +42,10 @@ func defaultSoftSolverConfig*[T: SomeFloat](): SoftSolverConfig[T] {.inline.} =
     enableSelfCollision: false,
     friction: T(0.5),
     useDihedralBend: false,
+    enableSweptCcd: false,
+    ccdGapFactor: T(0.1),
+    ccdMaxIters: 64,
+    useSimdSnh: false,
   )
 
 func softPlane*[T: SomeFloat](normal: Vec3[T]; offset: T; friction: T = T(0.5)): SoftPlane[T] {.inline.} =
@@ -89,10 +100,66 @@ proc applyPositionalFriction*[T: SomeFloat](
 
 func defaultEarthGravity[T: SomeFloat](): Vec3[T] {.inline.} = vec3(T(0), T(-9.81), T(0))
 
+proc sortInt32InPlace(arr: var seq[int32]) {.inline.} =
+  ## In-place insertion sort for small candidate lists (0 heap allocations, deterministic).
+  for i in 1 ..< arr.len:
+    let key = arr[i]
+    var j = i - 1
+    while j >= 0 and arr[j] > key:
+      arr[j + 1] = arr[j]
+      dec j
+    arr[j + 1] = key
+
+func sweptVertAabb[T: SomeFloat](p0, p1: Vec3[T]; pad: T): Aabb[T] {.inline.} =
+  let padV = vec3(pad, pad, pad)
+  aabb(
+    vec3(min(p0.x, p1.x), min(p0.y, p1.y), min(p0.z, p1.z)) - padV,
+    vec3(max(p0.x, p1.x), max(p0.y, p1.y), max(p0.z, p1.z)) + padV,
+  )
+
+func sweptTriAabb[T: SomeFloat](
+  prevPos, curPos: openArray[Vec3[T]];
+  tri: array[3, int32];
+  pad: T;
+): Aabb[T] {.inline.} =
+  let i0 = tri[0]; let i1 = tri[1]; let i2 = tri[2]
+  var lo = prevPos[i0]
+  var hi = lo
+  template grow(p: Vec3[T]) =
+    if p.x < lo.x: lo.x = p.x
+    if p.y < lo.y: lo.y = p.y
+    if p.z < lo.z: lo.z = p.z
+    if p.x > hi.x: hi.x = p.x
+    if p.y > hi.y: hi.y = p.y
+    if p.z > hi.z: hi.z = p.z
+  grow(prevPos[i1]); grow(prevPos[i2])
+  grow(curPos[i0]); grow(curPos[i1]); grow(curPos[i2])
+  let padV = vec3(pad, pad, pad)
+  aabb(lo - padV, hi + padV)
+
+func sweptEdgeAabb[T: SomeFloat](
+  prevPos, curPos: openArray[Vec3[T]];
+  edge: array[2, int32];
+  pad: T;
+): Aabb[T] {.inline.} =
+  let i0 = edge[0]; let i1 = edge[1]
+  var lo = prevPos[i0]
+  var hi = lo
+  template grow(p: Vec3[T]) =
+    if p.x < lo.x: lo.x = p.x
+    if p.y < lo.y: lo.y = p.y
+    if p.z < lo.z: lo.z = p.z
+    if p.x > hi.x: hi.x = p.x
+    if p.y > hi.y: hi.y = p.y
+    if p.z > hi.z: hi.z = p.z
+  grow(prevPos[i1]); grow(curPos[i0]); grow(curPos[i1])
+  let padV = vec3(pad, pad, pad)
+  aabb(lo - padV, hi + padV)
+
 proc ensureSoftScratch[T: SomeFloat](
   sb: var SoftBody[T];
   n: int;
-  hasPlanes, doSelf: bool;
+  hasPlanes, doSelf, doSweptCcd: bool;
 ) =
   if hasPlanes:
     if sb.scratch.penAccum.len < n:
@@ -105,6 +172,162 @@ proc ensureSoftScratch[T: SomeFloat](
       sb.scratch.shGrid = initSpatialHash3D[T](cell, n)
       sb.scratch.shInitialized = true
       sb.scratch.shCellSize = cell
+  if doSweptCcd:
+    let nT = sb.tris.len
+    let nE = sb.surfEdges.len
+    let xi = max(T(0), T(2) * sb.vertexRadius)
+    if not sb.scratch.ccdBvhReady or
+       sb.scratch.triProxies.len != nT or
+       sb.scratch.edgeProxies.len != nE:
+      sb.scratch.triBvh = initDynamicBvh[T](max(16, nT * 2), fatMargin = max(xi, T(1e-3)))
+      sb.scratch.edgeBvh = initDynamicBvh[T](max(16, nE * 2), fatMargin = max(xi, T(1e-3)))
+      sb.scratch.triProxies.setLen(nT)
+      sb.scratch.edgeProxies.setLen(nE)
+      for ti in 0 ..< nT:
+        let ab = sweptTriAabb(sb.prevLocalPos, sb.localPos, sb.tris[ti], xi)
+        sb.scratch.triProxies[ti] = sb.scratch.triBvh.insert(int32(ti), ab)
+      for ei in 0 ..< nE:
+        let ab = sweptEdgeAabb(sb.prevLocalPos, sb.localPos, sb.surfEdges[ei], xi)
+        sb.scratch.edgeProxies[ei] = sb.scratch.edgeBvh.insert(int32(ei), ab)
+      if sb.scratch.ccdBvhStack.len == 0:
+        sb.scratch.ccdBvhStack = newSeqOfCap[int32](128)
+      if sb.scratch.ccdTriCandidates.len == 0:
+        sb.scratch.ccdTriCandidates = newSeqOfCap[int32](64)
+      if sb.scratch.ccdEdgePairs.len == 0:
+        sb.scratch.ccdEdgePairs = newSeqOfCap[BodyPair](max(64, nE))
+      sb.scratch.ccdBvhReady = true
+
+proc resolveSweptThinShellCcd*[T: SomeFloat](
+  sb: var SoftBody[T];
+  cfg: SoftSolverConfig[T];
+) =
+  ## Zero-allocation swept thin-shell VF & EE CCD resolution using capped-gap ACCD,
+  ## pre-impact entry-side normal XPBD projection, and momentum-conserving
+  ## Mueller (2020) §3.5 positional Coulomb friction.
+  let n = sb.localPos.len
+  let nT = sb.tris.len
+  let nE = sb.surfEdges.len
+  if n == 0 or (nT == 0 and nE == 0):
+    return
+  let xi = max(T(0), T(2) * sb.vertexRadius)
+  let gapFactor = if cfg.ccdGapFactor > T(0): cfg.ccdGapFactor else: T(0.1)
+  let maxIters = if cfg.ccdMaxIters > 0: cfg.ccdMaxIters else: 64
+  let mu = max(T(0), cfg.friction)
+  let epsW = when T is float32: T(1e-12) else: T(1e-24)
+
+  # 1. Update swept triangle & edge BVHs (0 allocs)
+  for ti in 0 ..< nT:
+    let ab = sweptTriAabb(sb.prevLocalPos, sb.localPos, sb.tris[ti], xi)
+    discard sb.scratch.triBvh.update(sb.scratch.triProxies[ti], ab)
+  for ei in 0 ..< nE:
+    let ab = sweptEdgeAabb(sb.prevLocalPos, sb.localPos, sb.surfEdges[ei], xi)
+    discard sb.scratch.edgeBvh.update(sb.scratch.edgeProxies[ei], ab)
+
+  # 2. Swept Vertex-Face (VF) pass in canonical vertex order + sorted candidate order
+  if nT > 0:
+    for vi in 0 ..< n:
+      let vAabb = sweptVertAabb(sb.prevLocalPos[vi], sb.localPos[vi], xi)
+      queryAabb(sb.scratch.triBvh, vAabb, sb.scratch.ccdTriCandidates, sb.scratch.ccdBvhStack)
+      sortInt32InPlace(sb.scratch.ccdTriCandidates)
+      let wV = sb.invMass[vi]
+      for ci in 0 ..< sb.scratch.ccdTriCandidates.len:
+        let ti = int(sb.scratch.ccdTriCandidates[ci])
+        let tri = sb.tris[ti]
+        let ia = int(tri[0]); let ib = int(tri[1]); let ic = int(tri[2])
+        if vi == ia or vi == ib or vi == ic:
+          continue
+        let wA = sb.invMass[ia]; let wB = sb.invMass[ib]; let wC = sb.invMass[ic]
+        if wV + wA + wB + wC <= T(0):
+          continue
+        let hit = accdVertexFace(
+          sb.prevLocalPos[vi], sb.prevLocalPos[ia], sb.prevLocalPos[ib], sb.prevLocalPos[ic],
+          sb.localPos[vi], sb.localPos[ia], sb.localPos[ib], sb.localPos[ic],
+          xi, gapFactor, T(1e-4), maxIters,
+        )
+        if not hit.hit:
+          continue
+        let nHat = hit.normal
+        let b0 = hit.bary[0]; let b1 = hit.bary[1]; let b2 = hit.bary[2]
+        let q1 = sb.localPos[ia] * b0 + sb.localPos[ib] * b1 + sb.localPos[ic] * b2
+        let sd = dot(sb.localPos[vi] - q1, nHat) - xi
+        if sd < T(0):
+          let pen = -sd
+          let denom = wV + wA * b0 * b0 + wB * b1 * b1 + wC * b2 * b2
+          if denom > epsW:
+            let lam = pen / denom
+            sb.localPos[vi] = sb.localPos[vi] + nHat * (wV * lam)
+            sb.localPos[ia] = sb.localPos[ia] - nHat * (wA * b0 * lam)
+            sb.localPos[ib] = sb.localPos[ib] - nHat * (wB * b1 * lam)
+            sb.localPos[ic] = sb.localPos[ic] - nHat * (wC * b2 * lam)
+            if mu > T(0):
+              let dv = sb.localPos[vi] - sb.prevLocalPos[vi]
+              let df = (sb.localPos[ia] - sb.prevLocalPos[ia]) * b0 +
+                       (sb.localPos[ib] - sb.prevLocalPos[ib]) * b1 +
+                       (sb.localPos[ic] - sb.prevLocalPos[ic]) * b2
+              let dxRel = dv - df
+              let dxT = dxRel - nHat * dot(dxRel, nHat)
+              let dxTLen = length(dxT)
+              if dxTLen > T(1e-12):
+                let scale = min(T(1), mu * pen / dxTLen)
+                let corrT = dxT * (scale / denom)
+                sb.localPos[vi] = sb.localPos[vi] - corrT * wV
+                sb.localPos[ia] = sb.localPos[ia] + corrT * (wA * b0)
+                sb.localPos[ib] = sb.localPos[ib] + corrT * (wB * b1)
+                sb.localPos[ic] = sb.localPos[ic] + corrT * (wC * b2)
+
+  # 3. Swept Edge-Edge (EE) pass in canonical sorted pair order
+  if nE > 1:
+    sb.scratch.edgeBvh.queryPairs(sb.scratch.ccdEdgePairs, sb.scratch.ccdBvhStack)
+    for pi in 0 ..< sb.scratch.ccdEdgePairs.len:
+      let pair = sb.scratch.ccdEdgePairs[pi]
+      let eA = sb.surfEdges[int(pair.a)]
+      let eB = sb.surfEdges[int(pair.b)]
+      let i0 = int(eA[0]); let i1 = int(eA[1])
+      let j0 = int(eB[0]); let j1 = int(eB[1])
+      if i0 == j0 or i0 == j1 or i1 == j0 or i1 == j1:
+        continue
+      let w0 = sb.invMass[i0]; let w1 = sb.invMass[i1]
+      let w2 = sb.invMass[j0]; let w3 = sb.invMass[j1]
+      if w0 + w1 + w2 + w3 <= T(0):
+        continue
+      let hit = accdEdgeEdge(
+        sb.prevLocalPos[i0], sb.prevLocalPos[i1], sb.prevLocalPos[j0], sb.prevLocalPos[j1],
+        sb.localPos[i0], sb.localPos[i1], sb.localPos[j0], sb.localPos[j1],
+        xi, gapFactor, T(1e-4), maxIters,
+      )
+      if not hit.hit:
+        continue
+      let nHat = hit.normal
+      let s = hit.s; let s0 = T(1) - s
+      let t = hit.t; let t0 = T(1) - t
+      let pA1 = sb.localPos[i0] * s0 + sb.localPos[i1] * s
+      let pB1 = sb.localPos[j0] * t0 + sb.localPos[j1] * t
+      let sd = dot(pA1 - pB1, nHat) - xi
+      if sd < T(0):
+        let pen = -sd
+        let denom = w0 * s0 * s0 + w1 * s * s + w2 * t0 * t0 + w3 * t * t
+        if denom > epsW:
+          let lam = pen / denom
+          sb.localPos[i0] = sb.localPos[i0] + nHat * (w0 * s0 * lam)
+          sb.localPos[i1] = sb.localPos[i1] + nHat * (w1 * s * lam)
+          sb.localPos[j0] = sb.localPos[j0] - nHat * (w2 * t0 * lam)
+          sb.localPos[j1] = sb.localPos[j1] - nHat * (w3 * t * lam)
+          if mu > T(0):
+            let dA = (sb.localPos[i0] - sb.prevLocalPos[i0]) * s0 +
+                     (sb.localPos[i1] - sb.prevLocalPos[i1]) * s
+            let dB = (sb.localPos[j0] - sb.prevLocalPos[j0]) * t0 +
+                     (sb.localPos[j1] - sb.prevLocalPos[j1]) * t
+            let dxRel = dA - dB
+            let dxT = dxRel - nHat * dot(dxRel, nHat)
+            let dxTLen = length(dxT)
+            if dxTLen > T(1e-12):
+              let scale = min(T(1), mu * pen / dxTLen)
+              let corrT = dxT * (scale / denom)
+              sb.localPos[i0] = sb.localPos[i0] - corrT * (w0 * s0)
+              sb.localPos[i1] = sb.localPos[i1] - corrT * (w1 * s)
+              sb.localPos[j0] = sb.localPos[j0] + corrT * (w2 * t0)
+              sb.localPos[j1] = sb.localPos[j1] + corrT * (w3 * t)
+
 
 proc stepSoftBody*[T: SomeFloat](
   sb: var SoftBody[T];
@@ -122,8 +345,11 @@ proc stepSoftBody*[T: SomeFloat](
   let h = dt / T(substeps)
   let hasPlanes = planes.len > 0
   let doSelf = cfg.enableSelfCollision and sb.vertexRadius > T(0)
+  let doSweptCcd = cfg.enableSweptCcd and (sb.tris.len > 0 or sb.surfEdges.len > 0)
+  if cfg.useSimdSnh and sb.tets.len > 0:
+    sb.packTetColorsWide4()
 
-  ensureSoftScratch(sb, n, hasPlanes, doSelf)
+  ensureSoftScratch(sb, n, hasPlanes, doSelf, doSweptCcd)
 
   for _ in 0 ..< substeps:
     # 1. Semi-implicit prediction
@@ -140,7 +366,33 @@ proc stepSoftBody*[T: SomeFloat](
 
     # 2. Interleaved elasticity + plane-contact projection passes
     for _ in 0 ..< passes:
-      solveConstraintsOnce(sb, h, cfg.useDihedralBend)
+      if cfg.useSimdSnh and sb.tets.len > 0:
+        for i in 0 ..< sb.edges.len:
+          let e = sb.edges[i]
+          solveDistance(sb.localPos, sb.invMass, e.a, e.b, e.restLen, e.compliance, h)
+        if cfg.useDihedralBend:
+          for i in 0 ..< sb.hinges.len:
+            solveDihedralBend(sb.localPos, sb.invMass, sb.hinges[i], h)
+        else:
+          for i in 0 ..< sb.hinges.len:
+            if sb.hinges[i].isoValid:
+              solveIsometricBend(sb.localPos, sb.invMass, sb.hinges[i], h)
+            else:
+              solveDihedralBend(sb.localPos, sb.invMass, sb.hinges[i], h)
+        for i in 0 ..< sb.lra.len:
+          solveLra(sb.localPos, sb.invMass, sb.lra[i])
+        for c in 0 ..< sb.tetColors.buckets.len:
+          let chStart = int(sb.tetWide4ColorOffsets[c])
+          let chEnd = int(sb.tetWide4ColorOffsets[c + 1])
+          for ch in chStart ..< chEnd:
+            solveTetChunkWide4(sb.localPos, sb.invMass, sb.tetWide4[ch], sb.snhGamma, h)
+          let tStart = int(sb.tetWide4TailStart[c])
+          let bLen = sb.tetColors.buckets[c].len
+          for k in tStart ..< bLen:
+            let ti = int(sb.tetColors.buckets[c][k])
+            solveStableNeoHookeanCoupled(sb.localPos, sb.invMass, sb.tets[ti], sb.snhGamma, h)
+      else:
+        solveConstraintsOnce(sb, h, cfg.useDihedralBend)
       if hasPlanes:
         for pi in 0 ..< planes.len:
           let pl = planes[pi]
@@ -190,6 +442,10 @@ proc stepSoftBody*[T: SomeFloat](
           let corr = (minDist - d) / (d * wSum)
           sb.localPos[a] = sb.localPos[a] - delta * (wa * corr)
           sb.localPos[b] = sb.localPos[b] + delta * (wb * corr)
+
+    # 4b. Swept thin-shell VF & EE CCD
+    if doSweptCcd:
+      resolveSweptThinShellCcd(sb, cfg)
 
     # 5. Velocity derivation & damping
     let invH = T(1) / h
@@ -242,10 +498,26 @@ proc tetBucketWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcal
     let ti = int(c.bucket[k])
     solveStableNeoHookeanCoupled(sb[].localPos, sb[].invMass, sb[].tets[ti], gamma, h)
 
+type
+  TetWide4BucketCtx[T: SomeFloat] = object
+    sb: ptr SoftBody[T]
+    chunkStart: int
+    h: T
+
+proc tetWide4BucketWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr TetWide4BucketCtx[T]](ctx)
+  let sb = c.sb
+  let h = c.h
+  let gamma = sb[].snhGamma
+  let base = c.chunkStart
+  for k in startIdx ..< endIdx:
+    solveTetChunkWide4(sb[].localPos, sb[].invMass, sb[].tetWide4[base + k], gamma, h)
+
 proc solveConstraintsColoredParallel[T: SomeFloat](
   sb: var SoftBody[T];
   h: T;
   useDihedralBend: bool;
+  useSimdSnh: bool;
   pool: var ForkJoinPool;
   minParallelBucket: int;
 ) =
@@ -295,21 +567,40 @@ proc solveConstraintsColoredParallel[T: SomeFloat](
   for i in 0 ..< sb.lra.len:
     solveLra(sb.localPos, sb.invMass, sb.lra[i])
 
-  for c in 0 ..< sb.tetColors.buckets.len:
-    let bLen = sb.tetColors.buckets[c].len
-    if bLen == 0:
-      continue
-    if parEnabled and bLen >= minParallelBucket:
-      var ctx = SoftBucketCtx[T](
-        sb: sbPtr,
-        bucket: cast[ptr UncheckedArray[int32]](addr sb.tetColors.buckets[c][0]),
-        h: h,
-      )
-      pool.parallelFor(bLen, chunk, tetBucketWorker[T], addr ctx)
-    else:
-      for k in 0 ..< bLen:
+  if useSimdSnh:
+    for c in 0 ..< sb.tetColors.buckets.len:
+      let chStart = int(sb.tetWide4ColorOffsets[c])
+      let chEnd = int(sb.tetWide4ColorOffsets[c + 1])
+      let chCount = chEnd - chStart
+      let bLen = sb.tetColors.buckets[c].len
+      if chCount > 0:
+        if parEnabled and bLen >= minParallelBucket and chCount >= 4:
+          let grain = max(1, chCount div (pool.threadCount() * 2))
+          var ctx = TetWide4BucketCtx[T](sb: sbPtr, chunkStart: chStart, h: h)
+          pool.parallelFor(chCount, grain, tetWide4BucketWorker[T], addr ctx)
+        else:
+          for ch in chStart ..< chEnd:
+            solveTetChunkWide4(sb.localPos, sb.invMass, sb.tetWide4[ch], sb.snhGamma, h)
+      let tStart = int(sb.tetWide4TailStart[c])
+      for k in tStart ..< bLen:
         let ti = int(sb.tetColors.buckets[c][k])
         solveStableNeoHookeanCoupled(sb.localPos, sb.invMass, sb.tets[ti], sb.snhGamma, h)
+  else:
+    for c in 0 ..< sb.tetColors.buckets.len:
+      let bLen = sb.tetColors.buckets[c].len
+      if bLen == 0:
+        continue
+      if parEnabled and bLen >= minParallelBucket:
+        var ctx = SoftBucketCtx[T](
+          sb: sbPtr,
+          bucket: cast[ptr UncheckedArray[int32]](addr sb.tetColors.buckets[c][0]),
+          h: h,
+        )
+        pool.parallelFor(bLen, chunk, tetBucketWorker[T], addr ctx)
+      else:
+        for k in 0 ..< bLen:
+          let ti = int(sb.tetColors.buckets[c][k])
+          solveStableNeoHookeanCoupled(sb.localPos, sb.invMass, sb.tets[ti], sb.snhGamma, h)
 
 proc stepSoftBodyParallel*[T: SomeFloat](
   sb: var SoftBody[T];
@@ -331,8 +622,11 @@ proc stepSoftBodyParallel*[T: SomeFloat](
   let h = dt / T(substeps)
   let hasPlanes = planes.len > 0
   let doSelf = cfg.enableSelfCollision and sb.vertexRadius > T(0)
+  let doSweptCcd = cfg.enableSweptCcd and (sb.tris.len > 0 or sb.surfEdges.len > 0)
+  if cfg.useSimdSnh and sb.tets.len > 0:
+    sb.packTetColorsWide4()
 
-  ensureSoftScratch(sb, n, hasPlanes, doSelf)
+  ensureSoftScratch(sb, n, hasPlanes, doSelf, doSweptCcd)
 
   for _ in 0 ..< substeps:
     for i in 0 ..< n:
@@ -347,7 +641,7 @@ proc stepSoftBodyParallel*[T: SomeFloat](
         sb.scratch.penAccum[i] = T(0)
 
     for _ in 0 ..< passes:
-      solveConstraintsColoredParallel(sb, h, cfg.useDihedralBend, pool, minParallelBucket)
+      solveConstraintsColoredParallel(sb, h, cfg.useDihedralBend, cfg.useSimdSnh, pool, minParallelBucket)
       if hasPlanes:
         for pi in 0 ..< planes.len:
           let pl = planes[pi]
@@ -395,6 +689,9 @@ proc stepSoftBodyParallel*[T: SomeFloat](
           let corr = (minDist - d) / (d * wSum)
           sb.localPos[a] = sb.localPos[a] - delta * (wa * corr)
           sb.localPos[b] = sb.localPos[b] + delta * (wb * corr)
+
+    if doSweptCcd:
+      resolveSweptThinShellCcd(sb, cfg)
 
     let invH = T(1) / h
     let dampFactor = if cfg.velDamping > T(0): max(T(0), T(1) - cfg.velDamping * h) else: T(1)

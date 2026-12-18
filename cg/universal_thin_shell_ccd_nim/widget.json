@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-thin-shell-ccd-nim",
+    "name": "Thin Shell Ccd",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "ccd",
+      "collision-detection",
+      "cloth",
+      "accd",
+      "tight-inclusion"
+    ]
+  },
+  "description": "Generic T: SomeFloat zero-allocation swept thin-shell vertex-face (VF) and edge-edge (EE) continuous collision detection: Ericson closest-point primitives, capped-gap Additive CCD (Li et al. 2021), and fixed-stack Tight Inclusion (Wang et al. 2021).",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-18T06:02:06.025877+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

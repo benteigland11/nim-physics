@@ -18,6 +18,7 @@ import ./graph_color
 import ./sleeping
 import ./contact_cache
 import ./solver
+import ./solver_simd
 import ./joints
 
 type
@@ -39,6 +40,8 @@ type
     minParallelPairs*: int
     narrowphaseChunk*: int
     minParallelIslands*: int
+    minIntraIslandContacts*: int
+    minColorBucketParallel*: int
 
   WorldScratch*[T: SomeFloat] = object
     pairs*: seq[BodyPair]
@@ -56,6 +59,7 @@ type
     islandJoints*: seq[seq[int32]]
     activeIslands*: seq[int32]
     islandWork*: seq[int32]
+    simdScratch*: ColoredSimdScratch[T]
 
   PhysicsWorld*[T: SomeFloat] = object
     cfg*: SolverConfig[T]
@@ -74,6 +78,8 @@ func defaultParallelWorldConfig*(): ParallelWorldConfig {.inline.} =
     minParallelPairs: 128,
     narrowphaseChunk: 16,
     minParallelIslands: 2,
+    minIntraIslandContacts: 128,
+    minColorBucketParallel: 32,
   )
 
 proc initWorld*[T: SomeFloat](
@@ -455,6 +461,263 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           if w.arena.sims[i].kind == btDynamic:
             w.arena.setSleeping(i)
 
+
+# --- Graph-Colored Scalar & Wide-4 SIMD Contact Dispatch Helpers ---
+
+type
+  ColorPhase = enum
+    cpWarmStart
+    cpSolveBias
+    cpSolveRelax
+    cpRestitution
+
+  ColorScalarTaskCtx[T: SomeFloat] = object
+    world: ptr PhysicsWorld[T]
+    bucket: ptr UncheckedArray[int32]
+    soft: SoftCoeffs[T]
+    h: T
+    maxPenBias: T
+    phase: ColorPhase
+
+  ColorSimdTaskCtx[T: SomeFloat] = object
+    world: ptr PhysicsWorld[T]
+    chunkStart: int
+    soft: SoftCoeffs[T]
+    h: T
+    maxPenBias: T
+    phase: ColorPhase
+
+proc colorScalarWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr ColorScalarTaskCtx[T]](ctx)
+  let w = c.world
+  case c.phase
+  of cpWarmStart:
+    for k in startIdx ..< endIdx:
+      let ci = int(c.bucket[k])
+      warmStartOneContact(w[].arena, w[].scratch.contacts[ci])
+  of cpSolveBias:
+    for k in startIdx ..< endIdx:
+      let ci = int(c.bucket[k])
+      solveOneContact(w[].arena, w[].scratch.contacts[ci], c.soft, c.h, c.maxPenBias, true)
+  of cpSolveRelax:
+    for k in startIdx ..< endIdx:
+      let ci = int(c.bucket[k])
+      solveOneContact(w[].arena, w[].scratch.contacts[ci], c.soft, c.h, c.maxPenBias, false)
+  of cpRestitution:
+    for k in startIdx ..< endIdx:
+      let ci = int(c.bucket[k])
+      applyRestitutionOneContact(w[].arena, w[].scratch.contacts[ci])
+
+proc colorSimdWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr ColorSimdTaskCtx[T]](ctx)
+  let w = c.world
+  let base = c.chunkStart
+  case c.phase
+  of cpWarmStart:
+    for k in startIdx ..< endIdx:
+      warmStartColorChunkWide4(w[].arena, w[].scratch.simdScratch.chunks[base + k])
+  of cpSolveBias:
+    for k in startIdx ..< endIdx:
+      solveColorChunkWide4(w[].arena, w[].scratch.simdScratch.chunks[base + k], c.soft, c.h, c.maxPenBias, true)
+  of cpSolveRelax:
+    for k in startIdx ..< endIdx:
+      solveColorChunkWide4(w[].arena, w[].scratch.simdScratch.chunks[base + k], c.soft, c.h, c.maxPenBias, false)
+  of cpRestitution:
+    for k in startIdx ..< endIdx:
+      applyRestitutionColorChunkWide4(w[].arena, w[].scratch.simdScratch.chunks[base + k])
+
+proc runColorPhaseScalarSerial[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  soft: SoftCoeffs[T];
+  h: T;
+  phase: ColorPhase;
+) =
+  let nColors = w.lastColors.numColors
+  let maxPen = w.cfg.maxPenetrationBias
+  for c in 0 ..< nColors:
+    let bLen = w.lastColors.buckets[c].len
+    case phase
+    of cpWarmStart:
+      for k in 0 ..< bLen:
+        warmStartOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])])
+    of cpSolveBias:
+      for k in 0 ..< bLen:
+        solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])], soft, h, maxPen, true)
+    of cpSolveRelax:
+      for k in 0 ..< bLen:
+        solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])], soft, h, maxPen, false)
+    of cpRestitution:
+      for k in 0 ..< bLen:
+        applyRestitutionOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])])
+
+proc runColorPhaseSimdSerial[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  soft: SoftCoeffs[T];
+  h: T;
+  phase: ColorPhase;
+) =
+  let ov = w.lastColors.overflowColor
+  let maxPen = w.cfg.maxPenetrationBias
+  for c in 0 ..< ov:
+    let chStart = int(w.scratch.simdScratch.colorChunkStart[c])
+    let chCount = int(w.scratch.simdScratch.colorChunkCount[c])
+    let tStart = int(w.scratch.simdScratch.colorTailStart[c])
+    let tCount = int(w.scratch.simdScratch.colorTailCount[c])
+    case phase
+    of cpWarmStart:
+      for k in 0 ..< chCount:
+        warmStartColorChunkWide4(w.arena, w.scratch.simdScratch.chunks[chStart + k])
+      for k in tStart ..< tStart + tCount:
+        warmStartOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])])
+    of cpSolveBias:
+      for k in 0 ..< chCount:
+        solveColorChunkWide4(w.arena, w.scratch.simdScratch.chunks[chStart + k], soft, h, maxPen, true)
+      for k in tStart ..< tStart + tCount:
+        solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])], soft, h, maxPen, true)
+    of cpSolveRelax:
+      for k in 0 ..< chCount:
+        solveColorChunkWide4(w.arena, w.scratch.simdScratch.chunks[chStart + k], soft, h, maxPen, false)
+      for k in tStart ..< tStart + tCount:
+        solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])], soft, h, maxPen, false)
+    of cpRestitution:
+      for k in 0 ..< chCount:
+        applyRestitutionColorChunkWide4(w.arena, w.scratch.simdScratch.chunks[chStart + k])
+      for k in tStart ..< tStart + tCount:
+        applyRestitutionOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])])
+
+  # Overflow color is always executed serially in scalar order
+  let ovLen = w.lastColors.buckets[ov].len
+  case phase
+  of cpWarmStart:
+    for k in 0 ..< ovLen:
+      warmStartOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[ov][k])])
+  of cpSolveBias:
+    for k in 0 ..< ovLen:
+      solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[ov][k])], soft, h, maxPen, true)
+  of cpSolveRelax:
+    for k in 0 ..< ovLen:
+      solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[ov][k])], soft, h, maxPen, false)
+  of cpRestitution:
+    for k in 0 ..< ovLen:
+      applyRestitutionOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[ov][k])])
+
+proc runColorPhaseParallel[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  soft: SoftCoeffs[T];
+  h: T;
+  phase: ColorPhase;
+  pool: var ForkJoinPool;
+  pCfg: ParallelWorldConfig;
+) =
+  let useSimd = w.cfg.solveOrder == soColoredSimd
+  let canPar = pool.threadCount() > 1 and w.scratch.contacts.len >= pCfg.minIntraIslandContacts
+  if not canPar:
+    if useSimd:
+      runColorPhaseSimdSerial(w, soft, h, phase)
+    else:
+      runColorPhaseScalarSerial(w, soft, h, phase)
+    return
+
+  let ov = w.lastColors.overflowColor
+  let maxPen = w.cfg.maxPenetrationBias
+  let wPtr = addr w
+  let minPar = max(4, pCfg.minColorBucketParallel)
+  let nThreads = max(1, pool.threadCount())
+
+  if useSimd:
+    for c in 0 ..< ov:
+      let bLen = w.lastColors.buckets[c].len
+      let chStart = int(w.scratch.simdScratch.colorChunkStart[c])
+      let chCount = int(w.scratch.simdScratch.colorChunkCount[c])
+      let tStart = int(w.scratch.simdScratch.colorTailStart[c])
+      let tCount = int(w.scratch.simdScratch.colorTailCount[c])
+      if chCount > 0:
+        if bLen >= minPar and chCount >= 4:
+          let grain = max(1, chCount div (nThreads * 2))
+          var ctx = ColorSimdTaskCtx[T](
+            world: wPtr,
+            chunkStart: chStart,
+            soft: soft,
+            h: h,
+            maxPenBias: maxPen,
+            phase: phase,
+          )
+          pool.parallelFor(chCount, grain, colorSimdWorker[T], addr ctx)
+        else:
+          case phase
+          of cpWarmStart:
+            for k in 0 ..< chCount:
+              warmStartColorChunkWide4(w.arena, w.scratch.simdScratch.chunks[chStart + k])
+          of cpSolveBias:
+            for k in 0 ..< chCount:
+              solveColorChunkWide4(w.arena, w.scratch.simdScratch.chunks[chStart + k], soft, h, maxPen, true)
+          of cpSolveRelax:
+            for k in 0 ..< chCount:
+              solveColorChunkWide4(w.arena, w.scratch.simdScratch.chunks[chStart + k], soft, h, maxPen, false)
+          of cpRestitution:
+            for k in 0 ..< chCount:
+              applyRestitutionColorChunkWide4(w.arena, w.scratch.simdScratch.chunks[chStart + k])
+      if tCount > 0:
+        case phase
+        of cpWarmStart:
+          for k in tStart ..< tStart + tCount:
+            warmStartOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])])
+        of cpSolveBias:
+          for k in tStart ..< tStart + tCount:
+            solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])], soft, h, maxPen, true)
+        of cpSolveRelax:
+          for k in tStart ..< tStart + tCount:
+            solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])], soft, h, maxPen, false)
+        of cpRestitution:
+          for k in tStart ..< tStart + tCount:
+            applyRestitutionOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])])
+  else:
+    for c in 0 ..< ov:
+      let bLen = w.lastColors.buckets[c].len
+      if bLen == 0:
+        continue
+      if bLen >= minPar:
+        let grain = max(1, bLen div (nThreads * 2))
+        var ctx = ColorScalarTaskCtx[T](
+          world: wPtr,
+          bucket: cast[ptr UncheckedArray[int32]](addr w.lastColors.buckets[c][0]),
+          soft: soft,
+          h: h,
+          maxPenBias: maxPen,
+          phase: phase,
+        )
+        pool.parallelFor(bLen, grain, colorScalarWorker[T], addr ctx)
+      else:
+        case phase
+        of cpWarmStart:
+          for k in 0 ..< bLen:
+            warmStartOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])])
+        of cpSolveBias:
+          for k in 0 ..< bLen:
+            solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])], soft, h, maxPen, true)
+        of cpSolveRelax:
+          for k in 0 ..< bLen:
+            solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])], soft, h, maxPen, false)
+        of cpRestitution:
+          for k in 0 ..< bLen:
+            applyRestitutionOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])])
+
+  # Overflow color serially
+  let ovLen = w.lastColors.buckets[ov].len
+  case phase
+  of cpWarmStart:
+    for k in 0 ..< ovLen:
+      warmStartOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[ov][k])])
+  of cpSolveBias:
+    for k in 0 ..< ovLen:
+      solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[ov][k])], soft, h, maxPen, true)
+  of cpSolveRelax:
+    for k in 0 ..< ovLen:
+      solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[ov][k])], soft, h, maxPen, false)
+  of cpRestitution:
+    for k in 0 ..< ovLen:
+      applyRestitutionOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[ov][k])])
+
 proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   ## Advances the rigid-body world by dt seconds using TGS_Soft (zero steady-state allocs).
   if dt <= T(0):
@@ -541,26 +804,73 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
     w.arena.states[i].deltaRotVec = zeroVec3[T]()
 
   # 3. TGS_Soft Substep Loop
-  for s in 0 ..< substeps:
-    for i in 0 ..< nBodies:
-      integrateBodyForces(w, i, h)
+  case w.cfg.solveOrder
+  of soCanonical:
+    for s in 0 ..< substeps:
+      for i in 0 ..< nBodies:
+        integrateBodyForces(w, i, h)
 
-    if w.cfg.enableWarmStarting:
-      warmStartContacts(w.arena, w.scratch.contacts)
-      warmStartJoints(w.arena, w.joints)
+      if w.cfg.enableWarmStarting:
+        warmStartContacts(w.arena, w.scratch.contacts)
+        warmStartJoints(w.arena, w.joints)
 
-    for iter in 0 ..< velIters:
-      solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, true)
-      solveJoints(w.arena, w.joints, h, true)
+      for iter in 0 ..< velIters:
+        solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, true)
+        solveJoints(w.arena, w.joints, h, true)
 
-    for i in 0 ..< nBodies:
-      integrateBodyPosition(w, i, h)
+      for i in 0 ..< nBodies:
+        integrateBodyPosition(w, i, h)
 
-    if w.cfg.enableRelaxation:
-      solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, false)
-      solveJoints(w.arena, w.joints, h, false)
+      if w.cfg.enableRelaxation:
+        solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, false)
+        solveJoints(w.arena, w.joints, h, false)
 
-  applyRestitution(w.arena, w.scratch.contacts)
+    applyRestitution(w.arena, w.scratch.contacts)
+  of soColoredScalar:
+    for s in 0 ..< substeps:
+      for i in 0 ..< nBodies:
+        integrateBodyForces(w, i, h)
+
+      if w.cfg.enableWarmStarting:
+        runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
+        warmStartJoints(w.arena, w.joints)
+
+      for iter in 0 ..< velIters:
+        runColorPhaseScalarSerial(w, soft, h, cpSolveBias)
+        solveJoints(w.arena, w.joints, h, true)
+
+      for i in 0 ..< nBodies:
+        integrateBodyPosition(w, i, h)
+
+      if w.cfg.enableRelaxation:
+        runColorPhaseScalarSerial(w, soft, h, cpSolveRelax)
+        solveJoints(w.arena, w.joints, h, false)
+
+    runColorPhaseScalarSerial(w, soft, h, cpRestitution)
+  of soColoredSimd:
+    packColorBucketsWide4(w.arena, w.scratch.contacts, w.lastColors, w.scratch.simdScratch)
+    for s in 0 ..< substeps:
+      for i in 0 ..< nBodies:
+        integrateBodyForces(w, i, h)
+
+      if w.cfg.enableWarmStarting:
+        runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
+        warmStartJoints(w.arena, w.joints)
+
+      for iter in 0 ..< velIters:
+        runColorPhaseSimdSerial(w, soft, h, cpSolveBias)
+        solveJoints(w.arena, w.joints, h, true)
+
+      for i in 0 ..< nBodies:
+        integrateBodyPosition(w, i, h)
+
+      if w.cfg.enableRelaxation:
+        runColorPhaseSimdSerial(w, soft, h, cpSolveRelax)
+        solveJoints(w.arena, w.joints, h, false)
+
+    runColorPhaseSimdSerial(w, soft, h, cpRestitution)
+    unpackColorBucketsWide4(w.scratch.contacts, w.scratch.simdScratch)
+
   w.finishStepPostSolve(dt)
 
 # --- Deterministic Parallel World Step (Bitwise Identical to Serial step) ---
@@ -798,12 +1108,23 @@ proc stepParallel*[T: SomeFloat](
     w.scratch.islandJoints[isl].setLen(0)
     w.scratch.islandWork[isl] = 0'i32
 
-  for ci in 0 ..< w.scratch.contacts.len:
-    let ia = w.scratch.contacts[ci].bodyA
-    let ib = w.scratch.contacts[ci].bodyB
-    let dynA = w.arena.sims[ia].kind == btDynamic
-    let isl = if dynA: int(w.lastIslands.islandOf[ia]) else: int(w.lastIslands.islandOf[ib])
-    w.scratch.islandContacts[isl].add(int32(ci))
+  if w.cfg.solveOrder == soCanonical:
+    for ci in 0 ..< w.scratch.contacts.len:
+      let ia = w.scratch.contacts[ci].bodyA
+      let ib = w.scratch.contacts[ci].bodyB
+      let dynA = w.arena.sims[ia].kind == btDynamic
+      let isl = if dynA: int(w.lastIslands.islandOf[ia]) else: int(w.lastIslands.islandOf[ib])
+      w.scratch.islandContacts[isl].add(int32(ci))
+  else:
+    for c in 0 ..< w.lastColors.numColors:
+      let bLen = w.lastColors.buckets[c].len
+      for k in 0 ..< bLen:
+        let ci = int(w.lastColors.buckets[c][k])
+        let ia = w.scratch.contacts[ci].bodyA
+        let ib = w.scratch.contacts[ci].bodyB
+        let dynA = w.arena.sims[ia].kind == btDynamic
+        let isl = if dynA: int(w.lastIslands.islandOf[ia]) else: int(w.lastIslands.islandOf[ib])
+        w.scratch.islandContacts[isl].add(int32(ci))
 
   for ji in 0 ..< w.joints.len:
     if not w.joints[ji].alive or w.joints[ji].idxA < 0 or w.joints[ji].idxB < 0:
@@ -844,21 +1165,43 @@ proc stepParallel*[T: SomeFloat](
     )
     pool.parallelFor(w.scratch.activeIslands.len, 1, islandTaskWorker[T], addr iCtx)
   else:
-    for s in 0 ..< substeps:
-      for i in 0 ..< nBodies:
-        integrateBodyForces(w, i, h)
-      if w.cfg.enableWarmStarting:
-        warmStartContacts(w.arena, w.scratch.contacts)
-        warmStartJoints(w.arena, w.joints)
-      for iter in 0 ..< velIters:
-        solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, true)
-        solveJoints(w.arena, w.joints, h, true)
-      for i in 0 ..< nBodies:
-        integrateBodyPosition(w, i, h)
-      if w.cfg.enableRelaxation:
-        solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, false)
-        solveJoints(w.arena, w.joints, h, false)
-    applyRestitution(w.arena, w.scratch.contacts)
+    case w.cfg.solveOrder
+    of soCanonical:
+      for s in 0 ..< substeps:
+        for i in 0 ..< nBodies:
+          integrateBodyForces(w, i, h)
+        if w.cfg.enableWarmStarting:
+          warmStartContacts(w.arena, w.scratch.contacts)
+          warmStartJoints(w.arena, w.joints)
+        for iter in 0 ..< velIters:
+          solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, true)
+          solveJoints(w.arena, w.joints, h, true)
+        for i in 0 ..< nBodies:
+          integrateBodyPosition(w, i, h)
+        if w.cfg.enableRelaxation:
+          solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, false)
+          solveJoints(w.arena, w.joints, h, false)
+      applyRestitution(w.arena, w.scratch.contacts)
+    of soColoredScalar, soColoredSimd:
+      if w.cfg.solveOrder == soColoredSimd:
+        packColorBucketsWide4(w.arena, w.scratch.contacts, w.lastColors, w.scratch.simdScratch)
+      for s in 0 ..< substeps:
+        for i in 0 ..< nBodies:
+          integrateBodyForces(w, i, h)
+        if w.cfg.enableWarmStarting:
+          runColorPhaseParallel(w, soft, h, cpWarmStart, pool, pCfg)
+          warmStartJoints(w.arena, w.joints)
+        for iter in 0 ..< velIters:
+          runColorPhaseParallel(w, soft, h, cpSolveBias, pool, pCfg)
+          solveJoints(w.arena, w.joints, h, true)
+        for i in 0 ..< nBodies:
+          integrateBodyPosition(w, i, h)
+        if w.cfg.enableRelaxation:
+          runColorPhaseParallel(w, soft, h, cpSolveRelax, pool, pCfg)
+          solveJoints(w.arena, w.joints, h, false)
+      runColorPhaseParallel(w, soft, h, cpRestitution, pool, pCfg)
+      if w.cfg.solveOrder == soColoredSimd:
+        unpackColorBucketsWide4(w.scratch.contacts, w.scratch.simdScratch)
 
   w.finishStepPostSolve(dt)
 

@@ -3,13 +3,15 @@
 ## Stores vertex positions relative to `origin` (Jolt/XPBD local-origin convention)
 ## so simulations at 1e6+ m world coordinates preserve full float32/float64 precision.
 
-import std/math
+import std/[math, algorithm]
 import ../math/[vec3, mat3, aabb]
 import ../determinism
+import ../collision/broadphase
 import ../parallel/hypergraph_color
 import ./mesh
 import ./spatial_hash
 import ./constraints
+import ./xpbd_simd
 
 type
   SoftBody*[T: SomeFloat] = object
@@ -30,6 +32,12 @@ type
     tetColors*: HypergraphColorResult
     edgeColors*: HypergraphColorResult
     hingeColors*: HypergraphColorResult
+    tris*: seq[array[3, int32]]
+    surfEdges*: seq[array[2, int32]]
+    tetWide4*: seq[TetRestWide4[T]]
+    tetWide4ColorOffsets*: seq[int32]
+    tetWide4TailStart*: seq[int32]
+    tetWide4Dirty*: bool
     colorsDirty*: bool
     scratch*: SoftScratch[T]
 
@@ -41,6 +49,14 @@ type
     shPairs*: seq[SpatialHashPair]
     shInitialized*: bool
     shCellSize*: T
+    triBvh*: DynamicBvh[T]
+    edgeBvh*: DynamicBvh[T]
+    triProxies*: seq[ProxyId]
+    edgeProxies*: seq[ProxyId]
+    ccdBvhReady*: bool
+    ccdBvhStack*: seq[int32]
+    ccdTriCandidates*: seq[int32]
+    ccdEdgePairs*: seq[BodyPair]
 
 func vertexCount*[T: SomeFloat](sb: SoftBody[T]): int {.inline.} =
   sb.localPos.len
@@ -111,6 +127,50 @@ proc ensureColors*[T: SomeFloat](
     sb.hingeColors = HypergraphColorResult()
 
   sb.colorsDirty = false
+  sb.tetWide4Dirty = true
+
+proc extractCanonicalSurfaceEdges*(tris: openArray[array[3, int32]]): seq[array[2, int32]] =
+  ## Extracts deduplicated canonical surface edges (a < b) sorted lexicographically.
+  if tris.len == 0:
+    return @[]
+  var raw = newSeqOfCap[array[2, int32]](tris.len * 3)
+  for tri in tris:
+    for k in 0 .. 2:
+      let u = tri[k]
+      let v = tri[(k + 1) mod 3]
+      if u < v: raw.add([u, v])
+      elif v < u: raw.add([v, u])
+  raw.sort(proc(x, y: array[2, int32]): int =
+    if x[0] != y[0]: cmp(x[0], y[0]) else: cmp(x[1], y[1])
+  )
+  result = newSeqOfCap[array[2, int32]](raw.len)
+  for e in raw:
+    if result.len == 0 or result[^1] != e:
+      result.add(e)
+
+proc setSurfaceTopology*[T: SomeFloat](
+  sb: var SoftBody[T];
+  tris: openArray[array[3, int32]];
+) =
+  ## Sets surface triangle topology and rebuilds canonical deduplicated surface edges.
+  sb.tris = @tris
+  sb.surfEdges = extractCanonicalSurfaceEdges(tris)
+  sb.scratch.ccdBvhReady = false
+
+proc packTetColorsWide4*[T: SomeFloat](sb: var SoftBody[T]) =
+  ## Packs 4-tet AoSoA Wide-4 chunks aligned to sb.tetColors buckets when dirty.
+  sb.ensureColors()
+  if not sb.tetWide4Dirty and
+     sb.tetWide4ColorOffsets.len == sb.tetColors.buckets.len + 1:
+    return
+  packTetBucketsWide4(
+    sb.tets,
+    sb.tetColors,
+    sb.tetWide4,
+    sb.tetWide4ColorOffsets,
+    sb.tetWide4TailStart,
+  )
+  sb.tetWide4Dirty = false
 
 proc clearExtAccel*[T: SomeFloat](sb: var SoftBody[T]) {.inline.} =
   for i in 0 ..< sb.extAccel.len:
@@ -218,6 +278,8 @@ proc initClothSoftBody*[T: SomeFloat](
   let (edges, hinges) = extractClothConstraints(mesh, stretchCompliance, bendCompliance)
   result.edges = edges
   result.hinges = hinges
+  result.tris = mesh.tris
+  result.surfEdges = extractCanonicalSurfaceEdges(mesh.tris)
 
 proc recenterOrigin*[T: SomeFloat](sb: var SoftBody[T]) =
   ## Shifts `origin` to the current world centroid and adjusts `localPos` / `prevLocalPos`
