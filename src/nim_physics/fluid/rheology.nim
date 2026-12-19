@@ -1,0 +1,210 @@
+## Pure-math 3D Non-Newtonian Viscoplasticity & Granular Rheology primitives
+## parameterized over `T: SomeFloat` (`float32` & `float64`).
+##
+## Implements:
+## - Papanastasiou (1987) smooth exponential yield regularization (`papFactor`)
+## - Unified constitutive viscosity (`evalEffectiveViscosity`):
+##   Newtonian, Ostwald-de Waele Power-Law, Bingham Plastic, Herschel-Bulkley,
+##   and Drucker-Prager / Jop et al. (2006) mu(I) granular rheology
+## - Deviatoric strain-rate invariant gamma-dot = sqrt(2 D : D)
+## - Closed-form 3x3 symmetric positive-definite block inversion (`SymMat3[T]`)
+##   for Weiler et al. (2018) Block-Jacobi PCG implicit viscosity
+## - Macklin et al. (2014) Eq. (23)-(24) pairwise hard-sphere granular contact
+##   with static & kinetic Coulomb friction
+
+import std/math
+
+type
+  FluidRheologyKind* = enum
+    rkNone             ## Default: XSPH-only fast path (0 overhead)
+    rkNewtonian        ## Constant dynamic viscosity mu0
+    rkPowerLaw         ## Ostwald-de Waele: K * max(gdot, 1e-4)^(n - 1)
+    rkBingham          ## Papanastasiou Bingham: muP + tauY * pap(m, gdot)
+    rkHerschelBulkley  ## Papanastasiou HB: K * gdot^(n-1) + tauY * pap(m, gdot)
+    rkDruckerPrager    ## Granular: tauY(p) = c_g + mu(I)*max(p,0), muEff = muP + tauY*pap(m, gdot)
+
+  FluidRheologyDef*[T: SomeFloat] = object
+    kind*: FluidRheologyKind
+    viscosity*: T       ## Newtonian mu0 or Bingham/DP plastic viscosity muP (Pa*s)
+    consistencyK*: T    ## Power-law / HB consistency K (Pa*s^n)
+    flowIndexN*: T      ## Flow index n (1.0 = Bingham, <1 shear-thinning, >1 shear-thickening)
+    yieldStress*: T     ## Static yield stress tauY0 or granular cohesion c_g (Pa)
+    frictionMuS*: T     ## Drucker-Prager static friction tan(phi)
+    frictionMu2*: T     ## Optional Jop et al. (2006) mu(I) upper friction (<= muS disables)
+    inertialI0*: T      ## Reference inertial number I0 (default 0.279)
+    regM*: T            ## Papanastasiou regularization m (s), default 100.0
+    muMin*: T           ## Lower viscosity clamp (Pa*s), default 0.0
+    muMax*: T           ## Upper viscosity clamp (Pa*s), default 1e4
+    boundarySlip*: T    ## 1.0 = full no-slip static wall viscosity, 0.0 = free-slip wall
+
+  GranularFrictionDef*[T: SomeFloat] = object
+    enabled*: bool      ## Default: false (0 overhead when disabled)
+    muStatic*: T        ## Static Coulomb friction coefficient (e.g. tan(phi))
+    muKinetic*: T       ## Kinetic Coulomb friction coefficient (<= muStatic)
+    grainDiameter*: T   ## Effective hard-sphere contact diameter (0 => cfg.particleSpacing)
+    iterations*: int    ## Jacobi position-based granular iterations per substep (default: 2)
+    omega*: T           ## Jacobi under-relaxation factor (default: 0.5)
+
+  SymMat3*[T: SomeFloat] = object
+    xx*, xy*, xz*, yy*, yz*, zz*: T
+
+func defaultRheology*[T: SomeFloat](): FluidRheologyDef[T] =
+  FluidRheologyDef[T](
+    kind: rkNone,
+    viscosity: T(0),
+    consistencyK: T(0),
+    flowIndexN: T(1),
+    yieldStress: T(0),
+    frictionMuS: T(0),
+    frictionMu2: T(0),
+    inertialI0: T(0.279),
+    regM: T(100.0),
+    muMin: T(0),
+    muMax: T(1e4),
+    boundarySlip: T(1.0),
+  )
+
+func defaultGranularFriction*[T: SomeFloat](): GranularFrictionDef[T] =
+  GranularFrictionDef[T](
+    enabled: false,
+    muStatic: T(0.5),
+    muKinetic: T(0.4),
+    grainDiameter: T(0),
+    iterations: 2,
+    omega: T(0.5),
+  )
+
+func papFactor*[T: SomeFloat](m, gdot: T): T {.inline.} =
+  ## Papanastasiou (1987) smooth regularization factor (1 - exp(-m * gdot)) / gdot.
+  ## Uses a 3-term Taylor expansion for m * gdot < 1e-4 to avoid 0/0 cancellation.
+  if m <= T(0):
+    return T(0)
+  let gd = max(gdot, T(0))
+  let x = m * gd
+  if x < T(1e-4):
+    m * (T(1) - x * (T(0.5) - x * T(1.0 / 6.0)))
+  elif x > T(40.0):
+    T(1) / gd
+  else:
+    (T(1) - exp(-x)) / gd
+
+func evalEffectiveViscosity*[T: SomeFloat](
+  r: FluidRheologyDef[T]; gdot, pressure, restDensity, particleSpacing: T
+): T {.inline.} =
+  ## Evaluates effective dynamic viscosity mu_eff (Pa*s) clamped to [muMin, muMax].
+  let raw =
+    case r.kind
+    of rkNone:
+      return T(0)
+    of rkNewtonian:
+      r.viscosity
+    of rkPowerLaw:
+      r.consistencyK * pow(max(gdot, T(1e-4)), r.flowIndexN - T(1))
+    of rkBingham:
+      r.viscosity + r.yieldStress * papFactor(r.regM, gdot)
+    of rkHerschelBulkley:
+      r.consistencyK * pow(max(gdot, T(1e-4)), r.flowIndexN - T(1)) +
+        r.yieldStress * papFactor(r.regM, gdot)
+    of rkDruckerPrager:
+      let pPos = max(pressure, T(0))
+      var muF = r.frictionMuS
+      if r.frictionMu2 > r.frictionMuS and r.inertialI0 > T(0) and gdot > T(0) and restDensity > T(0):
+        let inert = gdot * particleSpacing / sqrt(max(pPos, T(1.0)) / restDensity)
+        muF = r.frictionMuS + (r.frictionMu2 - r.frictionMuS) * inert / (r.inertialI0 + inert)
+      r.viscosity + (r.yieldStress + muF * pPos) * papFactor(r.regM, gdot)
+  let lo = max(T(0), r.muMin)
+  let hi = max(lo, r.muMax)
+  clamp(raw, lo, hi)
+
+func evalStrainRateInvariant*[T: SomeFloat](
+  l00, l01, l02, l10, l11, l12, l20, l21, l22: T
+): T {.inline.} =
+  ## Computes the second invariant of the traceless symmetric rate-of-deformation tensor:
+  ## D = 0.5 * (L + L^T) - (tr(L)/3) * I,  gamma-dot = sqrt(2 * D : D).
+  ## Vanishes identically for rigid-body rotation (skew-symmetric L) and uniform translation.
+  let tr3 = (l00 + l11 + l22) * T(1.0 / 3.0)
+  let d00 = l00 - tr3
+  let d11 = l11 - tr3
+  let d22 = l22 - tr3
+  let d01 = T(0.5) * (l01 + l10)
+  let d02 = T(0.5) * (l02 + l20)
+  let d12 = T(0.5) * (l12 + l21)
+  let dd = d00 * d00 + d11 * d11 + d22 * d22 + T(2) * (d01 * d01 + d02 * d02 + d12 * d12)
+  sqrt(max(T(0), T(2) * dd))
+
+func invertSymMat3*[T: SomeFloat](a: SymMat3[T]): SymMat3[T] {.inline.} =
+  ## Closed-form cofactor inverse of a 3x3 symmetric matrix with diagonal fallback
+  ## if the determinant is near-singular.
+  let c00 = a.yy * a.zz - a.yz * a.yz
+  let c01 = -(a.xy * a.zz - a.xz * a.yz)
+  let c02 = a.xy * a.yz - a.xz * a.yy
+  let c11 = a.xx * a.zz - a.xz * a.xz
+  let c12 = -(a.xx * a.yz - a.xy * a.xz)
+  let c22 = a.xx * a.yy - a.xy * a.xy
+  let det = a.xx * c00 + a.xy * c01 + a.xz * c02
+  if abs(det) < T(1e-30):
+    return SymMat3[T](
+      xx: if a.xx > T(1e-24): T(1) / a.xx else: T(0),
+      yy: if a.yy > T(1e-24): T(1) / a.yy else: T(0),
+      zz: if a.zz > T(1e-24): T(1) / a.zz else: T(0),
+    )
+  let invD = T(1) / det
+  SymMat3[T](
+    xx: c00 * invD, xy: c01 * invD, xz: c02 * invD,
+    yy: c11 * invD, yz: c12 * invD, zz: c22 * invD,
+  )
+
+func mulSymMat3Vec3*[T: SomeFloat](a: SymMat3[T]; x, y, z: T): tuple[x, y, z: T] {.inline.} =
+  (
+    x: a.xx * x + a.xy * y + a.xz * z,
+    y: a.xy * x + a.yy * y + a.yz * z,
+    z: a.xz * x + a.yz * y + a.zz * z,
+  )
+
+func evalMacklinGranularPair*[T: SomeFloat](
+  dx, dy, dz, relDispX, relDispY, relDispZ: T;
+  dGrain, wI, wJ, muStatic, muKinetic: T
+): tuple[hasContact: bool; dpIx, dpIy, dpIz: T] {.inline.} =
+  ## Evaluates Macklin et al. (2014) Eq. (23)-(24) pairwise hard-sphere contact +
+  ## static/kinetic Coulomb tangential friction displacement for particle i.
+  ## `dx, dy, dz` is `x_i - x_j`, `relDisp` is `(pred_i - pos_i) - (pred_j - pos_j)`.
+  ## For a static boundary neighbor, pass `wJ = T(0)` and `relDisp = pred_i - pos_i`.
+  let d2 = dGrain * dGrain
+  let r2 = dx * dx + dy * dy + dz * dz
+  if r2 <= T(1e-20) or r2 >= d2:
+    return (false, T(0), T(0), T(0))
+  let wSum = wI + wJ
+  if wSum <= T(1e-24):
+    return (false, T(0), T(0), T(0))
+  let r = sqrt(r2)
+  let pen = dGrain - r
+  let invR = T(1) / r
+  let nx = dx * invR
+  let ny = dy * invR
+  let nz = dz * invR
+  let wShare = wI / wSum
+
+  var dpx = nx * (wShare * pen)
+  var dpy = ny * (wShare * pen)
+  var dpz = nz * (wShare * pen)
+
+  let rn = relDispX * nx + relDispY * ny + relDispZ * nz
+  let tx = relDispX - rn * nx
+  let ty = relDispY - rn * ny
+  let tz = relDispZ - rn * nz
+  let tLen = sqrt(tx * tx + ty * ty + tz * tz)
+  if tLen > T(1e-12):
+    let maxStatic = muStatic * pen
+    if tLen <= maxStatic:
+      dpx -= tx * wShare
+      dpy -= ty * wShare
+      dpz -= tz * wShare
+    else:
+      let maxKin = muKinetic * pen
+      let frac = min(maxKin / tLen, T(1))
+      let s = wShare * frac
+      dpx -= tx * s
+      dpy -= ty * s
+      dpz -= tz * s
+
+  (true, dpx, dpy, dpz)

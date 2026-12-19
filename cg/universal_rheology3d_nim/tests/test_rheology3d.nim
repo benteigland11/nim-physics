@@ -1,0 +1,89 @@
+import std/[unittest, math]
+import ../src/rheology3d_lib
+
+proc runRheologyTests[T: SomeFloat](label: string) =
+  let eps = when T is float32: T(1e-4) else: T(1e-11)
+
+  suite "universal-rheology3d-nim (" & label & ")":
+    test "Papanastasiou factor continuity and limits":
+      let m = T(100.0)
+      check abs(papFactor(m, T(0)) - m) < eps
+      check abs(papFactor(m, T(1e-7)) - m) < T(1e-2)
+      let fLo = papFactor(m, T(0.999e-6))
+      let fHi = papFactor(m, T(1.001e-6))
+      check abs(fLo - fHi) < m * (when T is float32: T(1e-3) else: T(1e-6))
+      check abs(papFactor(m, T(1.0)) - T(1.0)) < eps
+      check papFactor(T(0), T(1.0)) == T(0)
+
+    test "Constitutive viscosity models":
+      let noneDef = defaultRheology[T]()
+      check evalEffectiveViscosity(noneDef, T(5.0), T(100.0), T(1000.0), T(0.05)) == T(0)
+
+      var newt = defaultRheology[T]()
+      newt.kind = rkNewtonian; newt.viscosity = T(12.5)
+      check abs(evalEffectiveViscosity(newt, T(3.0), T(0), T(1000.0), T(0.05)) - T(12.5)) < eps
+
+      var thin = defaultRheology[T]()
+      thin.kind = rkPowerLaw; thin.consistencyK = T(10.0); thin.flowIndexN = T(0.5)
+      var thick = thin; thick.flowIndexN = T(1.5)
+      let muThin = evalEffectiveViscosity(thin, T(4.0), T(0), T(1000.0), T(0.05))
+      let muThick = evalEffectiveViscosity(thick, T(4.0), T(0), T(1000.0), T(0.05))
+      check muThin < muThick
+
+      var bing = defaultRheology[T]()
+      bing.kind = rkBingham; bing.viscosity = T(5.0); bing.yieldStress = T(100.0); bing.regM = T(100.0); bing.muMax = T(2e4)
+      let muZero = evalEffectiveViscosity(bing, T(0), T(0), T(1000.0), T(0.05))
+      let muHigh = evalEffectiveViscosity(bing, T(10.0), T(0), T(1000.0), T(0.05))
+      check abs(muZero - T(10005.0)) < T(1e-2)
+      check abs(muHigh - T(15.0)) < T(1e-2)
+
+      var hb = defaultRheology[T]()
+      hb.kind = rkHerschelBulkley; hb.consistencyK = T(8.0); hb.flowIndexN = T(0.5); hb.yieldStress = T(50.0); hb.regM = T(100.0)
+      check evalEffectiveViscosity(hb, T(4.0), T(0), T(1000.0), T(0.05)) > T(15.0)
+
+      var dp = defaultRheology[T]()
+      dp.kind = rkDruckerPrager; dp.viscosity = T(2.0); dp.yieldStress = T(20.0)
+      dp.frictionMuS = T(0.5); dp.frictionMu2 = T(0.8); dp.inertialI0 = T(0.279); dp.regM = T(100.0)
+      let muLowP = evalEffectiveViscosity(dp, T(1.0), T(10.0), T(1500.0), T(0.05))
+      let muHighP = evalEffectiveViscosity(dp, T(1.0), T(500.0), T(1500.0), T(0.05))
+      check muHighP > muLowP
+
+    test "Strain-rate invariant vanishes on rigid rotation and matches pure shear":
+      # Skew-symmetric velocity gradient (rigid rotation)
+      check evalStrainRateInvariant(T(0), T(-3), T(2), T(3), T(0), T(-1), T(-2), T(1), T(0)) == T(0)
+      # Simple shear du/dy = gamma => gdot = gamma
+      let gd = evalStrainRateInvariant(T(0), T(4.0), T(0), T(0), T(0), T(0), T(0), T(0), T(0))
+      check abs(gd - T(4.0)) < eps
+
+    test "SymMat3 closed-form inverse & singular fallback":
+      let a = SymMat3[T](xx: T(4.0), xy: T(1.0), xz: T(0.5), yy: T(5.0), yz: T(-0.25), zz: T(3.0))
+      let invA = invertSymMat3(a)
+      let b = mulSymMat3Vec3(a, T(1.5), T(-2.0), T(0.75))
+      let x = mulSymMat3Vec3(invA, b.x, b.y, b.z)
+      check abs(x.x - T(1.5)) < eps
+      check abs(x.y - T(-2.0)) < eps
+      check abs(x.z - T(0.75)) < eps
+      let sing = SymMat3[T](xx: T(2.0), yy: T(0), zz: T(4.0))
+      let invS = invertSymMat3(sing)
+      check abs(invS.xx - T(0.5)) < eps and invS.yy == T(0) and abs(invS.zz - T(0.25)) < eps
+
+    test "Macklin granular pairwise contact & Coulomb friction":
+      # No contact when separated
+      let none = evalMacklinGranularPair(T(0.1), T(0), T(0), T(0), T(0), T(0), T(0.05), T(1), T(1), T(0.5), T(0.4))
+      check not none.hasContact
+      # Static sticking against wall (wJ = 0)
+      let stick = evalMacklinGranularPair(T(0), T(0.04), T(0), T(0.002), T(0), T(0), T(0.05), T(1), T(0), T(0.5), T(0.4))
+      check stick.hasContact
+      check abs(stick.dpIy - T(0.01)) < eps
+      check abs(stick.dpIx - T(-0.002)) < eps
+      # Kinetic sliding when tangential exceeds muStatic * pen
+      let slide = evalMacklinGranularPair(T(0), T(0.04), T(0), T(0.02), T(0), T(0), T(0.05), T(1), T(0), T(0.5), T(0.4))
+      check slide.hasContact
+      check abs(slide.dpIx - T(-0.004)) < eps
+      # Equal-mass symmetry
+      let a = evalMacklinGranularPair(T(0), T(0.04), T(0), T(0.02), T(0), T(0), T(0.05), T(1), T(1), T(0.5), T(0.4))
+      let b = evalMacklinGranularPair(T(0), T(-0.04), T(0), T(-0.02), T(0), T(0), T(0.05), T(1), T(1), T(0.5), T(0.4))
+      check abs(a.dpIx + b.dpIx) < eps and abs(a.dpIy + b.dpIy) < eps
+
+runRheologyTests[float64]("f64")
+runRheologyTests[float32]("f32")

@@ -418,3 +418,102 @@ func computeBoundaryViscosityImpulse*[T: SomeFloat](
     if jLen > maxJ and jLen > T(1e-24):
       jVisc = jVisc * (maxJ / jLen)
   jVisc
+
+# =============================================================================
+# v1.2.0: Persistent Soft-Articulation Warm-Starting & Unified Multiphase XSPH
+# =============================================================================
+
+type
+  SaWarmEntry*[T: SomeFloat] = object
+    key*: uint64          ## Canonical (aIdx<<48)|(lIdx<<36)|(sIdx<<24)|(vIdx&0xFFFFFF)
+    normal*: FcVec3[T]
+    jn*, jt1*, jt2*: T
+
+func packSaWarmKey*(aIdx, lIdx, sIdx, vIdx: int): uint64 {.inline.} =
+  ## Canonical 64-bit lexicographical contact key for O(C_prev + C_curr) sorted merge.
+  (uint64(aIdx and 0xFFFF) shl 48) or
+  (uint64(lIdx and 0xFFF) shl 36) or
+  (uint64(sIdx and 0xFFF) shl 24) or
+  uint64(vIdx and 0xFFFFFF)
+
+func duffOnbFc*[T: SomeFloat](n: FcVec3[T]): tuple[t1, t2: FcVec3[T]] {.inline.} =
+  ## Duff et al. (2017) branchless orthonormal basis for unit normal `n`.
+  let s = if n.z >= T(0): T(1) else: T(-1)
+  let a = T(-1) / (s + n.z)
+  let b = n.x * n.y * a
+  let t1 = fcVec3(T(1) + s * n.x * n.x * a, s * b, -s * n.x)
+  let t2 = fcVec3(b, s + n.y * n.y * a, -n.y)
+  (t1, t2)
+
+func computeHertzCappedBiasRate*[T: SomeFloat](
+  baumgarte, subDt, maxBiasRate: T
+): T {.inline.} =
+  ## Computes Hertz-capped Baumgarte bias rate: `min(baumgarte / subDt, maxBiasRate)`.
+  if baumgarte <= T(0) or subDt <= T(0):
+    return T(0)
+  let rawRate = baumgarte / subDt
+  if maxBiasRate > T(0): min(rawRate, maxBiasRate) else: rawRate
+
+func computeWarmDtRatio*[T: SomeFloat](
+  subDt, prevSubDt: T; useDtRatio: bool = true
+): T {.inline.} =
+  ## Clamped CFL substep ratio `clamp(subDt / prevSubDt, 0.25, 2.0)` for impulse scaling.
+  if useDtRatio and prevSubDt > T(1e-9) and subDt > T(0):
+    clamp(subDt / prevSubDt, T(0.25), T(2.0))
+  else:
+    T(1)
+
+func mergeSaWarmEntry*[T: SomeFloat](
+  prev: openArray[SaWarmEntry[T]];
+  cursor: var int;
+  key: uint64;
+  currNormal: FcVec3[T];
+  fric, effWsScale: T;
+  isBounce: bool;
+): tuple[matched: bool; jn, jt1, jt2: T] {.inline.} =
+  ## Advances `cursor` monotonically through sorted `prev` in O(1) amortized time,
+  ## applies Duff (2017) ONB tangent reprojection + Coulomb disk clamping, and
+  ## skips warm-starting on elastic bounces (`isBounce == true`).
+  let n = prev.len
+  while cursor < n and prev[cursor].key < key:
+    inc cursor
+  if cursor < n and prev[cursor].key == key:
+    let e = prev[cursor]
+    if (not isBounce) and dot(e.normal, currNormal) > T(0.5):
+      let jn = max(T(0), e.jn * effWsScale)
+      let (pt1, pt2) = duffOnbFc(e.normal)
+      let jtWorld = pt1 * (e.jt1 * effWsScale) + pt2 * (e.jt2 * effWsScale)
+      let (ct1, ct2) = duffOnbFc(currNormal)
+      var jt1 = dot(jtWorld, ct1)
+      var jt2 = dot(jtWorld, ct2)
+      let maxJt = fric * jn
+      let jtLen = sqrt(jt1 * jt1 + jt2 * jt2)
+      if jtLen > maxJt and jtLen > T(1e-24):
+        let sc = maxJt / jtLen
+        jt1 *= sc
+        jt2 *= sc
+      return (true, jn, jt1, jt2)
+  (false, T(0), T(0), T(0))
+
+func computeUnifiedMpXsphCohesionDv*[T: SomeFloat](
+  xij, vji: FcVec3[T];
+  mi, mj, ci, cj, phiI, phiJ, vol0, wVal, gammaIJ, h, subDt: T;
+): FcVec3[T] {.inline.} =
+  ## Pairwise Cleary harmonic-mean multiphase XSPH + symmetric Akinci (2013) cohesion
+  ## velocity increment on particle i due to neighbor j. Conserves linear momentum
+  ## `m_i * dv_i + m_j * dv_j = 0` across arbitrary density ratios.
+  var dv = zeroFcVec3[T]()
+  if ci > T(0) and cj > T(0) and (mi + mj) > T(1e-24) and (phiI + phiJ) > T(1e-24):
+    let cIJ = (T(2) * ci * cj) / (ci + cj)
+    let s = cIJ * (T(2) * mj / (mi + mj)) * (T(2) * vol0 / (phiI + phiJ)) * wVal
+    dv = dv + vji * s
+  if gammaIJ != T(0):
+    let r2 = dot(xij, xij)
+    let normEps = when T is float32: T(1e-6) else: T(1e-12)
+    if r2 > normEps * normEps and r2 < h * h:
+      let r = sqrt(r2)
+      let cVal = evalCohesionC(r, h)
+      if cVal != T(0):
+        let sc = -gammaIJ * mj * cVal * subDt / r
+        dv = dv + xij * sc
+  dv

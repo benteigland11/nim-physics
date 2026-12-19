@@ -19,6 +19,7 @@ import ../determinism
 import ../parallel/[pool, radix_sort]
 import ./kernels
 import ./boundary
+import ./rheology
 
 type
   PbfSolverMode* = enum
@@ -33,6 +34,7 @@ type
     restDensity*: T        ## e.g. 1000.0 (water), 500.0 (oil), 5000.0 (heavy liquid)
     xsphViscosity*: T      ## Per-phase XSPH coefficient c_p >= 0
     vorticityEps*: T       ## Per-phase vorticity confinement eps_p >= 0
+    rheology*: FluidRheologyDef[T]  ## Default: defaultRheology[T]() (kind = rkNone)
 
   PbfConfig*[T: SomeFloat] = object
     restDensity*: T           ## Default: 1000.0 kg/m^3
@@ -58,6 +60,10 @@ type
     cflMinSubsteps*: int      ## Default: 1
     cflMaxSubsteps*: int      ## Default: 16
     cflMode*: PbfCflMode      ## Default: pcmFrameLevel
+    rheology*: FluidRheologyDef[T]      ## Default: defaultRheology[T]() (rkNone)
+    rheologyMaxIters*: int              ## Default: 40
+    rheologyTol*: T                     ## Default: 1e-5 (f32) / 1e-9 (f64)
+    granular*: GranularFrictionDef[T]   ## Default: defaultGranularFriction[T]() (disabled)
 
   FluidHashGrid*[T: SomeFloat] = object
     invH*: T
@@ -97,6 +103,16 @@ type
     mortonTmpPhaseId*: seq[uint16]
     mortonTmpMass*: seq[T]
     mortonTmpInvMass*: seq[T]
+    # Lazily reserved Weiler (2018) Block-Jacobi PCG rheology scratch (Slice 19)
+    rheoGdot*, rheoMuEff*, rheoVol*: seq[T]
+    rheoDiagInv*: seq[SymMat3[T]]
+    pcgVx*, pcgVy*, pcgVz*: seq[T]
+    pcgBx*, pcgBy*, pcgBz*: seq[T]
+    pcgRx*, pcgRy*, pcgRz*: seq[T]
+    pcgZx*, pcgZy*, pcgZz*: seq[T]
+    pcgPx*, pcgPy*, pcgPz*: seq[T]
+    pcgApx*, pcgApy*, pcgApz*: seq[T]
+    pcgChunkSums*: seq[T]
 
   PbfFluidSystem*[T: SomeFloat] = object
     cfg*: PbfConfig[T]
@@ -119,6 +135,7 @@ type
     pMass*: seq[T]            ## Per-particle mass m_i = rho_{0,p} * sp^3
     pInvMass*: seq[T]         ## Per-particle inverse mass w_i = 1 / m_i
     lastSubsteps*: int        ## Number of substeps executed in most recent step/stepParallel
+    lastRheologyIters*: int   ## PCG iterations executed in most recent substep
 
 func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T] =
   let eps = when T is float32: T(1e-6) else: T(1e-12)
@@ -147,6 +164,10 @@ func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T]
     cflMinSubsteps: 1,
     cflMaxSubsteps: 16,
     cflMode: pcmFrameLevel,
+    rheology: defaultRheology[T](),
+    rheologyMaxIters: 40,
+    rheologyTol: when T is float32: T(1e-5) else: T(1e-9),
+    granular: defaultGranularFriction[T](),
   )
 
 func nextPow2Fluid(x: int): int {.inline.} =
@@ -702,6 +723,45 @@ proc ensureFluidScratch*[T: SomeFloat](f: var PbfFluidSystem[T]) =
     f.scratch.ffSlab.reserveSlab(nf, ms)
     f.scratch.sbSlab.reserveSlab(nf, ms)
 
+proc hasActiveRheology*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Returns true when any active single-phase or multiphase rheology is configured.
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].rheology.kind != rkNone:
+        return true
+    return false
+  f.cfg.rheology.kind != rkNone
+
+proc ensureRheologyScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; n: int) =
+  ## Lazily reserves Weiler (2018) PCG scratch buffers for at least `n` fluid particles.
+  let c = max(16, n)
+  let nc = (c + 63) div 64
+  if f.scratch.rheoGdot.len < c:
+    f.scratch.rheoGdot.setLen(c)
+    f.scratch.rheoMuEff.setLen(c)
+    f.scratch.rheoVol.setLen(c)
+    f.scratch.rheoDiagInv.setLen(c)
+    f.scratch.pcgVx.setLen(c)
+    f.scratch.pcgVy.setLen(c)
+    f.scratch.pcgVz.setLen(c)
+    f.scratch.pcgBx.setLen(c)
+    f.scratch.pcgBy.setLen(c)
+    f.scratch.pcgBz.setLen(c)
+    f.scratch.pcgRx.setLen(c)
+    f.scratch.pcgRy.setLen(c)
+    f.scratch.pcgRz.setLen(c)
+    f.scratch.pcgZx.setLen(c)
+    f.scratch.pcgZy.setLen(c)
+    f.scratch.pcgZz.setLen(c)
+    f.scratch.pcgPx.setLen(c)
+    f.scratch.pcgPy.setLen(c)
+    f.scratch.pcgPz.setLen(c)
+    f.scratch.pcgApx.setLen(c)
+    f.scratch.pcgApy.setLen(c)
+    f.scratch.pcgApz.setLen(c)
+  if f.scratch.pcgChunkSums.len < nc:
+    f.scratch.pcgChunkSums.setLen(nc)
+
 proc reserveFluidScratch*[T: SomeFloat](
   f: var PbfFluidSystem[T];
   maxFluid, maxStaticB, maxDynB: int;
@@ -763,6 +823,8 @@ proc reserveFluidScratch*[T: SomeFloat](
   f.scratch.mortonTmpPhaseId = newSeqOfCap[uint16](nf)
   f.scratch.mortonTmpMass = newSeqOfCap[T](nf)
   f.scratch.mortonTmpInvMass = newSeqOfCap[T](nf)
+  if f.hasActiveRheology():
+    f.ensureRheologyScratch(nf)
 
 proc initPbfFluid*[T: SomeFloat](
   cfg: PbfConfig[T] = defaultPbfConfig[T]();
@@ -826,6 +888,8 @@ proc addFluidPhase*[T: SomeFloat](f: var PbfFluidSystem[T]; def: FluidPhaseDef[T
       f.pInvMass[i] = invM0
   f.phases.add(def)
   f.isMultiphase = true
+  if def.rheology.kind != rkNone:
+    f.ensureRheologyScratch(max(16, max(f.pos.len, f.scratch.predX.len)))
   let newP = f.phases.len
   if f.cohesionMatrix.len > 0 and oldP > 0:
     var newMat = newSeq[T](newP * newP)
@@ -2107,6 +2171,612 @@ proc clampPredictedPositions[T: SomeFloat](f: var PbfFluidSystem[T]) {.inline.} 
       clamp(f.scratch.pred[i].z, dMin.z, dMax.z),
     )
 
+# =============================================================================
+# Slice 19: Weiler (2018) Block-Jacobi PCG Viscoplasticity & Macklin Granular
+# =============================================================================
+
+type
+  RheoPcgCtx[T: SomeFloat] = object
+    n: int
+    dt, invVol0Dt2, invRho0Ref, sp, h, h2, invH, cGradW, eps2, tenDt: T
+    isMultiphase, useSlab, ffHasOv, hasStatic, sbHasOv: bool
+    ffMax, sbMax: int32
+    kernel: FluidKernel[T]
+    mSingle, rho0Single: T
+    px, py, pz: ptr UncheckedArray[T]
+    vx, vy, vz: ptr UncheckedArray[T]
+    inX, inY, inZ: ptr UncheckedArray[T]
+    outX, outY, outZ: ptr UncheckedArray[T]
+    rho, lam, pMass, vol, muEff, gdot: ptr UncheckedArray[T]
+    diagInv: ptr UncheckedArray[SymMat3[T]]
+    phaseId: ptr UncheckedArray[uint16]
+    phases: ptr UncheckedArray[FluidPhaseDef[T]]
+    singleRheo: FluidRheologyDef[T]
+    ffCnt, ffSlab, ffOvOff, ffOvIdx: ptr UncheckedArray[int32]
+    ffOff, ffIdx: ptr UncheckedArray[int32]
+    sbx, sby, sbz, sbPsi: ptr UncheckedArray[T]
+    sbCnt, sbSlab, sbOvOff, sbOvIdx: ptr UncheckedArray[int32]
+    sbOff, sbIdx: ptr UncheckedArray[int32]
+
+func rheoWPrimeOverR[T: SomeFloat](ctx: ptr RheoPcgCtx[T]; r2: T): T {.inline.} =
+  if ctx.kernel.kind == fkWendlandC2:
+    let q = sqrt(r2) * ctx.invH
+    let omq = T(1) - q
+    ctx.cGradW * omq * omq * omq
+  else:
+    let r = sqrt(r2)
+    let g = evalGradW(ctx.kernel, vec3(r, T(0), T(0)), r)
+    g.x / r
+
+proc rheoStrainMuWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
+  let ctx = cast[ptr RheoPcgCtx[T]](rawCtx)
+  let h2 = ctx.h2
+  for i in startIdx ..< endIdx:
+    let mi = if ctx.isMultiphase: ctx.pMass[i] else: ctx.mSingle
+    let rho0i = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].restDensity else: ctx.rho0Single
+    let rhoi = max(ctx.rho[i], T(0.25) * rho0i)
+    ctx.vol[i] = mi / rhoi
+    let rDef = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].rheology else: ctx.singleRheo
+    let xi = ctx.px[i]; let yi = ctx.py[i]; let zi = ctx.pz[i]
+    let vxi = ctx.vx[i]; let vyi = ctx.vy[i]; let vzi = ctx.vz[i]
+    var l00, l01, l02, l10, l11, l12, l20, l21, l22 = T(0)
+
+    template accGradPos(xj, yj, zj, vxj, vyj, vzj, vj: T) =
+      let dx = xi - xj; let dy = yi - yj; let dz = zi - zj
+      let r2 = dx * dx + dy * dy + dz * dz
+      if r2 < h2 and r2 > T(1e-24):
+        let wpr = rheoWPrimeOverR(ctx, r2) * vj
+        let gx = wpr * dx; let gy = wpr * dy; let gz = wpr * dz
+        let dvx = vxj - vxi; let dvy = vyj - vyi; let dvz = vzj - vzi
+        l00 += dvx * gx; l01 += dvx * gy; l02 += dvx * gz
+        l10 += dvy * gx; l11 += dvy * gy; l12 += dvy * gz
+        l20 += dvz * gx; l21 += dvz * gy; l22 += dvz * gz
+
+    template accFluid(jIdx: int32) =
+      let j = int(jIdx)
+      let mj = if ctx.isMultiphase: ctx.pMass[j] else: ctx.mSingle
+      let rho0j = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[j])].restDensity else: ctx.rho0Single
+      let vj = mj / max(ctx.rho[j], T(0.25) * rho0j)
+      accGradPos(ctx.px[j], ctx.py[j], ctx.pz[j], ctx.vx[j], ctx.vy[j], ctx.vz[j], vj)
+
+    if ctx.useSlab:
+      let cnt = int(ctx.ffCnt[i])
+      let base = i * int(ctx.ffMax)
+      let lim = min(cnt, int(ctx.ffMax))
+      for k in 0 ..< lim: accFluid(ctx.ffSlab[base + k])
+      if ctx.ffHasOv and cnt > int(ctx.ffMax):
+        for e in int(ctx.ffOvOff[i]) ..< int(ctx.ffOvOff[i + 1]): accFluid(ctx.ffOvIdx[e])
+    else:
+      for e in int(ctx.ffOff[i]) ..< int(ctx.ffOff[i + 1]): accFluid(ctx.ffIdx[e])
+
+    if ctx.hasStatic and rDef.boundarySlip > T(0):
+      let slip = rDef.boundarySlip
+      template accWall(bIdx: int32) =
+        let b = int(bIdx)
+        let vb = ctx.sbPsi[b] * ctx.invRho0Ref * slip
+        accGradPos(ctx.sbx[b], ctx.sby[b], ctx.sbz[b], T(0), T(0), T(0), vb)
+      if ctx.useSlab:
+        let scnt = int(ctx.sbCnt[i])
+        let sbase = i * int(ctx.sbMax)
+        let slim = min(scnt, int(ctx.sbMax))
+        for k in 0 ..< slim: accWall(ctx.sbSlab[sbase + k])
+        if ctx.sbHasOv and scnt > int(ctx.sbMax):
+          for e in int(ctx.sbOvOff[i]) ..< int(ctx.sbOvOff[i + 1]): accWall(ctx.sbOvIdx[e])
+      else:
+        for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): accWall(ctx.sbIdx[e])
+
+    let gdot = evalStrainRateInvariant(l00, l01, l02, l10, l11, l12, l20, l21, l22)
+    ctx.gdot[i] = gdot
+    let pI = -ctx.lam[i] * ctx.invVol0Dt2
+    ctx.muEff[i] = evalEffectiveViscosity(rDef, gdot, pI, rho0i, ctx.sp)
+
+proc rheoDiagWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
+  let ctx = cast[ptr RheoPcgCtx[T]](rawCtx)
+  let h2 = ctx.h2; let eps2 = ctx.eps2; let tenDt = ctx.tenDt
+  for i in startIdx ..< endIdx:
+    let mi = if ctx.isMultiphase: ctx.pMass[i] else: ctx.mSingle
+    let vi = ctx.vol[i]; let mui = ctx.muEff[i]
+    let xi = ctx.px[i]; let yi = ctx.py[i]; let zi = ctx.pz[i]
+    var a00 = mi; var a01 = T(0); var a02 = T(0)
+    var a11 = mi; var a12 = T(0); var a22 = mi
+
+    if mui > T(0):
+      template accPair(xj, yj, zj, vj, muPair: T) =
+        let dx = xi - xj; let dy = yi - yj; let dz = zi - zj
+        let r2 = dx * dx + dy * dy + dz * dz
+        if r2 < h2 and r2 > T(1e-24):
+          let c = tenDt * vi * vj * muPair * (-rheoWPrimeOverR(ctx, r2)) / (r2 + eps2)
+          a00 += c * dx * dx; a01 += c * dx * dy; a02 += c * dx * dz
+          a11 += c * dy * dy; a12 += c * dy * dz; a22 += c * dz * dz
+
+      template accFluid(jIdx: int32) =
+        let j = int(jIdx)
+        let muj = ctx.muEff[j]
+        let sMu = mui + muj
+        if sMu > T(1e-24) and muj > T(0):
+          let muij = (T(2) * mui * muj) / sMu
+          accPair(ctx.px[j], ctx.py[j], ctx.pz[j], ctx.vol[j], muij)
+
+      if ctx.useSlab:
+        let cnt = int(ctx.ffCnt[i])
+        let base = i * int(ctx.ffMax)
+        let lim = min(cnt, int(ctx.ffMax))
+        for k in 0 ..< lim: accFluid(ctx.ffSlab[base + k])
+        if ctx.ffHasOv and cnt > int(ctx.ffMax):
+          for e in int(ctx.ffOvOff[i]) ..< int(ctx.ffOvOff[i + 1]): accFluid(ctx.ffOvIdx[e])
+      else:
+        for e in int(ctx.ffOff[i]) ..< int(ctx.ffOff[i + 1]): accFluid(ctx.ffIdx[e])
+
+      if ctx.hasStatic:
+        let rDef = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].rheology else: ctx.singleRheo
+        let muWall = mui * rDef.boundarySlip
+        if muWall > T(0):
+          template accWall(bIdx: int32) =
+            let b = int(bIdx)
+            let vb = ctx.sbPsi[b] * ctx.invRho0Ref
+            accPair(ctx.sbx[b], ctx.sby[b], ctx.sbz[b], vb, muWall)
+          if ctx.useSlab:
+            let scnt = int(ctx.sbCnt[i])
+            let sbase = i * int(ctx.sbMax)
+            let slim = min(scnt, int(ctx.sbMax))
+            for k in 0 ..< slim: accWall(ctx.sbSlab[sbase + k])
+            if ctx.sbHasOv and scnt > int(ctx.sbMax):
+              for e in int(ctx.sbOvOff[i]) ..< int(ctx.sbOvOff[i + 1]): accWall(ctx.sbOvIdx[e])
+          else:
+            for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): accWall(ctx.sbIdx[e])
+
+    ctx.diagInv[i] = invertSymMat3(SymMat3[T](xx: a00, xy: a01, xz: a02, yy: a11, yz: a12, zz: a22))
+
+proc rheoSpmvWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
+  let ctx = cast[ptr RheoPcgCtx[T]](rawCtx)
+  let h2 = ctx.h2; let eps2 = ctx.eps2; let tenDt = ctx.tenDt
+  for i in startIdx ..< endIdx:
+    let mi = if ctx.isMultiphase: ctx.pMass[i] else: ctx.mSingle
+    let vi = ctx.vol[i]; let mui = ctx.muEff[i]
+    let xi = ctx.px[i]; let yi = ctx.py[i]; let zi = ctx.pz[i]
+    let uxi = ctx.inX[i]; let uyi = ctx.inY[i]; let uzi = ctx.inZ[i]
+    var ax = mi * uxi; var ay = mi * uyi; var az = mi * uzi
+
+    if mui > T(0):
+      template accPair(xj, yj, zj, uxj, uyj, uzj, vj, muPair: T) =
+        let dx = xi - xj; let dy = yi - yj; let dz = zi - zj
+        let r2 = dx * dx + dy * dy + dz * dz
+        if r2 < h2 and r2 > T(1e-24):
+          let c = tenDt * vi * vj * muPair * (-rheoWPrimeOverR(ctx, r2)) / (r2 + eps2)
+          let duDotX = (uxi - uxj) * dx + (uyi - uyj) * dy + (uzi - uzj) * dz
+          let s = c * duDotX
+          ax += s * dx; ay += s * dy; az += s * dz
+
+      template accFluid(jIdx: int32) =
+        let j = int(jIdx)
+        let muj = ctx.muEff[j]
+        let sMu = mui + muj
+        if sMu > T(1e-24) and muj > T(0):
+          let muij = (T(2) * mui * muj) / sMu
+          accPair(ctx.px[j], ctx.py[j], ctx.pz[j], ctx.inX[j], ctx.inY[j], ctx.inZ[j], ctx.vol[j], muij)
+
+      if ctx.useSlab:
+        let cnt = int(ctx.ffCnt[i])
+        let base = i * int(ctx.ffMax)
+        let lim = min(cnt, int(ctx.ffMax))
+        var k = 0
+        if ctx.kernel.kind == fkWendlandC2:
+          let vXi = splat4(xi); let vYi = splat4(yi); let vZi = splat4(zi)
+          let vUxi = splat4(uxi); let vUyi = splat4(uyi); let vUzi = splat4(uzi)
+          let vH2 = splat4(h2); let vInvH = splat4(ctx.invH); let vNegCGradW = splat4(-ctx.cGradW)
+          let vEps2 = splat4(eps2); let vMui = splat4(mui); let vTwo = splat4(T(2))
+          let vOne = splat4(T(1)); let vZero = splat4(T(0)); let vTenDtVi = splat4(tenDt * vi)
+          let vMinR2 = splat4(T(1e-24))
+          while k + 3 < lim:
+            let j0 = int(ctx.ffSlab[base + k]); let j1 = int(ctx.ffSlab[base + k + 1])
+            let j2 = int(ctx.ffSlab[base + k + 2]); let j3 = int(ctx.ffSlab[base + k + 3])
+            let dx4 = vXi - set4(ctx.px[j0], ctx.px[j1], ctx.px[j2], ctx.px[j3])
+            let dy4 = vYi - set4(ctx.py[j0], ctx.py[j1], ctx.py[j2], ctx.py[j3])
+            let dz4 = vZi - set4(ctx.pz[j0], ctx.pz[j1], ctx.pz[j2], ctx.pz[j3])
+            let r24 = dx4 * dx4 + dy4 * dy4 + dz4 * dz4
+            let mask = and4(cmpLt4(r24, vH2), cmpGt4(r24, vMinR2))
+            let r4 = sqrt4(select4(mask, r24, vOne))
+            let omq = vOne - r4 * vInvH
+            let negWpr = vNegCGradW * omq * omq * omq
+            let muj4 = set4(ctx.muEff[j0], ctx.muEff[j1], ctx.muEff[j2], ctx.muEff[j3])
+            let sumMu = vMui + muj4
+            let safeSum = select4(cmpGt4(sumMu, vMinR2), sumMu, vOne)
+            let muij4 = select4(and4(cmpGt4(sumMu, vMinR2), cmpGt4(muj4, vZero)), (vTwo * vMui * muj4) / safeSum, vZero)
+            let vj4 = set4(ctx.vol[j0], ctx.vol[j1], ctx.vol[j2], ctx.vol[j3])
+            let c4 = select4(mask, vTenDtVi * vj4 * muij4 * negWpr / (r24 + vEps2), vZero)
+            let dux = vUxi - set4(ctx.inX[j0], ctx.inX[j1], ctx.inX[j2], ctx.inX[j3])
+            let duy = vUyi - set4(ctx.inY[j0], ctx.inY[j1], ctx.inY[j2], ctx.inY[j3])
+            let duz = vUzi - set4(ctx.inZ[j0], ctx.inZ[j1], ctx.inZ[j2], ctx.inZ[j3])
+            let s4 = c4 * (dux * dx4 + duy * dy4 + duz * dz4)
+            ax += hsum4(s4 * dx4); ay += hsum4(s4 * dy4); az += hsum4(s4 * dz4)
+            k += 4
+        while k < lim:
+          accFluid(ctx.ffSlab[base + k])
+          inc k
+        if ctx.ffHasOv and cnt > int(ctx.ffMax):
+          for e in int(ctx.ffOvOff[i]) ..< int(ctx.ffOvOff[i + 1]): accFluid(ctx.ffOvIdx[e])
+      else:
+        for e in int(ctx.ffOff[i]) ..< int(ctx.ffOff[i + 1]): accFluid(ctx.ffIdx[e])
+
+      if ctx.hasStatic:
+        let rDef = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].rheology else: ctx.singleRheo
+        let muWall = mui * rDef.boundarySlip
+        if muWall > T(0):
+          template accWall(bIdx: int32) =
+            let b = int(bIdx)
+            let vb = ctx.sbPsi[b] * ctx.invRho0Ref
+            accPair(ctx.sbx[b], ctx.sby[b], ctx.sbz[b], T(0), T(0), T(0), vb, muWall)
+          if ctx.useSlab:
+            let scnt = int(ctx.sbCnt[i])
+            let sbase = i * int(ctx.sbMax)
+            let slim = min(scnt, int(ctx.sbMax))
+            for k in 0 ..< slim: accWall(ctx.sbSlab[sbase + k])
+            if ctx.sbHasOv and scnt > int(ctx.sbMax):
+              for e in int(ctx.sbOvOff[i]) ..< int(ctx.sbOvOff[i + 1]): accWall(ctx.sbOvIdx[e])
+          else:
+            for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): accWall(ctx.sbIdx[e])
+
+    ctx.outX[i] = ax; ctx.outY[i] = ay; ctx.outZ[i] = az
+
+type
+  RheoDotCtx[T: SomeFloat] = object
+    n: int
+    ax, ay, az, bx, by, bz, chunks: ptr UncheckedArray[T]
+
+proc rheoDotChunkWorker[T: SomeFloat](startChunk, endChunk: int; rawCtx: pointer) {.nimcall, gcsafe.} =
+  let ctx = cast[ptr RheoDotCtx[T]](rawCtx)
+  for c in startChunk ..< endChunk:
+    let s = c shl 6
+    let e = min(s + 64, ctx.n)
+    var acc = T(0)
+    for i in s ..< e:
+      acc += ctx.ax[i] * ctx.bx[i] + ctx.ay[i] * ctx.by[i] + ctx.az[i] * ctx.bz[i]
+    ctx.chunks[c] = acc
+
+proc rheoDetDot[T: SomeFloat](
+  ax, ay, az, bx, by, bz, chunks: var seq[T]; n: int; pool: ptr ForkJoinPool
+): T =
+  let nc = (n + 63) div 64
+  var dctx = RheoDotCtx[T](
+    n: n,
+    ax: cast[ptr UncheckedArray[T]](addr ax[0]),
+    ay: cast[ptr UncheckedArray[T]](addr ay[0]),
+    az: cast[ptr UncheckedArray[T]](addr az[0]),
+    bx: cast[ptr UncheckedArray[T]](addr bx[0]),
+    by: cast[ptr UncheckedArray[T]](addr by[0]),
+    bz: cast[ptr UncheckedArray[T]](addr bz[0]),
+    chunks: cast[ptr UncheckedArray[T]](addr chunks[0]),
+  )
+  if pool != nil and nc > 1:
+    pool[].parallelFor(nc, 1, rheoDotChunkWorker[T], addr dctx)
+  else:
+    rheoDotChunkWorker[T](0, nc, addr dctx)
+  var sum = T(0)
+  for c in 0 ..< nc:
+    sum += chunks[c]
+  sum
+
+proc applyRheologyImplicitPcg*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; subDt: T; useSlab: bool; pool: ptr ForkJoinPool
+): int =
+  ## Runs matrix-free Weiler et al. (2018) 3x3 Block-Jacobi PCG implicit viscoplasticity
+  ## over either ContigSlab+Simd4 (useSlab=true) or CSR fallback (useSlab=false).
+  ## Conserves linear & angular momentum to machine precision, vanishes for rigid-body
+  ## rotation, is bitwise-identical Serial == T1 == T4 == T8, and performs zero
+  ## steady-state heap allocations.
+  let nf = f.pos.len
+  if nf == 0 or subDt <= T(0) or not f.hasActiveRheology():
+    return 0
+  let nc = (nf + 63) div 64
+  if f.scratch.rheoGdot.len < nf or f.scratch.pcgChunkSums.len < nc:
+    f.ensureRheologyScratch(nf)
+
+  # Trap 5: always pack predX/Y/Z and pcgVx/Vy/Vz from f.pos / f.vel
+  for i in 0 ..< nf:
+    f.scratch.predX[i] = f.pos[i].x
+    f.scratch.predY[i] = f.pos[i].y
+    f.scratch.predZ[i] = f.pos[i].z
+    let vxi = f.vel[i].x; let vyi = f.vel[i].y; let vzi = f.vel[i].z
+    f.scratch.pcgVx[i] = vxi; f.scratch.pcgVy[i] = vyi; f.scratch.pcgVz[i] = vzi
+    let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
+    f.scratch.pcgBx[i] = mi * vxi
+    f.scratch.pcgBy[i] = mi * vyi
+    f.scratch.pcgBz[i] = mi * vzi
+
+  let sp = f.cfg.particleSpacing
+  let vol0 = sp * sp * sp
+  let hasStatic = f.staticBoundaryPos.len > 0
+  var ctx = RheoPcgCtx[T](
+    n: nf, dt: subDt,
+    invVol0Dt2: T(1) / (vol0 * subDt * subDt),
+    invRho0Ref: T(1) / f.cfg.restDensity,
+    sp: sp, h: f.kernel.h, h2: f.kernel.h2, invH: f.kernel.invH,
+    cGradW: f.kernel.cGradW, eps2: T(0.01) * f.kernel.h2, tenDt: T(10) * subDt,
+    isMultiphase: f.isMultiphase, useSlab: useSlab,
+    ffHasOv: useSlab and f.scratch.ffSlab.hasOverflow,
+    hasStatic: hasStatic,
+    sbHasOv: useSlab and hasStatic and f.scratch.sbSlab.hasOverflow,
+    ffMax: f.scratch.ffSlab.maxSlab,
+    sbMax: f.scratch.sbSlab.maxSlab,
+    kernel: f.kernel,
+    mSingle: f.particleMass, rho0Single: f.cfg.restDensity,
+    px: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]),
+    py: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]),
+    pz: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]),
+    vx: cast[ptr UncheckedArray[T]](addr f.scratch.pcgVx[0]),
+    vy: cast[ptr UncheckedArray[T]](addr f.scratch.pcgVy[0]),
+    vz: cast[ptr UncheckedArray[T]](addr f.scratch.pcgVz[0]),
+    rho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]),
+    lam: cast[ptr UncheckedArray[T]](addr f.scratch.lam[0]),
+    pMass: if f.isMultiphase: cast[ptr UncheckedArray[T]](addr f.pMass[0]) else: nil,
+    vol: cast[ptr UncheckedArray[T]](addr f.scratch.rheoVol[0]),
+    muEff: cast[ptr UncheckedArray[T]](addr f.scratch.rheoMuEff[0]),
+    gdot: cast[ptr UncheckedArray[T]](addr f.scratch.rheoGdot[0]),
+    diagInv: cast[ptr UncheckedArray[SymMat3[T]]](addr f.scratch.rheoDiagInv[0]),
+    phaseId: if f.isMultiphase: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
+    phases: if f.isMultiphase and f.phases.len > 0: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
+    singleRheo: f.cfg.rheology,
+    ffCnt: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0]) else: nil,
+    ffSlab: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0]) else: nil,
+    ffOvOff: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0]) else: nil,
+    ffOvIdx: if useSlab and f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil,
+    ffOff: if not useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffOff[0]) else: nil,
+    ffIdx: if not useSlab and f.scratch.ffIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffIdx[0]) else: nil,
+    sbx: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosX[0]) else: nil,
+    sby: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosY[0]) else: nil,
+    sbz: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosZ[0]) else: nil,
+    sbPsi: if hasStatic: cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0]) else: nil,
+    sbCnt: if useSlab and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.counts[0]) else: nil,
+    sbSlab: if useSlab and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.slab[0]) else: nil,
+    sbOvOff: if useSlab and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovOff[0]) else: nil,
+    sbOvIdx: if useSlab and hasStatic and f.scratch.sbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovIdx[0]) else: nil,
+    sbOff: if (not useSlab) and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbOff[0]) else: nil,
+    sbIdx: if (not useSlab) and hasStatic and f.scratch.sbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbIdx[0]) else: nil,
+  )
+
+  if pool != nil:
+    pool[].parallelFor(nf, 32, rheoStrainMuWorker[T], addr ctx)
+    pool[].parallelFor(nf, 32, rheoDiagWorker[T], addr ctx)
+  else:
+    rheoStrainMuWorker[T](0, nf, addr ctx)
+    rheoDiagWorker[T](0, nf, addr ctx)
+
+  # r = b - A * v
+  ctx.inX = cast[ptr UncheckedArray[T]](addr f.scratch.pcgVx[0])
+  ctx.inY = cast[ptr UncheckedArray[T]](addr f.scratch.pcgVy[0])
+  ctx.inZ = cast[ptr UncheckedArray[T]](addr f.scratch.pcgVz[0])
+  ctx.outX = cast[ptr UncheckedArray[T]](addr f.scratch.pcgApx[0])
+  ctx.outY = cast[ptr UncheckedArray[T]](addr f.scratch.pcgApy[0])
+  ctx.outZ = cast[ptr UncheckedArray[T]](addr f.scratch.pcgApz[0])
+  if pool != nil: pool[].parallelFor(nf, 32, rheoSpmvWorker[T], addr ctx)
+  else: rheoSpmvWorker[T](0, nf, addr ctx)
+
+  for i in 0 ..< nf:
+    let rx = f.scratch.pcgBx[i] - f.scratch.pcgApx[i]
+    let ry = f.scratch.pcgBy[i] - f.scratch.pcgApy[i]
+    let rz = f.scratch.pcgBz[i] - f.scratch.pcgApz[i]
+    f.scratch.pcgRx[i] = rx; f.scratch.pcgRy[i] = ry; f.scratch.pcgRz[i] = rz
+    let z = mulSymMat3Vec3(f.scratch.rheoDiagInv[i], rx, ry, rz)
+    f.scratch.pcgZx[i] = z.x; f.scratch.pcgZy[i] = z.y; f.scratch.pcgZz[i] = z.z
+    f.scratch.pcgPx[i] = z.x; f.scratch.pcgPy[i] = z.y; f.scratch.pcgPz[i] = z.z
+
+  let bNorm2 = rheoDetDot(
+    f.scratch.pcgBx, f.scratch.pcgBy, f.scratch.pcgBz,
+    f.scratch.pcgBx, f.scratch.pcgBy, f.scratch.pcgBz,
+    f.scratch.pcgChunkSums, nf, pool
+  )
+  let rNorm2Init = rheoDetDot(
+    f.scratch.pcgRx, f.scratch.pcgRy, f.scratch.pcgRz,
+    f.scratch.pcgRx, f.scratch.pcgRy, f.scratch.pcgRz,
+    f.scratch.pcgChunkSums, nf, pool
+  )
+  let tol = if f.cfg.rheologyTol > T(0): f.cfg.rheologyTol else: (when T is float32: T(1e-5) else: T(1e-9))
+  let tol2 = tol * tol * max(bNorm2, T(1e-24))
+  if rNorm2Init <= tol2:
+    return 0
+
+  let maxIters = max(1, f.cfg.rheologyMaxIters)
+  var rzOld = rheoDetDot(
+    f.scratch.pcgRx, f.scratch.pcgRy, f.scratch.pcgRz,
+    f.scratch.pcgZx, f.scratch.pcgZy, f.scratch.pcgZz,
+    f.scratch.pcgChunkSums, nf, pool
+  )
+  var iters = 0
+  ctx.inX = cast[ptr UncheckedArray[T]](addr f.scratch.pcgPx[0])
+  ctx.inY = cast[ptr UncheckedArray[T]](addr f.scratch.pcgPy[0])
+  ctx.inZ = cast[ptr UncheckedArray[T]](addr f.scratch.pcgPz[0])
+  for it in 1 .. maxIters:
+    iters = it
+    if pool != nil: pool[].parallelFor(nf, 32, rheoSpmvWorker[T], addr ctx)
+    else: rheoSpmvWorker[T](0, nf, addr ctx)
+    let pAp = rheoDetDot(
+      f.scratch.pcgPx, f.scratch.pcgPy, f.scratch.pcgPz,
+      f.scratch.pcgApx, f.scratch.pcgApy, f.scratch.pcgApz,
+      f.scratch.pcgChunkSums, nf, pool
+    )
+    if pAp <= T(1e-30): break
+    let alpha = rzOld / pAp
+    for i in 0 ..< nf:
+      f.scratch.pcgVx[i] += alpha * f.scratch.pcgPx[i]
+      f.scratch.pcgVy[i] += alpha * f.scratch.pcgPy[i]
+      f.scratch.pcgVz[i] += alpha * f.scratch.pcgPz[i]
+      f.scratch.pcgRx[i] -= alpha * f.scratch.pcgApx[i]
+      f.scratch.pcgRy[i] -= alpha * f.scratch.pcgApy[i]
+      f.scratch.pcgRz[i] -= alpha * f.scratch.pcgApz[i]
+    let r2 = rheoDetDot(
+      f.scratch.pcgRx, f.scratch.pcgRy, f.scratch.pcgRz,
+      f.scratch.pcgRx, f.scratch.pcgRy, f.scratch.pcgRz,
+      f.scratch.pcgChunkSums, nf, pool
+    )
+    if r2 <= tol2: break
+    for i in 0 ..< nf:
+      let z = mulSymMat3Vec3(f.scratch.rheoDiagInv[i], f.scratch.pcgRx[i], f.scratch.pcgRy[i], f.scratch.pcgRz[i])
+      f.scratch.pcgZx[i] = z.x; f.scratch.pcgZy[i] = z.y; f.scratch.pcgZz[i] = z.z
+    let rzNew = rheoDetDot(
+      f.scratch.pcgRx, f.scratch.pcgRy, f.scratch.pcgRz,
+      f.scratch.pcgZx, f.scratch.pcgZy, f.scratch.pcgZz,
+      f.scratch.pcgChunkSums, nf, pool
+    )
+    let beta = rzNew / max(rzOld, T(1e-30))
+    for i in 0 ..< nf:
+      f.scratch.pcgPx[i] = f.scratch.pcgZx[i] + beta * f.scratch.pcgPx[i]
+      f.scratch.pcgPy[i] = f.scratch.pcgZy[i] + beta * f.scratch.pcgPy[i]
+      f.scratch.pcgPz[i] = f.scratch.pcgZz[i] + beta * f.scratch.pcgPz[i]
+    rzOld = rzNew
+
+  for i in 0 ..< nf:
+    f.vel[i] = vec3(f.scratch.pcgVx[i], f.scratch.pcgVy[i], f.scratch.pcgVz[i])
+  iters
+
+type
+  GranularCtx[T: SomeFloat] = object
+    dGrain, muStatic, muKinetic, omega, invMassSingle: T
+    isMultiphase, useSlab, ffHasOv, hasStatic, sbHasOv: bool
+    ffMax, sbMax: int32
+    pos0: ptr UncheckedArray[Vec3[T]]
+    predVec: ptr UncheckedArray[Vec3[T]]
+    dpVec: ptr UncheckedArray[Vec3[T]]
+    px, py, pz: ptr UncheckedArray[T]
+    dpx, dpy, dpz: ptr UncheckedArray[T]
+    pInvMass: ptr UncheckedArray[T]
+    sbx, sby, sbz: ptr UncheckedArray[T]
+    ffCnt, ffSlab, ffOvOff, ffOvIdx: ptr UncheckedArray[int32]
+    ffOff, ffIdx: ptr UncheckedArray[int32]
+    sbCnt, sbSlab, sbOvOff, sbOvIdx: ptr UncheckedArray[int32]
+    sbOff, sbIdx: ptr UncheckedArray[int32]
+
+proc granularJacobiWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
+  let ctx = cast[ptr GranularCtx[T]](rawCtx)
+  let dGrain = ctx.dGrain
+  let muS = ctx.muStatic
+  let muK = ctx.muKinetic
+  let omega = ctx.omega
+  for i in startIdx ..< endIdx:
+    let xi = if ctx.useSlab: ctx.px[i] else: ctx.predVec[i].x
+    let yi = if ctx.useSlab: ctx.py[i] else: ctx.predVec[i].y
+    let zi = if ctx.useSlab: ctx.pz[i] else: ctx.predVec[i].z
+    let p0i = ctx.pos0[i]
+    let dxi0 = xi - p0i.x; let dyi0 = yi - p0i.y; let dzi0 = zi - p0i.z
+    let wI = if ctx.isMultiphase: ctx.pInvMass[i] else: ctx.invMassSingle
+    var ax = T(0); var ay = T(0); var az = T(0)
+
+    template accFluid(jIdx: int32) =
+      let j = int(jIdx)
+      if j != i:
+        let xj = if ctx.useSlab: ctx.px[j] else: ctx.predVec[j].x
+        let yj = if ctx.useSlab: ctx.py[j] else: ctx.predVec[j].y
+        let zj = if ctx.useSlab: ctx.pz[j] else: ctx.predVec[j].z
+        let p0j = ctx.pos0[j]
+        let wJ = if ctx.isMultiphase: ctx.pInvMass[j] else: ctx.invMassSingle
+        let res = evalMacklinGranularPair(
+          xi - xj, yi - yj, zi - zj,
+          dxi0 - (xj - p0j.x), dyi0 - (yj - p0j.y), dzi0 - (zj - p0j.z),
+          dGrain, wI, wJ, muS, muK
+        )
+        if res.hasContact:
+          ax += res.dpIx; ay += res.dpIy; az += res.dpIz
+
+    if ctx.useSlab:
+      let cnt = int(ctx.ffCnt[i])
+      let base = i * int(ctx.ffMax)
+      let lim = min(cnt, int(ctx.ffMax))
+      for k in 0 ..< lim: accFluid(ctx.ffSlab[base + k])
+      if ctx.ffHasOv and cnt > int(ctx.ffMax):
+        for e in int(ctx.ffOvOff[i]) ..< int(ctx.ffOvOff[i + 1]): accFluid(ctx.ffOvIdx[e])
+    else:
+      for e in int(ctx.ffOff[i]) ..< int(ctx.ffOff[i + 1]): accFluid(ctx.ffIdx[e])
+
+    if ctx.hasStatic:
+      template accWall(bIdx: int32) =
+        let b = int(bIdx)
+        let res = evalMacklinGranularPair(
+          xi - ctx.sbx[b], yi - ctx.sby[b], zi - ctx.sbz[b],
+          dxi0, dyi0, dzi0,
+          dGrain, wI, T(0), muS, muK
+        )
+        if res.hasContact:
+          ax += res.dpIx; ay += res.dpIy; az += res.dpIz
+      if ctx.useSlab:
+        let scnt = int(ctx.sbCnt[i])
+        let sbase = i * int(ctx.sbMax)
+        let slim = min(scnt, int(ctx.sbMax))
+        for k in 0 ..< slim: accWall(ctx.sbSlab[sbase + k])
+        if ctx.sbHasOv and scnt > int(ctx.sbMax):
+          for e in int(ctx.sbOvOff[i]) ..< int(ctx.sbOvOff[i + 1]): accWall(ctx.sbOvIdx[e])
+      else:
+        for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): accWall(ctx.sbIdx[e])
+
+    if ctx.useSlab:
+      ctx.dpx[i] = ax * omega; ctx.dpy[i] = ay * omega; ctx.dpz[i] = az * omega
+    else:
+      ctx.dpVec[i] = vec3(ax * omega, ay * omega, az * omega)
+
+proc applyMacklinGranularFriction*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; useSlab: bool; poolPtr: ptr ForkJoinPool
+) =
+  ## Position-based Macklin et al. (2014) Jacobi hard-sphere granular contact +
+  ## static/kinetic Coulomb friction. Must be invoked AFTER PBF density iterations
+  ## and BEFORE committing `vel = (pred - pos) * invSubDt; pos = pred`.
+  if not f.cfg.granular.enabled: return
+  let nf = f.pos.len
+  if nf == 0: return
+  let dGrain = if f.cfg.granular.grainDiameter > T(0): f.cfg.granular.grainDiameter else: f.cfg.particleSpacing
+  let nIters = max(1, f.cfg.granular.iterations)
+  let omega = if f.cfg.granular.omega > T(0): f.cfg.granular.omega else: T(0.5)
+  let hasStatic = f.staticBoundaryPos.len > 0
+  var ctx = GranularCtx[T](
+    dGrain: dGrain,
+    muStatic: max(T(0), f.cfg.granular.muStatic),
+    muKinetic: max(T(0), min(f.cfg.granular.muKinetic, f.cfg.granular.muStatic)),
+    omega: omega,
+    invMassSingle: f.invParticleMass,
+    isMultiphase: f.isMultiphase,
+    useSlab: useSlab,
+    ffHasOv: useSlab and f.scratch.ffSlab.hasOverflow,
+    hasStatic: hasStatic,
+    sbHasOv: useSlab and hasStatic and f.scratch.sbSlab.hasOverflow,
+    ffMax: f.scratch.ffSlab.maxSlab,
+    sbMax: f.scratch.sbSlab.maxSlab,
+    pos0: cast[ptr UncheckedArray[Vec3[T]]](addr f.pos[0]),
+    predVec: if not useSlab: cast[ptr UncheckedArray[Vec3[T]]](addr f.scratch.pred[0]) else: nil,
+    dpVec: if not useSlab: cast[ptr UncheckedArray[Vec3[T]]](addr f.scratch.dp[0]) else: nil,
+    px: if useSlab: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]) else: nil,
+    py: if useSlab: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]) else: nil,
+    pz: if useSlab: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]) else: nil,
+    dpx: if useSlab: cast[ptr UncheckedArray[T]](addr f.scratch.dpX[0]) else: nil,
+    dpy: if useSlab: cast[ptr UncheckedArray[T]](addr f.scratch.dpY[0]) else: nil,
+    dpz: if useSlab: cast[ptr UncheckedArray[T]](addr f.scratch.dpZ[0]) else: nil,
+    pInvMass: if f.isMultiphase: cast[ptr UncheckedArray[T]](addr f.pInvMass[0]) else: nil,
+    sbx: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosX[0]) else: nil,
+    sby: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosY[0]) else: nil,
+    sbz: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosZ[0]) else: nil,
+    ffCnt: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0]) else: nil,
+    ffSlab: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0]) else: nil,
+    ffOvOff: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0]) else: nil,
+    ffOvIdx: if useSlab and f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil,
+    ffOff: if not useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffOff[0]) else: nil,
+    ffIdx: if not useSlab and f.scratch.ffIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffIdx[0]) else: nil,
+    sbCnt: if useSlab and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.counts[0]) else: nil,
+    sbSlab: if useSlab and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.slab[0]) else: nil,
+    sbOvOff: if useSlab and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovOff[0]) else: nil,
+    sbOvIdx: if useSlab and hasStatic and f.scratch.sbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovIdx[0]) else: nil,
+    sbOff: if (not useSlab) and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbOff[0]) else: nil,
+    sbIdx: if (not useSlab) and hasStatic and f.scratch.sbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbIdx[0]) else: nil,
+  )
+  for _ in 0 ..< nIters:
+    if poolPtr != nil:
+      poolPtr[].parallelFor(nf, 64, granularJacobiWorker[T], addr ctx)
+    else:
+      granularJacobiWorker[T](0, nf, addr ctx)
+    if useSlab:
+      for i in 0 ..< nf:
+        f.scratch.predX[i] += f.scratch.dpX[i]
+        f.scratch.predY[i] += f.scratch.dpY[i]
+        f.scratch.predZ[i] += f.scratch.dpZ[i]
+    else:
+      for i in 0 ..< nf:
+        f.scratch.pred[i] = f.scratch.pred[i] + f.scratch.dp[i]
+
 proc stepSubstepSlab[T: SomeFloat](
   f: var PbfFluidSystem[T];
   subDt: T;
@@ -2218,14 +2888,30 @@ proc stepSubstepSlab[T: SomeFloat](
         simdPassBWorker[T](0, nf, addr ctx)
         simdApplyDpWorker[T](0, nf, addr ctx)
 
+    if f.cfg.granular.enabled:
+      applyMacklinGranularFriction(f, true, poolPtr)
+
     for i in 0 ..< nf:
       let pxi = f.scratch.predX[i]
       let pyi = f.scratch.predY[i]
       let pzi = f.scratch.predZ[i]
-      f.scratch.velX[i] = (pxi - f.pos[i].x) * invSubDt
-      f.scratch.velY[i] = (pyi - f.pos[i].y) * invSubDt
-      f.scratch.velZ[i] = (pzi - f.pos[i].z) * invSubDt
+      let vxi = (pxi - f.pos[i].x) * invSubDt
+      let vyi = (pyi - f.pos[i].y) * invSubDt
+      let vzi = (pzi - f.pos[i].z) * invSubDt
+      f.scratch.velX[i] = vxi
+      f.scratch.velY[i] = vyi
+      f.scratch.velZ[i] = vzi
       f.pos[i] = vec3(pxi, pyi, pzi)
+      f.vel[i] = vec3(vxi, vyi, vzi)
+
+    if f.hasActiveRheology():
+      f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, true, poolPtr)
+      for i in 0 ..< nf:
+        f.scratch.velX[i] = f.vel[i].x
+        f.scratch.velY[i] = f.vel[i].y
+        f.scratch.velZ[i] = f.vel[i].z
+    else:
+      f.lastRheologyIters = 0
 
     if f.cfg.vorticityEps > T(0) or f.cfg.xsphViscosity > T(0):
       if f.cfg.vorticityEps > T(0):
@@ -2309,14 +2995,30 @@ proc stepSubstepSlab[T: SomeFloat](
         simdMultiphasePassBWorker[T](0, nf, addr ctx)
         simdMpApplyDpWorker[T](0, nf, addr ctx)
 
+    if f.cfg.granular.enabled:
+      applyMacklinGranularFriction(f, true, poolPtr)
+
     for i in 0 ..< nf:
       let pxi = f.scratch.predX[i]
       let pyi = f.scratch.predY[i]
       let pzi = f.scratch.predZ[i]
-      f.scratch.velX[i] = (pxi - f.pos[i].x) * invSubDt
-      f.scratch.velY[i] = (pyi - f.pos[i].y) * invSubDt
-      f.scratch.velZ[i] = (pzi - f.pos[i].z) * invSubDt
+      let vxi = (pxi - f.pos[i].x) * invSubDt
+      let vyi = (pyi - f.pos[i].y) * invSubDt
+      let vzi = (pzi - f.pos[i].z) * invSubDt
+      f.scratch.velX[i] = vxi
+      f.scratch.velY[i] = vyi
+      f.scratch.velZ[i] = vzi
       f.pos[i] = vec3(pxi, pyi, pzi)
+      f.vel[i] = vec3(vxi, vyi, vzi)
+
+    if f.hasActiveRheology():
+      f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, true, poolPtr)
+      for i in 0 ..< nf:
+        f.scratch.velX[i] = f.vel[i].x
+        f.scratch.velY[i] = f.vel[i].y
+        f.scratch.velZ[i] = f.vel[i].z
+    else:
+      f.lastRheologyIters = 0
 
     if anyXsph or anyVort or hasCohesion:
       if anyVort:
@@ -2463,9 +3165,19 @@ proc stepSubstepCsr[T: SomeFloat](
     for _ in 0 ..< nIter:
       f.solveGaussSeidelIter(alphaTilde)
 
-  # 5. Velocity update from constrained positions
+  if f.cfg.granular.enabled:
+    applyMacklinGranularFriction(f, false, poolPtr)
+
+  # 5. Velocity & position commit from constrained positions
   for i in 0 ..< nf:
     f.vel[i] = (f.scratch.pred[i] - f.pos[i]) * invSubDt
+    f.pos[i] = f.scratch.pred[i]
+
+  # 5b. Opt-in Weiler (2018) implicit viscoplasticity PCG (CSR fallback)
+  if f.hasActiveRheology():
+    f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, false, poolPtr)
+  else:
+    f.lastRheologyIters = 0
 
   # 6. Vorticity confinement + XSPH viscosity (+ inter-phase cohesion)
   if f.isMultiphase:
@@ -2499,9 +3211,7 @@ proc stepSubstepCsr[T: SomeFloat](
     for i in 0 ..< nf:
       f.vel[i] = f.scratch.dp[i]
 
-  # 7. Commit positions
-  for i in 0 ..< nf:
-    f.pos[i] = f.scratch.pred[i]
+  # (Positions already committed in Step 5 before rheology PCG)
 
 proc stepImpl[T: SomeFloat](f: var PbfFluidSystem[T]; dt: T; poolPtr: ptr ForkJoinPool) =
   let nf = f.pos.len
@@ -2578,10 +3288,13 @@ proc stepParallel*[T: SomeFloat](f: var PbfFluidSystem[T]; dt: T; pool: var Fork
 
 func fluidPressureAt*[T: SomeFloat](f: PbfFluidSystem[T]; i: int; subDt: T): T {.inline.} =
   ## Returns physical hydrostatic/dynamic pressure (Pa) at particle `i` from the
-  ## XPBD Lagrange multiplier: `P_i = -rho_0 * lambda_i / (m * subDt^2)`.
+  ## XPBD Lagrange multiplier: `P_i = -lambda_i / (vol0 * subDt^2)` (universally exact
+  ## for both single-phase and volume-fraction multiphase fluids).
   if i < 0 or i >= f.scratch.lam.len or subDt <= T(0):
     return T(0)
-  -f.cfg.restDensity * f.scratch.lam[i] / (f.particleMass * subDt * subDt)
+  let sp = f.cfg.particleSpacing
+  let vol0 = sp * sp * sp
+  -f.scratch.lam[i] / (vol0 * subDt * subDt)
 
 func fluidStateHash*[T: SomeFloat](f: PbfFluidSystem[T]): uint64 =
   ## Computes a canonical 64-bit FNV-1a hash over all fluid particle positions and velocities.

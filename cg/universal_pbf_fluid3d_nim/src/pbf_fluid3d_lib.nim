@@ -45,10 +45,44 @@ type
     pcmFrameLevel
     pcmMidFrame
 
+  FluidRheologyKind* = enum
+    rkNone
+    rkNewtonian
+    rkPowerLaw
+    rkBingham
+    rkHerschelBulkley
+    rkDruckerPrager
+
+  FluidRheologyDef*[T: SomeFloat] = object
+    kind*: FluidRheologyKind
+    viscosity*: T
+    consistencyK*: T
+    flowIndexN*: T
+    yieldStress*: T
+    frictionMuS*: T
+    frictionMu2*: T
+    inertialI0*: T
+    regM*: T
+    muMin*: T
+    muMax*: T
+    boundarySlip*: T
+
+  GranularFrictionDef*[T: SomeFloat] = object
+    enabled*: bool
+    muStatic*: T
+    muKinetic*: T
+    grainDiameter*: T
+    iterations*: int
+    omega*: T
+
+  SymMat3*[T: SomeFloat] = object
+    xx*, xy*, xz*, yy*, yz*, zz*: T
+
   FluidPhaseDef*[T: SomeFloat] = object
     restDensity*: T
     xsphViscosity*: T
     vorticityEps*: T
+    rheology*: FluidRheologyDef[T]
 
   PbfConfig*[T: SomeFloat] = object
     restDensity*: T
@@ -74,6 +108,10 @@ type
     cflMinSubsteps*: int
     cflMaxSubsteps*: int
     cflMode*: PbfCflMode
+    rheology*: FluidRheologyDef[T]
+    rheologyMaxIters*: int
+    rheologyTol*: T
+    granular*: GranularFrictionDef[T]
 
   PbfScratch*[T: SomeFloat] = object
     pred*, dp*, vort*: seq[PbfVec3[T]]
@@ -94,6 +132,15 @@ type
     mortonTmpPhaseId*: seq[uint16]
     mortonTmpMass*: seq[T]
     mortonTmpInvMass*: seq[T]
+    rheoGdot*, rheoMuEff*, rheoVol*: seq[T]
+    rheoDiagInv*: seq[SymMat3[T]]
+    pcgVx*, pcgVy*, pcgVz*: seq[T]
+    pcgBx*, pcgBy*, pcgBz*: seq[T]
+    pcgRx*, pcgRy*, pcgRz*: seq[T]
+    pcgZx*, pcgZy*, pcgZz*: seq[T]
+    pcgPx*, pcgPy*, pcgPz*: seq[T]
+    pcgApx*, pcgApy*, pcgApz*: seq[T]
+    pcgChunkSums*: seq[T]
 
   PbfFluidSystem*[T: SomeFloat] = object
     cfg*: PbfConfig[T]
@@ -114,6 +161,7 @@ type
     pMass*: seq[T]
     pInvMass*: seq[T]
     lastSubsteps*: int
+    lastRheologyIters*: int
 
 # --- 3D Vector Math ---
 
@@ -744,6 +792,120 @@ func sampleCapsuleBoundary*[T: SomeFloat](
 
 # --- XPBD-PBF Solver ---
 
+func defaultRheology*[T: SomeFloat](): FluidRheologyDef[T] =
+  FluidRheologyDef[T](
+    kind: rkNone, viscosity: T(0), consistencyK: T(0), flowIndexN: T(1),
+    yieldStress: T(0), frictionMuS: T(0), frictionMu2: T(0),
+    inertialI0: T(0.279), regM: T(100.0), muMin: T(0), muMax: T(1e4),
+    boundarySlip: T(1.0),
+  )
+
+func defaultGranularFriction*[T: SomeFloat](): GranularFrictionDef[T] =
+  GranularFrictionDef[T](
+    enabled: false, muStatic: T(0.5), muKinetic: T(0.4),
+    grainDiameter: T(0), iterations: 2, omega: T(0.5),
+  )
+
+func papFactor*[T: SomeFloat](m, gdot: T): T {.inline.} =
+  if m <= T(0): return T(0)
+  let gd = max(gdot, T(0))
+  let x = m * gd
+  if x < T(1e-4): m * (T(1) - x * (T(0.5) - x * T(1.0 / 6.0)))
+  elif x > T(40.0): T(1) / gd
+  else: (T(1) - exp(-x)) / gd
+
+func evalEffectiveViscosity*[T: SomeFloat](
+  r: FluidRheologyDef[T]; gdot, pressure, restDensity, particleSpacing: T
+): T {.inline.} =
+  let raw =
+    case r.kind
+    of rkNone: return T(0)
+    of rkNewtonian: r.viscosity
+    of rkPowerLaw: r.consistencyK * pow(max(gdot, T(1e-4)), r.flowIndexN - T(1))
+    of rkBingham: r.viscosity + r.yieldStress * papFactor(r.regM, gdot)
+    of rkHerschelBulkley:
+      r.consistencyK * pow(max(gdot, T(1e-4)), r.flowIndexN - T(1)) +
+        r.yieldStress * papFactor(r.regM, gdot)
+    of rkDruckerPrager:
+      let pPos = max(pressure, T(0))
+      var muF = r.frictionMuS
+      if r.frictionMu2 > r.frictionMuS and r.inertialI0 > T(0) and gdot > T(0) and restDensity > T(0):
+        let inert = gdot * particleSpacing / sqrt(max(pPos, T(1.0)) / restDensity)
+        muF = r.frictionMuS + (r.frictionMu2 - r.frictionMuS) * inert / (r.inertialI0 + inert)
+      r.viscosity + (r.yieldStress + muF * pPos) * papFactor(r.regM, gdot)
+  let lo = max(T(0), r.muMin)
+  clamp(raw, lo, max(lo, r.muMax))
+
+func evalStrainRateInvariant*[T: SomeFloat](
+  l00, l01, l02, l10, l11, l12, l20, l21, l22: T
+): T {.inline.} =
+  let tr3 = (l00 + l11 + l22) * T(1.0 / 3.0)
+  let d00 = l00 - tr3; let d11 = l11 - tr3; let d22 = l22 - tr3
+  let d01 = T(0.5) * (l01 + l10); let d02 = T(0.5) * (l02 + l20); let d12 = T(0.5) * (l12 + l21)
+  sqrt(max(T(0), T(2) * (d00 * d00 + d11 * d11 + d22 * d22 + T(2) * (d01 * d01 + d02 * d02 + d12 * d12))))
+
+func invertSymMat3*[T: SomeFloat](a: SymMat3[T]): SymMat3[T] {.inline.} =
+  let c00 = a.yy * a.zz - a.yz * a.yz
+  let c01 = -(a.xy * a.zz - a.xz * a.yz)
+  let c02 = a.xy * a.yz - a.xz * a.yy
+  let c11 = a.xx * a.zz - a.xz * a.xz
+  let c12 = -(a.xx * a.yz - a.xy * a.xz)
+  let c22 = a.xx * a.yy - a.xy * a.xy
+  let det = a.xx * c00 + a.xy * c01 + a.xz * c02
+  if abs(det) < T(1e-30):
+    return SymMat3[T](
+      xx: if a.xx > T(1e-24): T(1) / a.xx else: T(0),
+      yy: if a.yy > T(1e-24): T(1) / a.yy else: T(0),
+      zz: if a.zz > T(1e-24): T(1) / a.zz else: T(0),
+    )
+  let invD = T(1) / det
+  SymMat3[T](xx: c00 * invD, xy: c01 * invD, xz: c02 * invD, yy: c11 * invD, yz: c12 * invD, zz: c22 * invD)
+
+func evalMacklinGranularPair*[T: SomeFloat](
+  dx, dy, dz, relDispX, relDispY, relDispZ: T;
+  dGrain, wI, wJ, muStatic, muKinetic: T
+): tuple[hasContact: bool; dpIx, dpIy, dpIz: T] {.inline.} =
+  let r2 = dx * dx + dy * dy + dz * dz
+  if r2 <= T(1e-20) or r2 >= dGrain * dGrain: return (false, T(0), T(0), T(0))
+  let wSum = wI + wJ
+  if wSum <= T(1e-24): return (false, T(0), T(0), T(0))
+  let r = sqrt(r2); let pen = dGrain - r; let invR = T(1) / r
+  let nx = dx * invR; let ny = dy * invR; let nz = dz * invR
+  let wShare = wI / wSum
+  var dpx = nx * (wShare * pen); var dpy = ny * (wShare * pen); var dpz = nz * (wShare * pen)
+  let rn = relDispX * nx + relDispY * ny + relDispZ * nz
+  let tx = relDispX - rn * nx; let ty = relDispY - rn * ny; let tz = relDispZ - rn * nz
+  let tLen = sqrt(tx * tx + ty * ty + tz * tz)
+  if tLen > T(1e-12):
+    if tLen <= muStatic * pen:
+      dpx -= tx * wShare; dpy -= ty * wShare; dpz -= tz * wShare
+    else:
+      let s = wShare * min((muKinetic * pen) / tLen, T(1))
+      dpx -= tx * s; dpy -= ty * s; dpz -= tz * s
+  (true, dpx, dpy, dpz)
+
+func hasActiveRheology*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].rheology.kind != rkNone: return true
+    return false
+  f.cfg.rheology.kind != rkNone
+
+func ensureRheologyScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; n: int) =
+  let c = max(16, n)
+  let nc = (c + 63) div 64
+  if f.scratch.rheoGdot.len < c:
+    f.scratch.rheoGdot.setLen(c); f.scratch.rheoMuEff.setLen(c); f.scratch.rheoVol.setLen(c)
+    f.scratch.rheoDiagInv.setLen(c)
+    f.scratch.pcgVx.setLen(c); f.scratch.pcgVy.setLen(c); f.scratch.pcgVz.setLen(c)
+    f.scratch.pcgBx.setLen(c); f.scratch.pcgBy.setLen(c); f.scratch.pcgBz.setLen(c)
+    f.scratch.pcgRx.setLen(c); f.scratch.pcgRy.setLen(c); f.scratch.pcgRz.setLen(c)
+    f.scratch.pcgZx.setLen(c); f.scratch.pcgZy.setLen(c); f.scratch.pcgZz.setLen(c)
+    f.scratch.pcgPx.setLen(c); f.scratch.pcgPy.setLen(c); f.scratch.pcgPz.setLen(c)
+    f.scratch.pcgApx.setLen(c); f.scratch.pcgApy.setLen(c); f.scratch.pcgApz.setLen(c)
+  if f.scratch.pcgChunkSums.len < nc:
+    f.scratch.pcgChunkSums.setLen(nc)
+
 func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T] =
   let eps = kernelNormEps[T]()
   PbfConfig[T](
@@ -771,6 +933,10 @@ func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T]
     cflMinSubsteps: 1,
     cflMaxSubsteps: 16,
     cflMode: pcmFrameLevel,
+    rheology: defaultRheology[T](),
+    rheologyMaxIters: 40,
+    rheologyTol: when T is float32: T(1e-5) else: T(1e-9),
+    granular: defaultGranularFriction[T](),
   )
 
 func reserveFluidScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; maxFluid, maxStaticB: int) =
@@ -800,6 +966,8 @@ func reserveFluidScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; maxFluid, maxS
   f.scratch.mortonTmpPhaseId = newSeqOfCap[uint16](nf)
   f.scratch.mortonTmpMass = newSeqOfCap[T](nf)
   f.scratch.mortonTmpInvMass = newSeqOfCap[T](nf)
+  if f.hasActiveRheology():
+    f.ensureRheologyScratch(nf)
   let ms = max(1'i32, f.cfg.slabMaxPerParticle)
   f.scratch.predX = newSeq[T](nf); f.scratch.predY = newSeq[T](nf); f.scratch.predZ = newSeq[T](nf)
   f.scratch.velX = newSeq[T](nf); f.scratch.velY = newSeq[T](nf); f.scratch.velZ = newSeq[T](nf)
@@ -868,6 +1036,8 @@ func addFluidPhase*[T: SomeFloat](f: var PbfFluidSystem[T]; def: FluidPhaseDef[T
       f.pInvMass[i] = invM0
   f.phases.add(def)
   f.isMultiphase = true
+  if def.rheology.kind != rkNone:
+    f.ensureRheologyScratch(max(16, max(f.pos.len, f.scratch.predX.len)))
   let newP = f.phases.len
   if f.cohesionMatrix.len > 0 and oldP > 0:
     var newMat = newSeq[T](newP * newP)
@@ -1191,6 +1361,309 @@ func ensureScratch[T: SomeFloat](f: var PbfFluidSystem[T]) =
     f.scratch.ffSlab.reserveSlab(nf, ms)
     f.scratch.sbSlab.reserveSlab(nf, ms)
 
+func rheoWPrimeOverR[T: SomeFloat](k: FluidKernel[T]; r2: T): T {.inline.} =
+  if k.kind == fkWendlandC2:
+    let omq = T(1) - sqrt(r2) * k.invH
+    k.cGradW * omq * omq * omq
+  else:
+    let r = sqrt(r2)
+    evalGradW(k, pbfVec3(r, T(0), T(0)), r).x / r
+
+func detChunkDot[T: SomeFloat](
+  ax, ay, az, bx, by, bz: openArray[T]; chunks: var seq[T]; n: int
+): T =
+  let nc = (n + 63) div 64
+  for c in 0 ..< nc:
+    let s = c shl 6
+    let e = min(s + 64, n)
+    var acc = T(0)
+    for i in s ..< e:
+      acc += ax[i] * bx[i] + ay[i] * by[i] + az[i] * bz[i]
+    chunks[c] = acc
+  var sum = T(0)
+  for c in 0 ..< nc: sum += chunks[c]
+  sum
+
+func applyRheologyImplicitPcg*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; subDt: T; useSlab: bool
+): int =
+  ## Matrix-free Weiler et al. (2018) 3x3 Block-Jacobi PCG implicit viscoplasticity
+  ## over either ContigSlab or CSR neighbor graphs.
+  let nf = f.pos.len
+  if nf == 0 or subDt <= T(0) or not f.hasActiveRheology(): return 0
+  let nc = (nf + 63) div 64
+  if f.scratch.rheoGdot.len < nf or f.scratch.pcgChunkSums.len < nc:
+    f.ensureRheologyScratch(nf)
+
+  for i in 0 ..< nf:
+    f.scratch.predX[i] = f.pos[i].x; f.scratch.predY[i] = f.pos[i].y; f.scratch.predZ[i] = f.pos[i].z
+    let vxi = f.vel[i].x; let vyi = f.vel[i].y; let vzi = f.vel[i].z
+    f.scratch.pcgVx[i] = vxi; f.scratch.pcgVy[i] = vyi; f.scratch.pcgVz[i] = vzi
+    let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
+    f.scratch.pcgBx[i] = mi * vxi; f.scratch.pcgBy[i] = mi * vyi; f.scratch.pcgBz[i] = mi * vzi
+
+  let sp = f.cfg.particleSpacing
+  let vol0 = sp * sp * sp
+  let invVol0Dt2 = T(1) / (vol0 * subDt * subDt)
+  let invRho0Ref = T(1) / f.cfg.restDensity
+  let h2 = f.kernel.h2
+  let eps2 = T(0.01) * h2
+  let tenDt = T(10) * subDt
+  let hasStatic = f.staticBoundaryPos.len > 0
+  let ffMax = int(f.scratch.ffSlab.maxSlab)
+  let sbMax = int(f.scratch.sbSlab.maxSlab)
+  let ffHasOv = useSlab and f.scratch.ffSlab.hasOverflow
+  let sbHasOv = useSlab and hasStatic and f.scratch.sbSlab.hasOverflow
+
+  # Pass 1: strain-rate invariant & effective viscosity
+  for i in 0 ..< nf:
+    let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
+    let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
+    f.scratch.rheoVol[i] = mi / max(f.scratch.rho[i], T(0.25) * rho0i)
+    let rDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].rheology else: f.cfg.rheology
+    let xi = f.scratch.predX[i]; let yi = f.scratch.predY[i]; let zi = f.scratch.predZ[i]
+    let vxi = f.scratch.pcgVx[i]; let vyi = f.scratch.pcgVy[i]; let vzi = f.scratch.pcgVz[i]
+    var l00, l01, l02, l10, l11, l12, l20, l21, l22 = T(0)
+    template accGrad(xj, yj, zj, vxj, vyj, vzj, vj: T) =
+      let dx = xi - xj; let dy = yi - yj; let dz = zi - zj
+      let r2 = dx * dx + dy * dy + dz * dz
+      if r2 < h2 and r2 > T(1e-24):
+        let wpr = rheoWPrimeOverR(f.kernel, r2) * vj
+        let gx = wpr * dx; let gy = wpr * dy; let gz = wpr * dz
+        let dvx = vxj - vxi; let dvy = vyj - vyi; let dvz = vzj - vzi
+        l00 += dvx * gx; l01 += dvx * gy; l02 += dvx * gz
+        l10 += dvy * gx; l11 += dvy * gy; l12 += dvy * gz
+        l20 += dvz * gx; l21 += dvz * gy; l22 += dvz * gz
+    template accF(jIdx: int32) =
+      let j = int(jIdx)
+      let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+      let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
+      accGrad(f.scratch.predX[j], f.scratch.predY[j], f.scratch.predZ[j],
+              f.scratch.pcgVx[j], f.scratch.pcgVy[j], f.scratch.pcgVz[j],
+              mj / max(f.scratch.rho[j], T(0.25) * rho0j))
+    if useSlab:
+      let cnt = int(f.scratch.ffSlab.counts[i]); let base = i * ffMax
+      for k in 0 ..< min(cnt, ffMax): accF(f.scratch.ffSlab.slab[base + k])
+      if ffHasOv and cnt > ffMax:
+        for e in int(f.scratch.ffSlab.ovOff[i]) ..< int(f.scratch.ffSlab.ovOff[i + 1]): accF(f.scratch.ffSlab.ovIdx[e])
+    else:
+      for e in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]): accF(f.scratch.ffIdx[e])
+    if hasStatic and rDef.boundarySlip > T(0):
+      template accW(bIdx: int32) =
+        let b = int(bIdx)
+        accGrad(f.scratch.sbPosX[b], f.scratch.sbPosY[b], f.scratch.sbPosZ[b],
+                T(0), T(0), T(0), f.staticBoundaryPsi[b] * invRho0Ref * rDef.boundarySlip)
+      if useSlab:
+        let scnt = int(f.scratch.sbSlab.counts[i]); let sbase = i * sbMax
+        for k in 0 ..< min(scnt, sbMax): accW(f.scratch.sbSlab.slab[sbase + k])
+        if sbHasOv and scnt > sbMax:
+          for e in int(f.scratch.sbSlab.ovOff[i]) ..< int(f.scratch.sbSlab.ovOff[i + 1]): accW(f.scratch.sbSlab.ovIdx[e])
+      else:
+        for e in int(f.scratch.sbOff[i]) ..< int(f.scratch.sbOff[i + 1]): accW(f.scratch.sbIdx[e])
+    let gd = evalStrainRateInvariant(l00, l01, l02, l10, l11, l12, l20, l21, l22)
+    f.scratch.rheoGdot[i] = gd
+    f.scratch.rheoMuEff[i] = evalEffectiveViscosity(rDef, gd, -f.scratch.lam[i] * invVol0Dt2, rho0i, sp)
+
+  # Pass 2: 3x3 Block-Jacobi diagonal preconditioner
+  for i in 0 ..< nf:
+    let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
+    let vi = f.scratch.rheoVol[i]; let mui = f.scratch.rheoMuEff[i]
+    let xi = f.scratch.predX[i]; let yi = f.scratch.predY[i]; let zi = f.scratch.predZ[i]
+    var a = SymMat3[T](xx: mi, yy: mi, zz: mi)
+    if mui > T(0):
+      template accD(xj, yj, zj, vj, muP: T) =
+        let dx = xi - xj; let dy = yi - yj; let dz = zi - zj
+        let r2 = dx * dx + dy * dy + dz * dz
+        if r2 < h2 and r2 > T(1e-24):
+          let c = tenDt * vi * vj * muP * (-rheoWPrimeOverR(f.kernel, r2)) / (r2 + eps2)
+          a.xx += c * dx * dx; a.xy += c * dx * dy; a.xz += c * dx * dz
+          a.yy += c * dy * dy; a.yz += c * dy * dz; a.zz += c * dz * dz
+      template accDF(jIdx: int32) =
+        let j = int(jIdx); let muj = f.scratch.rheoMuEff[j]
+        if muj > T(0):
+          accD(f.scratch.predX[j], f.scratch.predY[j], f.scratch.predZ[j], f.scratch.rheoVol[j], (T(2) * mui * muj) / (mui + muj))
+      if useSlab:
+        let cnt = int(f.scratch.ffSlab.counts[i]); let base = i * ffMax
+        for k in 0 ..< min(cnt, ffMax): accDF(f.scratch.ffSlab.slab[base + k])
+        if ffHasOv and cnt > ffMax:
+          for e in int(f.scratch.ffSlab.ovOff[i]) ..< int(f.scratch.ffSlab.ovOff[i + 1]): accDF(f.scratch.ffSlab.ovIdx[e])
+      else:
+        for e in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]): accDF(f.scratch.ffIdx[e])
+      if hasStatic:
+        let rDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].rheology else: f.cfg.rheology
+        let muW = mui * rDef.boundarySlip
+        if muW > T(0):
+          template accDW(bIdx: int32) =
+            let b = int(bIdx)
+            accD(f.scratch.sbPosX[b], f.scratch.sbPosY[b], f.scratch.sbPosZ[b], f.staticBoundaryPsi[b] * invRho0Ref, muW)
+          if useSlab:
+            let scnt = int(f.scratch.sbSlab.counts[i]); let sbase = i * sbMax
+            for k in 0 ..< min(scnt, sbMax): accDW(f.scratch.sbSlab.slab[sbase + k])
+            if sbHasOv and scnt > sbMax:
+              for e in int(f.scratch.sbSlab.ovOff[i]) ..< int(f.scratch.sbSlab.ovOff[i + 1]): accDW(f.scratch.sbSlab.ovIdx[e])
+          else:
+            for e in int(f.scratch.sbOff[i]) ..< int(f.scratch.sbOff[i + 1]): accDW(f.scratch.sbIdx[e])
+    f.scratch.rheoDiagInv[i] = invertSymMat3(a)
+
+  template runSpmv(inX, inY, inZ, outX, outY, outZ: seq[T]) =
+    for i in 0 ..< nf:
+      let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
+      let vi = f.scratch.rheoVol[i]; let mui = f.scratch.rheoMuEff[i]
+      let xi = f.scratch.predX[i]; let yi = f.scratch.predY[i]; let zi = f.scratch.predZ[i]
+      let uxi = inX[i]; let uyi = inY[i]; let uzi = inZ[i]
+      var ax = mi * uxi; var ay = mi * uyi; var az = mi * uzi
+      if mui > T(0):
+        template accS(xj, yj, zj, uxj, uyj, uzj, vj, muP: T) =
+          let dx = xi - xj; let dy = yi - yj; let dz = zi - zj
+          let r2 = dx * dx + dy * dy + dz * dz
+          if r2 < h2 and r2 > T(1e-24):
+            let c = tenDt * vi * vj * muP * (-rheoWPrimeOverR(f.kernel, r2)) / (r2 + eps2)
+            let s = c * ((uxi - uxj) * dx + (uyi - uyj) * dy + (uzi - uzj) * dz)
+            ax += s * dx; ay += s * dy; az += s * dz
+        template accSF(jIdx: int32) =
+          let j = int(jIdx); let muj = f.scratch.rheoMuEff[j]
+          if muj > T(0):
+            accS(f.scratch.predX[j], f.scratch.predY[j], f.scratch.predZ[j],
+                 inX[j], inY[j], inZ[j], f.scratch.rheoVol[j], (T(2) * mui * muj) / (mui + muj))
+        if useSlab:
+          let cnt = int(f.scratch.ffSlab.counts[i]); let base = i * ffMax
+          for k in 0 ..< min(cnt, ffMax): accSF(f.scratch.ffSlab.slab[base + k])
+          if ffHasOv and cnt > ffMax:
+            for e in int(f.scratch.ffSlab.ovOff[i]) ..< int(f.scratch.ffSlab.ovOff[i + 1]): accSF(f.scratch.ffSlab.ovIdx[e])
+        else:
+          for e in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]): accSF(f.scratch.ffIdx[e])
+        if hasStatic:
+          let rDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].rheology else: f.cfg.rheology
+          let muW = mui * rDef.boundarySlip
+          if muW > T(0):
+            template accSW(bIdx: int32) =
+              let b = int(bIdx)
+              accS(f.scratch.sbPosX[b], f.scratch.sbPosY[b], f.scratch.sbPosZ[b],
+                   T(0), T(0), T(0), f.staticBoundaryPsi[b] * invRho0Ref, muW)
+            if useSlab:
+              let scnt = int(f.scratch.sbSlab.counts[i]); let sbase = i * sbMax
+              for k in 0 ..< min(scnt, sbMax): accSW(f.scratch.sbSlab.slab[sbase + k])
+              if sbHasOv and scnt > sbMax:
+                for e in int(f.scratch.sbSlab.ovOff[i]) ..< int(f.scratch.sbSlab.ovOff[i + 1]): accSW(f.scratch.sbSlab.ovIdx[e])
+            else:
+              for e in int(f.scratch.sbOff[i]) ..< int(f.scratch.sbOff[i + 1]): accSW(f.scratch.sbIdx[e])
+      outX[i] = ax; outY[i] = ay; outZ[i] = az
+
+  runSpmv(f.scratch.pcgVx, f.scratch.pcgVy, f.scratch.pcgVz, f.scratch.pcgApx, f.scratch.pcgApy, f.scratch.pcgApz)
+  for i in 0 ..< nf:
+    let rx = f.scratch.pcgBx[i] - f.scratch.pcgApx[i]
+    let ry = f.scratch.pcgBy[i] - f.scratch.pcgApy[i]
+    let rz = f.scratch.pcgBz[i] - f.scratch.pcgApz[i]
+    f.scratch.pcgRx[i] = rx; f.scratch.pcgRy[i] = ry; f.scratch.pcgRz[i] = rz
+    let d = f.scratch.rheoDiagInv[i]
+    let zx = d.xx * rx + d.xy * ry + d.xz * rz
+    let zy = d.xy * rx + d.yy * ry + d.yz * rz
+    let zz = d.xz * rx + d.yz * ry + d.zz * rz
+    f.scratch.pcgZx[i] = zx; f.scratch.pcgZy[i] = zy; f.scratch.pcgZz[i] = zz
+    f.scratch.pcgPx[i] = zx; f.scratch.pcgPy[i] = zy; f.scratch.pcgPz[i] = zz
+
+  let bNorm2 = detChunkDot(f.scratch.pcgBx, f.scratch.pcgBy, f.scratch.pcgBz, f.scratch.pcgBx, f.scratch.pcgBy, f.scratch.pcgBz, f.scratch.pcgChunkSums, nf)
+  let rInit2 = detChunkDot(f.scratch.pcgRx, f.scratch.pcgRy, f.scratch.pcgRz, f.scratch.pcgRx, f.scratch.pcgRy, f.scratch.pcgRz, f.scratch.pcgChunkSums, nf)
+  let tol = if f.cfg.rheologyTol > T(0): f.cfg.rheologyTol else: (when T is float32: T(1e-5) else: T(1e-9))
+  let tol2 = tol * tol * max(bNorm2, T(1e-24))
+  if rInit2 <= tol2: return 0
+
+  var rzOld = detChunkDot(f.scratch.pcgRx, f.scratch.pcgRy, f.scratch.pcgRz, f.scratch.pcgZx, f.scratch.pcgZy, f.scratch.pcgZz, f.scratch.pcgChunkSums, nf)
+  var iters = 0
+  for it in 1 .. max(1, f.cfg.rheologyMaxIters):
+    iters = it
+    runSpmv(f.scratch.pcgPx, f.scratch.pcgPy, f.scratch.pcgPz, f.scratch.pcgApx, f.scratch.pcgApy, f.scratch.pcgApz)
+    let pAp = detChunkDot(f.scratch.pcgPx, f.scratch.pcgPy, f.scratch.pcgPz, f.scratch.pcgApx, f.scratch.pcgApy, f.scratch.pcgApz, f.scratch.pcgChunkSums, nf)
+    if pAp <= T(1e-30): break
+    let alpha = rzOld / pAp
+    for i in 0 ..< nf:
+      f.scratch.pcgVx[i] += alpha * f.scratch.pcgPx[i]
+      f.scratch.pcgVy[i] += alpha * f.scratch.pcgPy[i]
+      f.scratch.pcgVz[i] += alpha * f.scratch.pcgPz[i]
+      f.scratch.pcgRx[i] -= alpha * f.scratch.pcgApx[i]
+      f.scratch.pcgRy[i] -= alpha * f.scratch.pcgApy[i]
+      f.scratch.pcgRz[i] -= alpha * f.scratch.pcgApz[i]
+    let r2 = detChunkDot(f.scratch.pcgRx, f.scratch.pcgRy, f.scratch.pcgRz, f.scratch.pcgRx, f.scratch.pcgRy, f.scratch.pcgRz, f.scratch.pcgChunkSums, nf)
+    if r2 <= tol2: break
+    for i in 0 ..< nf:
+      let d = f.scratch.rheoDiagInv[i]
+      let rx = f.scratch.pcgRx[i]; let ry = f.scratch.pcgRy[i]; let rz = f.scratch.pcgRz[i]
+      f.scratch.pcgZx[i] = d.xx * rx + d.xy * ry + d.xz * rz
+      f.scratch.pcgZy[i] = d.xy * rx + d.yy * ry + d.yz * rz
+      f.scratch.pcgZz[i] = d.xz * rx + d.yz * ry + d.zz * rz
+    let rzNew = detChunkDot(f.scratch.pcgRx, f.scratch.pcgRy, f.scratch.pcgRz, f.scratch.pcgZx, f.scratch.pcgZy, f.scratch.pcgZz, f.scratch.pcgChunkSums, nf)
+    let beta = rzNew / max(rzOld, T(1e-30))
+    for i in 0 ..< nf:
+      f.scratch.pcgPx[i] = f.scratch.pcgZx[i] + beta * f.scratch.pcgPx[i]
+      f.scratch.pcgPy[i] = f.scratch.pcgZy[i] + beta * f.scratch.pcgPy[i]
+      f.scratch.pcgPz[i] = f.scratch.pcgZz[i] + beta * f.scratch.pcgPz[i]
+    rzOld = rzNew
+
+  for i in 0 ..< nf:
+    f.vel[i] = pbfVec3(f.scratch.pcgVx[i], f.scratch.pcgVy[i], f.scratch.pcgVz[i])
+  iters
+
+func applyMacklinGranularFriction*[T: SomeFloat](f: var PbfFluidSystem[T]; useSlab: bool) =
+  if not f.cfg.granular.enabled: return
+  let nf = f.pos.len
+  if nf == 0: return
+  let dGrain = if f.cfg.granular.grainDiameter > T(0): f.cfg.granular.grainDiameter else: f.cfg.particleSpacing
+  let muS = max(T(0), f.cfg.granular.muStatic)
+  let muK = max(T(0), min(f.cfg.granular.muKinetic, muS))
+  let omega = if f.cfg.granular.omega > T(0): f.cfg.granular.omega else: T(0.5)
+  let hasStatic = f.staticBoundaryPos.len > 0
+  let ffMax = int(f.scratch.ffSlab.maxSlab); let sbMax = int(f.scratch.sbSlab.maxSlab)
+  let ffHasOv = useSlab and f.scratch.ffSlab.hasOverflow
+  let sbHasOv = useSlab and hasStatic and f.scratch.sbSlab.hasOverflow
+  for _ in 0 ..< max(1, f.cfg.granular.iterations):
+    for i in 0 ..< nf:
+      let xi = if useSlab: f.scratch.predX[i] else: f.scratch.pred[i].x
+      let yi = if useSlab: f.scratch.predY[i] else: f.scratch.pred[i].y
+      let zi = if useSlab: f.scratch.predZ[i] else: f.scratch.pred[i].z
+      let dxi0 = xi - f.pos[i].x; let dyi0 = yi - f.pos[i].y; let dzi0 = zi - f.pos[i].z
+      let wI = if f.isMultiphase: f.pInvMass[i] else: f.invParticleMass
+      var ax = T(0); var ay = T(0); var az = T(0)
+      template accGF(jIdx: int32) =
+        let j = int(jIdx)
+        if j != i:
+          let xj = if useSlab: f.scratch.predX[j] else: f.scratch.pred[j].x
+          let yj = if useSlab: f.scratch.predY[j] else: f.scratch.pred[j].y
+          let zj = if useSlab: f.scratch.predZ[j] else: f.scratch.pred[j].z
+          let wJ = if f.isMultiphase: f.pInvMass[j] else: f.invParticleMass
+          let r = evalMacklinGranularPair(xi - xj, yi - yj, zi - zj,
+            dxi0 - (xj - f.pos[j].x), dyi0 - (yj - f.pos[j].y), dzi0 - (zj - f.pos[j].z),
+            dGrain, wI, wJ, muS, muK)
+          if r.hasContact: ax += r.dpIx; ay += r.dpIy; az += r.dpIz
+      if useSlab:
+        let cnt = int(f.scratch.ffSlab.counts[i]); let base = i * ffMax
+        for k in 0 ..< min(cnt, ffMax): accGF(f.scratch.ffSlab.slab[base + k])
+        if ffHasOv and cnt > ffMax:
+          for e in int(f.scratch.ffSlab.ovOff[i]) ..< int(f.scratch.ffSlab.ovOff[i + 1]): accGF(f.scratch.ffSlab.ovIdx[e])
+      else:
+        for e in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]): accGF(f.scratch.ffIdx[e])
+      if hasStatic:
+        template accGW(bIdx: int32) =
+          let b = int(bIdx)
+          let r = evalMacklinGranularPair(xi - f.scratch.sbPosX[b], yi - f.scratch.sbPosY[b], zi - f.scratch.sbPosZ[b],
+            dxi0, dyi0, dzi0, dGrain, wI, T(0), muS, muK)
+          if r.hasContact: ax += r.dpIx; ay += r.dpIy; az += r.dpIz
+        if useSlab:
+          let scnt = int(f.scratch.sbSlab.counts[i]); let sbase = i * sbMax
+          for k in 0 ..< min(scnt, sbMax): accGW(f.scratch.sbSlab.slab[sbase + k])
+          if sbHasOv and scnt > sbMax:
+            for e in int(f.scratch.sbSlab.ovOff[i]) ..< int(f.scratch.sbSlab.ovOff[i + 1]): accGW(f.scratch.sbSlab.ovIdx[e])
+        else:
+          for e in int(f.scratch.sbOff[i]) ..< int(f.scratch.sbOff[i + 1]): accGW(f.scratch.sbIdx[e])
+      if useSlab:
+        f.scratch.dpX[i] = ax * omega; f.scratch.dpY[i] = ay * omega; f.scratch.dpZ[i] = az * omega
+      else:
+        f.scratch.dp[i] = pbfVec3(ax * omega, ay * omega, az * omega)
+    if useSlab:
+      for i in 0 ..< nf:
+        f.scratch.predX[i] += f.scratch.dpX[i]; f.scratch.predY[i] += f.scratch.dpY[i]; f.scratch.predZ[i] += f.scratch.dpZ[i]
+    else:
+      for i in 0 ..< nf: f.scratch.pred[i] = f.scratch.pred[i] + f.scratch.dp[i]
+
 func stepOneSubstepSingle[T: SomeFloat](f: var PbfFluidSystem[T]; subDt: T) =
   let nf = f.pos.len
   let nIter = max(1, f.cfg.iterations)
@@ -1453,12 +1926,22 @@ func stepOneSubstepSingle[T: SomeFloat](f: var PbfFluidSystem[T]; subDt: T) =
           f.scratch.predY[i] += f.scratch.dpY[i]
           f.scratch.predZ[i] += f.scratch.dpZ[i]
 
+      if f.cfg.granular.enabled:
+        applyMacklinGranularFriction(f, true)
+
       for i in 0 ..< nf:
         let pxi = f.scratch.predX[i]; let pyi = f.scratch.predY[i]; let pzi = f.scratch.predZ[i]
-        f.scratch.velX[i] = (pxi - f.pos[i].x) * invSubDt
-        f.scratch.velY[i] = (pyi - f.pos[i].y) * invSubDt
-        f.scratch.velZ[i] = (pzi - f.pos[i].z) * invSubDt
+        let vxi = (pxi - f.pos[i].x) * invSubDt; let vyi = (pyi - f.pos[i].y) * invSubDt; let vzi = (pzi - f.pos[i].z) * invSubDt
+        f.scratch.velX[i] = vxi; f.scratch.velY[i] = vyi; f.scratch.velZ[i] = vzi
         f.pos[i] = pbfVec3(pxi, pyi, pzi)
+        f.vel[i] = pbfVec3(vxi, vyi, vzi)
+
+      if f.hasActiveRheology():
+        f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, true)
+        for i in 0 ..< nf:
+          f.scratch.velX[i] = f.vel[i].x; f.scratch.velY[i] = f.vel[i].y; f.scratch.velZ[i] = f.vel[i].z
+      else:
+        f.lastRheologyIters = 0
 
       if doVort:
         for i in 0 ..< nf:
@@ -1699,8 +2182,17 @@ func stepOneSubstepSingle[T: SomeFloat](f: var PbfFluidSystem[T]; subDt: T) =
             let rv = pi - f.scratch.pred[j]
             f.scratch.pred[j] = f.scratch.pred[j] + evalGradW(f.kernel, rv, length(rv)) * (-dl * invRho0)
 
+    if f.cfg.granular.enabled:
+      applyMacklinGranularFriction(f, false)
+
     for i in 0 ..< nf:
       f.vel[i] = (f.scratch.pred[i] - f.pos[i]) * invSubDt
+      f.pos[i] = f.scratch.pred[i]
+
+    if f.hasActiveRheology():
+      f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, false)
+    else:
+      f.lastRheologyIters = 0
 
     if f.cfg.vorticityEps > T(0) or f.cfg.xsphViscosity > T(0):
       if f.cfg.vorticityEps > T(0):
@@ -1976,12 +2468,22 @@ func stepOneSubstepMultiphase[T: SomeFloat](f: var PbfFluidSystem[T]; subDt: T) 
         f.scratch.predY[i] += f.scratch.dpY[i]
         f.scratch.predZ[i] += f.scratch.dpZ[i]
 
+    if f.cfg.granular.enabled:
+      applyMacklinGranularFriction(f, true)
+
     for i in 0 ..< nf:
       let pxi = f.scratch.predX[i]; let pyi = f.scratch.predY[i]; let pzi = f.scratch.predZ[i]
-      f.scratch.velX[i] = (pxi - f.pos[i].x) * invSubDt
-      f.scratch.velY[i] = (pyi - f.pos[i].y) * invSubDt
-      f.scratch.velZ[i] = (pzi - f.pos[i].z) * invSubDt
+      let vxi = (pxi - f.pos[i].x) * invSubDt; let vyi = (pyi - f.pos[i].y) * invSubDt; let vzi = (pzi - f.pos[i].z) * invSubDt
+      f.scratch.velX[i] = vxi; f.scratch.velY[i] = vyi; f.scratch.velZ[i] = vzi
       f.pos[i] = pbfVec3(pxi, pyi, pzi)
+      f.vel[i] = pbfVec3(vxi, vyi, vzi)
+
+    if f.hasActiveRheology():
+      f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, true)
+      for i in 0 ..< nf:
+        f.scratch.velX[i] = f.vel[i].x; f.scratch.velY[i] = f.vel[i].y; f.scratch.velZ[i] = f.vel[i].z
+    else:
+      f.lastRheologyIters = 0
 
     if anyXsph or anyVort or hasCohesion:
       if anyVort:
@@ -2126,8 +2628,18 @@ func stepOneSubstepMultiphase[T: SomeFloat](f: var PbfFluidSystem[T]; subDt: T) 
       f.scratch.dp[i] = dpi * f.pInvMass[i]
     for i in 0 ..< nf: f.scratch.pred[i] = f.scratch.pred[i] + f.scratch.dp[i]
 
+  if f.cfg.granular.enabled:
+    applyMacklinGranularFriction(f, false)
+
   for i in 0 ..< nf:
     f.vel[i] = (f.scratch.pred[i] - f.pos[i]) * invSubDt
+    f.pos[i] = f.scratch.pred[i]
+
+  if f.hasActiveRheology():
+    f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, false)
+  else:
+    f.lastRheologyIters = 0
+
   if anyXsph or anyVort or hasCohesion:
     if anyVort:
       for i in 0 ..< nf:
@@ -2243,7 +2755,8 @@ func step*[T: SomeFloat](f: var PbfFluidSystem[T]; dt: T) =
 func fluidPressureAt*[T: SomeFloat](f: PbfFluidSystem[T]; i: int; subDt: T): T {.inline.} =
   if i < 0 or i >= f.scratch.lam.len or subDt <= T(0):
     return T(0)
-  -f.cfg.restDensity * f.scratch.lam[i] / (f.particleMass * subDt * subDt)
+  let sp = f.cfg.particleSpacing
+  -f.scratch.lam[i] / (sp * sp * sp * subDt * subDt)
 
 # --- Canonical FNV-1a State Hash ---
 

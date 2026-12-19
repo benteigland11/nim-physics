@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "id": "universal-rheology3d-nim",
+    "name": "Rheology3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "rheology",
+      "viscoplasticity",
+      "bingham",
+      "granular",
+      "drucker-prager",
+      "3d-simulation"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency generic 3D non-Newtonian viscoplasticity and granular rheology library over float32/float64: Papanastasiou (1987) smooth yield regularization, Newtonian, Ostwald-de Waele Power-Law, Bingham Plastic, Herschel-Bulkley, Drucker-Prager / Jop et al. (2006) mu(I) granular rheology, deviatoric strain-rate invariant, closed-form symmetric 3x3 block inversion for Weiler et al. (2018) Block-Jacobi PCG, and Macklin et al. (2014) pairwise hard-sphere granular Coulomb friction.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-19T15:04:21.107491+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

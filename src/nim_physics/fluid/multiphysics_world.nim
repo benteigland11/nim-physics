@@ -61,6 +61,12 @@ type
     softSubstepsPerFluidSubstep*: int ## Default 1
     useSlabSimd*: bool          ## Default true (ContigSlab + Simd4 unified 4-paradigm Pass A/B)
     slabMaxPerParticle*: int32  ## Default 96
+    enableSoftArtWarmStart*: bool        ## Default: true
+    softArtWarmStartScale*: T            ## Default: 0.95
+    softArtRestitutionThresh*: T         ## Default: 0.25
+    softArtMaxBiasRate*: T               ## Default: 24.0 Hz (Hertz-capped Baumgarte; 0 = uncapped)
+    softArtUseDtRatio*: bool             ## Default: true (scales warm impulses by clamp(subDt/prevSubDt, 0.25, 2.0))
+    enableFluidXsphCohesion*: bool       ## Default: false (opt-in unified Cleary XSPH + Vort + Akinci cohesion)
 
   RaWarmEntry*[T: SomeFloat] = object
     artIdx*, linkIdx*, rBindIdx*: int32
@@ -75,8 +81,14 @@ type
     pen, targetVn, fric: T
     jnAcc, jt1Acc, jt2Acc: T
 
+  SaWarmEntry*[T: SomeFloat] = object
+    key*: uint64        ## Canonical (aIdx<<48)|(lIdx<<36)|(sIdx<<24)|(vIdx&0xFFFFFF)
+    normal*: Vec3[T]
+    jn*, jt1*, jt2*: T
+
   SaContact[T: SomeFloat] = object
     softIdx, vertIdx, artIdx, linkIdx: int32
+    key: uint64
     pt, nOnSoft, t1, t2: Vec3[T]
     pen, targetVn, fric: T
     jnAcc, jt1Acc, jt2Acc: T
@@ -144,6 +156,9 @@ type
     raWarmPrev*, raWarmCurr*: seq[RaWarmEntry[T]]
     raWarmHits*: int
     saContacts: seq[SaContact[T]]
+    saWarmPrev*, saWarmCurr*: seq[SaWarmEntry[T]]
+    saPrevSubDt*: T
+    saWarmHits*: int
     softAabbs: seq[Aabb[T]]
     artKFresh: seq[bool]
 
@@ -172,6 +187,12 @@ proc defaultMultiPhysicsConfig*[T: SomeFloat](): MultiPhysicsConfig[T] =
     softSubstepsPerFluidSubstep: 1,
     useSlabSimd: true,
     slabMaxPerParticle: 96'i32,
+    enableSoftArtWarmStart: true,
+    softArtWarmStartScale: T(0.95),
+    softArtRestitutionThresh: T(0.25),
+    softArtMaxBiasRate: T(24.0),
+    softArtUseDtRatio: true,
+    enableFluidXsphCohesion: false,
   )
 
 proc initMultiPhysicsCoupler*[T: SomeFloat](
@@ -184,6 +205,8 @@ proc initMultiPhysicsCoupler*[T: SomeFloat](
     raWarmPrev: newSeqOfCap[RaWarmEntry[T]](128),
     raWarmCurr: newSeqOfCap[RaWarmEntry[T]](128),
     saContacts: newSeqOfCap[SaContact[T]](256),
+    saWarmPrev: newSeqOfCap[SaWarmEntry[T]](256),
+    saWarmCurr: newSeqOfCap[SaWarmEntry[T]](256),
   )
 
 func worldPointWrenchInLink[T: SomeFloat](xW: SpatialTransform[T]; pt, fWorld: Vec3[T]): SpatialVec[T] {.inline.} =
@@ -1135,7 +1158,22 @@ proc resolveRigidArtContacts*[T: SomeFloat](
     ))
   swap(c.raWarmPrev, c.raWarmCurr)
 
-# --- Direct Soft-Articulation 2-Way Contact (AABB + testVertexVsShape + Featherstone K_L + PGS + Pushback) ---
+func packSaWarmKey*(aIdx, lIdx, sIdx, vIdx: int): uint64 {.inline.} =
+  ## Canonical 64-bit key for Soft-Articulation contact warm-starting.
+  (uint64(aIdx and 0xFFFF) shl 48) or
+  (uint64(lIdx and 0xFFF) shl 36) or
+  (uint64(sIdx and 0xFFF) shl 24) or
+  uint64(vIdx and 0xFFFFFF)
+
+func reprojectSaTangent[T: SomeFloat](
+  prevNormal, currNormal: Vec3[T]; prevJt1, prevJt2: T
+): tuple[jt1, jt2: T] {.inline.} =
+  let (pt1, pt2) = duffOnb(prevNormal)
+  let jtWorld = pt1 * prevJt1 + pt2 * prevJt2
+  let (ct1, ct2) = duffOnb(currNormal)
+  (dot(jtWorld, ct1), dot(jtWorld, ct2))
+
+# --- Direct Soft-Articulation 2-Way Contact (AABB + testVertexVsShape + Featherstone K_L + SaWarmCache + PGS + Pushback) ---
 proc resolveSoftArtContacts*[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
   softs: var openArray[SoftBody[T]];
@@ -1144,9 +1182,14 @@ proc resolveSoftArtContacts*[T: SomeFloat](
   reuseArtK: bool = false;
 ) =
   c.saContacts.setLen(0)
+  c.saWarmCurr.setLen(0)
+  c.saWarmHits = 0
   let ns = softs.len
   let na = arts.len
-  if ns == 0 or na == 0: return
+  if ns == 0 or na == 0:
+    swap(c.saWarmPrev, c.saWarmCurr)
+    c.saPrevSubDt = subDt
+    return
 
   if c.softAabbs.len != ns: c.softAabbs.setLen(ns)
   for sIdx in 0 ..< ns:
@@ -1169,7 +1212,22 @@ proc resolveSoftArtContacts*[T: SomeFloat](
     let pad = vec3(vr, vr, vr)
     c.softAabbs[sIdx] = Aabb[T](min: bMin - pad, max: bMax + pad)
 
-  let restThresh = c.cfg.rigidArtRestitutionThresh
+  let wsEnabled = c.cfg.enableSoftArtWarmStart and c.cfg.softArtWarmStartScale > T(0) and c.saWarmPrev.len > 0
+  let dtRatio =
+    if c.cfg.softArtUseDtRatio and c.saPrevSubDt > T(1e-9):
+      clamp(subDt / c.saPrevSubDt, T(0.25), T(2.0))
+    else:
+      T(1)
+  let effWsScale = c.cfg.softArtWarmStartScale * dtRatio
+  let biasRate =
+    if c.cfg.softArtBaumgarte > T(0):
+      let rawRate = c.cfg.softArtBaumgarte / subDt
+      if c.cfg.softArtMaxBiasRate > T(0): min(rawRate, c.cfg.softArtMaxBiasRate) else: rawRate
+    else: T(0)
+  let restThresh = c.cfg.softArtRestitutionThresh
+  var prevCursor = 0
+  let prevLen = c.saWarmPrev.len
+
   for aIdx in 0 ..< na:
     arts[aIdx].forwardKinematics()
     let nL = arts[aIdx].links.len
@@ -1199,22 +1257,67 @@ proc resolveSoftArtContacts*[T: SomeFloat](
             let vArt0 = linkPointVelocityWorld(xW, arts[aIdx].v[lIdx], pWorld)
             let vSoft0 = softs[sIdx].vel[vIdx]
             let vn0 = dot(vSoft0 - vArt0, nOnS)
+            # Trap 8: only guard elastic bounce when restitution > 0
+            let isBounce = rest > T(0) and vn0 < -restThresh
             let tVn =
-              if vn0 < -restThresh: -rest * vn0
-              elif hit.penetration > c.cfg.softArtSlop and c.cfg.softArtBaumgarte > T(0):
-                (c.cfg.softArtBaumgarte / subDt) * (hit.penetration - c.cfg.softArtSlop)
+              if isBounce: -rest * vn0
+              elif hit.penetration > c.cfg.softArtSlop and biasRate > T(0):
+                biasRate * (hit.penetration - c.cfg.softArtSlop)
               else: T(0)
+            let key = packSaWarmKey(aIdx, lIdx, sIdx, vIdx)
+            var jnInit = T(0)
+            var jt1Init = T(0)
+            var jt2Init = T(0)
+            if wsEnabled:
+              while prevCursor < prevLen and c.saWarmPrev[prevCursor].key < key:
+                inc prevCursor
+              if prevCursor < prevLen and c.saWarmPrev[prevCursor].key == key:
+                let prev = c.saWarmPrev[prevCursor]
+                if (not isBounce) and dot(prev.normal, nOnS) > T(0.5):
+                  jnInit = max(T(0), prev.jn * effWsScale)
+                  let (rj1, rj2) = reprojectSaTangent(
+                    prev.normal, nOnS, prev.jt1 * effWsScale, prev.jt2 * effWsScale
+                  )
+                  jt1Init = rj1
+                  jt2Init = rj2
+                  let maxJt = fric * jnInit
+                  let jtLen = sqrt(jt1Init * jt1Init + jt2Init * jt2Init)
+                  if jtLen > maxJt and jtLen > T(1e-24):
+                    let sc = maxJt / jtLen
+                    jt1Init *= sc; jt2Init *= sc
+                  inc c.saWarmHits
+
             c.saContacts.add(SaContact[T](
               softIdx: int32(sIdx), vertIdx: int32(vIdx),
               artIdx: int32(aIdx), linkIdx: int32(lIdx),
+              key: key,
               pt: pWorld, nOnSoft: nOnS, t1: t1, t2: t2,
               pen: hit.penetration, targetVn: tVn, fric: fric,
-              jnAcc: T(0), jt1Acc: T(0), jt2Acc: T(0),
+              jnAcc: jnInit, jt1Acc: jt1Init, jt2Acc: jt2Init,
             ))
 
-  if c.saContacts.len == 0: return
+  if c.saContacts.len == 0:
+    swap(c.saWarmPrev, c.saWarmCurr)
+    c.saPrevSubDt = subDt
+    return
 
   ensureArtKReady(c, arts, reuseArtK)
+
+  # Apply warm-started impulses before PGS iterations
+  if c.saWarmHits > 0:
+    for ci in 0 ..< c.saContacts.len:
+      let ct = c.saContacts[ci]
+      if ct.jnAcc > T(0) or ct.jt1Acc != T(0) or ct.jt2Acc != T(0):
+        let imp = ct.nOnSoft * ct.jnAcc + ct.t1 * ct.jt1Acc + ct.t2 * ct.jt2Acc
+        let sIdx = int(ct.softIdx)
+        let vIdx = int(ct.vertIdx)
+        let wSoft = softs[sIdx].invMass[vIdx]
+        if wSoft > T(0):
+          softs[sIdx].vel[vIdx] = softs[sIdx].vel[vIdx] + imp * wSoft
+        let aIdx = int(ct.artIdx)
+        let lIdx = int(ct.linkIdx)
+        let xW = arts[aIdx].xWorld[lIdx]
+        arts[aIdx].applyImpulseFullTree(lIdx, worldPointWrenchInLink(xW, ct.pt, -imp))
 
   let nIters = max(1, c.cfg.softArtPgsIters)
   for _ in 0 ..< nIters:
@@ -1295,6 +1398,307 @@ proc resolveSoftArtContacts*[T: SomeFloat](
         let dp = ct.nOnSoft * (pushFrac * (wSoft / denom) * excess)
         softs[sIdx].localPos[vIdx] = softs[sIdx].localPos[vIdx] + dp
         softs[sIdx].prevLocalPos[vIdx] = softs[sIdx].prevLocalPos[vIdx] + dp
+
+  # Persist sorted warm-start cache for next substep (zero-alloc)
+  for ci in 0 ..< c.saContacts.len:
+    let ct = c.saContacts[ci]
+    c.saWarmCurr.add(SaWarmEntry[T](
+      key: ct.key,
+      normal: ct.nOnSoft,
+      jn: ct.jnAcc,
+      jt1: ct.jt1Acc,
+      jt2: ct.jt2Acc,
+    ))
+  swap(c.saWarmPrev, c.saWarmCurr)
+  c.saPrevSubDt = subDt
+
+# --- Slice 19: Unified Multiphase Cleary XSPH, Vorticity Confinement & Akinci Cohesion ---
+type
+  UnifiedFluidXsphCtx[T: SomeFloat] = object
+    vol0, m, rho0, xsphC, vortEps, h, h2, invH, cW, cGradW, subDt, normEps: T
+    isMultiphase, useSlab, ffHasOv, hasCohesion: bool
+    ffMax: int32
+    nPhases: int
+    kernel: FluidKernel[T]
+    px, py, pz: ptr UncheckedArray[T]
+    vx, vy, vz: ptr UncheckedArray[T]
+    rho: ptr UncheckedArray[T]
+    vortX, vortY, vortZ, vortMag: ptr UncheckedArray[T]
+    dpx, dpy, dpz: ptr UncheckedArray[T]
+    pMass: ptr UncheckedArray[T]
+    phaseId: ptr UncheckedArray[uint16]
+    phases: ptr UncheckedArray[FluidPhaseDef[T]]
+    cohesionMat: ptr UncheckedArray[T]
+    ffCnt, ffSlab, ffOvOff, ffOvIdx: ptr UncheckedArray[int32]
+    ffOff, ffIdx: ptr UncheckedArray[int32]
+
+proc unifiedVortCurlWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr UnifiedFluidXsphCtx[T]](rawCtx)
+  let isWendland = c.kernel.kind == fkWendlandC2
+  for i in startIdx ..< endIdx:
+    let xi = c.px[i]; let yi = c.py[i]; let zi = c.pz[i]
+    let vxi = c.vx[i]; let vyi = c.vy[i]; let vzi = c.vz[i]
+    var wx = T(0); var wy = T(0); var wz = T(0)
+
+    template accumVort(jRaw: int32) =
+      let j = int(jRaw)
+      if j != i:
+        let rx = xi - c.px[j]; let ry = yi - c.py[j]; let rz = zi - c.pz[j]
+        let r2 = rx * rx + ry * ry + rz * rz
+        if r2 < c.h2 and r2 > T(0):
+          let r = sqrt(r2)
+          var gx, gy, gz: T
+          if isWendland:
+            let d = T(1) - r * c.invH
+            let gs = c.cGradW * (d * d * d)
+            gx = rx * gs; gy = ry * gs; gz = rz * gs
+          else:
+            let g = evalGradW(c.kernel, vec3(rx, ry, rz), r)
+            gx = g.x; gy = g.y; gz = g.z
+          let dvx = c.vx[j] - vxi; let dvy = c.vy[j] - vyi; let dvz = c.vz[j] - vzi
+          wx += dvy * gz - dvz * gy
+          wy += dvz * gx - dvx * gz
+          wz += dvx * gy - dvy * gx
+
+    if c.useSlab:
+      let cnt = int(c.ffCnt[i]); let base = i * int(c.ffMax)
+      let lim = min(cnt, int(c.ffMax))
+      for k in 0 ..< lim: accumVort(c.ffSlab[base + k])
+      if c.ffHasOv and cnt > int(c.ffMax):
+        for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): accumVort(c.ffOvIdx[e])
+    else:
+      for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): accumVort(c.ffIdx[e])
+
+    c.vortX[i] = wx; c.vortY[i] = wy; c.vortZ[i] = wz
+    c.vortMag[i] = sqrt(wx * wx + wy * wy + wz * wz)
+
+proc unifiedXsphCohesionWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr UnifiedFluidXsphCtx[T]](rawCtx)
+  let vortNormEps = when T is float32: T(1e-4) else: T(1e-7)
+  let isWendland = c.kernel.kind == fkWendlandC2
+  for i in startIdx ..< endIdx:
+    let xi = c.px[i]; let yi = c.py[i]; let zi = c.pz[i]
+    let vxi = c.vx[i]; let vyi = c.vy[i]; let vzi = c.vz[i]
+    var dvx = T(0); var dvy = T(0); var dvz = T(0)
+    var ex = T(0); var ey = T(0); var ez = T(0)
+
+    if c.isMultiphase:
+      let pi = int(c.phaseId[i])
+      let phI = c.phases[pi]
+      let mi = c.pMass[i]
+      let ci = phI.xsphViscosity
+      let vortEpsI = phI.vorticityEps
+      let phiI = max(c.rho[i] / phI.restDensity, T(0.5))
+
+      template accumMp(jRaw: int32) =
+        let j = int(jRaw)
+        if j != i:
+          let rx = xi - c.px[j]; let ry = yi - c.py[j]; let rz = zi - c.pz[j]
+          let r2 = rx * rx + ry * ry + rz * rz
+          if r2 < c.h2:
+            let r = sqrt(r2)
+            let pj = int(c.phaseId[j])
+            let mj = c.pMass[j]
+            if ci > T(0):
+              let phJ = c.phases[pj]
+              let cj = phJ.xsphViscosity
+              if cj > T(0):
+                let cIJ = (T(2) * ci * cj) / (ci + cj)
+                let phiJ = max(c.rho[j] / phJ.restDensity, T(0.5))
+                let w =
+                  if isWendland:
+                    let q = r * c.invH
+                    let d = T(1) - q
+                    let d2 = d * d
+                    c.cW * (d2 * d2) * (T(1) + T(4) * q)
+                  else:
+                    evalW(c.kernel, r)
+                let s = cIJ * (T(2) * mj / (mi + mj)) * (T(2) * c.vol0 / (phiI + phiJ)) * w
+                dvx += (c.vx[j] - vxi) * s
+                dvy += (c.vy[j] - vyi) * s
+                dvz += (c.vz[j] - vzi) * s
+            if c.hasCohesion and r > c.normEps:
+              let gam = c.cohesionMat[pi * c.nPhases + pj]
+              if gam != T(0):
+                let cVal = evalCohesionC(r, c.h)
+                if cVal != T(0):
+                  let sc = -gam * mj * cVal * c.subDt / r
+                  dvx += rx * sc; dvy += ry * sc; dvz += rz * sc
+            if vortEpsI > T(0) and r > T(0):
+              if isWendland:
+                let d = T(1) - r * c.invH
+                let gs = c.cGradW * (d * d * d) * c.vortMag[j] * c.vol0
+                ex += rx * gs; ey += ry * gs; ez += rz * gs
+              else:
+                let g = evalGradW(c.kernel, vec3(rx, ry, rz), r)
+                let sc = c.vortMag[j] * c.vol0
+                ex += g.x * sc; ey += g.y * sc; ez += g.z * sc
+
+      if c.useSlab:
+        let cnt = int(c.ffCnt[i]); let base = i * int(c.ffMax)
+        let lim = min(cnt, int(c.ffMax))
+        for k in 0 ..< lim: accumMp(c.ffSlab[base + k])
+        if c.ffHasOv and cnt > int(c.ffMax):
+          for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): accumMp(c.ffOvIdx[e])
+      else:
+        for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): accumMp(c.ffIdx[e])
+
+      var vnx = vxi + dvx; var vny = vyi + dvy; var vnz = vzi + dvz
+      if vortEpsI > T(0):
+        let eLen = sqrt(ex * ex + ey * ey + ez * ez)
+        if eLen > vortNormEps:
+          let invE = T(1) / eLen
+          let nx = ex * invE; let ny = ey * invE; let nz = ez * invE
+          let wx = c.vortX[i]; let wy = c.vortY[i]; let wz = c.vortZ[i]
+          vnx += (ny * wz - nz * wy) * vortEpsI * c.subDt
+          vny += (nz * wx - nx * wz) * vortEpsI * c.subDt
+          vnz += (nx * wy - ny * wx) * vortEpsI * c.subDt
+      c.dpx[i] = vnx; c.dpy[i] = vny; c.dpz[i] = vnz
+    else:
+      # Single-phase momentum-conserving symmetric XSPH: 2*m / (rho_i + rho_j)
+      let rhoI = max(c.rho[i], T(0.5) * c.rho0)
+      let ci = c.xsphC
+      let vortEpsI = c.vortEps
+
+      template accumSp(jRaw: int32) =
+        let j = int(jRaw)
+        if j != i:
+          let rx = xi - c.px[j]; let ry = yi - c.py[j]; let rz = zi - c.pz[j]
+          let r2 = rx * rx + ry * ry + rz * rz
+          if r2 < c.h2:
+            let r = sqrt(r2)
+            if ci > T(0):
+              let rhoJ = max(c.rho[j], T(0.5) * c.rho0)
+              let w =
+                if isWendland:
+                  let q = r * c.invH
+                  let d = T(1) - q
+                  let d2 = d * d
+                  c.cW * (d2 * d2) * (T(1) + T(4) * q)
+                else:
+                  evalW(c.kernel, r)
+              let s = ci * (T(2) * c.m / (rhoI + rhoJ)) * w
+              dvx += (c.vx[j] - vxi) * s
+              dvy += (c.vy[j] - vyi) * s
+              dvz += (c.vz[j] - vzi) * s
+            if vortEpsI > T(0) and r > T(0):
+              let vj = c.m / max(c.rho[j], T(0.5) * c.rho0)
+              if isWendland:
+                let d = T(1) - r * c.invH
+                let gs = c.cGradW * (d * d * d) * c.vortMag[j] * vj
+                ex += rx * gs; ey += ry * gs; ez += rz * gs
+              else:
+                let g = evalGradW(c.kernel, vec3(rx, ry, rz), r)
+                let sc = c.vortMag[j] * vj
+                ex += g.x * sc; ey += g.y * sc; ez += g.z * sc
+
+      if c.useSlab:
+        let cnt = int(c.ffCnt[i]); let base = i * int(c.ffMax)
+        let lim = min(cnt, int(c.ffMax))
+        for k in 0 ..< lim: accumSp(c.ffSlab[base + k])
+        if c.ffHasOv and cnt > int(c.ffMax):
+          for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): accumSp(c.ffOvIdx[e])
+      else:
+        for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): accumSp(c.ffIdx[e])
+
+      var vnx = vxi + dvx; var vny = vyi + dvy; var vnz = vzi + dvz
+      if vortEpsI > T(0):
+        let eLen = sqrt(ex * ex + ey * ey + ez * ez)
+        if eLen > vortNormEps:
+          let invE = T(1) / eLen
+          let nx = ex * invE; let ny = ey * invE; let nz = ez * invE
+          let wx = c.vortX[i]; let wy = c.vortY[i]; let wz = c.vortZ[i]
+          vnx += (ny * wz - nz * wy) * vortEpsI * c.subDt
+          vny += (nz * wx - nx * wz) * vortEpsI * c.subDt
+          vnz += (nx * wy - ny * wx) * vortEpsI * c.subDt
+      c.dpx[i] = vnx; c.dpy[i] = vny; c.dpz[i] = vnz
+
+proc applyUnifiedFluidXsphCohesion*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; subDt: T; useSlab: bool; pool: ptr ForkJoinPool
+) =
+  ## Runs unified Cleary harmonic-mean multiphase XSPH, Macklin-Muller vorticity
+  ## confinement, and Akinci (2013) inter-phase cohesion over existing PbfScratch
+  ## SoA buffers (zero new scratch fields, Slab & CSR, serial & ForkJoinPool parallel).
+  let nf = f.pos.len
+  if nf == 0 or subDt <= T(0): return
+
+  let hasCohesion = f.isMultiphase and f.cohesionMatrix.len == f.phases.len * f.phases.len and f.phases.len > 0
+  var anyXsph = false
+  var anyVort = false
+  if f.isMultiphase:
+    for p in 0 ..< f.phases.len:
+      if f.phases[p].xsphViscosity > T(0): anyXsph = true
+      if f.phases[p].vorticityEps > T(0): anyVort = true
+  else:
+    anyXsph = f.cfg.xsphViscosity > T(0)
+    anyVort = f.cfg.vorticityEps > T(0)
+  if not (anyXsph or anyVort or hasCohesion): return
+
+  # Trap 5: pack predX/Y/Z and velX/Y/Z from f.pos / f.vel
+  for i in 0 ..< nf:
+    f.scratch.predX[i] = f.pos[i].x
+    f.scratch.predY[i] = f.pos[i].y
+    f.scratch.predZ[i] = f.pos[i].z
+    f.scratch.velX[i] = f.vel[i].x
+    f.scratch.velY[i] = f.vel[i].y
+    f.scratch.velZ[i] = f.vel[i].z
+
+  let sp = f.cfg.particleSpacing
+  let normEps = when T is float32: T(1e-6) else: T(1e-12)
+  var ctx = UnifiedFluidXsphCtx[T](
+    vol0: sp * sp * sp,
+    m: f.particleMass,
+    rho0: f.cfg.restDensity,
+    xsphC: f.cfg.xsphViscosity,
+    vortEps: f.cfg.vorticityEps,
+    h: f.kernel.h, h2: f.kernel.h2, invH: f.kernel.invH,
+    cW: f.kernel.cW, cGradW: f.kernel.cGradW,
+    subDt: subDt, normEps: normEps,
+    isMultiphase: f.isMultiphase,
+    useSlab: useSlab,
+    ffHasOv: useSlab and f.scratch.ffSlab.hasOverflow,
+    hasCohesion: hasCohesion,
+    ffMax: f.scratch.ffSlab.maxSlab,
+    nPhases: f.phases.len,
+    kernel: f.kernel,
+    px: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]),
+    py: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]),
+    pz: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]),
+    vx: cast[ptr UncheckedArray[T]](addr f.scratch.velX[0]),
+    vy: cast[ptr UncheckedArray[T]](addr f.scratch.velY[0]),
+    vz: cast[ptr UncheckedArray[T]](addr f.scratch.velZ[0]),
+    rho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]),
+    vortX: cast[ptr UncheckedArray[T]](addr f.scratch.vortX[0]),
+    vortY: cast[ptr UncheckedArray[T]](addr f.scratch.vortY[0]),
+    vortZ: cast[ptr UncheckedArray[T]](addr f.scratch.vortZ[0]),
+    vortMag: cast[ptr UncheckedArray[T]](addr f.scratch.vortMag[0]),
+    dpx: cast[ptr UncheckedArray[T]](addr f.scratch.dpX[0]),
+    dpy: cast[ptr UncheckedArray[T]](addr f.scratch.dpY[0]),
+    dpz: cast[ptr UncheckedArray[T]](addr f.scratch.dpZ[0]),
+    pMass: if f.isMultiphase: cast[ptr UncheckedArray[T]](addr f.pMass[0]) else: nil,
+    phaseId: if f.isMultiphase: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
+    phases: if f.isMultiphase and f.phases.len > 0: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
+    cohesionMat: if hasCohesion: cast[ptr UncheckedArray[T]](addr f.cohesionMatrix[0]) else: nil,
+    ffCnt: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0]) else: nil,
+    ffSlab: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0]) else: nil,
+    ffOvOff: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0]) else: nil,
+    ffOvIdx: if useSlab and f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil,
+    ffOff: if not useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffOff[0]) else: nil,
+    ffIdx: if not useSlab and f.scratch.ffIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffIdx[0]) else: nil,
+  )
+
+  if anyVort:
+    if pool != nil:
+      pool[].parallelFor(nf, 64, unifiedVortCurlWorker[T], addr ctx)
+    else:
+      unifiedVortCurlWorker[T](0, nf, addr ctx)
+  if pool != nil:
+    pool[].parallelFor(nf, 64, unifiedXsphCohesionWorker[T], addr ctx)
+  else:
+    unifiedXsphCohesionWorker[T](0, nf, addr ctx)
+
+  for i in 0 ..< nf:
+    f.vel[i] = vec3(f.scratch.dpX[i], f.scratch.dpY[i], f.scratch.dpZ[i])
 
 # --- Main Unified Stepper (Serial or Parallel via optional pool) ---
 proc stepMultiPhysicsImpl[T: SomeFloat](
@@ -1659,6 +2063,9 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
           f.scratch.predY[i] = f.scratch.predY[i] + f.scratch.dpY[i]
           f.scratch.predZ[i] = f.scratch.predZ[i] + f.scratch.dpZ[i]
 
+      if f.cfg.granular.enabled:
+        applyMacklinGranularFriction(f, true, pool)
+
       # 6a. Commit fluid positions & velocities from SoA
       for i in 0 ..< nf:
         let np = vec3(f.scratch.predX[i], f.scratch.predY[i], f.scratch.predZ[i])
@@ -1778,10 +2185,21 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
                   c.artLinkImp[own][sub] = c.artLinkImp[own][sub] + worldPointWrenchInLink(xW, xb, imp)
           f.scratch.pred[i] = f.scratch.pred[i] + f.scratch.dp[i]
 
+      if f.cfg.granular.enabled:
+        applyMacklinGranularFriction(f, false, pool)
+
       # 6b. Commit fluid positions & velocities
       for i in 0 ..< nf:
         f.vel[i] = (f.scratch.pred[i] - f.pos[i]) * invSubDt
         f.pos[i] = f.scratch.pred[i]
+
+    # 6c. Opt-in Weiler (2018) implicit viscoplasticity PCG & Unified Multiphase XSPH/Cohesion
+    if nf > 0 and f.hasActiveRheology():
+      f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, useSlab, pool)
+    else:
+      f.lastRheologyIters = 0
+    if nf > 0 and c.cfg.enableFluidXsphCohesion:
+      applyUnifiedFluidXsphCohesion(f, subDt, useSlab, pool)
 
     # 7. Opt-in Akinci (2013) Surface Tension (Cohesion + Curvature, Slab & CSR aware)
     if c.cfg.surfaceTensionGamma > T(0) and nf > 0:
