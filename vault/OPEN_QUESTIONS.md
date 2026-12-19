@@ -534,8 +534,15 @@ Answered in `062-hydrodynamic-viscosity-surface-tension-and-solid-unification.md
 - Verified all 17 `nimble test` suites + 24/24 Slice 16 tests across `f32`/`f64`/ARC/ORC + `-d:nimAllocStats` (`0.00 allocs/step`, bitwise-exact `serial == T=1,2,4,8`).
 - Upgraded, validated, and checked in Cartograph widgets `universal-featherstone-aba-nim` v1.1.0 and `universal-fluid-coupling3d-nim` v1.1.0.
 
-### Next: Cycle 64 (Slot 0 — Research)
-Candidate open questions for the next 3:1 cycle:
-1. **Parallel Morton Z-sort & adaptive sort cadence at high thread counts (`T=8`)**: Recovering full Morton locality speedups at `T=8` for 16k–32k turbulent fluid particles without single-threaded radix-sort spikes.
-2. **Persistent Rigid–Articulation contact warm-starting & direct Soft–Articulation contact**: Completing all 6 pairwise solid/fluid couplings with resting-contact stability.
-3. **Multiphase / variable-density fluids & adaptive time-stepping / SIMD vectorization of PBF neighbor loops**: Next performance and scientific-computing milestone for Layer 6.
+### Done: Cycle 64 (Slot 0 — Research, `065-pbf-single-pass-neighbor-search-and-simd4-vectorization.md`)
+- **Resolved the Slice 16 `T=8` Morton mystery empirically** over 32 frames at $N=16,384$ and $N=32,768$: Morton Z-sorting delivers **`1.20–1.29×`** speedup at `T=8`, and `sortParticlesMorton` takes only `0.517 ms` (16k) / `1.054 ms` (32k) (`0.1–0.2%` amortized). Parallelizing Morton radix sort is *not* the bottleneck.
+- **Profiled per-phase PBF execution:** Proved **98.8%** of frame time is in 2-pass scalar CSR neighbor search (`ffQ + sbQ`: `52.6–58.7%`) and scalar AoS PBF/vorticity inner loops (`solver + vort`: `41.1–47.1%`).
+- **Prototyped & verified `ContigSlab` + Fused Wendland C2 `Simd4` (`universal-simd4-nim`):**
+  - `ContigSlab` (empty-bucket skip before dedup + stack Morton cell-cache + bucket-contiguous SoA packing `0.056/0.115 ms` + 4-wide `Simd4` distance filter + deterministic overflow fallback): **`2.80–2.91×`** (`T=1`) and **`2.55–2.87×`** (`T=8`) faster than 2-pass CSR with `countMismatch=0` and `ov=0`.
+  - Fused $r$-cancelled Wendland C2 `Simd4` Pass A/B: **`1.71–1.79×`** (`T=1`) and **`2.35–3.13×`** (`T=8`) faster in `f32` (`1.19–1.76×` in `f64`), `7.0×` parallel scaling, 100% bitwise-identical across `T=1 == T=8` and SSE2 == AVX2. Projects 32k `T=8` step from `34.9 ms` (28.7 FPS) to **`~12.0 ms` (~83 FPS)**.
+
+### Next: Cycle 65 (Slot 1 — Research) → Build Slice 17 (Cycle 67)
+Candidate open questions for Cycle 65 (Slot 1):
+1. **Persistent Rigid–Articulation contact warm-starting & direct Soft–Articulation 2-way contact**: Completing all 6/6 pairwise solid/fluid couplings in `MultiPhysicsCoupler[T]` with resting-contact stability, to pair with `ContigSlab + Simd4` PBF acceleration in Build Slice 17.
+2. **Vectorized `Simd4` vorticity/XSPH & `ContigSlab` dynamic-boundary queries + overflow stress testing**: Completing the remaining ~15% of PBF/coupler step time for Build Slice 17 pre-flight.
+3. **Multiphase / variable-density fluids & CFL adaptive time-stepping**: Future Layer 6 scientific-computing milestone (Build Slice 18+).
