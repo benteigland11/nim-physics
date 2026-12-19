@@ -552,3 +552,15 @@ Answered in `062-hydrodynamic-viscosity-surface-tension-and-solid-unification.md
   2. Persistent Rigid–Articulation warm-starting (`RaWarmCache[T]` + AABB filter) and direct Soft–Articulation 2-way contact (`resolveSoftArtContacts`, completing 6/6 pairwise couplings) in `fluid/multiphysics_world.nim`.
 - Verify composed prototype against live `src/nim_physics` for `RA-WS-1..2`, `SA-1..3`, `PBF-SLAB-1..4` gates (`0.00 allocs/step`, bitwise `T=1..8` & `SSE2==AVX2`, ARC/ORC, `f32`/`f64`).
 - Future (Build Slice 18+): Multiphase / variable-density fluids & CFL adaptive time-stepping.
+
+## Done: Cycle 66 (Slot 2) — Build Slice 17 Pre-Flight Spec (`067-slice17-preflight.md`)
+
+- Audited live `fluid/{pbf_solver,kernels,fluid_coupling,fluid_multiphysics,multiphysics_world}.nim` and `tests/test_slice{14,15,16}_*.nim`, catching 7 integration traps (notably `test_slice14_pbf_fluid.nim` `FLD-5` reading `ffOff/ffIdx` directly after `step` -> resolved via exported `fluidNeighbors` iterator).
+- End-to-end verified `ContigSlab` (`ffSlab` + `sbSlab`) + fused $r$-cancelled Wendland C2 `Simd4` pipeline in `vault/prototypes/cycle66_slice17_preflight.nim`: **2.48×** (`16k f32`: `24.16 -> 9.75 ms`), **2.74×** (`32k f32`: `56.03 -> 20.42 ms`), **1.53×** (`16k f64`: `24.73 -> 16.13 ms`) at `T=8`, `cntMis=(0,0)` (normal & forced overflow `maxSlab=16`), `maxPosDiff=4.441e-16` (`f64`), `0.00 allocs/step` (ARC & ORC), and 100% bitwise-exact `serial==T1==T8` & `SSE2==AVX2==ORC`.
+- Froze exact Build Slice 17 APIs for `pbf_solver.nim` and `multiphysics_world.nim` (6/6 pairwise couplings + persistent Rigid–Art warm-starting + AABB broadphase pre-filter), `PBF-SLAB-1..2 / RA-WS-1..2 / SA-1..3` invariant gates, and Cartograph `universal-pbf-fluid3d-nim` v1.2.0 upgrade plan.
+
+### Next: Cycle 67 (Slot 3 — Build Slice 17)
+- Implement `FluidSlabNeighbors` (`ContigSlab`) + fused Wendland C2 `Simd4` fast path in `src/nim_physics/fluid/pbf_solver.nim` (plus `fluidNeighbors` iterator & `FLD-5` update).
+- Implement `RaWarmCache[T]`, `resolveSoftArtContacts`, and AABB broadphase pre-filtering in `src/nim_physics/fluid/multiphysics_world.nim`.
+- Implement `tests/test_slice17_slab_simd_and_6way_coupling.nim` (`PBF-SLAB-1..2`, `RA-WS-1..2`, `SA-1..3`), run full `nimble test` (Debug, Release ARC, Release ORC) + `pbf_morton_mixed_32k` benchmark.
+- Upgrade, validate (`cartograph validate`), and check in (`cartograph checkin`) `universal-pbf-fluid3d-nim` v1.2.0.
