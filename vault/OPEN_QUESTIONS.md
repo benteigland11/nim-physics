@@ -514,6 +514,18 @@ Answered in `077-implicit-fluid-solid-viscosity-and-granular-dynamic-boundaries.
 - Verified impulse-space dynamic-boundary Macklin (2014) granular friction with `1/nContacts` Jacobi averaging (`|dP|=8.44e-17`, `dKE<0`, `0.0000 m/s` stick for $a<\mu_s g$, `0.009%` kinetic slide error at $a>\mu_s g$).
 - Audited Cartograph: planned Slice 20 upgrades to `universal-fluid-coupling3d-nim` (`v1.2.0 -> v1.3.0`) and `universal-pbf-fluid3d-nim` (`v1.4.0 -> v1.5.0`).
 
-### Next: Cycle 77 (Slot 1 — Thermal / Phase-Change SPH Rheology)
-- Research & prototype Cleary & Monaghan (1999) harmonic-mean SPH thermal conduction (explicit vs. implicit PCG heat diffusion), Arrhenius / VFT / mushy-zone viscosity $\mu(T)$, and latent-heat enthalpy melting/freezing on top of `FluidRheologyDef[T]`.
-- Evaluate dense $n_{\text{dof}}\times n_{\text{dof}}$ Cholesky articulation block preconditioning for monolithic viscous PCG in Cycle 78 pre-flight.
+## Done: Cycle 77 (Slot 1) — Thermal / Phase-Change SPH Rheology & Dense Cholesky Articulation Preconditioning
+
+Answered in `078-thermal-phase-change-sph-and-articulation-precond.md`:
+- Verified Cleary & Monaghan (1999) harmonic-mean SPH thermal conduction in increment form ($\Delta T$-PCG, fixing `float32` Kelvin-offset stalling): unconditionally stable up to $\text{Fo}=11.6$ (where explicit blows up), exact DMP (`0.0` violation), and exact thermal energy conservation (`5.62e-16` f64 / `2.38e-9` f32).
+- Verified Voller & Prakash (1987) conservative Newton–Picard latent-heat enthalpy PCG against 1D analytical Stefan solidification ($s(t)=2\lambda\sqrt{\alpha t}$): $O(\Delta x)$ front convergence (`4.99% -> 2.40%` at $N=80\to 160$) and exact energy balance (`1.92e-12` f64 / `1.35e-7` f32 vs `34.9%` error for 1-pass apparent-$c_p$), proving that omitting explicit flux post-updates prevents high-$\text{Fo}$ `float32` blowup.
+- Verified Arrhenius, VFT, and mushy-zone $\mu(T, f_l) + \tau_y(f_l)$ coupled into Note 077 monolithic fluid–rigid viscous PCG across `1.0e+05×` viscosity contrast (`max |dE_th|/E = 1.50e-13`, `max |dP| = 1.40e-13` f64).
+- Derived and verified exact $O(N_{\text{pairs}} + L\,n_{\text{dof}})$ assembly of $\mathbf{M}_{\text{art}} + \mathbf{D}_{\text{art}}$ via effective link spatial inertia $\mathbf{I}_l^{\text{eff}} = \mathbf{I}_l^{\text{sp}} + \mathbf{D}_l^{\text{sp}}$ (`asmErr <= 1.14e-13`, `asm+chol < 50 us`) + dense $n_{\text{dof}}\times n_{\text{dof}}$ Cholesky preconditioning: cuts 16-link PCG iterations by **`2.95×–7.44×`** (and wall-clock time by `2.82×–6.75×`) over Diagonal and Mass-Only while conserving $|\Delta P|, |\Delta L| \le 1.05\times 10^{-10}$ (f64).
+- Audited Cartograph: planned Slice 20 upgrades to `universal-rheology3d-nim` (`v1.0.0 -> v1.1.0`), `universal-pbf-fluid3d-nim` (`v1.4.0 -> v1.5.0`), and `universal-fluid-coupling3d-nim` (`v1.2.0 -> v1.3.0`).
+
+### Next: Cycle 78 (Slot 2 — Build Slice 20 Pre-Flight)
+- Freeze exact Slice 20 APIs, SoA scratch memory layouts, and combined invariant test gates (`MV-1..MV-N`, `DG-1..DG-N`, `TH-1..TH-6`, `ART-PRE-1..ART-PRE-4`) covering:
+  1. Monolithic SPD fluid–dynamic-solid implicit viscosity PCG with dense $n_{\text{dof}}\times n_{\text{dof}}$ Cholesky articulation block preconditioning,
+  2. Dynamic-boundary Macklin (2014) granular Coulomb friction with `1/nContacts` Jacobi averaging,
+  3. Thermal / phase-change SPH rheology (Cleary–Monaghan $\Delta T$-PCG, conservative Newton–Picard latent-heat enthalpy PCG, two-way fluid–solid heat transfer, and Arrhenius/VFT/mushy-zone $\mu(T, f_l)$).
+- Run a combined end-to-end Nim prototype (`f32` & `f64`, `--mm:arc`, `-ffp-contract=off`) verifying all Slice 20 subsystems together before Cycle 79 implementation.
