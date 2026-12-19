@@ -339,3 +339,148 @@ func evalThermalViscosity*[T: SomeFloat](
     mu = baseMu * mush
     yExtra = tv.mushyYieldMax * oneMinusFl
   (clamp(mu, lo, hi), yExtra)
+
+# ============================================================================
+# Thermal Buoyancy, Conservative CSS Marangoni & Free-Surface Thermal BCs (v1.2.0)
+# ============================================================================
+
+const StefanBoltzmannSigma* = 5.670374419e-8  ## W / (m^2 * K^4)
+
+type
+  ThermalBuoyancyKind* = enum
+    tbkNone
+    tbkBoussinesq
+    tbkThermalExpansion
+
+  ThermalBuoyancyDef*[T: SomeFloat] = object
+    kind*: ThermalBuoyancyKind
+    beta*: T
+    tRef*: T
+    minDensityScale*: T
+    maxDensityScale*: T
+
+  MarangoniKind* = enum
+    mkNone
+    mkConservativeCss
+
+  MarangoniDef*[T: SomeFloat] = object
+    kind*: MarangoniKind
+    sigma0*: T
+    sigmaT*: T
+    tRef*: T
+    deltaXi*: T
+    surfaceGradMin*: T
+
+  ThermalSurfaceBcDef*[T: SomeFloat] = object
+    enabled*: bool
+    hConv*: T
+    emissivity*: T
+    tAmbient*: T
+    surfaceHeatFlux*: T
+    deltaXi*: T
+    surfaceGradMin*: T
+
+func defaultThermalBuoyancy*[T: SomeFloat](): ThermalBuoyancyDef[T] =
+  ThermalBuoyancyDef[T](
+    kind: tbkNone, beta: T(0), tRef: T(293.15),
+    minDensityScale: T(0.5), maxDensityScale: T(2.0),
+  )
+
+func defaultMarangoni*[T: SomeFloat](): MarangoniDef[T] =
+  MarangoniDef[T](
+    kind: mkNone, sigma0: T(0.0728), sigmaT: T(0), tRef: T(293.15),
+    deltaXi: T(1.0), surfaceGradMin: T(0.05),
+  )
+
+func defaultThermalSurfaceBc*[T: SomeFloat](): ThermalSurfaceBcDef[T] =
+  ThermalSurfaceBcDef[T](
+    enabled: false, hConv: T(0), emissivity: T(0), tAmbient: T(293.15),
+    surfaceHeatFlux: T(0), deltaXi: T(1.0), surfaceGradMin: T(0.05),
+  )
+
+func evalBoussinesqAccel*[T: SomeFloat](
+  def: ThermalBuoyancyDef[T]; temp, gx, gy, gz: T
+): tuple[x, y, z: T] {.inline.} =
+  ## Evaluates Boussinesq thermal buoyancy acceleration a_b = -beta * (T - tRef) * g.
+  if def.kind != tbkBoussinesq or def.beta == T(0):
+    return (T(0), T(0), T(0))
+  let s = -def.beta * (temp - def.tRef)
+  (gx * s, gy * s, gz * s)
+
+func evalThermalRestDensity*[T: SomeFloat](
+  def: ThermalBuoyancyDef[T]; rho0Ref, temp: T
+): T {.inline.} =
+  ## Evaluates thermally expanded rest density rho_{0,i}(T) = rho0Ref / clamp(1 + beta*(T - tRef), lo, hi).
+  if def.kind != tbkThermalExpansion or def.beta == T(0):
+    return rho0Ref
+  let lo = if def.minDensityScale > T(0): def.minDensityScale else: T(0.5)
+  let hi = max(lo, if def.maxDensityScale > T(0): def.maxDensityScale else: T(2.0))
+  let volScale = clamp(T(1) + def.beta * (temp - def.tRef), lo, hi)
+  rho0Ref / volScale
+
+func evalMarangoniDeltaSigma*[T: SomeFloat](
+  def: MarangoniDef[T]; temp: T
+): T {.inline.} =
+  if def.kind != mkConservativeCss or def.sigmaT == T(0):
+    return T(0)
+  def.sigmaT * (temp - def.tRef)
+
+func evalMarangoniStressTensor*[T: SomeFloat](
+  def: MarangoniDef[T]; g1x, g1y, g1z, temp, h: T
+): SymMat3[T] {.inline.} =
+  ## Evaluates Lafaurie (1994) / Bierwisch (2021) symmetric Capillary Stress Tensor
+  ## Pi_i = delta_sigma(T_i) * delta_i * (I - n_i (x) n_i) with delta_i = 2 * |grad1_i| / Xi1.
+  if def.kind != mkConservativeCss or def.sigmaT == T(0):
+    return SymMat3[T]()
+  let dSig = def.sigmaT * (temp - def.tRef)
+  if dSig == T(0):
+    return SymMat3[T]()
+  let gLen = sqrt(g1x * g1x + g1y * g1y + g1z * g1z)
+  let gMin = if def.surfaceGradMin > T(0): def.surfaceGradMin else: T(0.05)
+  if gLen * h < gMin or gLen <= T(1e-24):
+    return SymMat3[T]()
+  let xi1 = if def.deltaXi > T(0): def.deltaXi else: T(1.0)
+  let invG = T(1) / gLen
+  let nx = -g1x * invG; let ny = -g1y * invG; let nz = -g1z * invG
+  let s = dSig * ((T(2) * gLen) / xi1)
+  SymMat3[T](
+    xx: s * (T(1) - nx * nx), xy: -s * nx * ny, xz: -s * nx * nz,
+    yy: s * (T(1) - ny * ny), yz: -s * ny * nz, zz: s * (T(1) - nz * nz),
+  )
+
+func evalSurfaceHeatFlux*[T: SomeFloat](
+  def: ThermalSurfaceBcDef[T]; temp: T
+): T {.inline.} =
+  if not def.enabled:
+    return T(0)
+  var q = def.surfaceHeatFlux
+  if def.hConv > T(0):
+    q += def.hConv * (def.tAmbient - temp)
+  if def.emissivity > T(0):
+    let eps = clamp(def.emissivity, T(0), T(1))
+    let tSafe = max(temp, T(0))
+    let taSafe = max(def.tAmbient, T(0))
+    let t2 = tSafe * tSafe
+    let ta2 = taSafe * taSafe
+    q += eps * T(StefanBoltzmannSigma) * (ta2 * ta2 - t2 * t2)
+  q
+
+func evalSurfaceHeatFluxJac*[T: SomeFloat](
+  def: ThermalSurfaceBcDef[T]; temp: T
+): tuple[qSurf, dQdTNeg: T] {.inline.} =
+  if not def.enabled:
+    return (T(0), T(0))
+  var q = def.surfaceHeatFlux
+  var dqNeg = T(0)
+  if def.hConv > T(0):
+    q += def.hConv * (def.tAmbient - temp)
+    dqNeg += def.hConv
+  if def.emissivity > T(0):
+    let eps = clamp(def.emissivity, T(0), T(1))
+    let tSafe = max(temp, T(0))
+    let taSafe = max(def.tAmbient, T(0))
+    let t2 = tSafe * tSafe
+    let ta2 = taSafe * taSafe
+    q += eps * T(StefanBoltzmannSigma) * (ta2 * ta2 - t2 * t2)
+    dqNeg += T(4) * eps * T(StefanBoltzmannSigma) * t2 * tSafe
+  (q, dqNeg)

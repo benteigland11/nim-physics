@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-pbf-fluid3d-nim",
     "name": "Pbf Fluid3D",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "domain": "universal",
     "tags": [
       "fluid",
@@ -12,7 +12,7 @@
       "3d-simulation"
     ]
   },
-  "description": "Generic 3D XPBD Position-Based Fluids (PBF) solver over float32/float64 with Wendland C2, Cubic Spline, and Poly6+Spiky kernels, ContigSlab + CSR neighbor search, portable 4-wide r-cancelled Wendland C2 fast path, multiphase volume-fraction XPBD-PBF, Weiler (2018) 3x3 Block-Jacobi PCG non-Newtonian viscoplasticity, Macklin (2014) granular Coulomb friction, Cleary harmonic-mean XSPH, symmetric Akinci cohesion, deterministic CFL substepping, 3D Morton sorting, Akinci boundary-mass samplers, vorticity confinement, implicit Cleary-Monaghan (1999) Delta-T PCG heat conduction with Voller-Prakash (1987) conservative enthalpy latent heat, and canonical FNV-1a state hashing.",
+  "description": "Generic 3D XPBD Position-Based Fluids (PBF) solver over float32/float64 with Wendland C2, Cubic Spline, and Poly6+Spiky kernels, ContigSlab + CSR neighbor search, portable 4-wide r-cancelled Wendland C2 fast path, multiphase volume-fraction XPBD-PBF, Weiler (2018) 3x3 Block-Jacobi PCG non-Newtonian viscoplasticity, Macklin (2014) granular Coulomb friction, Cleary harmonic-mean XSPH, symmetric Akinci cohesion, deterministic CFL substepping, 3D Morton sorting, Akinci boundary-mass samplers, vorticity confinement, implicit Cleary-Monaghan (1999) Delta-T PCG heat conduction with Voller-Prakash (1987) conservative enthalpy latent heat, Boussinesq/symmetric non-Boussinesq thermal buoyancy, Conservative CSS Marangoni thermocapillary stress, implicit Robin/Stefan-Boltzmann/flux free-surface thermal BCs, and canonical FNV-1a state hashing.",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -20,7 +20,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-19T19:22:26.911033+00:00",
+    "validated_at": "2026-12-19T23:03:32.283593+00:00",
     "runtime": "nim 2.4.4"
   }
 }

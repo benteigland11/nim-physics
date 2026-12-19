@@ -574,3 +574,13 @@ Frozen in `079-slice20-preflight.md` and empirically verified on Nim 2.4.4 (`-d:
 - Implement frozen Slice 21 vertical slice into `src/nim_physics/fluid/{rheology,pbf_solver,multiphysics_world}.nim` and `tests/test_slice21.nim`.
 - Run full `nimble test` across `f64` & `f32`, ARC & ORC, verifying all `TB-1..3`, `MG-1..4`, `TBC-1..4` gates, `0.00 allocs/step`, and `T=1==T=4` bitwise determinism.
 - Upgrade, validate (`cartograph validate`), and check in (`cartograph checkin`) `universal-rheology3d-nim` v1.2.0, `universal-pbf-fluid3d-nim` v1.6.0, and `universal-fluid-coupling3d-nim` v1.4.0.
+
+## Done: Cycle 83 (Slot 3) — Build Slice 21 (Thermal Buoyancy, Conservative CSS Marangoni & Free-Surface Thermal BCs)
+
+Verified in `084-slice21-build-results.md`:
+- Implemented frozen Slice 21 vertical slice in `src/nim_physics/fluid/{rheology,pbf_solver,multiphysics_world}.nim` and `tests/test_slice21.nim`.
+- All 22 `nimble test` suites pass (`exitCode = 0`); `tests/test_slice21.nim` passes all `TB-1..3`, `MG-1..4`, `TBC-1..4`, and cross-precision parity gates across `f64` & `f32`, Release ARC & ORC, with `(0, 0)` steady-state heap allocations and bitwise-exact `ser==T1==T4` hashes.
+- Validated and checked in Cartograph `universal-rheology3d-nim` v1.2.0, `universal-pbf-fluid3d-nim` v1.6.0, and `universal-fluid-coupling3d-nim` v1.4.0.
+
+### Next: Cycle 84 (Slot 0 — Research)
+- Pick next architectural bottleneck for Slice 22: (a) multi-phase thermal & interfacial Marangoni / latent-heat coupling across distinct fluid species, (b) mushy-zone Carman–Kozeny Darcy–Brinkman porous drag & alloy solidification coupling, or (c) adaptive thermal/capillary CFL time-stepping integrated with PBF & multiphysics substeps.

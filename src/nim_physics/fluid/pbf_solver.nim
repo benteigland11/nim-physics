@@ -35,8 +35,11 @@ type
     xsphViscosity*: T      ## Per-phase XSPH coefficient c_p >= 0
     vorticityEps*: T       ## Per-phase vorticity confinement eps_p >= 0
     rheology*: FluidRheologyDef[T]  ## Default: defaultRheology[T]() (kind = rkNone)
-    thermal*: ThermalPhaseDef[T]    ## Default: defaultThermalPhase[T]() (enabled = false)
-    thermalVisc*: ThermalViscDef[T] ## Default: defaultThermalVisc[T]() (kind = tvkNone)
+    thermal*: ThermalPhaseDef[T]           ## Default: defaultThermalPhase[T]() (enabled = false)
+    thermalVisc*: ThermalViscDef[T]        ## Default: defaultThermalVisc[T]() (kind = tvkNone)
+    buoyancy*: ThermalBuoyancyDef[T]       ## Default: defaultThermalBuoyancy[T]() (tbkNone)
+    marangoni*: MarangoniDef[T]            ## Default: defaultMarangoni[T]() (mkNone)
+    thermalSurfaceBc*: ThermalSurfaceBcDef[T] ## Default: defaultThermalSurfaceBc[T]() (disabled)
 
   PbfConfig*[T: SomeFloat] = object
     restDensity*: T           ## Default: 1000.0 kg/m^3
@@ -70,7 +73,10 @@ type
     thermalVisc*: ThermalViscDef[T]     ## Default: defaultThermalVisc[T]() (tvkNone)
     thermalMaxIters*: int               ## Default: 60
     thermalTol*: T                      ## Default: 1e-6 (f32) / 1e-12 (f64)
-    thermalPicardIters*: int            ## Default: 6 (conservative Newton-Picard latent heat)
+    thermalPicardIters*: int            ## Default: 6 (conservative Newton-Picard latent heat/radiation)
+    buoyancy*: ThermalBuoyancyDef[T]       ## Default: defaultThermalBuoyancy[T]() (tbkNone)
+    marangoni*: MarangoniDef[T]            ## Default: defaultMarangoni[T]() (mkNone)
+    thermalSurfaceBc*: ThermalSurfaceBcDef[T] ## Default: defaultThermalSurfaceBc[T]() (disabled)
 
   FluidHashGrid*[T: SomeFloat] = object
     invH*: T
@@ -124,6 +130,12 @@ type
     thermB*, thermDiag*, thermDt*, thermR*, thermZ*, thermP*, thermAp*: seq[T]
     thermCeFF*, thermTStar*, thermH0*, thermHCur*: seq[T]
     mortonTmpTemp*, mortonTmpEnthalpy*, mortonTmpLiquidFrac*: seq[T]
+    # Lazily reserved Surface Unity Gradient, CSS Marangoni & Thermal Expansion scratch (Slice 21)
+    surfGrad1X*, surfGrad1Y*, surfGrad1Z*: seq[T]
+    surfDelta*: seq[T]
+    marPi*: seq[SymMat3[T]]
+    marDvX*, marDvY*, marDvZ*: seq[T]
+    thermVol0*: seq[T]
 
   PbfFluidSystem*[T: SomeFloat] = object
     cfg*: PbfConfig[T]
@@ -152,6 +164,7 @@ type
     staticBoundaryTemp*: seq[T]
     staticBoundaryConductivity*: T
     lastThermalIters*: int
+    lastThermalPicardIters*: int
 
 func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T] =
   let eps = when T is float32: T(1e-6) else: T(1e-12)
@@ -189,6 +202,9 @@ func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T]
     thermalMaxIters: 60,
     thermalTol: when T is float32: T(1e-6) else: T(1e-12),
     thermalPicardIters: 6,
+    buoyancy: defaultThermalBuoyancy[T](),
+    marangoni: defaultMarangoni[T](),
+    thermalSurfaceBc: defaultThermalSurfaceBc[T](),
   )
 
 func nextPow2Fluid(x: int): int {.inline.} =
@@ -744,14 +760,82 @@ proc ensureFluidScratch*[T: SomeFloat](f: var PbfFluidSystem[T]) =
     f.scratch.ffSlab.reserveSlab(nf, ms)
     f.scratch.sbSlab.reserveSlab(nf, ms)
 
-proc hasActiveThermal*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
-  ## Returns true when any active single-phase or multiphase thermal conduction is enabled.
+proc hasActiveThermalSurfaceBc*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Returns true if free-surface thermal BCs (Robin / Stefan-Boltzmann / flux) are enabled.
   if f.isMultiphase and f.phases.len > 0:
-    for i in 0 ..< f.phases.len:
-      if f.phases[i].thermal.enabled:
+    for p in 0 ..< f.phases.len:
+      if f.phases[p].thermalSurfaceBc.enabled:
         return true
     return false
-  f.cfg.thermal.enabled
+  f.cfg.thermalSurfaceBc.enabled
+
+proc hasActiveRadiation*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Returns true if Stefan-Boltzmann surface radiation (emissivity > 0) is enabled.
+  if f.isMultiphase and f.phases.len > 0:
+    for p in 0 ..< f.phases.len:
+      if f.phases[p].thermalSurfaceBc.enabled and f.phases[p].thermalSurfaceBc.emissivity > T(0):
+        return true
+    return false
+  f.cfg.thermalSurfaceBc.enabled and f.cfg.thermalSurfaceBc.emissivity > T(0)
+
+proc hasActiveBuoyancy*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Returns true if Boussinesq or thermal-expansion buoyancy is enabled.
+  if f.isMultiphase and f.phases.len > 0:
+    for p in 0 ..< f.phases.len:
+      if f.phases[p].buoyancy.kind != tbkNone and f.phases[p].buoyancy.beta != T(0):
+        return true
+    return false
+  f.cfg.buoyancy.kind != tbkNone and f.cfg.buoyancy.beta != T(0)
+
+proc hasActiveBoussinesq*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Returns true if Boussinesq buoyancy is enabled for single-phase or any phase.
+  if f.isMultiphase and f.phases.len > 0:
+    for p in 0 ..< f.phases.len:
+      if f.phases[p].buoyancy.kind == tbkBoussinesq and f.phases[p].buoyancy.beta != T(0):
+        return true
+    return false
+  f.cfg.buoyancy.kind == tbkBoussinesq and f.cfg.buoyancy.beta != T(0)
+
+proc hasActiveThermalExpansion*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Returns true if non-Boussinesq variable rest-volume thermal expansion is enabled.
+  if f.isMultiphase and f.phases.len > 0:
+    for p in 0 ..< f.phases.len:
+      if f.phases[p].buoyancy.kind == tbkThermalExpansion and f.phases[p].buoyancy.beta != T(0):
+        return true
+    return false
+  f.cfg.buoyancy.kind == tbkThermalExpansion and f.cfg.buoyancy.beta != T(0)
+
+proc hasActiveMarangoni*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Returns true if Conservative CSS Marangoni thermocapillary stress is enabled.
+  if f.isMultiphase and f.phases.len > 0:
+    for p in 0 ..< f.phases.len:
+      if f.phases[p].marangoni.kind != mkNone and f.phases[p].marangoni.sigmaT != T(0):
+        return true
+    return false
+  f.cfg.marangoni.kind != mkNone and f.cfg.marangoni.sigmaT != T(0)
+
+proc hasActiveThermal*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Returns true if thermal conduction, phase-change, or surface thermal BCs are enabled.
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].thermal.enabled or f.phases[i].thermalSurfaceBc.enabled:
+        return true
+    return false
+  f.cfg.thermal.enabled or f.cfg.thermalSurfaceBc.enabled
+
+proc ensureSurfaceScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; n: int) =
+  ## Lazily reserves surface unity-gradient, CSS Marangoni, and thermal-expansion scratch buffers.
+  let c = max(16, n)
+  if f.scratch.surfGrad1X.len < c:
+    f.scratch.surfGrad1X.setLen(c)
+    f.scratch.surfGrad1Y.setLen(c)
+    f.scratch.surfGrad1Z.setLen(c)
+    f.scratch.surfDelta.setLen(c)
+    f.scratch.marPi.setLen(c)
+    f.scratch.marDvX.setLen(c)
+    f.scratch.marDvY.setLen(c)
+    f.scratch.marDvZ.setLen(c)
+    f.scratch.thermVol0.setLen(c)
 
 proc hasActiveThermalVisc*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
   if f.isMultiphase and f.phases.len > 0:
@@ -912,6 +996,8 @@ proc reserveFluidScratch*[T: SomeFloat](
     f.ensureRheologyScratch(nf)
   if f.hasActiveThermal():
     f.ensureThermalScratch(nf)
+  if f.hasActiveMarangoni() or f.hasActiveThermalSurfaceBc() or f.hasActiveThermalExpansion():
+    f.ensureSurfaceScratch(nf)
 
 proc initPbfFluid*[T: SomeFloat](
   cfg: PbfConfig[T] = defaultPbfConfig[T]();
@@ -977,8 +1063,10 @@ proc addFluidPhase*[T: SomeFloat](f: var PbfFluidSystem[T]; def: FluidPhaseDef[T
   f.isMultiphase = true
   if def.rheology.kind != rkNone or def.thermalVisc.kind != tvkNone:
     f.ensureRheologyScratch(max(16, max(f.pos.len, f.scratch.predX.len)))
-  if def.thermal.enabled:
+  if def.thermal.enabled or def.thermalSurfaceBc.enabled:
     f.ensureThermalScratch(max(16, max(f.pos.len, f.scratch.predX.len)))
+  if def.marangoni.kind != mkNone or def.thermalSurfaceBc.enabled or def.buoyancy.kind == tbkThermalExpansion:
+    f.ensureSurfaceScratch(max(16, max(f.pos.len, f.scratch.predX.len)))
   let newP = f.phases.len
   if f.cohesionMatrix.len > 0 and oldP > 0:
     var newMat = newSeq[T](newP * newP)
@@ -1011,7 +1099,7 @@ proc addFluidParticle*[T: SomeFloat](
     f.phaseId.add(0'u16)
     f.pMass.add(m0)
     f.pInvMass.add(T(1) / m0)
-  if f.hasActiveThermal() or f.temp.len > 0:
+  if f.hasActiveThermal() or f.hasActiveBuoyancy() or f.hasActiveMarangoni() or f.temp.len > 0:
     let tp = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal else: f.cfg.thermal
     let h = enthalpyFromTemp(tp, tp.tRef)
     let st = evalEnthalpyState(tp, h)
@@ -1035,7 +1123,7 @@ proc addFluidParticle*[T: SomeFloat](
   f.phaseId.add(phase)
   f.pMass.add(m)
   f.pInvMass.add(T(1) / m)
-  if f.hasActiveThermal() or f.temp.len > 0:
+  if f.hasActiveThermal() or f.hasActiveBuoyancy() or f.hasActiveMarangoni() or f.temp.len > 0:
     let tp = f.phases[int(phase)].thermal
     let h = enthalpyFromTemp(tp, tp.tRef)
     let st = evalEnthalpyState(tp, h)
@@ -2847,6 +2935,603 @@ proc evalFluidRheologyMu*[T: SomeFloat](
 # Cleary-Monaghan (1999) dT-PCG & Voller-Prakash (1987) Enthalpy PCG (Slice 20)
 # ============================================================================
 
+
+# =============================================================================
+# Slice 21: Thermal Expansion (Symmetric Pass A/B), Shared Surface Unity Gradient
+#           & Conservative CSS Marangoni Thermocapillary Stress
+# =============================================================================
+
+type
+  ThermExpCtx[T: SomeFloat] = object
+    n: int
+    invMSingle, mSingle, rho0Ref, invRho0Ref, wSelf, omega, alphaTilde, relaxEps: T
+    h2, invH, cW, cGradW: T
+    isMultiphase, useSlab, ffHasOv, hasStatic, sbHasOv: bool
+    ffMax, sbMax: int32
+    kernel: FluidKernel[T]
+    posPred: ptr UncheckedArray[Vec3[T]]
+    dpVec: ptr UncheckedArray[Vec3[T]]
+    px, py, pz: ptr UncheckedArray[T]
+    dpx, dpy, dpz: ptr UncheckedArray[T]
+    lam, dLam, rho, thermVol0: ptr UncheckedArray[T]
+    pMass, pInvMass: ptr UncheckedArray[T]
+    sbPos: ptr UncheckedArray[Vec3[T]]
+    sbx, sby, sbz, sbPsi: ptr UncheckedArray[T]
+    ffCnt, ffSlab, ffOvOff, ffOvIdx: ptr UncheckedArray[int32]
+    ffOff, ffIdx: ptr UncheckedArray[int32]
+    sbCnt, sbSlab, sbOvOff, sbOvIdx: ptr UncheckedArray[int32]
+    sbOff, sbIdx: ptr UncheckedArray[int32]
+
+proc populateThermVol0*[T: SomeFloat](f: var PbfFluidSystem[T]) =
+  ## Precomputes per-particle thermally expanded rest volume V_{0,i}(T_i) = m_i / rho_{0,i}(T_i).
+  let nf = f.pos.len
+  if nf == 0: return
+  if f.scratch.thermVol0.len < nf:
+    f.ensureSurfaceScratch(nf)
+  if f.temp.len != nf:
+    let tDef =
+      if f.isMultiphase and f.phases.len > 0: f.phases[0].buoyancy.tRef
+      else: f.cfg.buoyancy.tRef
+    f.initThermalState(tDef)
+  if f.isMultiphase:
+    for i in 0 ..< nf:
+      let p = int(f.phaseId[i])
+      let rho0T = evalThermalRestDensity(f.phases[p].buoyancy, f.phases[p].restDensity, f.temp[i])
+      f.scratch.thermVol0[i] = f.pMass[i] / rho0T
+  else:
+    let m = f.particleMass
+    let rho0Ref = f.cfg.restDensity
+    let bDef = f.cfg.buoyancy
+    for i in 0 ..< nf:
+      let rho0T = evalThermalRestDensity(bDef, rho0Ref, f.temp[i])
+      f.scratch.thermVol0[i] = m / rho0T
+
+proc thermExpPassAWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr ThermExpCtx[T]](rawCtx)
+  let h2 = c.h2
+  for i in startIdx ..< endIdx:
+    let pxi = if c.useSlab: c.px[i] else: c.posPred[i].x
+    let pyi = if c.useSlab: c.py[i] else: c.posPred[i].y
+    let pzi = if c.useSlab: c.pz[i] else: c.posPred[i].z
+    let v0i = c.thermVol0[i]
+    let wi = if c.isMultiphase: c.pInvMass[i] else: c.invMSingle
+    var phi = v0i * c.wSelf
+    var gxI = T(0); var gyI = T(0); var gzI = T(0)
+    var sumG = T(0)
+
+    template accF(jIdx: int32) =
+      let j = int(jIdx)
+      if j != i:
+        let rx = pxi - (if c.useSlab: c.px[j] else: c.posPred[j].x)
+        let ry = pyi - (if c.useSlab: c.py[j] else: c.posPred[j].y)
+        let rz = pzi - (if c.useSlab: c.pz[j] else: c.posPred[j].z)
+        let r2 = rx * rx + ry * ry + rz * rz
+        if r2 < h2:
+          let r = sqrt(r2)
+          let v0j = c.thermVol0[j]
+          let wj = if c.isMultiphase: c.pInvMass[j] else: c.invMSingle
+          if c.useSlab:
+            let q = r * c.invH
+            let d = T(1) - q
+            let d2 = d * d
+            phi += v0j * c.cW * (d2 * d2) * (T(1) + T(4) * q)
+            let gs = c.cGradW * (d2 * d) * v0j
+            let gx = rx * gs; let gy = ry * gs; let gz = rz * gs
+            gxI += gx; gyI += gy; gzI += gz
+            sumG += wj * (gx * gx + gy * gy + gz * gz)
+          else:
+            phi += v0j * evalW(c.kernel, r)
+            let g = evalGradW(c.kernel, vec3(rx, ry, rz), r) * v0j
+            gxI += g.x; gyI += g.y; gzI += g.z
+            sumG += wj * lengthSq(g)
+
+    if c.useSlab:
+      let cnt = int(c.ffCnt[i])
+      let base = i * int(c.ffMax)
+      let lim = min(cnt, int(c.ffMax))
+      for k in 0 ..< lim: accF(c.ffSlab[base + k])
+      if c.ffHasOv and cnt > int(c.ffMax):
+        for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): accF(c.ffOvIdx[e])
+    else:
+      for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): accF(c.ffIdx[e])
+
+    if c.hasStatic:
+      template accB(bIdx: int32) =
+        let b = int(bIdx)
+        let rx = pxi - (if c.useSlab: c.sbx[b] else: c.sbPos[b].x)
+        let ry = pyi - (if c.useSlab: c.sby[b] else: c.sbPos[b].y)
+        let rz = pzi - (if c.useSlab: c.sbz[b] else: c.sbPos[b].z)
+        let r2 = rx * rx + ry * ry + rz * rz
+        if r2 < h2:
+          let r = sqrt(r2)
+          # Strictly geometric wall volume V_b = psi_b / rho0_ref (Note 082 Trap 3)
+          let vb = c.sbPsi[b] * c.invRho0Ref
+          if c.useSlab:
+            let q = r * c.invH
+            let d = T(1) - q
+            let d2 = d * d
+            phi += vb * c.cW * (d2 * d2) * (T(1) + T(4) * q)
+            let gs = c.cGradW * (d2 * d) * vb
+            gxI += rx * gs; gyI += ry * gs; gzI += rz * gs
+          else:
+            phi += vb * evalW(c.kernel, r)
+            let g = evalGradW(c.kernel, vec3(rx, ry, rz), r) * vb
+            gxI += g.x; gyI += g.y; gzI += g.z
+
+      if c.useSlab:
+        let scnt = int(c.sbCnt[i])
+        let sbase = i * int(c.sbMax)
+        let slim = min(scnt, int(c.sbMax))
+        for k in 0 ..< slim: accB(c.sbSlab[sbase + k])
+        if c.sbHasOv and scnt > int(c.sbMax):
+          for e in int(c.sbOvOff[i]) ..< int(c.sbOvOff[i + 1]): accB(c.sbOvIdx[e])
+      else:
+        for e in int(c.sbOff[i]) ..< int(c.sbOff[i + 1]): accB(c.sbIdx[e])
+
+    sumG += wi * (gxI * gxI + gyI * gyI + gzI * gzI)
+    let mi = if c.isMultiphase: c.pMass[i] else: c.mSingle
+    c.rho[i] = phi * (mi / max(v0i, T(1e-30)))
+    let ci = phi - T(1)
+    if ci <= T(0) and c.lam[i] >= T(0):
+      c.dLam[i] = T(0)
+    else:
+      var dl = -(ci + c.alphaTilde * c.lam[i]) / (sumG + c.alphaTilde + c.relaxEps)
+      let nl = min(T(0), c.lam[i] + dl)
+      dl = nl - c.lam[i]
+      c.lam[i] = nl
+      c.dLam[i] = dl
+
+proc thermExpPassBWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
+  ## Symmetric volume-fraction Pass B: dp_i = omega * w_i * sum_j (dLam_i * V_{0,j} + dLam_j * V_{0,i}) * gradW_ij.
+  ## Exact pairwise linear and angular momentum conservation for non-uniform T_i != T_j (Note 083 Trap 2).
+  let c = cast[ptr ThermExpCtx[T]](rawCtx)
+  let h2 = c.h2
+  for i in startIdx ..< endIdx:
+    let pxi = if c.useSlab: c.px[i] else: c.posPred[i].x
+    let pyi = if c.useSlab: c.py[i] else: c.posPred[i].y
+    let pzi = if c.useSlab: c.pz[i] else: c.posPred[i].z
+    let dli = c.dLam[i]
+    let v0i = c.thermVol0[i]
+    var dx = T(0); var dy = T(0); var dz = T(0)
+
+    template accFB(jIdx: int32) =
+      let j = int(jIdx)
+      if j != i:
+        let symW = dli * c.thermVol0[j] + c.dLam[j] * v0i
+        if symW != T(0):
+          let rx = pxi - (if c.useSlab: c.px[j] else: c.posPred[j].x)
+          let ry = pyi - (if c.useSlab: c.py[j] else: c.posPred[j].y)
+          let rz = pzi - (if c.useSlab: c.pz[j] else: c.posPred[j].z)
+          let r2 = rx * rx + ry * ry + rz * rz
+          if r2 < h2:
+            if c.useSlab:
+              let d = T(1) - sqrt(r2) * c.invH
+              let gs = c.cGradW * (d * d * d) * symW
+              dx += rx * gs; dy += ry * gs; dz += rz * gs
+            else:
+              let g = evalGradW(c.kernel, vec3(rx, ry, rz), sqrt(r2)) * symW
+              dx += g.x; dy += g.y; dz += g.z
+
+    if c.useSlab:
+      let cnt = int(c.ffCnt[i])
+      let base = i * int(c.ffMax)
+      let lim = min(cnt, int(c.ffMax))
+      for k in 0 ..< lim: accFB(c.ffSlab[base + k])
+      if c.ffHasOv and cnt > int(c.ffMax):
+        for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): accFB(c.ffOvIdx[e])
+    else:
+      for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): accFB(c.ffIdx[e])
+
+    if dli != T(0) and c.hasStatic:
+      template accSB(bIdx: int32) =
+        let b = int(bIdx)
+        let rx = pxi - (if c.useSlab: c.sbx[b] else: c.sbPos[b].x)
+        let ry = pyi - (if c.useSlab: c.sby[b] else: c.sbPos[b].y)
+        let rz = pzi - (if c.useSlab: c.sbz[b] else: c.sbPos[b].z)
+        let r2 = rx * rx + ry * ry + rz * rz
+        if r2 < h2:
+          let vb = c.sbPsi[b] * c.invRho0Ref
+          if c.useSlab:
+            let d = T(1) - sqrt(r2) * c.invH
+            let gs = c.cGradW * (d * d * d) * (vb * dli)
+            dx += rx * gs; dy += ry * gs; dz += rz * gs
+          else:
+            let g = evalGradW(c.kernel, vec3(rx, ry, rz), sqrt(r2)) * (vb * dli)
+            dx += g.x; dy += g.y; dz += g.z
+
+      if c.useSlab:
+        let scnt = int(c.sbCnt[i])
+        let sbase = i * int(c.sbMax)
+        let slim = min(scnt, int(c.sbMax))
+        for k in 0 ..< slim: accSB(c.sbSlab[sbase + k])
+        if c.sbHasOv and scnt > int(c.sbMax):
+          for e in int(c.sbOvOff[i]) ..< int(c.sbOvOff[i + 1]): accSB(c.sbOvIdx[e])
+      else:
+        for e in int(c.sbOff[i]) ..< int(c.sbOff[i + 1]): accSB(c.sbIdx[e])
+
+    let wi = if c.isMultiphase: c.pInvMass[i] else: c.invMSingle
+    let scale = c.omega * wi
+    if c.useSlab:
+      c.dpx[i] = dx * scale
+      c.dpy[i] = dy * scale
+      c.dpz[i] = dz * scale
+    else:
+      c.dpVec[i] = vec3(dx * scale, dy * scale, dz * scale)
+
+type
+  SurfGrad1Ctx[T: SomeFloat] = object
+    n: int
+    vol0Single, invRho0Ref, h, h2, invH, cGradW: T
+    isMultiphase, useSlab, ffHasOv, hasStatic, sbHasOv, hasDyn, dbHasOv: bool
+    ffMax, sbMax, dbMax: int32
+    kernel: FluidKernel[T]
+    singleSurfBc: ThermalSurfaceBcDef[T]
+    posVec: ptr UncheckedArray[Vec3[T]]
+    px, py, pz: ptr UncheckedArray[T]
+    pMass: ptr UncheckedArray[T]
+    phaseId: ptr UncheckedArray[uint16]
+    phases: ptr UncheckedArray[FluidPhaseDef[T]]
+    sbPos: ptr UncheckedArray[Vec3[T]]
+    sbx, sby, sbz, sbPsi: ptr UncheckedArray[T]
+    dbPos: ptr UncheckedArray[Vec3[T]]
+    dbx, dby, dbz, dbPsi: ptr UncheckedArray[T]
+    ffCnt, ffSlab, ffOvOff, ffOvIdx: ptr UncheckedArray[int32]
+    ffOff, ffIdx: ptr UncheckedArray[int32]
+    sbCnt, sbSlab, sbOvOff, sbOvIdx: ptr UncheckedArray[int32]
+    sbOff, sbIdx: ptr UncheckedArray[int32]
+    dbCnt, dbSlab, dbOvOff, dbOvIdx: ptr UncheckedArray[int32]
+    dbOff, dbIdx: ptr UncheckedArray[int32]
+    g1x, g1y, g1z, delta: ptr UncheckedArray[T]
+
+proc surfGrad1Worker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr SurfGrad1Ctx[T]](rawCtx)
+  let h = c.h; let h2 = c.h2
+  for i in startIdx ..< endIdx:
+    let xi = if c.useSlab: c.px[i] else: c.posVec[i].x
+    let yi = if c.useSlab: c.py[i] else: c.posVec[i].y
+    let zi = if c.useSlab: c.pz[i] else: c.posVec[i].z
+    var gx = T(0); var gy = T(0); var gz = T(0)
+
+    template accF(jIdx: int32) =
+      let j = int(jIdx)
+      if j != i:
+        let rx = xi - (if c.useSlab: c.px[j] else: c.posVec[j].x)
+        let ry = yi - (if c.useSlab: c.py[j] else: c.posVec[j].y)
+        let rz = zi - (if c.useSlab: c.pz[j] else: c.posVec[j].z)
+        let r2 = rx * rx + ry * ry + rz * rz
+        if r2 < h2 and r2 > T(1e-24):
+          let v0j =
+            if c.isMultiphase: c.pMass[j] / c.phases[int(c.phaseId[j])].restDensity
+            else: c.vol0Single
+          if c.useSlab:
+            let d = T(1) - sqrt(r2) * c.invH
+            let gs = c.cGradW * (d * d * d) * v0j
+            gx += rx * gs; gy += ry * gs; gz += rz * gs
+          else:
+            let g = evalGradW(c.kernel, vec3(rx, ry, rz), sqrt(r2)) * v0j
+            gx += g.x; gy += g.y; gz += g.z
+
+    if c.useSlab:
+      let cnt = int(c.ffCnt[i])
+      let base = i * int(c.ffMax)
+      let lim = min(cnt, int(c.ffMax))
+      for k in 0 ..< lim: accF(c.ffSlab[base + k])
+      if c.ffHasOv and cnt > int(c.ffMax):
+        for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): accF(c.ffOvIdx[e])
+    else:
+      for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): accF(c.ffIdx[e])
+
+    if c.hasStatic:
+      template accS(bIdx: int32) =
+        let b = int(bIdx)
+        let rx = xi - (if c.useSlab: c.sbx[b] else: c.sbPos[b].x)
+        let ry = yi - (if c.useSlab: c.sby[b] else: c.sbPos[b].y)
+        let rz = zi - (if c.useSlab: c.sbz[b] else: c.sbPos[b].z)
+        let r2 = rx * rx + ry * ry + rz * rz
+        if r2 < h2 and r2 > T(1e-24):
+          let vb = c.sbPsi[b] * c.invRho0Ref
+          if c.useSlab:
+            let d = T(1) - sqrt(r2) * c.invH
+            let gs = c.cGradW * (d * d * d) * vb
+            gx += rx * gs; gy += ry * gs; gz += rz * gs
+          else:
+            let g = evalGradW(c.kernel, vec3(rx, ry, rz), sqrt(r2)) * vb
+            gx += g.x; gy += g.y; gz += g.z
+
+      if c.useSlab:
+        let scnt = int(c.sbCnt[i])
+        let sbase = i * int(c.sbMax)
+        let slim = min(scnt, int(c.sbMax))
+        for k in 0 ..< slim: accS(c.sbSlab[sbase + k])
+        if c.sbHasOv and scnt > int(c.sbMax):
+          for e in int(c.sbOvOff[i]) ..< int(c.sbOvOff[i + 1]): accS(c.sbOvIdx[e])
+      else:
+        for e in int(c.sbOff[i]) ..< int(c.sbOff[i + 1]): accS(c.sbIdx[e])
+
+    if c.hasDyn:
+      template accD(bIdx: int32) =
+        let b = int(bIdx)
+        let rx = xi - (if c.useSlab: c.dbx[b] else: c.dbPos[b].x)
+        let ry = yi - (if c.useSlab: c.dby[b] else: c.dbPos[b].y)
+        let rz = zi - (if c.useSlab: c.dbz[b] else: c.dbPos[b].z)
+        let r2 = rx * rx + ry * ry + rz * rz
+        if r2 < h2 and r2 > T(1e-24):
+          let vb = c.dbPsi[b] * c.invRho0Ref
+          if c.useSlab:
+            let d = T(1) - sqrt(r2) * c.invH
+            let gs = c.cGradW * (d * d * d) * vb
+            gx += rx * gs; gy += ry * gs; gz += rz * gs
+          else:
+            let g = evalGradW(c.kernel, vec3(rx, ry, rz), sqrt(r2)) * vb
+            gx += g.x; gy += g.y; gz += g.z
+
+      if c.useSlab:
+        let dcnt = int(c.dbCnt[i])
+        let dbase = i * int(c.dbMax)
+        let dlim = min(dcnt, int(c.dbMax))
+        for k in 0 ..< dlim: accD(c.dbSlab[dbase + k])
+        if c.dbHasOv and dcnt > int(c.dbMax):
+          for e in int(c.dbOvOff[i]) ..< int(c.dbOvOff[i + 1]): accD(c.dbOvIdx[e])
+      else:
+        for e in int(c.dbOff[i]) ..< int(c.dbOff[i + 1]): accD(c.dbIdx[e])
+
+    c.g1x[i] = gx
+    c.g1y[i] = gy
+    c.g1z[i] = gz
+    let gLen = sqrt(gx * gx + gy * gy + gz * gz)
+    let sbc = if c.isMultiphase: c.phases[int(c.phaseId[i])].thermalSurfaceBc else: c.singleSurfBc
+    let gMin = if sbc.surfaceGradMin > T(0): sbc.surfaceGradMin else: T(0.05)
+    let xi1 = if sbc.deltaXi > T(0): sbc.deltaXi else: T(1.0)
+    c.delta[i] = if gLen * h >= gMin: (T(2) * gLen) / xi1 else: T(0)
+
+proc computeSurfaceUnityGrad*[T: SomeFloat](
+  f: var PbfFluidSystem[T];
+  useSlab: bool;
+  pool: ptr ForkJoinPool;
+  hasDyn: bool = false;
+  dbPos: ptr UncheckedArray[Vec3[T]] = nil;
+  dbx: ptr UncheckedArray[T] = nil;
+  dby: ptr UncheckedArray[T] = nil;
+  dbz: ptr UncheckedArray[T] = nil;
+  dbPsi: ptr UncheckedArray[T] = nil;
+  dbMax: int32 = 0'i32;
+  dbHasOv: bool = false;
+  dbCnt: ptr UncheckedArray[int32] = nil;
+  dbSlab: ptr UncheckedArray[int32] = nil;
+  dbOvOff: ptr UncheckedArray[int32] = nil;
+  dbOvIdx: ptr UncheckedArray[int32] = nil;
+  dbOff: ptr UncheckedArray[int32] = nil;
+  dbIdx: ptr UncheckedArray[int32] = nil;
+) =
+  ## Computes boundary-masked surface unity gradient grad1_i and unified surface delta_i = 2*|grad1_i|/Xi1
+  ## shared across Conservative CSS Marangoni and Bierwisch (2021) thermal surface BCs.
+  let nf = f.pos.len
+  if nf == 0: return
+  if f.scratch.surfGrad1X.len < nf:
+    f.ensureSurfaceScratch(nf)
+  let sp = f.cfg.particleSpacing
+  let vol0 = sp * sp * sp
+  let hasStatic = f.staticBoundaryPos.len > 0
+  var ctx = SurfGrad1Ctx[T](
+    n: nf,
+    vol0Single: vol0,
+    invRho0Ref: T(1) / f.cfg.restDensity,
+    h: f.kernel.h, h2: f.kernel.h2, invH: f.kernel.invH, cGradW: f.kernel.cGradW,
+    isMultiphase: f.isMultiphase,
+    useSlab: useSlab,
+    ffHasOv: useSlab and f.scratch.ffSlab.hasOverflow,
+    hasStatic: hasStatic,
+    sbHasOv: useSlab and hasStatic and f.scratch.sbSlab.hasOverflow,
+    hasDyn: hasDyn,
+    dbHasOv: useSlab and hasDyn and dbHasOv,
+    ffMax: f.scratch.ffSlab.maxSlab,
+    sbMax: f.scratch.sbSlab.maxSlab,
+    dbMax: dbMax,
+    kernel: f.kernel,
+    singleSurfBc: f.cfg.thermalSurfaceBc,
+    posVec: cast[ptr UncheckedArray[Vec3[T]]](addr f.pos[0]),
+    px: if useSlab: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]) else: nil,
+    py: if useSlab: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]) else: nil,
+    pz: if useSlab: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]) else: nil,
+    pMass: if f.isMultiphase: cast[ptr UncheckedArray[T]](addr f.pMass[0]) else: nil,
+    phaseId: if f.isMultiphase: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
+    phases: if f.isMultiphase and f.phases.len > 0: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
+    sbPos: if hasStatic: cast[ptr UncheckedArray[Vec3[T]]](addr f.staticBoundaryPos[0]) else: nil,
+    sbx: if useSlab and hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosX[0]) else: nil,
+    sby: if useSlab and hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosY[0]) else: nil,
+    sbz: if useSlab and hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosZ[0]) else: nil,
+    sbPsi: if hasStatic: cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0]) else: nil,
+    dbPos: dbPos, dbx: dbx, dby: dby, dbz: dbz, dbPsi: dbPsi,
+    ffCnt: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0]) else: nil,
+    ffSlab: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0]) else: nil,
+    ffOvOff: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0]) else: nil,
+    ffOvIdx: if useSlab and f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil,
+    ffOff: if not useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffOff[0]) else: nil,
+    ffIdx: if not useSlab and f.scratch.ffIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffIdx[0]) else: nil,
+    sbCnt: if useSlab and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.counts[0]) else: nil,
+    sbSlab: if useSlab and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.slab[0]) else: nil,
+    sbOvOff: if useSlab and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovOff[0]) else: nil,
+    sbOvIdx: if useSlab and hasStatic and f.scratch.sbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovIdx[0]) else: nil,
+    sbOff: if (not useSlab) and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbOff[0]) else: nil,
+    sbIdx: if (not useSlab) and hasStatic and f.scratch.sbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbIdx[0]) else: nil,
+    dbCnt: dbCnt, dbSlab: dbSlab, dbOvOff: dbOvOff, dbOvIdx: dbOvIdx,
+    dbOff: dbOff, dbIdx: dbIdx,
+    g1x: cast[ptr UncheckedArray[T]](addr f.scratch.surfGrad1X[0]),
+    g1y: cast[ptr UncheckedArray[T]](addr f.scratch.surfGrad1Y[0]),
+    g1z: cast[ptr UncheckedArray[T]](addr f.scratch.surfGrad1Z[0]),
+    delta: cast[ptr UncheckedArray[T]](addr f.scratch.surfDelta[0]),
+  )
+  if pool != nil:
+    pool[].parallelFor(nf, 32, surfGrad1Worker[T], addr ctx)
+  else:
+    surfGrad1Worker[T](0, nf, addr ctx)
+
+type
+  MarangoniCtx[T: SomeFloat] = object
+    n: int
+    mSingle, rho0Single, dt, h, h2, invH, cGradW: T
+    isMultiphase, useSlab, ffHasOv, hasStatic, sbHasOv: bool
+    ffMax, sbMax: int32
+    kernel: FluidKernel[T]
+    singleMar: MarangoniDef[T]
+    posVec: ptr UncheckedArray[Vec3[T]]
+    px, py, pz: ptr UncheckedArray[T]
+    rho, temp, pMass: ptr UncheckedArray[T]
+    phaseId: ptr UncheckedArray[uint16]
+    phases: ptr UncheckedArray[FluidPhaseDef[T]]
+    g1x, g1y, g1z: ptr UncheckedArray[T]
+    marPi: ptr UncheckedArray[SymMat3[T]]
+    dvx, dvy, dvz: ptr UncheckedArray[T]
+    sbPos: ptr UncheckedArray[Vec3[T]]
+    sbx, sby, sbz, sbPsi: ptr UncheckedArray[T]
+    ffCnt, ffSlab, ffOvOff, ffOvIdx: ptr UncheckedArray[int32]
+    ffOff, ffIdx: ptr UncheckedArray[int32]
+    sbCnt, sbSlab, sbOvOff, sbOvIdx: ptr UncheckedArray[int32]
+    sbOff, sbIdx: ptr UncheckedArray[int32]
+
+proc marangoniBuildTensorWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr MarangoniCtx[T]](rawCtx)
+  for i in startIdx ..< endIdx:
+    let mDef = if c.isMultiphase: c.phases[int(c.phaseId[i])].marangoni else: c.singleMar
+    c.marPi[i] = evalMarangoniStressTensor(mDef, vec3(c.g1x[i], c.g1y[i], c.g1z[i]), c.temp[i], c.h)
+
+proc marangoniFluidForceWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr MarangoniCtx[T]](rawCtx)
+  let h2 = c.h2
+  for i in startIdx ..< endIdx:
+    let xi = if c.useSlab: c.px[i] else: c.posVec[i].x
+    let yi = if c.useSlab: c.py[i] else: c.posVec[i].y
+    let zi = if c.useSlab: c.pz[i] else: c.posVec[i].z
+    let rho0i = if c.isMultiphase: c.phases[int(c.phaseId[i])].restDensity else: c.rho0Single
+    let rhoi = if c.rho[i] > T(0): max(c.rho[i], T(0.25) * rho0i) else: rho0i
+    let invRhoI2 = T(1) / (rhoi * rhoi)
+    let piI = c.marPi[i]
+    var ax = T(0); var ay = T(0); var az = T(0)
+
+    template accF(jIdx: int32) =
+      let j = int(jIdx)
+      if j != i:
+        let rx = xi - (if c.useSlab: c.px[j] else: c.posVec[j].x)
+        let ry = yi - (if c.useSlab: c.py[j] else: c.posVec[j].y)
+        let rz = zi - (if c.useSlab: c.pz[j] else: c.posVec[j].z)
+        let r2 = rx * rx + ry * ry + rz * rz
+        if r2 < h2 and r2 > T(1e-24):
+          var gwx, gwy, gwz: T
+          if c.useSlab:
+            let d = T(1) - sqrt(r2) * c.invH
+            let gs = c.cGradW * (d * d * d)
+            gwx = rx * gs; gwy = ry * gs; gwz = rz * gs
+          else:
+            let gw = evalGradW(c.kernel, vec3(rx, ry, rz), sqrt(r2))
+            gwx = gw.x; gwy = gw.y; gwz = gw.z
+          let mj = if c.isMultiphase: c.pMass[j] else: c.mSingle
+          let rho0j = if c.isMultiphase: c.phases[int(c.phaseId[j])].restDensity else: c.rho0Single
+          let rhoj = if c.rho[j] > T(0): max(c.rho[j], T(0.25) * rho0j) else: rho0j
+          let invRhoJ2 = T(1) / (rhoj * rhoj)
+          let pI = mulSymMat3Vec3(piI, gwx, gwy, gwz)
+          let pJ = mulSymMat3Vec3(c.marPi[j], gwx, gwy, gwz)
+          ax += (pI.x * invRhoI2 + pJ.x * invRhoJ2) * mj
+          ay += (pI.y * invRhoI2 + pJ.y * invRhoJ2) * mj
+          az += (pI.z * invRhoI2 + pJ.z * invRhoJ2) * mj
+
+    if c.useSlab:
+      let cnt = int(c.ffCnt[i])
+      let base = i * int(c.ffMax)
+      let lim = min(cnt, int(c.ffMax))
+      for k in 0 ..< lim: accF(c.ffSlab[base + k])
+      if c.ffHasOv and cnt > int(c.ffMax):
+        for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): accF(c.ffOvIdx[e])
+    else:
+      for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): accF(c.ffIdx[e])
+
+    c.dvx[i] = ax * c.dt
+    c.dvy[i] = ay * c.dt
+    c.dvz[i] = az * c.dt
+
+proc applyMarangoniCss*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; subDt: T; useSlab: bool; pool: ptr ForkJoinPool
+) =
+  ## Applies pairwise-antisymmetric Conservative CSS Marangoni thermocapillary stress
+  ## using precomputed f.scratch.surfGrad1X/Y/Z and current f.temp.
+  let nf = f.pos.len
+  if nf == 0 or subDt <= T(0) or not f.hasActiveMarangoni():
+    return
+  if f.temp.len != nf:
+    let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].marangoni.tRef else: f.cfg.marangoni.tRef
+    f.initThermalState(tDef)
+  if f.scratch.marPi.len < nf:
+    f.ensureSurfaceScratch(nf)
+  let hasStatic = f.staticBoundaryPos.len > 0
+  var ctx = MarangoniCtx[T](
+    n: nf,
+    mSingle: f.particleMass,
+    rho0Single: f.cfg.restDensity,
+    dt: subDt,
+    h: f.kernel.h, h2: f.kernel.h2, invH: f.kernel.invH, cGradW: f.kernel.cGradW,
+    isMultiphase: f.isMultiphase,
+    useSlab: useSlab,
+    ffHasOv: useSlab and f.scratch.ffSlab.hasOverflow,
+    hasStatic: hasStatic,
+    sbHasOv: useSlab and hasStatic and f.scratch.sbSlab.hasOverflow,
+    ffMax: f.scratch.ffSlab.maxSlab,
+    sbMax: f.scratch.sbSlab.maxSlab,
+    kernel: f.kernel,
+    singleMar: f.cfg.marangoni,
+    posVec: cast[ptr UncheckedArray[Vec3[T]]](addr f.pos[0]),
+    px: if useSlab: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]) else: nil,
+    py: if useSlab: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]) else: nil,
+    pz: if useSlab: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]) else: nil,
+    rho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]),
+    temp: cast[ptr UncheckedArray[T]](addr f.temp[0]),
+    pMass: if f.isMultiphase: cast[ptr UncheckedArray[T]](addr f.pMass[0]) else: nil,
+    phaseId: if f.isMultiphase: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
+    phases: if f.isMultiphase and f.phases.len > 0: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
+    g1x: cast[ptr UncheckedArray[T]](addr f.scratch.surfGrad1X[0]),
+    g1y: cast[ptr UncheckedArray[T]](addr f.scratch.surfGrad1Y[0]),
+    g1z: cast[ptr UncheckedArray[T]](addr f.scratch.surfGrad1Z[0]),
+    marPi: cast[ptr UncheckedArray[SymMat3[T]]](addr f.scratch.marPi[0]),
+    dvx: cast[ptr UncheckedArray[T]](addr f.scratch.marDvX[0]),
+    dvy: cast[ptr UncheckedArray[T]](addr f.scratch.marDvY[0]),
+    dvz: cast[ptr UncheckedArray[T]](addr f.scratch.marDvZ[0]),
+    sbPos: if hasStatic: cast[ptr UncheckedArray[Vec3[T]]](addr f.staticBoundaryPos[0]) else: nil,
+    sbx: if useSlab and hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosX[0]) else: nil,
+    sby: if useSlab and hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosY[0]) else: nil,
+    sbz: if useSlab and hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosZ[0]) else: nil,
+    sbPsi: if hasStatic: cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0]) else: nil,
+    ffCnt: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0]) else: nil,
+    ffSlab: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0]) else: nil,
+    ffOvOff: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0]) else: nil,
+    ffOvIdx: if useSlab and f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil,
+    ffOff: if not useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffOff[0]) else: nil,
+    ffIdx: if not useSlab and f.scratch.ffIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffIdx[0]) else: nil,
+    sbCnt: if useSlab and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.counts[0]) else: nil,
+    sbSlab: if useSlab and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.slab[0]) else: nil,
+    sbOvOff: if useSlab and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovOff[0]) else: nil,
+    sbOvIdx: if useSlab and hasStatic and f.scratch.sbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovIdx[0]) else: nil,
+    sbOff: if (not useSlab) and hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbOff[0]) else: nil,
+    sbIdx: if (not useSlab) and hasStatic and f.scratch.sbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbIdx[0]) else: nil,
+  )
+  if pool != nil:
+    pool[].parallelFor(nf, 32, marangoniBuildTensorWorker[T], addr ctx)
+    pool[].parallelFor(nf, 32, marangoniFluidForceWorker[T], addr ctx)
+  else:
+    marangoniBuildTensorWorker[T](0, nf, addr ctx)
+    marangoniFluidForceWorker[T](0, nf, addr ctx)
+
+  if useSlab:
+    for i in 0 ..< nf:
+      f.vel[i].x += f.scratch.marDvX[i]
+      f.vel[i].y += f.scratch.marDvY[i]
+      f.vel[i].z += f.scratch.marDvZ[i]
+      f.scratch.velX[i] = f.vel[i].x
+      f.scratch.velY[i] = f.vel[i].y
+      f.scratch.velZ[i] = f.vel[i].z
+  else:
+    for i in 0 ..< nf:
+      f.vel[i].x += f.scratch.marDvX[i]
+      f.vel[i].y += f.scratch.marDvY[i]
+      f.vel[i].z += f.scratch.marDvZ[i]
+
 type
   ThermPcgCtx[T: SomeFloat] = object
     n: int
@@ -2856,6 +3541,9 @@ type
     kernel: FluidKernel[T]
     mSingle, rho0Single, sbCond: T
     singleTherm: ThermalPhaseDef[T]
+    hasSurfBc: bool
+    singleSurfBc: ThermalSurfaceBcDef[T]
+    surfDelta: ptr UncheckedArray[T]
     px, py, pz: ptr UncheckedArray[T]
     rho, pMass, cEff, tStar, h0, hCur: ptr UncheckedArray[T]
     inX, outX, rhs, diag: ptr UncheckedArray[T]
@@ -2978,6 +3666,16 @@ proc thermBuildRhsDiagWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointe
         else:
           for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): accWall(ctx.sbIdx[e])
 
+    if ctx.hasSurfBc:
+      let sbc = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].thermalSurfaceBc else: ctx.singleSurfBc
+      if sbc.enabled:
+        let di = ctx.surfDelta[i]
+        if di > T(0):
+          let dtVd = dt * (mi / rho0i) * di
+          let (qSurf, dqNeg) = evalSurfaceHeatFluxJac(sbc, ti)
+          dAcc += dtVd * dqNeg
+          bAcc += dtVd * qSurf
+
     ctx.diag[i] = max(dAcc, T(1e-30))
     ctx.rhs[i] = bAcc
 
@@ -3040,6 +3738,15 @@ proc thermSpmvWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nim
             for e in int(ctx.sbOvOff[i]) ..< int(ctx.sbOvOff[i + 1]): accWall(ctx.sbOvIdx[e])
         else:
           for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): accWall(ctx.sbIdx[e])
+
+    if ctx.hasSurfBc:
+      let sbc = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].thermalSurfaceBc else: ctx.singleSurfBc
+      if sbc.enabled:
+        let di = ctx.surfDelta[i]
+        if di > T(0):
+          let dtVd = dt * (mi / rho0i) * di
+          let (_, dqNeg) = evalSurfaceHeatFluxJac(sbc, ctx.tStar[i])
+          ax += dtVd * dqNeg * ui
 
     ctx.outX[i] = ax
 
@@ -3104,6 +3811,14 @@ proc thermConservFluxWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer
         else:
           for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): accWall(ctx.sbIdx[e])
 
+    if ctx.hasSurfBc:
+      let sbc = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].thermalSurfaceBc else: ctx.singleSurfBc
+      if sbc.enabled:
+        let di = ctx.surfDelta[i]
+        if di > T(0):
+          let dtVd = dt * (mi / rho0i) * di
+          qOut -= dtVd * evalSurfaceHeatFlux(sbc, ti)
+
     ctx.hCur[i] = ctx.h0[i] - qOut / max(mi, T(1e-30))
 
 proc applyThermalImplicitPcg*[T: SomeFloat](
@@ -3147,7 +3862,15 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
     f.staticBoundaryPos.len > 0 and
     f.staticBoundaryTemp.len == f.staticBoundaryPos.len and
     f.staticBoundaryConductivity > T(0)
-  let maxPicard = if hasLatent: max(1, f.cfg.thermalPicardIters) else: 1
+  let hasSurfBc = f.hasActiveThermalSurfaceBc()
+  if hasSurfBc and f.scratch.surfDelta.len < nf:
+    f.ensureSurfaceScratch(nf)
+  let hasRad = f.hasActiveRadiation()
+  let needsPicard = hasLatent or hasRad
+  let maxPicard =
+    if hasRad: max(16, f.cfg.thermalPicardIters)
+    elif hasLatent: max(1, f.cfg.thermalPicardIters)
+    else: 1
   let maxIters = max(1, f.cfg.thermalMaxIters)
   let rTol = if f.cfg.thermalTol > T(0): f.cfg.thermalTol else: (when T is float32: T(1e-6) else: T(1e-12))
 
@@ -3165,6 +3888,9 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
     mSingle: f.particleMass, rho0Single: f.cfg.restDensity,
     sbCond: f.staticBoundaryConductivity,
     singleTherm: f.cfg.thermal,
+    hasSurfBc: hasSurfBc,
+    singleSurfBc: f.cfg.thermalSurfaceBc,
+    surfDelta: if hasSurfBc: cast[ptr UncheckedArray[T]](addr f.scratch.surfDelta[0]) else: nil,
     px: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]),
     py: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]),
     pz: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]),
@@ -3200,7 +3926,9 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
   )
 
   var totalIters = 0
+  var picUsed = 0
   for pic in 0 ..< maxPicard:
+    inc picUsed
     if pool != nil:
       pool[].parallelFor(nf, 32, thermBuildRhsDiagWorker[T], addr ctx)
     else:
@@ -3249,28 +3977,31 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
       inc it
     totalIters += it
 
-    var maxDt = T(0)
+    var maxRelDt = T(0)
     for i in 0 ..< nf:
       let dti = f.scratch.thermDt[i]
-      if abs(dti) > maxDt: maxDt = abs(dti)
-      f.scratch.thermTStar[i] += dti
+      let tNew = f.scratch.thermTStar[i] + dti
+      f.scratch.thermTStar[i] = tNew
+      let rel = abs(dti) / max(abs(tNew), T(1))
+      if rel > maxRelDt: maxRelDt = rel
 
-    # Conservative enthalpy update from converged implicit pairwise fluxes
-    if pool != nil:
-      pool[].parallelFor(nf, 32, thermConservFluxWorker[T], addr ctx)
-    else:
-      thermConservFluxWorker[T](0, nf, addr ctx)
-
-    if hasLatent:
+    if needsPicard:
       for i in 0 ..< nf:
         let tp = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
-        let st = evalEnthalpyState(tp, f.scratch.thermHCur[i])
-        f.scratch.thermTStar[i] = st.temp
-        f.scratch.thermCeFF[i] = st.dH_dT
-      if maxDt <= (when T is float32: T(1e-4) else: T(1e-9)):
+        let hStar = enthalpyFromTemp(tp, f.scratch.thermTStar[i])
+        f.scratch.thermHCur[i] = hStar
+        f.scratch.thermCeFF[i] = evalEnthalpyState(tp, hStar).dH_dT
+      if maxRelDt <= (when T is float32: T(1e-5) else: T(1e-10)):
         break
 
+  # Conservative enthalpy update from converged implicit pairwise & surface fluxes
+  if pool != nil:
+    pool[].parallelFor(nf, 32, thermConservFluxWorker[T], addr ctx)
+  else:
+    thermConservFluxWorker[T](0, nf, addr ctx)
+
   # Commit converged thermal state
+  f.lastThermalPicardIters = picUsed
   for i in 0 ..< nf:
     let tp = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
     let hNew = f.scratch.thermHCur[i]
@@ -3441,19 +4172,35 @@ proc stepSubstepSlab[T: SomeFloat](
   let normEps = when T is float32: T(1e-6) else: T(1e-12)
   let hasStatic = f.staticBoundaryPos.len > 0
 
-  # 1. Symplectic velocity prediction & SoA position prediction
+  let useBouss = f.hasActiveBoussinesq()
+  let useThermExp = f.hasActiveThermalExpansion()
+  let useMar = f.hasActiveMarangoni()
+  let useSurfBc = f.hasActiveThermalSurfaceBc()
+  if (useBouss or useThermExp or useMar or f.hasActiveThermal()) and f.temp.len != nf:
+    let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
+    f.initThermalState(tDef)
+
+  # 1. Symplectic velocity prediction & SoA position prediction (+ opt-in Boussinesq buoyancy)
   if f.cfg.enableDomainClamp:
     let dMin = f.cfg.domainMin
     let dMax = f.cfg.domainMax
     for i in 0 ..< nf:
-      f.vel[i] = f.vel[i] + f.cfg.gravity * subDt
+      var acc = f.cfg.gravity
+      if useBouss:
+        let bDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].buoyancy else: f.cfg.buoyancy
+        acc = acc + evalBoussinesqAccel(bDef, f.temp[i], f.cfg.gravity)
+      f.vel[i] = f.vel[i] + acc * subDt
       let p = f.pos[i] + f.vel[i] * subDt
       f.scratch.predX[i] = clamp(p.x, dMin.x, dMax.x)
       f.scratch.predY[i] = clamp(p.y, dMin.y, dMax.y)
       f.scratch.predZ[i] = clamp(p.z, dMin.z, dMax.z)
   else:
     for i in 0 ..< nf:
-      f.vel[i] = f.vel[i] + f.cfg.gravity * subDt
+      var acc = f.cfg.gravity
+      if useBouss:
+        let bDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].buoyancy else: f.cfg.buoyancy
+        acc = acc + evalBoussinesqAccel(bDef, f.temp[i], f.cfg.gravity)
+      f.vel[i] = f.vel[i] + acc * subDt
       let p = f.pos[i] + f.vel[i] * subDt
       f.scratch.predX[i] = p.x
       f.scratch.predY[i] = p.y
@@ -3530,15 +4277,61 @@ proc stepSubstepSlab[T: SomeFloat](
       ffHasOv: f.scratch.ffSlab.hasOverflow, sbHasOv: hasStatic and f.scratch.sbSlab.hasOverflow,
     )
 
-    for _ in 0 ..< nIter:
-      if poolPtr != nil:
-        poolPtr[].parallelFor(nf, 64, simdPassAWorker[T], addr ctx)
-        poolPtr[].parallelFor(nf, 64, simdPassBWorker[T], addr ctx)
-        poolPtr[].parallelFor(nf, 128, simdApplyDpWorker[T], addr ctx)
-      else:
-        simdPassAWorker[T](0, nf, addr ctx)
-        simdPassBWorker[T](0, nf, addr ctx)
-        simdApplyDpWorker[T](0, nf, addr ctx)
+    if useThermExp:
+      f.populateThermVol0()
+      var teCtx = ThermExpCtx[T](
+        n: nf, invMSingle: f.invParticleMass, mSingle: f.particleMass,
+        rho0Ref: f.cfg.restDensity, invRho0Ref: T(1) / f.cfg.restDensity,
+        wSelf: f.kernel.wZero, omega: f.cfg.jacobiOmega,
+        alphaTilde: alphaTilde, relaxEps: f.cfg.relaxationEps,
+        h2: f.kernel.h2, invH: f.kernel.invH, cW: f.kernel.cW, cGradW: f.kernel.cGradW,
+        isMultiphase: false, useSlab: true,
+        ffHasOv: f.scratch.ffSlab.hasOverflow, hasStatic: hasStatic,
+        sbHasOv: hasStatic and f.scratch.sbSlab.hasOverflow,
+        ffMax: f.scratch.ffSlab.maxSlab, sbMax: f.scratch.sbSlab.maxSlab,
+        kernel: f.kernel,
+        px: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]),
+        py: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]),
+        pz: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]),
+        dpx: cast[ptr UncheckedArray[T]](addr f.scratch.dpX[0]),
+        dpy: cast[ptr UncheckedArray[T]](addr f.scratch.dpY[0]),
+        dpz: cast[ptr UncheckedArray[T]](addr f.scratch.dpZ[0]),
+        lam: cast[ptr UncheckedArray[T]](addr f.scratch.lam[0]),
+        dLam: cast[ptr UncheckedArray[T]](addr f.scratch.dLam[0]),
+        rho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]),
+        thermVol0: cast[ptr UncheckedArray[T]](addr f.scratch.thermVol0[0]),
+        sbx: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosX[0]) else: nil,
+        sby: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosY[0]) else: nil,
+        sbz: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosZ[0]) else: nil,
+        sbPsi: if hasStatic: cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0]) else: nil,
+        ffCnt: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0]),
+        ffSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0]),
+        ffOvOff: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0]),
+        ffOvIdx: if f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil,
+        sbCnt: if hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.counts[0]) else: nil,
+        sbSlab: if hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.slab[0]) else: nil,
+        sbOvOff: if hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovOff[0]) else: nil,
+        sbOvIdx: if hasStatic and f.scratch.sbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovIdx[0]) else: nil,
+      )
+      for _ in 0 ..< nIter:
+        if poolPtr != nil:
+          poolPtr[].parallelFor(nf, 64, thermExpPassAWorker[T], addr teCtx)
+          poolPtr[].parallelFor(nf, 64, thermExpPassBWorker[T], addr teCtx)
+          poolPtr[].parallelFor(nf, 128, simdApplyDpWorker[T], addr ctx)
+        else:
+          thermExpPassAWorker[T](0, nf, addr teCtx)
+          thermExpPassBWorker[T](0, nf, addr teCtx)
+          simdApplyDpWorker[T](0, nf, addr ctx)
+    else:
+      for _ in 0 ..< nIter:
+        if poolPtr != nil:
+          poolPtr[].parallelFor(nf, 64, simdPassAWorker[T], addr ctx)
+          poolPtr[].parallelFor(nf, 64, simdPassBWorker[T], addr ctx)
+          poolPtr[].parallelFor(nf, 128, simdApplyDpWorker[T], addr ctx)
+        else:
+          simdPassAWorker[T](0, nf, addr ctx)
+          simdPassBWorker[T](0, nf, addr ctx)
+          simdApplyDpWorker[T](0, nf, addr ctx)
 
     if f.cfg.granular.enabled:
       applyMacklinGranularFriction(f, true, poolPtr)
@@ -3556,10 +4349,14 @@ proc stepSubstepSlab[T: SomeFloat](
       f.pos[i] = vec3(pxi, pyi, pzi)
       f.vel[i] = vec3(vxi, vyi, vzi)
 
+    if useMar or useSurfBc:
+      computeSurfaceUnityGrad(f, true, poolPtr)
     if f.hasActiveThermal():
       f.lastThermalIters = applyThermalImplicitPcg(f, subDt, true, poolPtr)
     else:
       f.lastThermalIters = 0
+    if useMar:
+      applyMarangoniCss(f, subDt, true, poolPtr)
 
     if f.hasActiveRheology():
       f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, true, poolPtr)
@@ -3642,15 +4439,63 @@ proc stepSubstepSlab[T: SomeFloat](
       ffHasOv: f.scratch.ffSlab.hasOverflow, sbHasOv: hasStatic and f.scratch.sbSlab.hasOverflow,
     )
 
-    for _ in 0 ..< nIter:
-      if poolPtr != nil:
-        poolPtr[].parallelFor(nf, 64, simdMultiphasePassAWorker[T], addr ctx)
-        poolPtr[].parallelFor(nf, 64, simdMultiphasePassBWorker[T], addr ctx)
-        poolPtr[].parallelFor(nf, 128, simdMpApplyDpWorker[T], addr ctx)
-      else:
-        simdMultiphasePassAWorker[T](0, nf, addr ctx)
-        simdMultiphasePassBWorker[T](0, nf, addr ctx)
-        simdMpApplyDpWorker[T](0, nf, addr ctx)
+    if useThermExp:
+      f.populateThermVol0()
+      var teCtx = ThermExpCtx[T](
+        n: nf, invMSingle: f.invParticleMass, mSingle: f.particleMass,
+        rho0Ref: f.cfg.restDensity, invRho0Ref: T(1) / f.cfg.restDensity,
+        wSelf: f.kernel.wZero, omega: f.cfg.jacobiOmega,
+        alphaTilde: alphaTilde, relaxEps: f.cfg.relaxationEps,
+        h2: f.kernel.h2, invH: f.kernel.invH, cW: f.kernel.cW, cGradW: f.kernel.cGradW,
+        isMultiphase: true, useSlab: true,
+        ffHasOv: f.scratch.ffSlab.hasOverflow, hasStatic: hasStatic,
+        sbHasOv: hasStatic and f.scratch.sbSlab.hasOverflow,
+        ffMax: f.scratch.ffSlab.maxSlab, sbMax: f.scratch.sbSlab.maxSlab,
+        kernel: f.kernel,
+        px: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]),
+        py: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]),
+        pz: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]),
+        dpx: cast[ptr UncheckedArray[T]](addr f.scratch.dpX[0]),
+        dpy: cast[ptr UncheckedArray[T]](addr f.scratch.dpY[0]),
+        dpz: cast[ptr UncheckedArray[T]](addr f.scratch.dpZ[0]),
+        lam: cast[ptr UncheckedArray[T]](addr f.scratch.lam[0]),
+        dLam: cast[ptr UncheckedArray[T]](addr f.scratch.dLam[0]),
+        rho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]),
+        thermVol0: cast[ptr UncheckedArray[T]](addr f.scratch.thermVol0[0]),
+        pMass: cast[ptr UncheckedArray[T]](addr f.pMass[0]),
+        pInvMass: cast[ptr UncheckedArray[T]](addr f.pInvMass[0]),
+        sbx: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosX[0]) else: nil,
+        sby: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosY[0]) else: nil,
+        sbz: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosZ[0]) else: nil,
+        sbPsi: if hasStatic: cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0]) else: nil,
+        ffCnt: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0]),
+        ffSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0]),
+        ffOvOff: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0]),
+        ffOvIdx: if f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil,
+        sbCnt: if hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.counts[0]) else: nil,
+        sbSlab: if hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.slab[0]) else: nil,
+        sbOvOff: if hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovOff[0]) else: nil,
+        sbOvIdx: if hasStatic and f.scratch.sbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovIdx[0]) else: nil,
+      )
+      for _ in 0 ..< nIter:
+        if poolPtr != nil:
+          poolPtr[].parallelFor(nf, 64, thermExpPassAWorker[T], addr teCtx)
+          poolPtr[].parallelFor(nf, 64, thermExpPassBWorker[T], addr teCtx)
+          poolPtr[].parallelFor(nf, 128, simdMpApplyDpWorker[T], addr ctx)
+        else:
+          thermExpPassAWorker[T](0, nf, addr teCtx)
+          thermExpPassBWorker[T](0, nf, addr teCtx)
+          simdMpApplyDpWorker[T](0, nf, addr ctx)
+    else:
+      for _ in 0 ..< nIter:
+        if poolPtr != nil:
+          poolPtr[].parallelFor(nf, 64, simdMultiphasePassAWorker[T], addr ctx)
+          poolPtr[].parallelFor(nf, 64, simdMultiphasePassBWorker[T], addr ctx)
+          poolPtr[].parallelFor(nf, 128, simdMpApplyDpWorker[T], addr ctx)
+        else:
+          simdMultiphasePassAWorker[T](0, nf, addr ctx)
+          simdMultiphasePassBWorker[T](0, nf, addr ctx)
+          simdMpApplyDpWorker[T](0, nf, addr ctx)
 
     if f.cfg.granular.enabled:
       applyMacklinGranularFriction(f, true, poolPtr)
@@ -3668,10 +4513,14 @@ proc stepSubstepSlab[T: SomeFloat](
       f.pos[i] = vec3(pxi, pyi, pzi)
       f.vel[i] = vec3(vxi, vyi, vzi)
 
+    if useMar or useSurfBc:
+      computeSurfaceUnityGrad(f, true, poolPtr)
     if f.hasActiveThermal():
       f.lastThermalIters = applyThermalImplicitPcg(f, subDt, true, poolPtr)
     else:
       f.lastThermalIters = 0
+    if useMar:
+      applyMarangoniCss(f, subDt, true, poolPtr)
 
     if f.hasActiveRheology():
       f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, true, poolPtr)
@@ -3710,9 +4559,21 @@ proc stepSubstepCsr[T: SomeFloat](
   let normEps = when T is float32: T(1e-6) else: T(1e-12)
   let hasStatic = f.staticBoundaryPos.len > 0
 
-  # 1. Symplectic velocity prediction & position prediction
+  let useBouss = f.hasActiveBoussinesq()
+  let useThermExp = f.hasActiveThermalExpansion()
+  let useMar = f.hasActiveMarangoni()
+  let useSurfBc = f.hasActiveThermalSurfaceBc()
+  if (useBouss or useThermExp or useMar or f.hasActiveThermal()) and f.temp.len != nf:
+    let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
+    f.initThermalState(tDef)
+
+  # 1. Symplectic velocity prediction & position prediction (+ opt-in Boussinesq buoyancy)
   for i in 0 ..< nf:
-    f.vel[i] = f.vel[i] + f.cfg.gravity * subDt
+    var acc = f.cfg.gravity
+    if useBouss:
+      let bDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].buoyancy else: f.cfg.buoyancy
+      acc = acc + evalBoussinesqAccel(bDef, f.temp[i], f.cfg.gravity)
+    f.vel[i] = f.vel[i] + acc * subDt
     f.scratch.pred[i] = f.pos[i] + f.vel[i] * subDt
   f.clampPredictedPositions()
 
@@ -3803,7 +4664,41 @@ proc stepSubstepCsr[T: SomeFloat](
   )
 
   # 4. XPBD-PBF density constraint iterations
-  if f.isMultiphase:
+  if useThermExp:
+    f.populateThermVol0()
+    var teCtx = ThermExpCtx[T](
+      n: nf, invMSingle: f.invParticleMass, mSingle: f.particleMass,
+      rho0Ref: f.cfg.restDensity, invRho0Ref: T(1) / f.cfg.restDensity,
+      wSelf: f.kernel.wZero, omega: f.cfg.jacobiOmega,
+      alphaTilde: alphaTilde, relaxEps: f.cfg.relaxationEps,
+      h2: f.kernel.h2, invH: f.kernel.invH, cW: f.kernel.cW, cGradW: f.kernel.cGradW,
+      isMultiphase: f.isMultiphase, useSlab: false,
+      hasStatic: hasStatic, kernel: f.kernel,
+      posPred: cast[ptr UncheckedArray[Vec3[T]]](addr f.scratch.pred[0]),
+      dpVec: cast[ptr UncheckedArray[Vec3[T]]](addr f.scratch.dp[0]),
+      lam: cast[ptr UncheckedArray[T]](addr f.scratch.lam[0]),
+      dLam: cast[ptr UncheckedArray[T]](addr f.scratch.dLam[0]),
+      rho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]),
+      thermVol0: cast[ptr UncheckedArray[T]](addr f.scratch.thermVol0[0]),
+      pMass: if f.isMultiphase: cast[ptr UncheckedArray[T]](addr f.pMass[0]) else: nil,
+      pInvMass: if f.isMultiphase: cast[ptr UncheckedArray[T]](addr f.pInvMass[0]) else: nil,
+      sbPos: if hasStatic: cast[ptr UncheckedArray[Vec3[T]]](addr f.staticBoundaryPos[0]) else: nil,
+      sbPsi: if hasStatic: cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0]) else: nil,
+      ffOff: cast[ptr UncheckedArray[int32]](addr f.scratch.ffOff[0]),
+      ffIdx: if f.scratch.ffIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffIdx[0]) else: nil,
+      sbOff: if hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbOff[0]) else: nil,
+      sbIdx: if hasStatic and f.scratch.sbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbIdx[0]) else: nil,
+    )
+    for _ in 0 ..< nIter:
+      if poolPtr != nil:
+        poolPtr[].parallelFor(nf, 64, thermExpPassAWorker[T], addr teCtx)
+        poolPtr[].parallelFor(nf, 64, thermExpPassBWorker[T], addr teCtx)
+        poolPtr[].parallelFor(nf, 128, pbfApplyDpWorker[T], addr ctx)
+      else:
+        thermExpPassAWorker[T](0, nf, addr teCtx)
+        thermExpPassBWorker[T](0, nf, addr teCtx)
+        pbfApplyDpWorker[T](0, nf, addr ctx)
+  elif f.isMultiphase:
     for _ in 0 ..< nIter:
       if poolPtr != nil:
         poolPtr[].parallelFor(nf, 64, pbfMultiphasePassAWorker[T], addr ctx)
@@ -3835,11 +4730,15 @@ proc stepSubstepCsr[T: SomeFloat](
     f.vel[i] = (f.scratch.pred[i] - f.pos[i]) * invSubDt
     f.pos[i] = f.scratch.pred[i]
 
-  # 5b. Opt-in Weiler (2018) implicit viscoplasticity PCG (CSR fallback)
+  # 5b. Shared surface unity gradient, Thermal/Surface-BC PCG & Conservative CSS Marangoni (CSR)
+  if useMar or useSurfBc:
+    computeSurfaceUnityGrad(f, false, poolPtr)
   if f.hasActiveThermal():
     f.lastThermalIters = applyThermalImplicitPcg(f, subDt, false, poolPtr)
   else:
     f.lastThermalIters = 0
+  if useMar:
+    applyMarangoniCss(f, subDt, false, poolPtr)
 
   if f.hasActiveRheology():
     f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, false, poolPtr)

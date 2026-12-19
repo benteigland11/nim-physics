@@ -611,3 +611,52 @@ func evalDynamicBoundaryGranularPairFc*[T: SomeFloat](
       dpFx -= tx * (sc * fracF); dpFy -= ty * (sc * fracF); dpFz -= tz * (sc * fracF)
       dpSx += tx * (sc * fracS); dpSy += ty * (sc * fracS); dpSz += tz * (sc * fracS)
   (true, dpFx, dpFy, dpFz, dpSx, dpSy, dpSz)
+
+# ============================================================================
+# Dynamic-Boundary Unity Gradient Masking & CSS Marangoni Reaction (v1.4.0)
+# ============================================================================
+
+type
+  FcSymMat3*[T: SomeFloat] = object
+    xx*, xy*, xz*, yy*, yz*, zz*: T
+
+func mulFcSymMat3Vec3*[T: SomeFloat](m: FcSymMat3[T]; v: FcVec3[T]): FcVec3[T] {.inline.} =
+  fcVec3(
+    m.xx * v.x + m.xy * v.y + m.xz * v.z,
+    m.xy * v.x + m.yy * v.y + m.yz * v.z,
+    m.xz * v.x + m.yz * v.y + m.zz * v.z,
+  )
+
+func evalDynamicBoundaryGrad1Mask*[T: SomeFloat](
+  fluidPos: FcVec3[T];
+  dbPos: openArray[FcVec3[T]];
+  dbPsi: openArray[T];
+  rho0Ref, h: T;
+): FcVec3[T] {.inline.} =
+  ## Accumulates geometric dynamic-boundary contribution sum_b (psi_b / rho0Ref) * gradW_ib
+  ## using Wendland C2 so solid-adjacent fluid particles have masked surface delta_i -> 0.
+  let invRho0 = T(1) / max(rho0Ref, T(1e-30))
+  let h2 = h * h
+  let invH = T(1) / h
+  let cGradW = T(-210.0) / (T(16.0) * T(PI) * h * h * h * h * h)
+  var acc = zeroFcVec3[T]()
+  for b in 0 ..< dbPos.len:
+    let d = fluidPos - dbPos[b]
+    let r2 = dot(d, d)
+    if r2 < h2 and r2 > T(1e-24):
+      let omq = T(1) - sqrt(r2) * invH
+      let gs = cGradW * (omq * omq * omq) * (dbPsi[b] * invRho0)
+      acc = acc + d * gs
+  acc
+
+func evalCoupledMarangoniPairImpulse*[T: SomeFloat](
+  piI: FcSymMat3[T];
+  gradWib: FcVec3[T];
+  massFluid, rhoFluid, psiSolid, dt: T;
+): tuple[impFluid, impSolid: FcVec3[T]] {.inline.} =
+  ## Evaluates exact equal-and-opposite fluid-solid CSS Marangoni pair impulse
+  ## (impFluid + impSolid == 0 identically) for canonical ascending-i reduction.
+  let invRho2 = T(1) / max(rhoFluid * rhoFluid, T(1e-30))
+  let p = mulFcSymMat3Vec3(piI, gradWib)
+  let impF = p * (massFluid * psiSolid * invRho2 * dt)
+  (impF, -impF)

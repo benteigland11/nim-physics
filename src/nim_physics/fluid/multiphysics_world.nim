@@ -362,7 +362,8 @@ type
   UnifiedPassACtx[T: SomeFloat] = object
     n: int
     m, invM, rho0, invRho0, vol0, wSelf, alphaTilde, relaxEps: T
-    isMultiphase: bool
+    isMultiphase, useThermExp: bool
+    thermVol0: ptr UncheckedArray[T]
     kernel: FluidKernel[T]
     pred: ptr UncheckedArray[Vec3[T]]
     lam, dLam, rho: ptr UncheckedArray[T]
@@ -385,7 +386,8 @@ proc unifiedPassAWorker[T: SomeFloat](startIdx, endIdx: int; ctxPtr: pointer) {.
   let h2 = ctx.kernel.h2
   for i in startIdx ..< endIdx:
     let xi = ctx.pred[i]
-    var phi = ctx.vol0 * ctx.wSelf
+    let v0i = if ctx.useThermExp: ctx.thermVol0[i] else: ctx.vol0
+    var phi = v0i * ctx.wSelf
     var gradSelf = zeroVec3[T]()
     var sumWJ = T(0)
 
@@ -396,8 +398,9 @@ proc unifiedPassAWorker[T: SomeFloat](startIdx, endIdx: int; ctxPtr: pointer) {.
       let r2 = lengthSq(diff)
       if r2 < h2:
         let r = sqrt(r2)
-        phi += ctx.vol0 * evalW(ctx.kernel, r)
-        let g = evalGradW(ctx.kernel, diff, r) * ctx.vol0
+        let v0j = if ctx.useThermExp: ctx.thermVol0[j] else: ctx.vol0
+        phi += v0j * evalW(ctx.kernel, r)
+        let g = evalGradW(ctx.kernel, diff, r) * v0j
         gradSelf = gradSelf + g
         let wj = if ctx.isMultiphase: ctx.pInvMass[j] else: ctx.invM
         sumWJ += wj * lengthSq(g)
@@ -519,7 +522,8 @@ type
   UnifiedPassBCtx[T: SomeFloat] = object
     n: int
     m, invM, invRho0, vol0, omega: T
-    isMultiphase: bool
+    isMultiphase, useThermExp: bool
+    thermVol0: ptr UncheckedArray[T]
     kernel: FluidKernel[T]
     pred, dx: ptr UncheckedArray[Vec3[T]]
     dLam: ptr UncheckedArray[T]
@@ -537,16 +541,19 @@ proc unifiedPassBWorker[T: SomeFloat](startIdx, endIdx: int; ctxPtr: pointer) {.
     let xi = ctx.pred[i]
     let dli = ctx.dLam[i]
     var dp = zeroVec3[T]()
+    let v0i = if ctx.useThermExp: ctx.thermVol0[i] else: ctx.vol0
     let fs = ctx.ffOff[i]; let fe = ctx.ffOff[i + 1]
     for e in fs ..< fe:
       let j = ctx.ffIdx[e]
-      let dlSum = dli + ctx.dLam[j]
-      if dlSum != T(0):
+      let symW =
+        if ctx.useThermExp: dli * ctx.thermVol0[j] + ctx.dLam[j] * v0i
+        else: (dli + ctx.dLam[j]) * ctx.vol0
+      if symW != T(0):
         let diff = xi - ctx.pred[j]
         let r2 = lengthSq(diff)
         if r2 < h2:
-          let g = evalGradW(ctx.kernel, diff, sqrt(r2)) * ctx.vol0
-          dp = dp + g * dlSum
+          let g = evalGradW(ctx.kernel, diff, sqrt(r2)) * symW
+          dp = dp + g
     if dli != T(0):
       let ss = ctx.sbOff[i]; let se = ctx.sbOff[i + 1]
       for e in ss ..< se:
@@ -578,7 +585,8 @@ type
     n: int
     invM, rho0, invRho0, vol0, wSelf, omega, alphaTilde, relaxEps: T
     invH, h2, cW, cGradW: T
-    isMultiphase: bool
+    isMultiphase, useThermExp: bool
+    thermVol0: ptr UncheckedArray[T]
     px, py, pz: ptr UncheckedArray[T]
     dpx, dpy, dpz: ptr UncheckedArray[T]
     lam, dLam, rho: ptr UncheckedArray[T]
@@ -632,15 +640,19 @@ proc unifiedSlabPassAWorker[T: SomeFloat](startIdx, endIdx: int; ctxPtr: pointer
       let q = r * invH4
       let d = max4(zero4, one4 - q)
       let d2 = d * d
-      phiA = phiA + cW4 * (d2 * d2) * (one4 + four4 * q) * vol04
-      let gs = cG4 * (d2 * d) * vol04
+      let v0j4 =
+        if c.useThermExp: set4(c.thermVol0[j0], c.thermVol0[j1], c.thermVol0[j2], c.thermVol0[j3])
+        else: vol04
+      phiA = phiA + cW4 * (d2 * d2) * (one4 + four4 * q) * v0j4
+      let gs = cG4 * (d2 * d) * v0j4
       let gx = rx * gs; let gy = ry * gs; let gz = rz * gs
       gxA = gxA + gx; gyA = gyA + gy; gzA = gzA + gz
       let wj = if c.isMultiphase: set4(c.pInvMass[j0], c.pInvMass[j1], c.pInvMass[j2], c.pInvMass[j3]) else: invM4
       sJA = sJA + wj * (gx * gx + gy * gy + gz * gz)
       k += 4
 
-    var phi = c.vol0 * c.wSelf + hsum4Mp(phiA)
+    let v0iSelf = if c.useThermExp: c.thermVol0[i] else: c.vol0
+    var phi = v0iSelf * c.wSelf + hsum4Mp(phiA)
     var gxS = hsum4Mp(gxA); var gyS = hsum4Mp(gyA); var gzS = hsum4Mp(gzA)
     var sumWJ = hsum4Mp(sJA)
 
@@ -649,8 +661,9 @@ proc unifiedSlabPassAWorker[T: SomeFloat](startIdx, endIdx: int; ctxPtr: pointer
       let r2 = rx * rx + ry * ry + rz * rz
       if r2 < c.h2:
         let r = sqrt(r2); let q = r * c.invH; let d = T(1) - q; let d2 = d * d
-        phi += c.vol0 * c.cW * (d2 * d2) * (T(1) + T(4) * q)
-        let gs = c.cGradW * (d2 * d) * c.vol0
+        let v0j = if c.useThermExp: c.thermVol0[jIdx] else: c.vol0
+        phi += v0j * c.cW * (d2 * d2) * (T(1) + T(4) * q)
+        let gs = c.cGradW * (d2 * d) * v0j
         let gx = rx * gs; let gy = ry * gs; let gz = rz * gs
         gxS += gx; gyS += gy; gzS += gz
         let wj = if c.isMultiphase: c.pInvMass[jIdx] else: c.invM
@@ -830,25 +843,33 @@ proc unifiedSlabPassBWorker[T: SomeFloat](startIdx, endIdx: int; ctxPtr: pointer
       let j1 = c.ffSlab[fBase + k + 1]
       let j2 = c.ffSlab[fBase + k + 2]
       let j3 = c.ffSlab[fBase + k + 3]
-      let dlSum = dli4 + set4(c.dLam[j0], c.dLam[j1], c.dLam[j2], c.dLam[j3])
+      let symW4 =
+        if c.useThermExp:
+          dli4 * set4(c.thermVol0[j0], c.thermVol0[j1], c.thermVol0[j2], c.thermVol0[j3]) +
+          set4(c.dLam[j0], c.dLam[j1], c.dLam[j2], c.dLam[j3]) * splat4(c.thermVol0[i])
+        else:
+          vol04 * (dli4 + set4(c.dLam[j0], c.dLam[j1], c.dLam[j2], c.dLam[j3]))
       let rx = pxv - set4(c.px[j0], c.px[j1], c.px[j2], c.px[j3])
       let ry = pyv - set4(c.py[j0], c.py[j1], c.py[j2], c.py[j3])
       let rz = pzv - set4(c.pz[j0], c.pz[j1], c.pz[j2], c.pz[j3])
       let r = sqrt4(rx * rx + ry * ry + rz * rz)
       let d = max4(zero4, one4 - r * invH4)
-      let gs = cG4 * (d * d * d) * vol04 * dlSum
+      let gs = cG4 * (d * d * d) * symW4
       dxA = dxA + rx * gs; dyA = dyA + ry * gs; dzA = dzA + rz * gs
       k += 4
 
     var dx = hsum4Mp(dxA); var dy = hsum4Mp(dyA); var dz = hsum4Mp(dzA)
+    let v0iB = if c.useThermExp: c.thermVol0[i] else: c.vol0
     template accumFB(jIdx: int32) =
-      let dlSum = dli + c.dLam[jIdx]
-      if dlSum != T(0):
+      let symW =
+        if c.useThermExp: dli * c.thermVol0[jIdx] + c.dLam[jIdx] * v0iB
+        else: c.vol0 * (dli + c.dLam[jIdx])
+      if symW != T(0):
         let rx = pxi - c.px[jIdx]; let ry = pyi - c.py[jIdx]; let rz = pzi - c.pz[jIdx]
         let r2 = rx * rx + ry * ry + rz * rz
         if r2 < c.h2:
           let d = T(1) - sqrt(r2) * c.invH
-          let gs = c.cGradW * (d * d * d) * c.vol0 * dlSum
+          let gs = c.cGradW * (d * d * d) * symW
           dx += rx * gs; dy += ry * gs; dz += rz * gs
     while k < fCnt: accumFB(c.ffSlab[fBase + k]); inc k
     if c.ffHasOv:
@@ -2980,7 +3001,15 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   let h2 = f.kernel.h2
   let eps2 = T(0.01) * h2
   let invRho0Ref = T(1) / f.cfg.restDensity
-  let maxPicard = if hasLatent: max(1, f.cfg.thermalPicardIters) else: 1
+  let hasSurfBc = f.hasActiveThermalSurfaceBc()
+  if hasSurfBc and f.scratch.surfDelta.len < nf:
+    f.ensureSurfaceScratch(nf)
+  let hasRad = f.hasActiveRadiation()
+  let needsPicard = hasLatent or hasRad
+  let maxPicard =
+    if hasRad: max(16, f.cfg.thermalPicardIters)
+    elif hasLatent: max(1, f.cfg.thermalPicardIters)
+    else: 1
   let maxIters = max(1, f.cfg.thermalMaxIters)
   let rTol = if f.cfg.thermalTol > T(0): f.cfg.thermalTol else: (when T is float32: T(1e-6) else: T(1e-12))
 
@@ -3082,6 +3111,16 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
         else:
           for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): accDb(f.scratch.dbIdx[e])
 
+      if hasSurfBc:
+        let sbc = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermalSurfaceBc else: f.cfg.thermalSurfaceBc
+        if sbc.enabled:
+          let di = f.scratch.surfDelta[i]
+          if di > T(0):
+            let dtVd = subDt * (mi / rho0i) * di
+            let (qSurf, dqNeg) = evalSurfaceHeatFluxJac(sbc, ti)
+            dAcc += dtVd * dqNeg
+            bAcc += dtVd * qSurf
+
       f.scratch.thermDiag[i] = max(dAcc, T(1e-30))
       f.scratch.thermB[i] = bAcc
 
@@ -3166,6 +3205,14 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
               for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): mvDb(c.dbSlab.ovIdx[e])
           else:
             for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): mvDb(f.scratch.dbIdx[e])
+        if hasSurfBc:
+          let sbc = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermalSurfaceBc else: f.cfg.thermalSurfaceBc
+          if sbc.enabled:
+            let di = f.scratch.surfDelta[i]
+            if di > T(0):
+              let dtVd = subDt * (mi / rho0i) * di
+              let (_, dqNeg) = evalSurfaceHeatFluxJac(sbc, f.scratch.thermTStar[i])
+              ax += dtVd * dqNeg * ui
         f.scratch.thermAp[i] = ax
 
       let pap = coupledThermDot(f.scratch.thermP, f.scratch.thermAp, c.thermSolidP, c.thermSolidAp)
@@ -3191,85 +3238,97 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
       inc it
     totalIters += it
 
-    var maxDt = T(0)
+    var maxRelDt = T(0)
     for i in 0 ..< nf:
       let dti = f.scratch.thermDt[i]
-      if abs(dti) > maxDt: maxDt = abs(dti)
-      f.scratch.thermTStar[i] += dti
+      let tNew = f.scratch.thermTStar[i] + dti
+      f.scratch.thermTStar[i] = tNew
+      let rel = abs(dti) / max(abs(tNew), T(1))
+      if rel > maxRelDt: maxRelDt = rel
     for k in 0 ..< nNodes:
       let dtk = c.thermSolidDt[k]
-      if abs(dtk) > maxDt: maxDt = abs(dtk)
-      c.thermSolidTStar[k] += dtk
+      let tNew = c.thermSolidTStar[k] + dtk
+      c.thermSolidTStar[k] = tNew
+      let rel = abs(dtk) / max(abs(tNew), T(1))
+      if rel > maxRelDt: maxRelDt = rel
 
-    # Conservative pairwise flux enthalpy/energy update
-    for k in 0 ..< nNodes: c.thermSolidB[k] = T(0) # reuse thermSolidB as qIn accumulator
-    for i in 0 ..< nf:
-      let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
-      let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
-      let vi = mi / max(f.scratch.rho[i], T(0.25) * rho0i)
-      let tpI = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
-      let ki = if tpI.enabled: tpI.conductivity else: T(0)
-      let xi = f.pos[i]; let ti = f.scratch.thermTStar[i]
-      var qOut = T(0)
-      if ki > T(0):
-        template cfFl(jIdx: int32) =
-          let j = int(jIdx)
-          if j != i:
-            let tpJ = if f.isMultiphase: f.phases[int(f.phaseId[j])].thermal else: f.cfg.thermal
-            let kj = if tpJ.enabled: tpJ.conductivity else: T(0)
-            if kj > T(0):
-              let diff = xi - f.pos[j]
-              let r2 = lengthSq(diff)
-              if r2 < h2 and r2 > T(1e-24):
-                let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
-                let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
-                let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
-                let dtG = subDt * vi * vj * clearyConductance(ki, kj) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
-                qOut += dtG * (ti - f.scratch.thermTStar[j])
-        if useSlab:
-          let cnt = int(f.scratch.ffSlab.counts[i])
-          let base = i * int(f.scratch.ffSlab.maxSlab)
-          let lim = min(cnt, int(f.scratch.ffSlab.maxSlab))
-          for k in 0 ..< lim: cfFl(f.scratch.ffSlab.slab[base + k])
-          if f.scratch.ffSlab.hasOverflow and cnt > int(f.scratch.ffSlab.maxSlab):
-            for e in int(f.scratch.ffSlab.ovOff[i]) ..< int(f.scratch.ffSlab.ovOff[i + 1]):
-              cfFl(f.scratch.ffSlab.ovIdx[e])
-        else:
-          for e in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]): cfFl(f.scratch.ffIdx[e])
-
-        template cfDb(bIdx: int32) =
-          var sEn: bool; var sK, sT: T; var sNode: int32
-          solidThermalLookup(bIdx, sEn, sK, sT, sNode)
-          if sEn:
-            let diff = xi - c.dbPos[bIdx]
-            let r2 = lengthSq(diff)
-            if r2 < h2 and r2 > T(1e-24):
-              let vb = c.dbPsi[bIdx] * invRho0Ref
-              let dtG = subDt * vi * vb * clearyConductance(ki, sK) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
-              let flux = dtG * (ti - sT)
-              qOut += flux
-              if sNode >= 0: c.thermSolidB[sNode] += flux
-        if useSlab:
-          let dCnt = int(c.dbSlab.counts[i])
-          let dBase = i * int(c.dbSlab.maxSlab)
-          let dLim = min(dCnt, int(c.dbSlab.maxSlab))
-          for dk in 0 ..< dLim: cfDb(c.dbSlab.slab[dBase + dk])
-          if c.dbSlab.hasOverflow and dCnt > int(c.dbSlab.maxSlab):
-            for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): cfDb(c.dbSlab.ovIdx[e])
-        else:
-          for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): cfDb(f.scratch.dbIdx[e])
-      f.scratch.thermHCur[i] = f.scratch.thermH0[i] - qOut / max(mi, T(1e-30))
-
-    for k in 0 ..< nNodes:
-      c.thermSolidTStar[k] = c.thermSolidT0[k] + c.thermSolidB[k] / max(c.thermSolidC[k], T(1e-30))
-    if hasLatent:
+    if needsPicard:
       for i in 0 ..< nf:
         let tp = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
-        let st = evalEnthalpyState(tp, f.scratch.thermHCur[i])
-        f.scratch.thermTStar[i] = st.temp
-        f.scratch.thermCeFF[i] = st.dH_dT
-      if maxDt <= (when T is float32: T(1e-4) else: T(1e-9)):
+        let hStar = enthalpyFromTemp(tp, f.scratch.thermTStar[i])
+        f.scratch.thermHCur[i] = hStar
+        f.scratch.thermCeFF[i] = evalEnthalpyState(tp, hStar).dH_dT
+      if maxRelDt <= (when T is float32: T(1e-5) else: T(1e-10)):
         break
+
+  # Conservative pairwise & surface flux enthalpy/energy update at converged T*
+  for k in 0 ..< nNodes: c.thermSolidB[k] = T(0) # reuse thermSolidB as qIn accumulator
+  for i in 0 ..< nf:
+    let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
+    let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
+    let vi = mi / max(f.scratch.rho[i], T(0.25) * rho0i)
+    let tpI = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
+    let ki = if tpI.enabled: tpI.conductivity else: T(0)
+    let xi = f.pos[i]; let ti = f.scratch.thermTStar[i]
+    var qOut = T(0)
+    if ki > T(0):
+      template cfFl(jIdx: int32) =
+        let j = int(jIdx)
+        if j != i:
+          let tpJ = if f.isMultiphase: f.phases[int(f.phaseId[j])].thermal else: f.cfg.thermal
+          let kj = if tpJ.enabled: tpJ.conductivity else: T(0)
+          if kj > T(0):
+            let diff = xi - f.pos[j]
+            let r2 = lengthSq(diff)
+            if r2 < h2 and r2 > T(1e-24):
+              let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+              let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
+              let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
+              let dtG = subDt * vi * vj * clearyConductance(ki, kj) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+              qOut += dtG * (ti - f.scratch.thermTStar[j])
+      if useSlab:
+        let cnt = int(f.scratch.ffSlab.counts[i])
+        let base = i * int(f.scratch.ffSlab.maxSlab)
+        let lim = min(cnt, int(f.scratch.ffSlab.maxSlab))
+        for k in 0 ..< lim: cfFl(f.scratch.ffSlab.slab[base + k])
+        if f.scratch.ffSlab.hasOverflow and cnt > int(f.scratch.ffSlab.maxSlab):
+          for e in int(f.scratch.ffSlab.ovOff[i]) ..< int(f.scratch.ffSlab.ovOff[i + 1]):
+            cfFl(f.scratch.ffSlab.ovIdx[e])
+      else:
+        for e in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]): cfFl(f.scratch.ffIdx[e])
+
+      template cfDb(bIdx: int32) =
+        var sEn: bool; var sK, sT: T; var sNode: int32
+        solidThermalLookup(bIdx, sEn, sK, sT, sNode)
+        if sEn:
+          let diff = xi - c.dbPos[bIdx]
+          let r2 = lengthSq(diff)
+          if r2 < h2 and r2 > T(1e-24):
+            let vb = c.dbPsi[bIdx] * invRho0Ref
+            let dtG = subDt * vi * vb * clearyConductance(ki, sK) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+            let flux = dtG * (ti - sT)
+            qOut += flux
+            if sNode >= 0: c.thermSolidB[sNode] += flux
+      if useSlab:
+        let dCnt = int(c.dbSlab.counts[i])
+        let dBase = i * int(c.dbSlab.maxSlab)
+        let dLim = min(dCnt, int(c.dbSlab.maxSlab))
+        for dk in 0 ..< dLim: cfDb(c.dbSlab.slab[dBase + dk])
+        if c.dbSlab.hasOverflow and dCnt > int(c.dbSlab.maxSlab):
+          for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): cfDb(c.dbSlab.ovIdx[e])
+      else:
+        for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): cfDb(f.scratch.dbIdx[e])
+    if hasSurfBc:
+      let sbc = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermalSurfaceBc else: f.cfg.thermalSurfaceBc
+      if sbc.enabled:
+        let di = f.scratch.surfDelta[i]
+        if di > T(0):
+          let dtVd = subDt * (mi / rho0i) * di
+          qOut -= dtVd * evalSurfaceHeatFlux(sbc, ti)
+    f.scratch.thermHCur[i] = f.scratch.thermH0[i] - qOut / max(mi, T(1e-30))
+
+  for k in 0 ..< nNodes:
+    c.thermSolidTStar[k] = c.thermSolidT0[k] + c.thermSolidB[k] / max(c.thermSolidC[k], T(1e-30))
 
   # Commit converged fluid & solid thermal states
   for i in 0 ..< nf:
@@ -3287,6 +3346,81 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
     elif kind == MpKindSoft: c.softThermal[own].temp = c.thermSolidTStar[idx]
     else: c.artLinkThermal[own][sub].temp = c.thermSolidTStar[idx]
   totalIters
+
+proc applyCoupledMarangoniSolidReaction[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  f: var PbfFluidSystem[T];
+  softs: var openArray[SoftBody[T]];
+  arts: var openArray[Articulation[T]];
+  subDt: T;
+  dbCount: int;
+  useSlab: bool;
+) =
+  ## Canonical ascending-i equal-and-opposite fluid-solid CSS Marangoni reaction impulses (-F_ib).
+  ## Assumes computeSurfaceUnityGrad and applyMarangoniCss have populated f.scratch.marPi.
+  let nf = f.pos.len
+  if nf == 0 or dbCount == 0 or subDt <= T(0): return
+  let h2 = f.kernel.h2
+  for i in 0 ..< nf:
+    let piI = f.scratch.marPi[i]
+    if piI.xx == T(0) and piI.yy == T(0) and piI.zz == T(0) and
+       piI.xy == T(0) and piI.xz == T(0) and piI.yz == T(0):
+      continue
+    let xi = f.pos[i]
+    let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
+    let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
+    let rhoi = if f.scratch.rho[i] > T(0): max(f.scratch.rho[i], T(0.25) * rho0i) else: rho0i
+    let facBase = mi * subDt / (rhoi * rhoi)
+    var jFluid = zeroVec3[T]()
+
+    template accDb(bIdx: int32) =
+      let b = int(bIdx)
+      let xb = c.dbPos[b]
+      let diff = xi - xb
+      let r2 = lengthSq(diff)
+      if r2 < h2 and r2 > T(1e-24):
+        let gw = evalGradW(f.kernel, diff, sqrt(r2))
+        let pI = mulSymMat3Vec3(piI, gw.x, gw.y, gw.z)
+        let impFluid = vec3(pI.x, pI.y, pI.z) * (c.dbPsi[b] * facBase)
+        jFluid = jFluid + impFluid
+        let impSolid = -impFluid
+        let kind = c.dbKind[b]
+        let own = c.dbOwnerIdx[b]
+        let sub = c.dbSubIdx[b]
+        if kind == MpKindRigid:
+          if c.rViews[own].isDyn:
+            c.rLinImp[own] = c.rLinImp[own] + impSolid
+            c.rAngImp[own] = c.rAngImp[own] + cross(xb - c.rViews[own].pos, impSolid)
+            c.rTouched[own] = true
+        elif kind == MpKindSoft:
+          let tv = c.softBinds[own].triVerts[sub]
+          let bw = c.softBinds[own].baryWeights[sub]
+          for k in 0 ..< 3:
+            let vIdx = tv[k]
+            let wv = softs[own].invMass[vIdx]
+            if wv > T(0) and bw[k] > T(0):
+              softs[own].vel[vIdx] = softs[own].vel[vIdx] + impSolid * (bw[k] * wv)
+        else:
+          let xW = arts[own].xWorld[sub]
+          c.artLinkImp[own][sub] = c.artLinkImp[own][sub] + worldPointWrenchInLink(xW, xb, impSolid)
+
+    if useSlab:
+      let dCnt = int(c.dbSlab.counts[i])
+      let dBase = i * int(c.dbSlab.maxSlab)
+      let dLim = min(dCnt, int(c.dbSlab.maxSlab))
+      for dk in 0 ..< dLim: accDb(c.dbSlab.slab[dBase + dk])
+      if c.dbSlab.hasOverflow and dCnt > int(c.dbSlab.maxSlab):
+        for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): accDb(c.dbSlab.ovIdx[e])
+    else:
+      for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): accDb(f.scratch.dbIdx[e])
+
+    if jFluid.x != T(0) or jFluid.y != T(0) or jFluid.z != T(0):
+      let invMi = if f.isMultiphase: f.pInvMass[i] else: f.invParticleMass
+      f.vel[i] = f.vel[i] + jFluid * invMi
+      if useSlab:
+        f.scratch.velX[i] = f.vel[i].x
+        f.scratch.velY[i] = f.vel[i].y
+        f.scratch.velZ[i] = f.vel[i].z
 
 proc stepMultiPhysicsImpl[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
@@ -3508,11 +3642,24 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
     let vol0 = sp * sp * sp
     let omega = f.cfg.jacobiOmega
     let hasStatic = f.staticBoundaryPos.len > 0
+    let useBouss = f.hasActiveBoussinesq()
+    let useThermExp = f.hasActiveThermalExpansion()
+    let useMar = f.hasActiveMarangoni()
+    let useSurfBc = f.hasActiveThermalSurfaceBc()
+    if nf > 0 and (useBouss or useThermExp or useMar or f.hasActiveThermal()) and f.temp.len != nf:
+      let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
+      f.initThermalState(tDef)
+    if nf > 0 and useThermExp:
+      f.populateThermVol0()
 
     if useSlab:
-      # 4a. Predict fluid SoA positions & ContigSlab neighbor search
+      # 4a. Predict fluid SoA positions & ContigSlab neighbor search (+ opt-in Boussinesq)
       for i in 0 ..< nf:
-        f.vel[i] = f.vel[i] + gravity * subDt
+        var acc = gravity
+        if useBouss:
+          let bDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].buoyancy else: f.cfg.buoyancy
+          acc = acc + evalBoussinesqAccel(bDef, f.temp[i], gravity)
+        f.vel[i] = f.vel[i] + acc * subDt
         let pr = f.pos[i] + f.vel[i] * subDt
         f.scratch.predX[i] = pr.x; f.scratch.predY[i] = pr.y; f.scratch.predZ[i] = pr.z
         f.scratch.lam[i] = T(0)
@@ -3556,6 +3703,8 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
         wSelf: f.kernel.wZero, omega: omega, alphaTilde: alphaTilde, relaxEps: f.cfg.relaxationEps,
         invH: f.kernel.invH, h2: f.kernel.h2, cW: f.kernel.cW, cGradW: f.kernel.cGradW,
         isMultiphase: f.isMultiphase,
+        useThermExp: useThermExp,
+        thermVol0: if useThermExp: cast[ptr UncheckedArray[T]](addr f.scratch.thermVol0[0]) else: nil,
         px: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]),
         py: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]),
         pz: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]),
@@ -3661,9 +3810,13 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
         f.vel[i] = (np - f.pos[i]) * invSubDt
         f.pos[i] = np
     else:
-      # 4b. Legacy CSR path: predict fluid positions & unified CSR neighbor search
+      # 4b. Legacy CSR path: predict fluid positions & unified CSR neighbor search (+ opt-in Boussinesq)
       for i in 0 ..< nf:
-        f.vel[i] = f.vel[i] + gravity * subDt
+        var acc = gravity
+        if useBouss:
+          let bDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].buoyancy else: f.cfg.buoyancy
+          acc = acc + evalBoussinesqAccel(bDef, f.temp[i], gravity)
+        f.vel[i] = f.vel[i] + acc * subDt
         f.scratch.pred[i] = f.pos[i] + f.vel[i] * subDt
         f.scratch.lam[i] = T(0)
 
@@ -3696,7 +3849,10 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
       var ctxA = UnifiedPassACtx[T](
         n: nf, m: f.particleMass, invM: invM, rho0: f.cfg.restDensity, invRho0: invRho0, vol0: vol0,
         wSelf: f.kernel.wZero, alphaTilde: alphaTilde, relaxEps: f.cfg.relaxationEps,
-        isMultiphase: f.isMultiphase, kernel: f.kernel,
+        isMultiphase: f.isMultiphase,
+        useThermExp: useThermExp,
+        thermVol0: if useThermExp and nf > 0: cast[ptr UncheckedArray[T]](addr f.scratch.thermVol0[0]) else: nil,
+        kernel: f.kernel,
         pred: if nf > 0: cast[ptr UncheckedArray[Vec3[T]]](addr f.scratch.pred[0]) else: nil,
         lam: if nf > 0: cast[ptr UncheckedArray[T]](addr f.scratch.lam[0]) else: nil,
         dLam: if nf > 0: cast[ptr UncheckedArray[T]](addr f.scratch.dLam[0]) else: nil,
@@ -3723,7 +3879,10 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
       )
       var ctxB = UnifiedPassBCtx[T](
         n: nf, m: f.particleMass, invM: invM, invRho0: invRho0, vol0: vol0, omega: omega,
-        isMultiphase: f.isMultiphase, kernel: f.kernel,
+        isMultiphase: f.isMultiphase,
+        useThermExp: useThermExp,
+        thermVol0: ctxA.thermVol0,
+        kernel: f.kernel,
         pred: ctxA.pred, dx: if nf > 0: cast[ptr UncheckedArray[Vec3[T]]](addr f.scratch.dp[0]) else: nil,
         dLam: ctxA.dLam, pInvMass: ctxA.pInvMass,
         ffOff: ctxA.ffOff, ffIdx: ctxA.ffIdx, sbOff: ctxA.sbOff, sbIdx: ctxA.sbIdx,
@@ -3784,7 +3943,25 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
         f.vel[i] = (f.scratch.pred[i] - f.pos[i]) * invSubDt
         f.pos[i] = f.scratch.pred[i]
 
-    # 6c. Opt-in Thermal/Phase-Change PCG, Monolithic Fluid-Solid Viscosity PCG, or Standalone Rheology PCG
+    # 6c. Shared boundary-masked surface unity gradient, Thermal/Surface-BC PCG & Conservative CSS Marangoni
+    if nf > 0 and (useMar or useSurfBc):
+      computeSurfaceUnityGrad(
+        f, useSlab, pool,
+        hasDyn = dbCount > 0,
+        dbPos = if dbCount > 0: cast[ptr UncheckedArray[Vec3[T]]](addr c.dbPos[0]) else: nil,
+        dbx = if useSlab and dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosX[0]) else: nil,
+        dby = if useSlab and dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosY[0]) else: nil,
+        dbz = if useSlab and dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosZ[0]) else: nil,
+        dbPsi = if dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPsi[0]) else: nil,
+        dbMax = c.dbSlab.maxSlab,
+        dbHasOv = useSlab and dbCount > 0 and c.dbSlab.hasOverflow,
+        dbCnt = if useSlab and dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.counts[0]) else: nil,
+        dbSlab = if useSlab and dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.slab[0]) else: nil,
+        dbOvOff = if useSlab and dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.ovOff[0]) else: nil,
+        dbOvIdx = if useSlab and dbCount > 0 and c.dbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.ovIdx[0]) else: nil,
+        dbOff = if (not useSlab) and dbCount > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.dbOff[0]) else: nil,
+        dbIdx = if (not useSlab) and dbCount > 0 and f.scratch.dbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.dbIdx[0]) else: nil,
+      )
     if nf > 0 and f.hasActiveThermal():
       if c.cfg.enableSolidThermalCoupling and dbCount > 0:
         c.lastCoupledThermalIters = applyCoupledThermalImplicitPcg(c, f, subDt, dbCount, useSlab, pool)
@@ -3795,6 +3972,10 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
     else:
       f.lastThermalIters = 0
       c.lastCoupledThermalIters = 0
+    if nf > 0 and useMar:
+      applyMarangoniCss(f, subDt, useSlab, pool)
+      if dbCount > 0:
+        applyCoupledMarangoniSolidReaction(c, f, softs, arts, subDt, dbCount, useSlab)
 
     let useMonolithicVisc = nf > 0 and c.cfg.enableMonolithicViscosity and dbCount > 0 and f.hasActiveRheology()
     if useMonolithicVisc:

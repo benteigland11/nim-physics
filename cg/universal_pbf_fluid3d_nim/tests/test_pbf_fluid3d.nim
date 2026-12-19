@@ -260,3 +260,54 @@ suite "universal-pbf-fluid3d-nim":
       check relH < (when T is float32: T(1e-5) else: T(1e-13))
     verifyV15[float32]()
     verifyV15[float64]()
+
+  test "v1.6.0 symmetric thermal expansion, CSS Marangoni & stiff Stefan-Boltzmann surface BCs":
+    proc verifyV16[T: SomeFloat]() =
+      let sp = T(0.05)
+      var cfg = defaultPbfConfig[T](sp)
+      cfg.gravity = zeroPbfVec3[T]()
+      var f = initPbfFluid[T](cfg, 64)
+      for ix in -1 .. 1:
+        for iy in -1 .. 1:
+          for iz in -1 .. 1:
+            f.addFluidParticle(pbfVec3(T(ix) * sp * T(0.95), T(iy) * sp * T(0.95), T(iz) * sp * T(0.95)))
+      var tp = defaultPbfThermalPhase[T]()
+      tp.specificHeat = T(500.0)
+      var ts = initPbfThermalState(f, tp, T(300.0))
+      for i in 0 ..< f.pos.len:
+        ts.temp[i] = T(300.0) + T(60.0) * (f.pos[i].x / sp)
+        ts.enthalpy[i] = pbfEnthalpyFromTemp(tp, ts.temp[i])
+      var surf = initPbfSurfaceState[T](f.pos.len)
+
+      # Symmetric thermal expansion momentum conservation
+      var com0 = zeroPbfVec3[T]()
+      for p in f.pos: com0 = com0 + p
+      var bExp = defaultPbfBuoyancy[T]()
+      bExp.kind = pbkThermalExpansion; bExp.beta = T(2e-3); bExp.tRef = T(300.0)
+      applyPbfThermalExpansionIter(f, ts, surf, bExp)
+      var com1 = zeroPbfVec3[T]()
+      for p in f.pos: com1 = com1 + p
+      let tol = when T is float32: T(1e-5) else: T(1e-13)
+      check length(com1 - com0) <= tol
+
+      # Conservative CSS Marangoni linear momentum conservation
+      computePbfSurfaceUnityGrad(f, surf)
+      var mar = defaultPbfMarangoni[T]()
+      mar.enabled = true; mar.sigmaT = T(-2e-3); mar.tRef = T(300.0)
+      applyPbfMarangoniCss(f, ts, surf, mar, T(1e-3))
+      var pSum = zeroPbfVec3[T]()
+      for v in f.vel: pSum = pSum + v * f.particleMass
+      check length(pSum) <= tol
+
+      # Stiff Stefan-Boltzmann radiation stays > T_amb
+      var sbc = defaultPbfThermalSurfaceBc[T]()
+      sbc.enabled = true; sbc.emissivity = T(0.9); sbc.tAmbient = T(300.0)
+      for i in 0 ..< f.pos.len:
+        ts.temp[i] = T(1500.0)
+        ts.enthalpy[i] = pbfEnthalpyFromTemp(tp, T(1500.0))
+      let iters = applyPbfThermalSurfaceBcStep(f, ts, tp, surf, sbc, T(50.0))
+      check iters > 0
+      for i in 0 ..< f.pos.len:
+        check ts.temp[i] > T(300.0)
+    verifyV16[float32]()
+    verifyV16[float64]()

@@ -116,5 +116,31 @@ proc runRheologyTests[T: SomeFloat](label: string) =
       let rLiq = evalThermalViscosity(tvMush, T(280.0), T(1.0))
       check rSol.mu > rLiq.mu * T(100.0) and abs(rSol.extraYield - T(500.0)) < eps and rLiq.extraYield == T(0)
 
+
+    test "v1.2.0 thermal buoyancy, CSS Marangoni & surface thermal BCs":
+      var bB = defaultThermalBuoyancy[T]()
+      bB.kind = tbkBoussinesq; bB.beta = T(2e-3); bB.tRef = T(300.0)
+      let aHot = evalBoussinesqAccel(bB, T(350.0), T(0), T(-9.81), T(0))
+      check aHot.y > T(0.9) and aHot.x == T(0) and aHot.z == T(0)
+
+      var bE = defaultThermalBuoyancy[T]()
+      bE.kind = tbkThermalExpansion; bE.beta = T(1e-3); bE.tRef = T(300.0)
+      let rhoHot = evalThermalRestDensity(bE, T(1000.0), T(400.0))
+      check abs(rhoHot - T(1000.0 / 1.1)) < T(1e-2)
+
+      var mDef = defaultMarangoni[T]()
+      mDef.kind = mkConservativeCss; mDef.sigmaT = T(-1e-3); mDef.tRef = T(300.0)
+      let piTop = evalMarangoniStressTensor(mDef, T(0), T(-500.0), T(0), T(310.0), T(0.0021))
+      check abs(piTop.yy) < eps
+      check piTop.xx < T(0) and abs(piTop.xx - piTop.zz) < eps
+      let piInt = evalMarangoniStressTensor(mDef, T(0), T(-1.0), T(0), T(310.0), T(0.0021))
+      check piInt.xx == T(0) and piInt.yy == T(0) and piInt.zz == T(0)
+
+      var sbc = defaultThermalSurfaceBc[T]()
+      sbc.enabled = true; sbc.hConv = T(50.0); sbc.emissivity = T(0.8); sbc.tAmbient = T(300.0); sbc.surfaceHeatFlux = T(1000.0)
+      let (q, dq) = evalSurfaceHeatFluxJac(sbc, T(1000.0))
+      check abs(q - evalSurfaceHeatFlux(sbc, T(1000.0))) < T(1e-2)
+      check dq > T(50.0)
+
 runRheologyTests[float64]("f64")
 runRheologyTests[float32]("f32")

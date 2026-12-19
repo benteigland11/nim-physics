@@ -75,3 +75,23 @@ suite "universal-fluid-coupling3d-nim":
 
     runCheck[float32]()
     runCheck[float64]()
+
+  test "v1.4.0 dynamic-boundary grad1 masking & equal-and-opposite CSS Marangoni reaction":
+    proc runV14[T: SomeFloat]() =
+      let sp = T(0.05)
+      let h = T(2.1) * sp
+      let rho0 = T(1000.0)
+      let m = rho0 * sp * sp * sp
+      let fPos = fcVec3(T(0), T(0), T(0))
+      var dbPos = @[fcVec3(T(0), -sp, T(0)), fcVec3(T(0), -T(2) * sp, T(0))]
+      var dbPsi = @[m, m]
+      let gMask = evalDynamicBoundaryGrad1Mask(fPos, dbPos, dbPsi, rho0, h)
+      check gMask.y < T(0)
+      let piI = FcSymMat3[T](xx: T(-5.0), yy: T(0), zz: T(-5.0))
+      let (impF, impS) = evalCoupledMarangoniPairImpulse(piI, fcVec3(T(100.0), T(0), T(0)), m, rho0, m, T(0.005))
+      let sumImp = impF + impS
+      let tol = when T is float64: T(1e-15) else: T(1e-7)
+      check length(impF) > T(0)
+      check length(sumImp) <= tol
+    runV14[float32]()
+    runV14[float64]()

@@ -28,3 +28,14 @@ echo &"SymMat3 round-trip: ({x.x:.6f}, {x.y:.6f}, {x.z:.6f})"
 
 let contact = evalMacklinGranularPair(0.0, 0.045, 0.0, 0.01, 0.0, 0.0, 0.05, 1.0, 0.0, 0.5, 0.4)
 echo &"Macklin granular contact: hasContact={contact.hasContact} dp=({contact.dpIx:.5f}, {contact.dpIy:.5f}, {contact.dpIz:.5f})"
+
+var buoy = defaultThermalBuoyancy[float64]()
+buoy.kind = tbkBoussinesq; buoy.beta = 2e-3; buoy.tRef = 300.0
+let aBuoy = evalBoussinesqAccel(buoy, 350.0, 0.0, -9.81, 0.0)
+var mar = defaultMarangoni[float64]()
+mar.kind = mkConservativeCss; mar.sigmaT = -1e-3; mar.tRef = 300.0
+let piSurf = evalMarangoniStressTensor(mar, 0.0, -500.0, 0.0, 310.0, 0.0021)
+var sbc = defaultThermalSurfaceBc[float64]()
+sbc.enabled = true; sbc.hConv = 50.0; sbc.emissivity = 0.85; sbc.tAmbient = 300.0
+let (qSurf, dqNeg) = evalSurfaceHeatFluxJac(sbc, 1000.0)
+echo &"Buoyancy a_y={aBuoy.y:.4f} m/s^2, Marangoni Pi_xx={piSurf.xx:.3f} Pa, SurfaceBC q={qSurf:.1f} W/m^2, dQdTNeg={dqNeg:.2f}"

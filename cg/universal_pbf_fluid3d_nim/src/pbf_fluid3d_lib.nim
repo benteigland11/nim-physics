@@ -3004,3 +3004,306 @@ proc applyPbfThermalImplicitPcg*[T: SomeFloat](
       ts.liquidFrac[i] = st.liquidFrac
     if (not hasLatent) or maxStep <= T(1e-6): break
   totalIters
+
+# ============================================================================
+# v1.6.0: Thermal Buoyancy (Boussinesq + Symmetric Non-Boussinesq Expansion),
+#         Conservative CSS Marangoni & Free-Surface Thermal BCs (Robin/Rad/Flux)
+# ============================================================================
+
+type
+  PbfBuoyancyKind* = enum
+    pbkNone
+    pbkBoussinesq
+    pbkThermalExpansion
+
+  PbfBuoyancyDef*[T: SomeFloat] = object
+    kind*: PbfBuoyancyKind
+    beta*: T
+    tRef*: T
+    minDensityScale*: T
+    maxDensityScale*: T
+
+  PbfMarangoniDef*[T: SomeFloat] = object
+    enabled*: bool
+    sigmaT*: T
+    tRef*: T
+    deltaXi*: T
+    surfaceGradMin*: T
+
+  PbfThermalSurfaceBcDef*[T: SomeFloat] = object
+    enabled*: bool
+    hConv*: T
+    emissivity*: T
+    tAmbient*: T
+    surfaceHeatFlux*: T
+    stefanBoltzmann*: T
+    deltaXi*: T
+    surfaceGradMin*: T
+
+  PbfSymMat3*[T: SomeFloat] = object
+    xx*, xy*, xz*, yy*, yz*, zz*: T
+
+  PbfSurfaceState*[T: SomeFloat] = object
+    grad1*: seq[PbfVec3[T]]
+    delta*: seq[T]
+    marPi*: seq[PbfSymMat3[T]]
+    thermVol0*: seq[T]
+
+func defaultPbfBuoyancy*[T: SomeFloat](): PbfBuoyancyDef[T] =
+  PbfBuoyancyDef[T](kind: pbkNone, beta: T(0), tRef: T(293.15), minDensityScale: T(0.5), maxDensityScale: T(2.0))
+
+func defaultPbfMarangoni*[T: SomeFloat](): PbfMarangoniDef[T] =
+  PbfMarangoniDef[T](enabled: false, sigmaT: T(0), tRef: T(293.15), deltaXi: T(1.0), surfaceGradMin: T(0.05))
+
+func defaultPbfThermalSurfaceBc*[T: SomeFloat](): PbfThermalSurfaceBcDef[T] =
+  PbfThermalSurfaceBcDef[T](
+    enabled: false, hConv: T(0), emissivity: T(0), tAmbient: T(293.15),
+    surfaceHeatFlux: T(0), stefanBoltzmann: T(5.670374419e-8),
+    deltaXi: T(1.0), surfaceGradMin: T(0.05),
+  )
+
+proc initPbfSurfaceState*[T: SomeFloat](n: int): PbfSurfaceState[T] =
+  PbfSurfaceState[T](
+    grad1: newSeq[PbfVec3[T]](n),
+    delta: newSeq[T](n),
+    marPi: newSeq[PbfSymMat3[T]](n),
+    thermVol0: newSeq[T](n),
+  )
+
+func mulPbfSymMat3[T: SomeFloat](m: PbfSymMat3[T]; v: PbfVec3[T]): PbfVec3[T] {.inline.} =
+  pbfVec3(
+    m.xx * v.x + m.xy * v.y + m.xz * v.z,
+    m.xy * v.x + m.yy * v.y + m.yz * v.z,
+    m.xz * v.x + m.yz * v.y + m.zz * v.z,
+  )
+
+proc applyPbfBoussinesqBuoyancy*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; ts: PbfThermalState[T]; buoy: PbfBuoyancyDef[T]; dt: T
+) =
+  ## Applies Boussinesq buoyancy velocity impulse a_b * dt = -beta * (T - tRef) * gravity * dt.
+  if buoy.kind != pbkBoussinesq or buoy.beta == T(0): return
+  let n = f.pos.len
+  for i in 0 ..< n:
+    let s = -buoy.beta * (ts.temp[i] - buoy.tRef) * dt
+    f.vel[i] = f.vel[i] + f.cfg.gravity * s
+
+proc applyPbfThermalExpansionIter*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; ts: PbfThermalState[T]; surf: var PbfSurfaceState[T];
+  buoy: PbfBuoyancyDef[T]; alphaTilde: T = T(0)
+) =
+  ## Runs one symmetric volume-fraction XPBD-PBF iteration with thermally expanded rest volumes
+  ## V_{0,i}(T_i) = V_{0,ref} * clamp(1 + beta*(T_i - tRef), minScale, maxScale) and geometric V_b.
+  ## Exact pairwise linear and angular momentum conservation for non-uniform T_i != T_j.
+  let n = f.pos.len
+  if n == 0 or buoy.kind != pbkThermalExpansion: return
+  if surf.thermVol0.len < n: surf.thermVol0.setLen(n)
+  let sp = f.cfg.particleSpacing
+  let vol0Ref = sp * sp * sp
+  let invM = f.invParticleMass
+  let invRho0Ref = T(1) / f.cfg.restDensity
+  let lo = if buoy.minDensityScale > T(0): buoy.minDensityScale else: T(0.5)
+  let hi = max(lo, if buoy.maxDensityScale > T(0): buoy.maxDensityScale else: T(2.0))
+  for i in 0 ..< n:
+    let sc = clamp(T(1) + buoy.beta * (ts.temp[i] - buoy.tRef), lo, hi)
+    surf.thermVol0[i] = vol0Ref * sc
+
+  if f.scratch.ffOff.len < n + 1: f.reserveFluidScratch(n, max(16, f.staticBoundaryPos.len))
+  f.fluidGrid.rebuildFluidGrid(f.pos)
+  f.fluidGrid.queryFluidNeighbors(f.pos, f.pos, f.kernel.h, true, f.scratch.ffCounts, f.scratch.ffOff, f.scratch.ffIdx)
+  let hasStatic = f.staticBoundaryPos.len > 0
+  if hasStatic:
+    if f.staticGridDirty: f.staticGrid.rebuildFluidGrid(f.staticBoundaryPos); f.staticGridDirty = false
+    f.staticGrid.queryFluidNeighbors(f.pos, f.staticBoundaryPos, f.kernel.h, false, f.scratch.sbCounts, f.scratch.sbOff, f.scratch.sbIdx)
+
+  # Pass A
+  for i in 0 ..< n:
+    let pi = f.pos[i]
+    var phi = surf.thermVol0[i] * f.kernel.wZero
+    var gI = zeroPbfVec3[T]()
+    var sumG = T(0)
+    for e in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]):
+      let j = int(f.scratch.ffIdx[e])
+      if j == i: continue
+      let d = pi - f.pos[j]
+      let r2 = d.x * d.x + d.y * d.y + d.z * d.z
+      if r2 < f.kernel.h2:
+        let r = sqrt(r2)
+        let v0j = surf.thermVol0[j]
+        phi += v0j * evalW(f.kernel, r)
+        let g = evalGradW(f.kernel, d, r) * v0j
+        gI = gI + g
+        sumG += invM * (g.x * g.x + g.y * g.y + g.z * g.z)
+    if hasStatic:
+      for e in int(f.scratch.sbOff[i]) ..< int(f.scratch.sbOff[i + 1]):
+        let b = int(f.scratch.sbIdx[e])
+        let d = pi - f.staticBoundaryPos[b]
+        let r2 = d.x * d.x + d.y * d.y + d.z * d.z
+        if r2 < f.kernel.h2:
+          let r = sqrt(r2)
+          let vb = f.staticBoundaryPsi[b] * invRho0Ref
+          phi += vb * evalW(f.kernel, r)
+          gI = gI + evalGradW(f.kernel, d, r) * vb
+    sumG += invM * (gI.x * gI.x + gI.y * gI.y + gI.z * gI.z)
+    let ci = phi - T(1)
+    if ci <= T(0):
+      f.scratch.dLam[i] = T(0)
+    else:
+      f.scratch.dLam[i] = -ci / (sumG + alphaTilde + f.cfg.relaxationEps)
+
+  # Pass B (symmetric)
+  let omega = f.cfg.jacobiOmega
+  for i in 0 ..< n:
+    let pi = f.pos[i]
+    let dli = f.scratch.dLam[i]
+    let v0i = surf.thermVol0[i]
+    var dp = zeroPbfVec3[T]()
+    for e in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]):
+      let j = int(f.scratch.ffIdx[e])
+      if j == i: continue
+      let symW = dli * surf.thermVol0[j] + f.scratch.dLam[j] * v0i
+      if symW != T(0):
+        let d = pi - f.pos[j]
+        let r2 = d.x * d.x + d.y * d.y + d.z * d.z
+        if r2 < f.kernel.h2:
+          dp = dp + evalGradW(f.kernel, d, sqrt(r2)) * symW
+    if hasStatic and dli != T(0):
+      for e in int(f.scratch.sbOff[i]) ..< int(f.scratch.sbOff[i + 1]):
+        let b = int(f.scratch.sbIdx[e])
+        let d = pi - f.staticBoundaryPos[b]
+        let r2 = d.x * d.x + d.y * d.y + d.z * d.z
+        if r2 < f.kernel.h2:
+          dp = dp + evalGradW(f.kernel, d, sqrt(r2)) * (f.staticBoundaryPsi[b] * invRho0Ref * dli)
+    f.scratch.dp[i] = dp * (omega * invM)
+  for i in 0 ..< n:
+    f.pos[i] = f.pos[i] + f.scratch.dp[i]
+
+proc computePbfSurfaceUnityGrad*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; surf: var PbfSurfaceState[T];
+  xi1: T = T(1.0); gradMin: T = T(0.05)
+) =
+  ## Computes boundary-masked surface unity gradient grad1_i and delta_i = 2*|grad1_i|/xi1.
+  let n = f.pos.len
+  if n == 0: return
+  if surf.grad1.len < n: surf.grad1.setLen(n)
+  if surf.delta.len < n: surf.delta.setLen(n)
+  let sp = f.cfg.particleSpacing
+  let vol0 = sp * sp * sp
+  let invRho0Ref = T(1) / f.cfg.restDensity
+  if f.scratch.ffOff.len < n + 1: f.reserveFluidScratch(n, max(16, f.staticBoundaryPos.len))
+  f.fluidGrid.rebuildFluidGrid(f.pos)
+  f.fluidGrid.queryFluidNeighbors(f.pos, f.pos, f.kernel.h, true, f.scratch.ffCounts, f.scratch.ffOff, f.scratch.ffIdx)
+  let hasStatic = f.staticBoundaryPos.len > 0
+  if hasStatic:
+    if f.staticGridDirty: f.staticGrid.rebuildFluidGrid(f.staticBoundaryPos); f.staticGridDirty = false
+    f.staticGrid.queryFluidNeighbors(f.pos, f.staticBoundaryPos, f.kernel.h, false, f.scratch.sbCounts, f.scratch.sbOff, f.scratch.sbIdx)
+
+  for i in 0 ..< n:
+    let pi = f.pos[i]
+    var g1 = zeroPbfVec3[T]()
+    var rSum = f.particleMass * f.kernel.wZero
+    for e in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]):
+      let j = int(f.scratch.ffIdx[e])
+      if j == i: continue
+      let d = pi - f.pos[j]
+      let r2 = d.x * d.x + d.y * d.y + d.z * d.z
+      if r2 < f.kernel.h2 and r2 > T(1e-24):
+        let r = sqrt(r2)
+        rSum += f.particleMass * evalW(f.kernel, r)
+        g1 = g1 + evalGradW(f.kernel, d, r) * vol0
+    if hasStatic:
+      for e in int(f.scratch.sbOff[i]) ..< int(f.scratch.sbOff[i + 1]):
+        let b = int(f.scratch.sbIdx[e])
+        let d = pi - f.staticBoundaryPos[b]
+        let r2 = d.x * d.x + d.y * d.y + d.z * d.z
+        if r2 < f.kernel.h2 and r2 > T(1e-24):
+          let r = sqrt(r2)
+          rSum += f.staticBoundaryPsi[b] * evalW(f.kernel, r)
+          g1 = g1 + evalGradW(f.kernel, d, r) * (f.staticBoundaryPsi[b] * invRho0Ref)
+    f.scratch.rho[i] = max(rSum, T(0.25) * f.cfg.restDensity)
+    surf.grad1[i] = g1
+    let gLen = sqrt(g1.x * g1.x + g1.y * g1.y + g1.z * g1.z)
+    surf.delta[i] = if gLen * f.kernel.h >= gradMin: (T(2) * gLen) / max(xi1, T(1e-12)) else: T(0)
+
+proc applyPbfMarangoniCss*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; ts: PbfThermalState[T]; surf: var PbfSurfaceState[T];
+  mar: PbfMarangoniDef[T]; dt: T
+) =
+  ## Applies pairwise-antisymmetric Conservative CSS Marangoni velocity impulses.
+  let n = f.pos.len
+  if n == 0 or not mar.enabled or mar.sigmaT == T(0) or dt <= T(0): return
+  if surf.marPi.len < n: surf.marPi.setLen(n)
+  let xi1 = if mar.deltaXi > T(0): mar.deltaXi else: T(1.0)
+  let gMin = if mar.surfaceGradMin > T(0): mar.surfaceGradMin else: T(0.05)
+  for i in 0 ..< n:
+    let g1 = surf.grad1[i]
+    let gLen = sqrt(g1.x * g1.x + g1.y * g1.y + g1.z * g1.z)
+    let dSig = mar.sigmaT * (ts.temp[i] - mar.tRef)
+    if gLen * f.kernel.h < gMin or gLen <= T(1e-24) or dSig == T(0):
+      surf.marPi[i] = PbfSymMat3[T]()
+    else:
+      let invG = T(1) / gLen
+      let nx = -g1.x * invG; let ny = -g1.y * invG; let nz = -g1.z * invG
+      let s = dSig * ((T(2) * gLen) / xi1)
+      surf.marPi[i] = PbfSymMat3[T](
+        xx: s * (T(1) - nx * nx), xy: -s * nx * ny, xz: -s * nx * nz,
+        yy: s * (T(1) - ny * ny), yz: -s * ny * nz, zz: s * (T(1) - nz * nz),
+      )
+  let m0 = f.particleMass
+  for i in 0 ..< n:
+    let pi = f.pos[i]
+    let invRhoI2 = T(1) / (f.scratch.rho[i] * f.scratch.rho[i])
+    var acc = zeroPbfVec3[T]()
+    for e in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]):
+      let j = int(f.scratch.ffIdx[e])
+      if j == i: continue
+      let d = pi - f.pos[j]
+      let r2 = d.x * d.x + d.y * d.y + d.z * d.z
+      if r2 < f.kernel.h2 and r2 > T(1e-24):
+        let gw = evalGradW(f.kernel, d, sqrt(r2))
+        let invRhoJ2 = T(1) / (f.scratch.rho[j] * f.scratch.rho[j])
+        acc = acc + (mulPbfSymMat3(surf.marPi[i], gw) * invRhoI2 + mulPbfSymMat3(surf.marPi[j], gw) * invRhoJ2) * m0
+    f.vel[i] = f.vel[i] + acc * dt
+
+proc applyPbfThermalSurfaceBcStep*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; ts: var PbfThermalState[T]; tp: PbfThermalPhaseDef[T];
+  surf: PbfSurfaceState[T]; sbc: PbfThermalSurfaceBcDef[T]; dt: T
+): int =
+  ## Implicit Newton-Picard step for lumped/surface Robin + Stefan-Boltzmann + flux thermal BCs
+  ## with exact conservative enthalpy commit. Returns max Newton iterations used.
+  let n = f.pos.len
+  if n == 0 or not sbc.enabled or dt <= T(0): return 0
+  let m0 = f.particleMass
+  let vol0 = f.cfg.particleSpacing * f.cfg.particleSpacing * f.cfg.particleSpacing
+  let eps = clamp(sbc.emissivity, T(0), T(1))
+  let taSafe = max(sbc.tAmbient, T(0))
+  let ta4 = taSafe * taSafe * taSafe * taSafe
+  let rTol = when T is float32: T(1e-5) else: T(1e-10)
+  var maxIt = 0
+  for i in 0 ..< n:
+    let di = surf.delta[i]
+    if di <= T(0): continue
+    let h0 = ts.enthalpy[i]
+    var tStar = ts.temp[i]
+    let dtVd = dt * vol0 * di
+    var it = 0
+    while it < 16:
+      inc it
+      let hStar = pbfEnthalpyFromTemp(tp, tStar)
+      let cEff = pbfEvalEnthalpy(tp, hStar).cEff
+      let tSafe = max(tStar, T(0))
+      let t2 = tSafe * tSafe
+      let qSurf = sbc.surfaceHeatFlux + sbc.hConv * (sbc.tAmbient - tStar) + eps * sbc.stefanBoltzmann * (ta4 - t2 * t2)
+      let dqNeg = sbc.hConv + T(4) * eps * sbc.stefanBoltzmann * t2 * tSafe
+      let dti = (-m0 * (hStar - h0) + dtVd * qSurf) / max(m0 * cEff + dtVd * dqNeg, T(1e-30))
+      tStar += dti
+      if abs(dti) <= rTol * max(abs(tStar), T(1)):
+        break
+    if it > maxIt: maxIt = it
+    let tSafe = max(tStar, T(0))
+    let t2 = tSafe * tSafe
+    let qFinal = sbc.surfaceHeatFlux + sbc.hConv * (sbc.tAmbient - tStar) + eps * sbc.stefanBoltzmann * (ta4 - t2 * t2)
+    ts.enthalpy[i] = h0 + (dtVd * qFinal) / m0
+    let st = pbfEvalEnthalpy(tp, ts.enthalpy[i])
+    ts.temp[i] = st.temp
+    ts.liquidFrac[i] = st.liquidFrac
+  maxIt

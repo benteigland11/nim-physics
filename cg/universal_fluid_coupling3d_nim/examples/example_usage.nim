@@ -12,3 +12,7 @@ let binding = buildDeformableSurfaceBinding(verts, tris, 0.105, 1000.0, dskTriCe
 var samplePos: seq[FcVec3[float64]]
 updateDeformableSamplePositions(binding, verts, samplePos)
 echo fmt"Built {binding.triVerts.len} barycentric Akinci samples; Psi[0]={binding.restPsi[0]:.4f} kg"
+
+let piDemo = FcSymMat3[float64](xx: -5.0, yy: 0.0, zz: -5.0)
+let (jF, jS) = evalCoupledMarangoniPairImpulse(piDemo, fcVec3(100.0, 0.0, 0.0), 0.125, 1000.0, 0.125, 0.005)
+echo fmt"CSS Marangoni pair impulse |jF+jS|={length(jF + jS):.3e} N*s"
