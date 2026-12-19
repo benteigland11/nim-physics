@@ -564,6 +564,13 @@ Frozen in `079-slice20-preflight.md` and empirically verified on Nim 2.4.4 (`-d:
 - Empirically verified on Nim 2.4.4 (`f64` & `f32`, ARC, `-ffp-contract=off`): unified $\delta_i = 2|\nabla 1_i|/\Xi_1$ (`0.169%` area accuracy, `7.87e-15` f64 wall masking), §3.8 Robin plate ($L_2 = 1.32\%$ at $L/\Delta x=16$), §3.9 flux (`0.0412 K`), lumped radiation (`0.060%`), stiff $\Delta t=50\text{ s}$ stability (explicit `-2940.9 K` vs implicit `1249.47 K`), solidification enthalpy conservation (`7.47e-16` f64), and caught 3 key implementation traps (`f32` scaled Newton tolerance, geometric $V_b = \psi_b / \rho_{0,\text{ref}}$ in `tbkThermalExpansion` fixing `+16.69% -> +11.59%`, and non-central $O(h)$ CSS torque on asymmetric rigid bodies alongside exact `1.89e-19 N` linear momentum).
 - Audited Cartograph: consolidated Slice 21 upgrade plan for `universal-rheology3d-nim` (v1.2.0), `universal-pbf-fluid3d-nim` (v1.6.0), and `universal-fluid-coupling3d-nim` (v1.4.0).
 
-### Next: Cycle 82 (Slot 2 — Build Slice 21 Pre-Flight Spec Freeze)
-- Audit live `rheology.nim`, `pbf_solver.nim`, and `multiphysics_world.nim` for integration traps (Morton permutation of thermal/surface fields, `ContigSlab + Simd4` vs CSR parity for $\nabla 1_i$ and Marangoni CSS, lazy zero-alloc scratch for `surfGrad1` and `marPi`, `applyCoupledThermalImplicitPcg` Robin/radiation diagonal sync).
-- Run a combined end-to-end Nim pre-flight prototype (`f32` & `f64`, ARC & ORC, `T=1..8`, `0.00 allocs/step`) and freeze exact Build Slice 21 APIs & gates (`TB-1..3`, `MG-1..4`, `TBC-1..4`) for Cycle 83 (Slot 3).
+## Done: Cycle 82 (Slot 2) — Build Slice 21 Pre-Flight Spec Freeze (`083-slice21-preflight.md`)
+
+- Audited live `rheology.nim`, `pbf_solver.nim`, and `multiphysics_world.nim`, catching 11 concrete integration traps (most critically: reconciling the Cycle 80 two-surface vs Cycle 81 single-surface 2× factor to unified $\delta_i = 2|\nabla 1_i|/\Xi_1$, and deriving symmetric volume-fraction Pass B for `tbkThermalExpansion` cutting non-uniform droplet `|dP|` from `2.098e-04` to `4.277e-19` f64 / `2.579e-10` f32).
+- Verified combined end-to-end Nim prototype (`vault/prototypes/cycle82_slice21_preflight_proto.nim`) on Nim 2.4.4 (`f64` & `f32`, ARC, `-ffp-contract=off`): single-free-surface area err `0.239%`, exact `T=1==T=4` bitwise hashes, coupled fluid–rigid CSS Marangoni `|sum F| = 2.777e-18 N` (`f64`) / `1.948e-09 N` (`f32`), and 2-iter radiation Newton–Picard convergence with exact `f32`/`f64` `T_mean` parity.
+- Froze Build Slice 21 APIs, `TB-1..3` / `MG-1..4` / `TBC-1..4` verification gates, and Cartograph upgrade plan (`universal-rheology3d-nim` v1.2.0, `universal-pbf-fluid3d-nim` v1.6.0, `universal-fluid-coupling3d-nim` v1.4.0).
+
+### Next: Cycle 83 (Slot 3 — Build Slice 21 Implementation)
+- Implement frozen Slice 21 vertical slice into `src/nim_physics/fluid/{rheology,pbf_solver,multiphysics_world}.nim` and `tests/test_slice21.nim`.
+- Run full `nimble test` across `f64` & `f32`, ARC & ORC, verifying all `TB-1..3`, `MG-1..4`, `TBC-1..4` gates, `0.00 allocs/step`, and `T=1==T=4` bitwise determinism.
+- Upgrade, validate (`cartograph validate`), and check in (`cartograph checkin`) `universal-rheology3d-nim` v1.2.0, `universal-pbf-fluid3d-nim` v1.6.0, and `universal-fluid-coupling3d-nim` v1.4.0.
