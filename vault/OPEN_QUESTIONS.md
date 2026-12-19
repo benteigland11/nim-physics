@@ -597,3 +597,11 @@ Answered in `062-hydrodynamic-viscosity-surface-tension-and-solid-unification.md
 
 ### Next: Cycle 70 (Slot 2 — Build Slice 18 Pre-Flight Spec Freeze) → Build Slice 18 (Cycle 71)
 - Audit live `pbf_solver.nim` and `multiphysics_world.nim` for integration traps, freeze exact Slice 18 APIs (`FluidPhaseDef[T]`, multiphase `PbfFluidSystem[T]`, All-Paradigm CFL in `MultiPhysicsCoupler[T]`, `ContigSlab+Simd4` unified Pass A/B, `universal-pbf-fluid3d-nim` v1.3.0), and verify composed pre-flight prototype against live `src/nim_physics`.
+
+### Done: Cycle 70 (Slot 2 — Pre-Flight Spec Freeze, `071-slice18-preflight.md`)
+- Audited live `pbf_solver.nim` and `multiphysics_world.nim`, catching & resolving 8 concrete integration traps (static SoA refresh, `dbSlab`/`ffSlab` reaction & hydro loops, multiphase `rho[i]` & `fluidPressureAt` units, per-particle boundary viscosity/adhesion, cached local radii for All-Paradigm CFL, zero-alloc multiphase Morton scratch, and single-phase hash parity).
+- Verified composed pre-flight prototype (`vault/prototypes/cycle70_slice18_preflight.nim`) against live `src/nim_physics` across SSE2 ARC, AVX2 ARC, SSE2 ORC, and `-d:nimAllocStats` (`0.00 allocs/step`, exact `serial == T1 == T4 == T8` & `SSE2 == AVX2 == ORC` hashes).
+- Froze exact Build Slice 18 APIs, `MP-1..MP-8` / `CFL-1..CFL-4` / `MP-SLAB-1..3` test gates, and `universal-pbf-fluid3d-nim` `v1.3.0` upgrade plan.
+
+### Next: Cycle 71 (Slot 3 — Build Slice 18 Implementation)
+- Implement frozen Build Slice 18 spec in `src/nim_physics/fluid/{pbf_solver,multiphysics_world}.nim`, add `tests/test_slice18_multiphase_cfl_slab.nim`, verify all 19/19 `nimble test` suites + ARC/ORC + `-d:nimAllocStats`, and upgrade/validate/check-in `universal-pbf-fluid3d-nim` `v1.3.0`.
