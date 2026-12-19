@@ -529,3 +529,15 @@ Answered in `078-thermal-phase-change-sph-and-articulation-precond.md`:
   2. Dynamic-boundary Macklin (2014) granular Coulomb friction with `1/nContacts` Jacobi averaging,
   3. Thermal / phase-change SPH rheology (Cleary–Monaghan $\Delta T$-PCG, conservative Newton–Picard latent-heat enthalpy PCG, two-way fluid–solid heat transfer, and Arrhenius/VFT/mushy-zone $\mu(T, f_l)$).
 - Run a combined end-to-end Nim prototype (`f32` & `f64`, `--mm:arc`, `-ffp-contract=off`) verifying all Slice 20 subsystems together before Cycle 79 implementation.
+
+## Done: Cycle 78 (Slot 2) — Build Slice 20 Pre-Flight Spec Freeze
+
+Frozen in `079-slice20-preflight.md` and empirically verified on Nim 2.4.4 (`-d:release --mm:arc` & `--mm:orc`, `-ffp-contract=off`, `float32` & `float64`) via `vault/prototypes/slice20_preflight_verify.nim`:
+- Audited live `rheology.nim`, `pbf_solver.nim`, `multiphysics_world.nim`, `arena.nim`, `spatial.nim`, and `articulation.nim`, catching 7 integration traps (reconstructing rigid $\mathbf{I}_{w,r}$ from `sim.rot` + `invInertiaBody`, skipping standalone rheology & Step 8 `doVisc` when monolithic viscosity is active, thermal Morton-sort permutation & conditional golden-hash preservation, live `transformInertiaToParent`/`Mat3.cols` APIs, `ajFixed`+`armature`+`floatingBase` CRBA assembly without ARC closure captures, pinned soft-vertex exclusion, and 64-element chunk dot reductions).
+- Verified CRBA assembly (`asmErr <= 3.553e-14` f64 / `1.144e-5` f32), thermal $\Delta T$-PCG + coupled solid (`|dE|/E = 0.000e+00`, `dmpViol = 0.000e+00`, bitwise-exact `ser==par`), and enthalpy/mushy-zone `>1.8e5×` viscosity contrast.
+- Froze Slice 20 public APIs, zero-alloc SoA scratch layouts, `MV-1..4`, `DG-1..2`, `TH-1..3` gates, and Cartograph upgrade plan.
+
+### Next: Cycle 79 (Slot 3 — Build Slice 20 Implementation)
+- Implement frozen Slice 20 spec across `src/nim_physics/fluid/{rheology,pbf_solver,multiphysics_world}.nim` and `tests/test_slice20.nim`.
+- Verify all 20 `nimble test` suites (`MV-1..4`, `DG-1..2`, `TH-1..3` + all 19 existing suites) across `float32`/`float64`, Debug/Release, ARC & ORC with `0.00 allocs/step` and bitwise-exact `T=1..8`.
+- Upgrade, validate, and check in Cartograph widgets: `universal-rheology3d-nim` v1.1.0, `universal-pbf-fluid3d-nim` v1.5.0, and `universal-fluid-coupling3d-nim` v1.3.0.
