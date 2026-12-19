@@ -85,5 +85,36 @@ proc runRheologyTests[T: SomeFloat](label: string) =
       let b = evalMacklinGranularPair(T(0), T(-0.04), T(0), T(-0.02), T(0), T(0), T(0.05), T(1), T(1), T(0.5), T(0.4))
       check abs(a.dpIx + b.dpIx) < eps and abs(a.dpIy + b.dpIy) < eps
 
+    test "Thermal conductance, enthalpy & thermal viscosity":
+      # Cleary-Monaghan harmonic-mean conductance
+      check abs(clearyConductance(T(10.0), T(10.0)) - T(20.0)) < eps
+      check abs(clearyConductance(T(1.0), T(100.0)) - clearyConductance(T(100.0), T(1.0))) < eps
+      check clearyConductance(T(0.0), T(10.0)) == T(0)
+
+      # Voller-Prakash conservative enthalpy roundtrip across solid/mushy/liquid
+      var tp = defaultThermalPhase[T]()
+      tp.enabled = true; tp.specificHeat = T(2000.0); tp.latentHeat = T(100000.0)
+      tp.tSolidus = T(272.0); tp.tLiquidus = T(274.0)
+      let stS = evalEnthalpyState(tp, enthalpyFromTemp(tp, T(260.0)))
+      let stM = evalEnthalpyState(tp, enthalpyFromTemp(tp, T(273.0)))
+      let stL = evalEnthalpyState(tp, enthalpyFromTemp(tp, T(290.0)))
+      check abs(stS.temp - T(260.0)) < T(1e-3) and stS.liquidFrac == T(0)
+      check abs(stM.temp - T(273.0)) < T(1e-3) and abs(stM.liquidFrac - T(0.5)) < T(1e-3)
+      check abs(stL.temp - T(290.0)) < T(1e-3) and stL.liquidFrac == T(1)
+
+      # Arrhenius, VFT, and Carman-Kozeny mushy-zone viscosity
+      var tvArr = defaultThermalVisc[T]()
+      tvArr.kind = tvkArrhenius; tvArr.muRef = T(1.0); tvArr.tRef = T(300.0); tvArr.activationTemp = T(6000.0); tvArr.muMax = T(1e6)
+      let muHot = evalThermalViscosity(tvArr, T(600.0), T(1.0)).mu
+      let muCold = evalThermalViscosity(tvArr, T(250.0), T(1.0)).mu
+      check muCold > muHot * T(1e4)
+
+      var tvMush = defaultThermalVisc[T]()
+      tvMush.kind = tvkMushyZone; tvMush.muRef = T(0.01); tvMush.tRef = T(274.0)
+      tvMush.mushyFactor = T(100.0); tvMush.mushyYieldMax = T(500.0); tvMush.muMax = T(1e4)
+      let rSol = evalThermalViscosity(tvMush, T(260.0), T(0.0))
+      let rLiq = evalThermalViscosity(tvMush, T(280.0), T(1.0))
+      check rSol.mu > rLiq.mu * T(100.0) and abs(rSol.extraYield - T(500.0)) < eps and rLiq.extraYield == T(0)
+
 runRheologyTests[float64]("f64")
 runRheologyTests[float32]("f32")

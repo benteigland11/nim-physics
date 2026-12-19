@@ -537,7 +537,17 @@ Frozen in `079-slice20-preflight.md` and empirically verified on Nim 2.4.4 (`-d:
 - Verified CRBA assembly (`asmErr <= 3.553e-14` f64 / `1.144e-5` f32), thermal $\Delta T$-PCG + coupled solid (`|dE|/E = 0.000e+00`, `dmpViol = 0.000e+00`, bitwise-exact `ser==par`), and enthalpy/mushy-zone `>1.8e5×` viscosity contrast.
 - Froze Slice 20 public APIs, zero-alloc SoA scratch layouts, `MV-1..4`, `DG-1..2`, `TH-1..3` gates, and Cartograph upgrade plan.
 
-### Next: Cycle 79 (Slot 3 — Build Slice 20 Implementation)
+## Done: Cycle 79 (Slot 3) — Build Slice 20 (`080-slice20-build-results.md`)
+
+- Implemented and verified all Slice 20 subsystems across `rheology.nim`, `pbf_solver.nim`, `multiphysics_world.nim`, and `tests/test_slice20.nim` (all 20 test suites passing under Debug, Release ARC, and Release ORC; `(allocCount: 0, deallocCount: 0)`; bitwise `ser==T1==T4==T8`).
+- Upgraded, validated, and checked in `universal-rheology3d-nim` (v1.1.0), `universal-pbf-fluid3d-nim` (v1.5.0), and `universal-fluid-coupling3d-nim` (v1.3.0).
+
+### Next Queue (Cycle 80+ -> Build Slice 21 Candidates)
+- **Thermal buoyancy (Boussinesq / variable-density natural convection) & Marangoni thermocapillary surface flow** (Rayleigh–Bénard / differentially-heated cavity benchmark).
+- **3D MLS-MPM (Moving Least Squares Material Point Method)** elastoplastic continuum module (snow, sand, metal, Neo-Hookean/Drucker-Prager/von Mises) coupled into `MultiPhysicsWorld`.
+- **SIMD / Multi-threaded Performance Benchmark Suite & Hot-Path Profiling** across Rigid, Articulation, Soft, PBF Fluid, and Coupled MultiPhysics scenes.
+
+### Archived Plan: Cycle 79 (Slot 3 — Build Slice 20 Implementation)
 - Implement frozen Slice 20 spec across `src/nim_physics/fluid/{rheology,pbf_solver,multiphysics_world}.nim` and `tests/test_slice20.nim`.
 - Verify all 20 `nimble test` suites (`MV-1..4`, `DG-1..2`, `TH-1..3` + all 19 existing suites) across `float32`/`float64`, Debug/Release, ARC & ORC with `0.00 allocs/step` and bitwise-exact `T=1..8`.
 - Upgrade, validate, and check in Cartograph widgets: `universal-rheology3d-nim` v1.1.0, `universal-pbf-fluid3d-nim` v1.5.0, and `universal-fluid-coupling3d-nim` v1.3.0.

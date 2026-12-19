@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-fluid-coupling3d-nim",
     "name": "Fluid Coupling3D",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "domain": "universal",
     "tags": [
       "fluid-coupling",
@@ -12,7 +12,7 @@
       "3d-simulation"
     ]
   },
-  "description": "Pure-Nim, zero-dependency generic 3D barycentric Akinci deformable surface sampler, tetrahedral boundary face extractor, shared-vertex generalized inverse mass evaluator, canonical momentum-conserving reaction reducer, persistent Soft-Articulation contact warm-start two-pointer merge with Hertz-capped Baumgarte & dtRatio, and unified multiphase Cleary XSPH + Akinci cohesion pairwise kernel over float32/float64.",
+  "description": "Pure-Nim, zero-dependency generic 3D fluid-solid coupling library over float32/float64: barycentric Akinci deformable surface sampler, tetrahedral boundary face extractor, shared-vertex generalized inverse mass evaluator, canonical momentum-conserving reaction reducer, persistent Soft-Articulation contact warm-start merge, unified multiphase Cleary XSPH + Akinci cohesion kernel, dense SPD Cholesky solver for CRBA effective mass preconditioning, Cleary-Monaghan symmetric fluid-solid thermal conductance, and momentum-conserving dynamic-boundary Macklin granular friction.",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -20,7 +20,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-19T15:05:16.234202+00:00",
+    "validated_at": "2026-12-19T19:20:22.145373+00:00",
     "runtime": "nim 2.4.4"
   }
 }

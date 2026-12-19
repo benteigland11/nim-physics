@@ -517,3 +517,97 @@ func computeUnifiedMpXsphCohesionDv*[T: SomeFloat](
         let sc = -gammaIJ * mj * cVal * subDt / r
         dv = dv + xij * sc
   dv
+
+
+# ============================================================================
+# Slice 20: Dense SPD Cholesky, 6x6 Block Cholesky & Coupled Thermal / Granular
+# ============================================================================
+
+proc factorDenseCholeskyFc*[T: SomeFloat](
+  a: openArray[T]; n: int; lOut: var seq[T]
+): bool =
+  ## In-place dense lower-triangular Cholesky factorization L * L^T = A (row-major n x n)
+  ## for SPD matrices such as articulated CRBA effective mass matrices M_eff.
+  if lOut.len < n * n:
+    lOut.setLen(n * n)
+  for idx in 0 ..< n * n:
+    lOut[idx] = T(0)
+  for i in 0 ..< n:
+    for j in 0 .. i:
+      var s = a[i * n + j]
+      for k in 0 ..< j:
+        s -= lOut[i * n + k] * lOut[j * n + k]
+      if i == j:
+        if s <= T(1e-24):
+          return false
+        lOut[i * n + j] = sqrt(s)
+      else:
+        lOut[i * n + j] = s / lOut[j * n + j]
+  true
+
+proc solveDenseCholeskyFc*[T: SomeFloat](
+  l: openArray[T]; n: int; rhs: openArray[T]; xOut: var seq[T]
+) =
+  ## Solves (L * L^T) * x = rhs via forward + backward substitution.
+  if xOut.len < n:
+    xOut.setLen(n)
+  for i in 0 ..< n:
+    var s = rhs[i]
+    for k in 0 ..< i:
+      s -= l[i * n + k] * xOut[k]
+    xOut[i] = s / l[i * n + i]
+  for i in countdown(n - 1, 0):
+    var s = xOut[i]
+    for k in i + 1 ..< n:
+      s -= l[k * n + i] * xOut[k]
+    xOut[i] = s / l[i * n + i]
+
+func clearyPairThermalCoeffFc*[T: SomeFloat](
+  mI, mJ, rhoI, rhoJ, kI, kJ, rDotGradW, r2, h: T
+): T {.inline.} =
+  ## Symmetric Cleary-Monaghan (1999) pairwise thermal conductance coefficient
+  ## G_ij >= 0 (W/K) for implicit Delta-T PCG heat transfer between fluid and solid nodes.
+  let s = kI + kJ
+  if s <= T(0) or kI <= T(0) or kJ <= T(0) or rhoI <= T(0) or rhoJ <= T(0):
+    return T(0)
+  let kHarm = T(4) * kI * kJ / s
+  let denom = r2 + T(0.01) * h * h
+  let g = (mI * mJ) / (rhoI * rhoJ) * kHarm * (-rDotGradW) / denom
+  if g > T(0): g else: T(0)
+
+func evalDynamicBoundaryGranularPairFc*[T: SomeFloat](
+  dx, dy, dz: T;
+  relDx, relDy, relDz: T;
+  wFluid, wSolid, dGrain, muStatic, muKinetic: T;
+): tuple[hasContact: bool; dpFx, dpFy, dpFz, dpSx, dpSy, dpSz: T] {.inline.} =
+  ## Momentum-conserving Macklin (2014) Eq. (23)-(24) pairwise hard-sphere contact +
+  ## static/kinetic Coulomb tangential friction between a fluid grain and a dynamic
+  ## solid boundary particle. Satisfies dp_F / wFluid + dp_S / wSolid = 0.
+  let d2 = dGrain * dGrain
+  let r2 = dx * dx + dy * dy + dz * dz
+  if r2 <= T(1e-20) or r2 >= d2:
+    return (false, T(0), T(0), T(0), T(0), T(0), T(0))
+  let wSum = wFluid + wSolid
+  if wSum <= T(1e-24):
+    return (false, T(0), T(0), T(0), T(0), T(0), T(0))
+  let dist = sqrt(r2)
+  let invDist = T(1) / dist
+  let nx = dx * invDist; let ny = dy * invDist; let nz = dz * invDist
+  let pen = dGrain - dist
+  let dpn = pen / wSum
+  let fracF = wFluid / wSum
+  let fracS = wSolid / wSum
+  var dpFx = nx * (wFluid * dpn); var dpFy = ny * (wFluid * dpn); var dpFz = nz * (wFluid * dpn)
+  var dpSx = -nx * (wSolid * dpn); var dpSy = -ny * (wSolid * dpn); var dpSz = -nz * (wSolid * dpn)
+  let rn = relDx * nx + relDy * ny + relDz * nz
+  let tx = relDx - rn * nx; let ty = relDy - rn * ny; let tz = relDz - rn * nz
+  let tLen = sqrt(tx * tx + ty * ty + tz * tz)
+  if tLen > T(1e-12) and muStatic > T(0):
+    if tLen < muStatic * pen:
+      dpFx -= tx * fracF; dpFy -= ty * fracF; dpFz -= tz * fracF
+      dpSx += tx * fracS; dpSy += ty * fracS; dpSz += tz * fracS
+    else:
+      let sc = min(muKinetic * pen / tLen, T(1))
+      dpFx -= tx * (sc * fracF); dpFy -= ty * (sc * fracF); dpFz -= tz * (sc * fracF)
+      dpSx += tx * (sc * fracS); dpSy += ty * (sc * fracS); dpSz += tz * (sc * fracS)
+  (true, dpFx, dpFy, dpFz, dpSx, dpSy, dpSz)

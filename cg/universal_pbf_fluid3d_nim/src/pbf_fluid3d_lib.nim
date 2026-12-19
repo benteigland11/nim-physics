@@ -2799,3 +2799,208 @@ func fluidStateHash*[T: SomeFloat](f: PbfFluidSystem[T]): uint64 =
       hashFloat(h, f.vel[i].y)
       hashFloat(h, f.vel[i].z)
   h
+
+
+# ============================================================================
+# Slice 20 (v1.5.0): Implicit Cleary-Monaghan Delta-T PCG + Voller-Prakash Latent Heat
+# ============================================================================
+
+type
+  PbfThermalPhaseDef*[T: SomeFloat] = object
+    conductivity*: T       ## Thermal conductivity k (W/(m*K))
+    specificHeat*: T       ## Specific heat c_p (J/(kg*K))
+    latentHeat*: T         ## Specific latent heat L (J/kg), 0 = sensible only
+    tSolidus*: T           ## Solidus temperature T_s (K)
+    tLiquidus*: T          ## Liquidus temperature T_l (K)
+
+  PbfThermalState*[T: SomeFloat] = object
+    temp*: seq[T]          ## Particle temperatures T_i (K)
+    enthalpy*: seq[T]      ## Particle specific enthalpies H_i (J/kg)
+    liquidFrac*: seq[T]    ## Particle liquid fractions f_l in [0, 1]
+    dT*, r*, z*, p*, ap*, invDiag*, cEff*, hOld*, tBase*: seq[T]
+
+func defaultPbfThermalPhase*[T: SomeFloat](): PbfThermalPhaseDef[T] =
+  PbfThermalPhaseDef[T](
+    conductivity: T(0.6),
+    specificHeat: T(4184.0),
+    latentHeat: T(0),
+    tSolidus: T(272.0),
+    tLiquidus: T(274.0),
+  )
+
+func pbfEnthalpyFromTemp*[T: SomeFloat](tp: PbfThermalPhaseDef[T]; temp: T): T {.inline.} =
+  let cp = max(tp.specificHeat, T(1e-12))
+  if tp.latentHeat <= T(0) or tp.tLiquidus <= tp.tSolidus:
+    return cp * temp
+  let fl = clamp((temp - tp.tSolidus) / (tp.tLiquidus - tp.tSolidus), T(0), T(1))
+  cp * temp + tp.latentHeat * fl
+
+func pbfEvalEnthalpy*[T: SomeFloat](
+  tp: PbfThermalPhaseDef[T]; H: T
+): tuple[temp, liquidFrac, cEff: T] {.inline.} =
+  let cp = max(tp.specificHeat, T(1e-12))
+  if tp.latentHeat <= T(0) or tp.tLiquidus <= tp.tSolidus:
+    return (H / cp, T(1), cp)
+  let hS = cp * tp.tSolidus
+  let hL = cp * tp.tLiquidus + tp.latentHeat
+  if H <= hS: (H / cp, T(0), cp)
+  elif H >= hL: ((H - tp.latentHeat) / cp, T(1), cp)
+  else:
+    let dT = tp.tLiquidus - tp.tSolidus
+    let fl = (H - hS) / (hL - hS)
+    (tp.tSolidus + fl * dT, fl, cp + tp.latentHeat / dT)
+
+proc initPbfThermalState*[T: SomeFloat](
+  f: PbfFluidSystem[T]; tp: PbfThermalPhaseDef[T]; initTemp: T
+): PbfThermalState[T] =
+  let n = f.pos.len
+  result.temp = newSeq[T](n)
+  result.enthalpy = newSeq[T](n)
+  result.liquidFrac = newSeq[T](n)
+  let h0 = pbfEnthalpyFromTemp(tp, initTemp)
+  let st = pbfEvalEnthalpy(tp, h0)
+  for i in 0 ..< n:
+    result.temp[i] = st.temp
+    result.enthalpy[i] = h0
+    result.liquidFrac[i] = st.liquidFrac
+
+proc applyPbfThermalImplicitPcg*[T: SomeFloat](
+  f: var PbfFluidSystem[T];
+  ts: var PbfThermalState[T];
+  tp: PbfThermalPhaseDef[T];
+  dt: T;
+  maxIters = 60;
+  tol = T(1e-9);
+  maxLatentIters = 8;
+): int =
+  ## Unconditionally-stable implicit Cleary-Monaghan (1999) heat conduction in Delta-T
+  ## increment form + Voller-Prakash (1987) conservative Newton-Picard latent-heat loop.
+  ## Preserves the Discrete Maximum Principle (M-matrix) and exact total enthalpy.
+  let n = f.pos.len
+  if n == 0 or dt <= T(0) or tp.conductivity <= T(0): return 0
+  let h = f.kernel.h
+  let epsH2 = T(0.01) * h * h
+  let rho0 = f.cfg.restDensity
+  let sp = f.cfg.particleSpacing; let m0 = rho0 * sp * sp * sp
+
+  # Build fluid neighbor list on current positions
+  if f.fluidGrid.tableSize < n * 2:
+    f.fluidGrid = initFluidHashGrid[T](h, n)
+  f.fluidGrid.rebuildFluidGrid(f.pos.toOpenArray(0, n - 1))
+  f.fluidGrid.queryFluidNeighbors(f.pos.toOpenArray(0, n - 1), f.pos.toOpenArray(0, n - 1), h, true, f.scratch.ffCounts, f.scratch.ffOff, f.scratch.ffIdx)
+  if f.scratch.rho.len < n: f.scratch.rho.setLen(n)
+  for i in 0 ..< n:
+    var r = m0 * f.kernel.wZero
+    for k in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]):
+      let j = int(f.scratch.ffIdx[k])
+      if j == i: continue
+      let d = f.pos[i] - f.pos[j]
+      let r2 = d.x * d.x + d.y * d.y + d.z * d.z
+      if r2 < f.kernel.h2: r += m0 * evalW(f.kernel, sqrt(r2))
+    f.scratch.rho[i] = max(r, rho0 * T(0.5))
+
+  if ts.dT.len < n:
+    ts.dT.setLen(n); ts.r.setLen(n); ts.z.setLen(n); ts.p.setLen(n)
+    ts.ap.setLen(n); ts.invDiag.setLen(n); ts.cEff.setLen(n)
+    ts.hOld.setLen(n); ts.tBase.setLen(n)
+  for i in 0 ..< n:
+    ts.hOld[i] = ts.enthalpy[i]
+    ts.tBase[i] = ts.temp[i]
+
+  let hasLatent = tp.latentHeat > T(0) and tp.tLiquidus > tp.tSolidus
+  let nOuter = if hasLatent: max(1, maxLatentIters) else: 1
+  var totalIters = 0
+
+  for outer in 0 ..< nOuter:
+    var bNorm2 = T(0)
+    for i in 0 ..< n:
+      let st = pbfEvalEnthalpy(tp, ts.enthalpy[i])
+      ts.cEff[i] = st.cEff
+      let rhoI = f.scratch.rho[i]
+      var diag = m0 * st.cEff
+      var rhs = m0 * (ts.hOld[i] - ts.enthalpy[i])
+      for k in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]):
+        let j = int(f.scratch.ffIdx[k])
+        if j == i: continue
+        let d = f.pos[i] - f.pos[j]
+        let r2 = d.x * d.x + d.y * d.y + d.z * d.z
+        if r2 <= T(1e-20) or r2 >= f.kernel.h2: continue
+        let rLen = sqrt(r2)
+        let gW = evalGradW(f.kernel, d, rLen)
+        let rDotG = d.x * gW.x + d.y * gW.y + d.z * gW.z
+        if rDotG >= T(0): continue
+        let gIJ = (m0 * m0) / (rhoI * f.scratch.rho[j]) * (T(2) * tp.conductivity) * (-rDotG) / (r2 + epsH2)
+        diag += dt * gIJ
+        rhs += dt * gIJ * (ts.temp[j] - ts.temp[i])
+      ts.invDiag[i] = if diag > T(1e-24): T(1) / diag else: T(0)
+      ts.dT[i] = T(0)
+      ts.r[i] = rhs
+      ts.z[i] = rhs * ts.invDiag[i]
+      ts.p[i] = ts.z[i]
+      bNorm2 += rhs * rhs
+
+    let tol2 = tol * tol * max(bNorm2, T(1e-24))
+    var rzOld = T(0)
+    for i in 0 ..< n: rzOld += ts.r[i] * ts.z[i]
+    for it in 0 ..< maxIters:
+      var r2Sum = T(0)
+      for i in 0 ..< n: r2Sum += ts.r[i] * ts.r[i]
+      if r2Sum <= tol2 or rzOld <= T(1e-36): break
+      inc totalIters
+      var pAp = T(0)
+      for i in 0 ..< n:
+        let rhoI = f.scratch.rho[i]
+        let pi = ts.p[i]
+        var ax = m0 * ts.cEff[i] * pi
+        for k in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]):
+          let j = int(f.scratch.ffIdx[k])
+          if j == i: continue
+          let d = f.pos[i] - f.pos[j]
+          let r2 = d.x * d.x + d.y * d.y + d.z * d.z
+          if r2 <= T(1e-20) or r2 >= f.kernel.h2: continue
+          let rLen = sqrt(r2)
+          let gW = evalGradW(f.kernel, d, rLen)
+          let rDotG = d.x * gW.x + d.y * gW.y + d.z * gW.z
+          if rDotG >= T(0): continue
+          let gIJ = (m0 * m0) / (rhoI * f.scratch.rho[j]) * (T(2) * tp.conductivity) * (-rDotG) / (r2 + epsH2)
+          ax += dt * gIJ * (pi - ts.p[j])
+        ts.ap[i] = ax
+        pAp += pi * ax
+      if pAp <= T(1e-36): break
+      let alpha = rzOld / pAp
+      var rzNew = T(0)
+      for i in 0 ..< n:
+        ts.dT[i] += alpha * ts.p[i]
+        ts.r[i] -= alpha * ts.ap[i]
+        ts.z[i] = ts.r[i] * ts.invDiag[i]
+        rzNew += ts.r[i] * ts.z[i]
+      let beta = rzNew / rzOld
+      for i in 0 ..< n: ts.p[i] = ts.z[i] + beta * ts.p[i]
+      rzOld = rzNew
+
+    var maxStep = T(0)
+    for i in 0 ..< n:
+      ts.tBase[i] = ts.temp[i] + ts.dT[i]
+      maxStep = max(maxStep, abs(ts.dT[i]))
+    # Exact conservative enthalpy flux update
+    for i in 0 ..< n:
+      let rhoI = f.scratch.rho[i]
+      var flux = T(0)
+      for k in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]):
+        let j = int(f.scratch.ffIdx[k])
+        if j == i: continue
+        let d = f.pos[i] - f.pos[j]
+        let r2 = d.x * d.x + d.y * d.y + d.z * d.z
+        if r2 <= T(1e-20) or r2 >= f.kernel.h2: continue
+        let rLen = sqrt(r2)
+        let gW = evalGradW(f.kernel, d, rLen)
+        let rDotG = d.x * gW.x + d.y * gW.y + d.z * gW.z
+        if rDotG >= T(0): continue
+        let gIJ = (m0 * m0) / (rhoI * f.scratch.rho[j]) * (T(2) * tp.conductivity) * (-rDotG) / (r2 + epsH2)
+        flux += dt * gIJ * (ts.tBase[j] - ts.tBase[i])
+      ts.enthalpy[i] = ts.hOld[i] + flux / m0
+      let st = pbfEvalEnthalpy(tp, ts.enthalpy[i])
+      ts.temp[i] = st.temp
+      ts.liquidFrac[i] = st.liquidFrac
+    if (not hasLatent) or maxStep <= T(1e-6): break
+  totalIters

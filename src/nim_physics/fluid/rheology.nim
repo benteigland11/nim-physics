@@ -208,3 +208,134 @@ func evalMacklinGranularPair*[T: SomeFloat](
       dpz -= tz * s
 
   (true, dpx, dpy, dpz)
+
+# ============================================================================
+# Thermal & Phase-Change SPH Rheology Primitives (Build Slice 20)
+# ============================================================================
+
+type
+  ThermalViscKind* = enum
+    tvkNone          ## No thermal viscosity modulation (default)
+    tvkArrhenius     ## mu(T) = muRef * exp(activationTemp * (1/T - 1/tRef))
+    tvkVft           ## mu(T) = muRef * exp(activationTemp / max(T - vftT0, 1.0))
+    tvkMushyZone     ## Carman-Kozeny mushy-zone viscosity + solid yield stress tauY_s * (1 - fl)
+
+  ThermalPhaseDef*[T: SomeFloat] = object
+    enabled*: bool         ## Default: false (zero overhead when disabled)
+    conductivity*: T       ## Thermal conductivity k (W/(m*K))
+    specificHeat*: T       ## Specific heat capacity c_p (J/(kg*K))
+    latentHeat*: T         ## Specific latent heat L (J/kg), 0 = sensible heat only
+    tSolidus*: T           ## Solidus temperature T_s (K)
+    tLiquidus*: T          ## Liquidus temperature T_l (K), > tSolidus when latentHeat > 0
+    tRef*: T               ## Reference initial temperature (K)
+
+  ThermalViscDef*[T: SomeFloat] = object
+    kind*: ThermalViscKind
+    muRef*: T              ## Reference viscosity at tRef (or muInf for VFT) (Pa*s)
+    tRef*: T               ## Reference temperature (K) for Arrhenius / mushy base
+    activationTemp*: T     ## E_a / R (K) for Arrhenius, or B (K) for VFT
+    vftT0*: T              ## Vogel temperature T_0 (K) for VFT
+    mushyFactor*: T        ## Carman-Kozeny mushy-zone stiffness multiplier
+    mushyYieldMax*: T      ## Extra solid-phase yield stress tauY_s * (1 - f_l) (Pa)
+    muMin*: T              ## Lower viscosity clamp (Pa*s)
+    muMax*: T              ## Upper viscosity clamp (Pa*s)
+
+  EnthalpyState*[T: SomeFloat] = object
+    temp*: T               ## Temperature T (K)
+    liquidFrac*: T         ## Liquid fraction f_l in [0, 1]
+    dH_dT*: T              ## Effective specific heat c_eff = c_p + L * df_l/dT (J/(kg*K))
+
+func defaultThermalPhase*[T: SomeFloat](): ThermalPhaseDef[T] =
+  ThermalPhaseDef[T](
+    enabled: false,
+    conductivity: T(0.6),
+    specificHeat: T(4184.0),
+    latentHeat: T(0),
+    tSolidus: T(272.0),
+    tLiquidus: T(274.0),
+    tRef: T(293.15),
+  )
+
+func defaultThermalVisc*[T: SomeFloat](): ThermalViscDef[T] =
+  ThermalViscDef[T](
+    kind: tvkNone,
+    muRef: T(1e-3),
+    tRef: T(293.15),
+    activationTemp: T(0),
+    vftT0: T(0),
+    mushyFactor: T(0),
+    mushyYieldMax: T(0),
+    muMin: T(0),
+    muMax: T(1e4),
+  )
+
+func clearyConductance*[T: SomeFloat](kI, kJ: T): T {.inline.} =
+  ## Cleary & Monaghan (1999) harmonic-mean thermal conductance:
+  ## 4 * k_i * k_j / (k_i + k_j). Strictly symmetric and handles discontinuous k.
+  let s = kI + kJ
+  if s <= T(0) or kI <= T(0) or kJ <= T(0): T(0)
+  else: T(4) * kI * kJ / s
+
+func enthalpyFromTemp*[T: SomeFloat](tp: ThermalPhaseDef[T]; temp: T): T {.inline.} =
+  ## Maps temperature T (K) to specific enthalpy H (J/kg).
+  let cp = max(tp.specificHeat, T(1e-12))
+  if tp.latentHeat <= T(0) or tp.tLiquidus <= tp.tSolidus:
+    return cp * temp
+  let fl = clamp((temp - tp.tSolidus) / (tp.tLiquidus - tp.tSolidus), T(0), T(1))
+  cp * temp + tp.latentHeat * fl
+
+func evalEnthalpyState*[T: SomeFloat](tp: ThermalPhaseDef[T]; H: T): EnthalpyState[T] {.inline.} =
+  ## Inverts specific enthalpy H (J/kg) -> (T, f_l, c_eff) for piecewise-linear
+  ## mushy-zone phase change (Voller & Prakash 1987).
+  let cp = max(tp.specificHeat, T(1e-12))
+  if tp.latentHeat <= T(0) or tp.tLiquidus <= tp.tSolidus:
+    return EnthalpyState[T](temp: H / cp, liquidFrac: T(1), dH_dT: cp)
+  let hS = cp * tp.tSolidus
+  let hL = cp * tp.tLiquidus + tp.latentHeat
+  if H <= hS:
+    EnthalpyState[T](temp: H / cp, liquidFrac: T(0), dH_dT: cp)
+  elif H >= hL:
+    EnthalpyState[T](temp: (H - tp.latentHeat) / cp, liquidFrac: T(1), dH_dT: cp)
+  else:
+    let dT = tp.tLiquidus - tp.tSolidus
+    let cEff = cp + tp.latentHeat / dT
+    let fl = (H - hS) / (hL - hS)
+    let temp = tp.tSolidus + fl * dT
+    EnthalpyState[T](temp: temp, liquidFrac: fl, dH_dT: cEff)
+
+func evalThermalViscosity*[T: SomeFloat](
+  tv: ThermalViscDef[T]; temp, liquidFrac: T
+): tuple[mu: T, extraYield: T] {.inline.} =
+  ## Evaluates temperature- and phase-dependent viscosity mu(T, f_l) and optional
+  ## solid-phase yield stress tauY_s * (1 - f_l) for Arrhenius, VFT, and mushy-zone laws.
+  if tv.kind == tvkNone:
+    return (T(0), T(0))
+  let lo = max(T(0), tv.muMin)
+  let hi = max(lo, tv.muMax)
+  var mu = tv.muRef
+  var yExtra = T(0)
+  case tv.kind
+  of tvkNone: discard
+  of tvkArrhenius:
+    let tSafe = max(temp, T(1.0))
+    let tRef = max(tv.tRef, T(1.0))
+    let arg = clamp(tv.activationTemp * (T(1) / tSafe - T(1) / tRef), T(-40), T(40))
+    mu = tv.muRef * exp(arg)
+  of tvkVft:
+    let dT = max(temp - tv.vftT0, T(1.0))
+    let arg = clamp(tv.activationTemp / dT, T(-40), T(40))
+    mu = tv.muRef * exp(arg)
+  of tvkMushyZone:
+    let fl = clamp(liquidFrac, T(0), T(1))
+    let tSafe = max(temp, T(1.0))
+    let tRef = max(tv.tRef, T(1.0))
+    let baseMu =
+      if tv.activationTemp != T(0):
+        tv.muRef * exp(clamp(tv.activationTemp * (T(1) / tSafe - T(1) / tRef), T(-40), T(40)))
+      else:
+        tv.muRef
+    let oneMinusFl = T(1) - fl
+    let mush = T(1) + tv.mushyFactor * (oneMinusFl * oneMinusFl) / (fl * fl * fl + T(1e-3))
+    mu = baseMu * mush
+    yExtra = tv.mushyYieldMax * oneMinusFl
+  (clamp(mu, lo, hi), yExtra)

@@ -230,3 +230,33 @@ suite "universal-pbf-fluid3d-nim":
 
     verifyV13[float32]()
     verifyV13[float64]()
+
+
+  test "v1.5.0 implicit Cleary-Monaghan Delta-T PCG & Voller-Prakash latent heat":
+    proc verifyV15[T: SomeFloat]() =
+      let sp = T(0.05)
+      var cfg = defaultPbfConfig[T](sp)
+      cfg.gravity = zeroPbfVec3[T]()
+      var f = initPbfFluid[T](cfg, 64)
+      f.addFluidBox(pbfVec3(T(0), T(0), T(0)), 4, 3, 3)
+      var tp = defaultPbfThermalPhase[T]()
+      tp.conductivity = T(150.0); tp.specificHeat = T(1000.0)
+      tp.latentHeat = T(50000.0); tp.tSolidus = T(1002.0); tp.tLiquidus = T(1006.0)
+      var ts = initPbfThermalState(f, tp, T(1000.0))
+      for i in 0 ..< f.pos.len:
+        let t0 = if f.pos[i].x < T(0.075): T(1000.0) else: T(1010.0)
+        ts.temp[i] = t0
+        ts.enthalpy[i] = pbfEnthalpyFromTemp(tp, t0)
+        ts.liquidFrac[i] = pbfEvalEnthalpy(tp, ts.enthalpy[i]).liquidFrac
+      var h0 = T(0)
+      for h in ts.enthalpy: h0 += h
+      let iters = applyPbfThermalImplicitPcg(f, ts, tp, T(0.1))
+      check iters > 0
+      var h1 = T(0)
+      for i in 0 ..< f.pos.len:
+        h1 += ts.enthalpy[i]
+        check ts.temp[i] >= T(1000.0) - T(1e-4) and ts.temp[i] <= T(1010.0) + T(1e-4)
+      let relH = abs(h1 - h0) / abs(h0)
+      check relH < (when T is float32: T(1e-5) else: T(1e-13))
+    verifyV15[float32]()
+    verifyV15[float64]()
