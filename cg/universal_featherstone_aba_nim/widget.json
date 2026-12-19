@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-featherstone-aba-nim",
     "name": "Featherstone ABA",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "domain": "universal",
     "tags": [
       "featherstone",
@@ -20,7 +20,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-18T12:49:48.659300+00:00",
+    "validated_at": "2026-12-19T02:44:49.904173+00:00",
     "runtime": "nim 2.4.4"
   }
 }

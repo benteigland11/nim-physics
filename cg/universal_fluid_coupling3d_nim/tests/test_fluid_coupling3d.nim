@@ -53,5 +53,25 @@ suite "universal-fluid-coupling3d-nim":
       let tol = when T is float64: T(1e-14) else: T(1e-6)
       check length(totalP - imp) < tol
 
+
+      # Akinci (2013) cohesion C(r) & adhesion A(r) + Monaghan-Cleary central boundary viscosity
+      let hK = T(0.1)
+      check evalCohesionC(T(0), hK) == T(0)
+      check evalCohesionC(hK, hK) == T(0)
+      check evalCohesionC(T(0.75) * hK, hK) > T(0)
+      check evalAdhesionA(T(0.4) * hK, hK) == T(0)
+      check evalAdhesionA(hK, hK) == T(0)
+      check evalAdhesionA(T(0.75) * hK, hK) > T(0)
+      let xib = fcVec3(T(0.04), T(0.02), T(0.0))
+      let vib = fcVec3(T(1.5), T(-0.3), T(0.0))
+      let r = length(xib)
+      let gradW = xib * (T(-5000.0) / r)
+      let jV = computeBoundaryViscosityImpulse(
+        xib, vib, gradW, hK, T(0.008), T(50.0), T(0.125), T(0.15), T(1000.0), T(1000.0), T(8.5), 4
+      )
+      # Strictly dissipative (jV . vib <= 0) and collinear with xib (xib x jV == 0)
+      check dot(jV, vib) <= T(0)
+      check length(cross(xib, jV)) < tol
+
     runCheck[float32]()
     runCheck[float64]()

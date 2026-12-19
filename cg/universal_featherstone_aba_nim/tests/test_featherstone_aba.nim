@@ -72,5 +72,28 @@ proc runSuite[T: SomeFloat](label: string) =
       check length(tree.v[1].ang - dvQuery.ang) <= tol
       check length(tree.v[1].lin - dvQuery.lin) <= tol
 
+
+    test "Zero-alloc RK4 bitwise identical to stepRk4":
+      var tRef = initAbaTree[T](floatingBase = true)
+      var tZero = initAbaTree[T](floatingBase = true)
+      let iBox = boxI(T(1.5), T(0.1), T(0.1), T(0.1))
+      for t in [addr tRef, addr tZero]:
+        let r0 = t[].addLink(defaultAbaLinkDef[T](-1'i32, ajFixed, T(1.5), iBox))
+        let r1 = t[].addLink(defaultAbaLinkDef[T](r0, ajRevolute, T(1.0), iBox,
+          xTree = SpatialTransform[T](E: identityFMat3[T](), r: fVec3(T(0.3), T(0), T(0)))))
+        discard t[].addLink(defaultAbaLinkDef[T](r1, ajSpherical, T(0.8), iBox,
+          xTree = SpatialTransform[T](E: identityFMat3[T](), r: fVec3(T(0.3), T(0), T(0)))))
+        t[].finalizeTree()
+        t[].baseVel = spatialVec(fVec3(T(0.2), T(-0.3), T(0.4)), fVec3(T(0.5), T(-0.2), T(0.1)))
+        t[].dq[0] = T(0.8); t[].dq[1] = T(-0.3); t[].dq[2] = T(0.5); t[].dq[3] = T(-0.2)
+      var scratch: AbaRk4Scratch[T]
+      let g = fVec3(T(0), T(-9.81), T(0))
+      for _ in 0 ..< 20:
+        stepRk4(tRef, g, T(1.0 / 240.0))
+        stepRk4ZeroAlloc(tZero, g, T(1.0 / 240.0), scratch)
+      check length(tRef.basePos - tZero.basePos) == T(0)
+      for j in 0 ..< tRef.q.len: check tRef.q[j] == tZero.q[j]
+      for j in 0 ..< tRef.dq.len: check tRef.dq[j] == tZero.dq[j]
+
 runSuite[float32]("float32")
 runSuite[float64]("float64")

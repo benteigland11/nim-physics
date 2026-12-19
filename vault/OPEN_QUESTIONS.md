@@ -529,6 +529,13 @@ Answered in `062-hydrodynamic-viscosity-surface-tension-and-solid-unification.md
 - Empirically verified the full composed 4-paradigm system in `vault/prototypes/slice16_preflight_verify.nim` across `f32`/`f64` & ARC/ORC (`0.00 allocs/step`, bitwise-exact `T=1..8`, `rel|dP|=1.680e-13` f64, `e=0.750000000000`), catching and resolving 4 integration traps (PGS restitution unwind, `stepSoftWithWorld` 6 seq allocs, `reserveFluidScratch` 27 allocs/step, ARC seq value copies).
 - Froze `RK4-Z1`, `HYD-1..4`, `MPW-1..8` verification gates and Cartograph v1.1.0 upgrade specs (`universal-featherstone-aba-nim`, `universal-fluid-coupling3d-nim`).
 
-### Next: Cycle 63 (Slot 3 — Build Slice 16 Implementation)
-- Implement `ArtRk4Scratch[T]` + `stepArticulationRk4ZeroAlloc`, `SoftRigidScratch[T]` + `stepSoftWithWorldZeroAlloc`, `evalCohesionC` / `evalAdhesionA`, `src/nim_physics/fluid/multiphysics_world.nim`, `tests/test_slice16_multiphysics_world.nim`, and `pbf_morton_mixed_16k` in `benchmarks/bench_suite.nim`.
-- Run `nimble test` across `f32`/`f64`/ARC/ORC + `-d:nimAllocStats`, upgrade & validate Cartograph widgets `universal-featherstone-aba-nim` v1.1.0 and `universal-fluid-coupling3d-nim` v1.1.0, and record Build Slice 16 results in `vault/064-slice16-build-results.md`.
+### Done: Cycle 63 (Slot 3 — Build Slice 16 Implementation, `064-slice16-build-results.md`)
+- Implemented `ArtRk4Scratch[T]` + `stepArticulationRk4ZeroAlloc`, `SoftRigidScratch[T]` (with `bvhStack`) + `stepSoftWithWorldZeroAlloc`, Akinci (2013) `evalCohesionC`/`evalAdhesionA`, `src/nim_physics/fluid/multiphysics_world.nim` (`MultiPhysicsCoupler[T]`), `tests/test_slice16_multiphysics_world.nim`, and `pbf_morton_mixed_16k`/`32k` in `benchmarks/bench_suite.nim`.
+- Verified all 17 `nimble test` suites + 24/24 Slice 16 tests across `f32`/`f64`/ARC/ORC + `-d:nimAllocStats` (`0.00 allocs/step`, bitwise-exact `serial == T=1,2,4,8`).
+- Upgraded, validated, and checked in Cartograph widgets `universal-featherstone-aba-nim` v1.1.0 and `universal-fluid-coupling3d-nim` v1.1.0.
+
+### Next: Cycle 64 (Slot 0 — Research)
+Candidate open questions for the next 3:1 cycle:
+1. **Parallel Morton Z-sort & adaptive sort cadence at high thread counts (`T=8`)**: Recovering full Morton locality speedups at `T=8` for 16k–32k turbulent fluid particles without single-threaded radix-sort spikes.
+2. **Persistent Rigid–Articulation contact warm-starting & direct Soft–Articulation contact**: Completing all 6 pairwise solid/fluid couplings with resting-contact stability.
+3. **Multiphase / variable-density fluids & adaptive time-stepping / SIMD vectorization of PBF neighbor loops**: Next performance and scientific-computing milestone for Layer 6.

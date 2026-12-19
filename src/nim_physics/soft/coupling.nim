@@ -191,40 +191,48 @@ proc applyTwoWayVertexImpulse*[T: SomeFloat](
   true
 
 type
-  RigidSnap[T: SomeFloat] = object
-    denseIdx: int
-    isDynamic: bool
-    pos: Vec3[T]
-    rot: Quat[T]
-    linVel: Vec3[T]
-    angVel: Vec3[T]
-    invMass: T
-    invInertiaWorld: Mat3[T]
-    shape: ConvexShape[T]
-    friction: T
-    restitution: T
-    dLinVel: Vec3[T]
-    dAngVel: Vec3[T]
+  RigidSnap*[T: SomeFloat] = object
+    denseIdx*: int
+    isDynamic*: bool
+    pos*: Vec3[T]
+    rot*: Quat[T]
+    linVel*: Vec3[T]
+    angVel*: Vec3[T]
+    invMass*: T
+    invInertiaWorld*: Mat3[T]
+    shape*: ConvexShape[T]
+    friction*: T
+    restitution*: T
+    dLinVel*: Vec3[T]
+    dAngVel*: Vec3[T]
+
+  SoftRigidScratch*[T: SomeFloat] = object
+    ## Reusable pre-allocated scratch buffers for zero-allocation rigid-soft coupling.
+    candIds*: seq[int32]
+    bvhStack*: seq[int32]
+    rigids*: seq[RigidSnap[T]]
+    penAccum*: seq[T]
+    penNormal*: seq[Vec3[T]]
+    penMu*: seq[T]
+    touchedRigid*: seq[int32]
 
 func defaultEarthGravity[T: SomeFloat](): Vec3[T] {.inline.} = vec3(T(0), T(-9.81), T(0))
 
-proc stepSoftWithWorld*[T: SomeFloat](
+proc stepSoftWithWorldZeroAlloc*[T: SomeFloat](
   sb: var SoftBody[T];
   w: var PhysicsWorld[T];
   dt: T;
+  scratch: var SoftRigidScratch[T];
   gravity: Vec3[T] = defaultEarthGravity[T]();
   cfg: SoftSolverConfig[T] = defaultSoftSolverConfig[T]();
   restitution: T = T(0.1);
 ) =
-  ## Advances `sb` by `dt` with two-way rigid-soft coupling against `PhysicsWorld[T]`.
-  ## Uses `w.bvh.queryAabb` for broadphase, sorts candidate rigid body indices canonically,
-  ## applies interleaved SNH/cloth + rigid projection + Mueller 2020 positional friction,
-  ## exchanges two-way velocity impulses with dynamic rigid bodies, and wakes touched bodies.
+  ## Advances `sb` by `dt` with two-way rigid-soft coupling against `PhysicsWorld[T]`
+  ## using pre-allocated `scratch` buffers (0.00 steady-state heap allocations/step).
   let n = sb.localPos.len
   if n == 0 or dt <= T(0):
     return
 
-  # Broadphase query against PhysicsWorld BVH with generous sweep padding
   var maxSpeedSq = T(0)
   for v in sb.vel:
     let s2 = lengthSq(v)
@@ -232,18 +240,19 @@ proc stepSoftWithWorld*[T: SomeFloat](
       maxSpeedSq = s2
   let pad = sqrt(maxSpeedSq) * dt + length(gravity) * dt * dt + T(0.25)
   let sbAabb = computeWorldAabb(sb, pad)
-  var candIds: seq[int32] = @[]
-  w.bvh.queryAabb(sbAabb, candIds)
-  candIds.sort()
 
-  var rigids = newSeqOfCap[RigidSnap[T]](candIds.len)
-  for id in candIds:
+  scratch.candIds.setLen(0)
+  w.bvh.queryAabb(sbAabb, scratch.candIds, scratch.bvhStack)
+  scratch.candIds.sort()
+
+  scratch.rigids.setLen(0)
+  for id in scratch.candIds:
     let dIdx = int(id)
     if dIdx < 0 or dIdx >= w.arena.len:
       continue
-    let sim = w.arena.sims[dIdx]
+    template sim(): untyped = w.arena.sims[dIdx]
     let st = w.arena.states[dIdx]
-    rigids.add RigidSnap[T](
+    scratch.rigids.add RigidSnap[T](
       denseIdx: dIdx,
       isDynamic: sim.kind == btDynamic and sim.invMass > T(0),
       pos: sim.pos,
@@ -264,10 +273,11 @@ proc stepSoftWithWorld*[T: SomeFloat](
   let h = dt / T(substeps)
   let invH = T(1) / h
 
-  var penAccum = newSeq[T](n)
-  var penNormal = newSeq[Vec3[T]](n)
-  var penMu = newSeq[T](n)
-  var touchedRigid = newSeq[int32](n)
+  if scratch.penAccum.len < n:
+    scratch.penAccum.setLen(n)
+    scratch.penNormal.setLen(n)
+    scratch.penMu.setLen(n)
+    scratch.touchedRigid.setLen(n)
 
   for _ in 0 ..< substeps:
     # 1. Predict soft vertices
@@ -277,35 +287,38 @@ proc stepSoftWithWorld*[T: SomeFloat](
         let acc = gravity + sb.extAccel[i]
         sb.vel[i] = sb.vel[i] + acc * h
         sb.localPos[i] = sb.localPos[i] + sb.vel[i] * h
-      penAccum[i] = T(0)
-      penNormal[i] = zeroVec3[T]()
-      penMu[i] = T(0)
-      touchedRigid[i] = -1'i32
+      scratch.penAccum[i] = T(0)
+      scratch.penNormal[i] = zeroVec3[T]()
+      scratch.penMu[i] = T(0)
+      scratch.touchedRigid[i] = -1'i32
 
     # 2. Interleaved elasticity + rigid contact projection
     for _ in 0 ..< passes:
       solveConstraintsOnce(sb, h, cfg.useDihedralBend)
-      for ri in 0 ..< rigids.len:
-        let xf = transform(rigids[ri].rot, rigids[ri].pos)
-        let mu = min(cfg.friction, rigids[ri].friction)
+      for ri in 0 ..< scratch.rigids.len:
+        let xf = transform(scratch.rigids[ri].rot, scratch.rigids[ri].pos)
+        let mu = min(cfg.friction, scratch.rigids[ri].friction)
         for i in 0 ..< n:
           if sb.invMass[i] <= T(0):
             continue
           let pw = sb.origin + sb.localPos[i]
-          let c = testVertexVsShape(pw, sb.vertexRadius, rigids[ri].shape, xf)
+          let c = testVertexVsShape(pw, sb.vertexRadius, scratch.rigids[ri].shape, xf)
           if c.hit and c.penetration > T(0):
             sb.localPos[i] = sb.localPos[i] + c.normal * c.penetration
-            penAccum[i] += c.penetration
-            penNormal[i] = c.normal
-            penMu[i] = mu
-            touchedRigid[i] = int32(ri)
+            scratch.penAccum[i] += c.penetration
+            scratch.penNormal[i] = c.normal
+            scratch.penMu[i] = mu
+            scratch.touchedRigid[i] = int32(ri)
 
     # 3. Positional Coulomb friction (for static/kinematic & resting dynamic contacts)
     for i in 0 ..< n:
-      if sb.invMass[i] > T(0) and penAccum[i] > T(0):
-        let ri = int(touchedRigid[i])
-        if ri >= 0 and not rigids[ri].isDynamic:
-          applyPositionalFriction(sb.localPos[i], sb.prevLocalPos[i], penNormal[i], penAccum[i], penMu[i])
+      if sb.invMass[i] > T(0) and scratch.penAccum[i] > T(0):
+        let ri = int(scratch.touchedRigid[i])
+        if ri >= 0 and not scratch.rigids[ri].isDynamic:
+          applyPositionalFriction(
+            sb.localPos[i], sb.prevLocalPos[i],
+            scratch.penNormal[i], scratch.penAccum[i], scratch.penMu[i],
+          )
 
     # 4. Derive soft velocity
     for i in 0 ..< n:
@@ -316,21 +329,21 @@ proc stepSoftWithWorld*[T: SomeFloat](
 
     # 5. Two-way velocity impulse with dynamic rigid bodies
     for i in 0 ..< n:
-      let ri = int(touchedRigid[i])
-      if ri >= 0 and rigids[ri].isDynamic and sb.invMass[i] > T(0):
+      let ri = int(scratch.touchedRigid[i])
+      if ri >= 0 and scratch.rigids[ri].isDynamic and sb.invMass[i] > T(0):
         let pw = sb.origin + sb.localPos[i]
-        let rest = max(restitution, rigids[ri].restitution)
-        let mu = min(cfg.friction, rigids[ri].friction)
-        let oldLin = rigids[ri].linVel
-        let oldAng = rigids[ri].angVel
+        let rest = max(restitution, scratch.rigids[ri].restitution)
+        let mu = min(cfg.friction, scratch.rigids[ri].friction)
+        let oldLin = scratch.rigids[ri].linVel
+        let oldAng = scratch.rigids[ri].angVel
         if applyTwoWayVertexImpulse(
           pw, sb.vel[i], sb.invMass[i],
-          rigids[ri].pos, rigids[ri].linVel, rigids[ri].angVel,
-          rigids[ri].invMass, rigids[ri].invInertiaWorld,
-          penNormal[i], rest, mu,
+          scratch.rigids[ri].pos, scratch.rigids[ri].linVel, scratch.rigids[ri].angVel,
+          scratch.rigids[ri].invMass, scratch.rigids[ri].invInertiaWorld,
+          scratch.penNormal[i], rest, mu,
         ):
-          rigids[ri].dLinVel = rigids[ri].dLinVel + (rigids[ri].linVel - oldLin)
-          rigids[ri].dAngVel = rigids[ri].dAngVel + (rigids[ri].angVel - oldAng)
+          scratch.rigids[ri].dLinVel = scratch.rigids[ri].dLinVel + (scratch.rigids[ri].linVel - oldLin)
+          scratch.rigids[ri].dAngVel = scratch.rigids[ri].dAngVel + (scratch.rigids[ri].angVel - oldAng)
 
     # 6. Linear velocity damping
     if cfg.velDamping > T(0):
@@ -340,8 +353,23 @@ proc stepSoftWithWorld*[T: SomeFloat](
           sb.vel[i] = sb.vel[i] * dampFactor
 
   # Write back accumulated rigid impulses & wake touched dynamic rigid bodies
-  for r in rigids:
-    if r.isDynamic and (lengthSq(r.dLinVel) > T(0) or lengthSq(r.dAngVel) > T(0)):
-      w.arena.states[r.denseIdx].linVel = w.arena.states[r.denseIdx].linVel + r.dLinVel
-      w.arena.states[r.denseIdx].angVel = w.arena.states[r.denseIdx].angVel + r.dAngVel
-      w.wakeBody(w.arena.sims[r.denseIdx].handle)
+  for ri in 0 ..< scratch.rigids.len:
+    if scratch.rigids[ri].isDynamic and
+        (lengthSq(scratch.rigids[ri].dLinVel) > T(0) or lengthSq(scratch.rigids[ri].dAngVel) > T(0)):
+      let dIdx = scratch.rigids[ri].denseIdx
+      w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + scratch.rigids[ri].dLinVel
+      w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + scratch.rigids[ri].dAngVel
+      w.wakeBody(w.arena.sims[dIdx].handle)
+
+proc stepSoftWithWorld*[T: SomeFloat](
+  sb: var SoftBody[T];
+  w: var PhysicsWorld[T];
+  dt: T;
+  gravity: Vec3[T] = defaultEarthGravity[T]();
+  cfg: SoftSolverConfig[T] = defaultSoftSolverConfig[T]();
+  restitution: T = T(0.1);
+) =
+  ## Advances `sb` by `dt` with two-way rigid-soft coupling against `PhysicsWorld[T]`.
+  ## Backward-compatible wrapper around `stepSoftWithWorldZeroAlloc`.
+  var scratch: SoftRigidScratch[T]
+  stepSoftWithWorldZeroAlloc(sb, w, dt, scratch, gravity, cfg, restitution)

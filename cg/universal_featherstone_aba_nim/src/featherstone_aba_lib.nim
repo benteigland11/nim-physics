@@ -944,3 +944,133 @@ proc computeEnergyAndMomentum*[T: SomeFloat](tree: var AbaTree[T]; gravity: FVec
     let hWorld = applyForceInv(X, hBody)
     result.linearMomentum = result.linearMomentum + hWorld.lin
     result.angularMomentum = result.angularMomentum + hWorld.ang
+
+type
+  AbaRk4Scratch*[T: SomeFloat] = object
+    ## Reusable pre-allocated scratch buffers for zero-allocation RK4 integration.
+    q0*, dq0*: seq[T]
+    k1q*, k1v*, k2q*, k2v*, k3q*, k3v*, k4q*, k4v*: seq[T]
+
+proc ensureRk4Scratch*[T: SomeFloat](s: var AbaRk4Scratch[T]; nQ, nV: int) =
+  if s.q0.len != nQ:
+    s.q0.setLen(nQ); s.k1q.setLen(nQ); s.k2q.setLen(nQ); s.k3q.setLen(nQ); s.k4q.setLen(nQ)
+  if s.dq0.len != nV:
+    s.dq0.setLen(nV); s.k1v.setLen(nV); s.k2v.setLen(nV); s.k3v.setLen(nV); s.k4v.setLen(nV)
+
+proc evalRk4InPlace[T: SomeFloat](
+  tree: var AbaTree[T];
+  gravity: FVec3[T];
+  qDot, ddq: var seq[T];
+  basePosDot: var FVec3[T];
+  baseRotDot: var FQuat[T];
+  baseAcc: var SpatialVec[T];
+) =
+  for j in 0 ..< ddq.len: ddq[j] = T(0)
+  for j in 0 ..< qDot.len: qDot[j] = T(0)
+  computeAba(tree, gravity, baseAcc, ddq, dtImplicit = T(0))
+  if tree.floatingBase:
+    basePosDot = rotate(tree.baseRot, tree.baseVel.lin)
+    let qd = tree.baseRot * fQuat(tree.baseVel.ang.x, tree.baseVel.ang.y, tree.baseVel.ang.z, T(0))
+    baseRotDot = fQuat(qd.x * T(0.5), qd.y * T(0.5), qd.z * T(0.5), qd.w * T(0.5))
+  else:
+    basePosDot = zeroFVec3[T]()
+    baseRotDot = fQuat(T(0), T(0), T(0), T(0))
+  for i in 0 ..< tree.links.len:
+    if i == 0 and tree.floatingBase: continue
+    template link(): untyped = tree.links[i]
+    case link.jointKind
+    of ajFixed: discard
+    of ajRevolute, ajPrismatic:
+      qDot[tree.qOffset[i]] = tree.dq[tree.vOffset[i]]
+    of ajSpherical:
+      let qOff = tree.qOffset[i]
+      let vOff = tree.vOffset[i]
+      let qi = fQuat(tree.q[qOff], tree.q[qOff + 1], tree.q[qOff + 2], tree.q[qOff + 3])
+      let qd = qi * fQuat(tree.dq[vOff], tree.dq[vOff + 1], tree.dq[vOff + 2], T(0))
+      qDot[qOff] = qd.x * T(0.5); qDot[qOff + 1] = qd.y * T(0.5)
+      qDot[qOff + 2] = qd.z * T(0.5); qDot[qOff + 3] = qd.w * T(0.5)
+
+proc applyRk4StageInPlace[T: SomeFloat](
+  tree: var AbaTree[T];
+  q0, dq0: seq[T]; bp0: FVec3[T]; br0: FQuat[T]; bv0: SpatialVec[T];
+  qDot, ddq: seq[T]; bpd: FVec3[T]; brd: FQuat[T]; ba: SpatialVec[T]; h: T;
+) =
+  if tree.floatingBase:
+    tree.basePos = bp0 + bpd * h
+    tree.baseRot = normalize(fQuat(
+      br0.x + brd.x * h, br0.y + brd.y * h, br0.z + brd.z * h, br0.w + brd.w * h,
+    ))
+    tree.baseVel = bv0 + ba * h
+  for j in 0 ..< tree.nV: tree.dq[j] = dq0[j] + ddq[j] * h
+  for i in 0 ..< tree.links.len:
+    if i == 0 and tree.floatingBase: continue
+    template link(): untyped = tree.links[i]
+    case link.jointKind
+    of ajFixed: discard
+    of ajRevolute, ajPrismatic:
+      let qOff = tree.qOffset[i]
+      tree.q[qOff] = q0[qOff] + qDot[qOff] * h
+    of ajSpherical:
+      let qOff = tree.qOffset[i]
+      let qn = normalize(fQuat(
+        q0[qOff] + qDot[qOff] * h, q0[qOff + 1] + qDot[qOff + 1] * h,
+        q0[qOff + 2] + qDot[qOff + 2] * h, q0[qOff + 3] + qDot[qOff + 3] * h,
+      ))
+      tree.q[qOff] = qn.x; tree.q[qOff + 1] = qn.y; tree.q[qOff + 2] = qn.z; tree.q[qOff + 3] = qn.w
+
+proc stepRk4ZeroAlloc*[T: SomeFloat](
+  tree: var AbaTree[T];
+  gravity: FVec3[T];
+  dt: T;
+  scratch: var AbaRk4Scratch[T];
+) =
+  ## Zero-allocation 4-component quaternion-ODE RK4 integrator using pre-allocated `AbaRk4Scratch[T]`.
+  ## Bitwise-identical to `stepRk4` with zero steady-state heap allocations per step.
+  if dt <= T(0) or tree.links.len == 0: return
+  tree.ensureScratch()
+  scratch.ensureRk4Scratch(tree.nQ, tree.nV)
+  for j in 0 ..< tree.nQ: scratch.q0[j] = tree.q[j]
+  for j in 0 ..< tree.nV: scratch.dq0[j] = tree.dq[j]
+  let bp0 = tree.basePos; let br0 = tree.baseRot; let bv0 = tree.baseVel
+  var bp1, bp2, bp3, bp4: FVec3[T]
+  var br1, br2, br3, br4: FQuat[T]
+  var ba1, ba2, ba3, ba4: SpatialVec[T]
+  evalRk4InPlace(tree, gravity, scratch.k1q, scratch.k1v, bp1, br1, ba1)
+  applyRk4StageInPlace(tree, scratch.q0, scratch.dq0, bp0, br0, bv0, scratch.k1q, scratch.k1v, bp1, br1, ba1, dt * T(0.5))
+  evalRk4InPlace(tree, gravity, scratch.k2q, scratch.k2v, bp2, br2, ba2)
+  applyRk4StageInPlace(tree, scratch.q0, scratch.dq0, bp0, br0, bv0, scratch.k2q, scratch.k2v, bp2, br2, ba2, dt * T(0.5))
+  evalRk4InPlace(tree, gravity, scratch.k3q, scratch.k3v, bp3, br3, ba3)
+  applyRk4StageInPlace(tree, scratch.q0, scratch.dq0, bp0, br0, bv0, scratch.k3q, scratch.k3v, bp3, br3, ba3, dt)
+  evalRk4InPlace(tree, gravity, scratch.k4q, scratch.k4v, bp4, br4, ba4)
+  let dt6 = dt / T(6)
+  if tree.floatingBase:
+    tree.basePos = bp0 + (bp1 + bp2 * T(2) + bp3 * T(2) + bp4) * dt6
+    tree.baseRot = normalize(fQuat(
+      br0.x + (br1.x + T(2) * br2.x + T(2) * br3.x + br4.x) * dt6,
+      br0.y + (br1.y + T(2) * br2.y + T(2) * br3.y + br4.y) * dt6,
+      br0.z + (br1.z + T(2) * br2.z + T(2) * br3.z + br4.z) * dt6,
+      br0.w + (br1.w + T(2) * br2.w + T(2) * br3.w + br4.w) * dt6,
+    ))
+    tree.baseVel = bv0 + (ba1 + ba2 * T(2) + ba3 * T(2) + ba4) * dt6
+  for j in 0 ..< tree.nV:
+    tree.dq[j] = scratch.dq0[j] +
+      (scratch.k1v[j] + T(2) * scratch.k2v[j] + T(2) * scratch.k3v[j] + scratch.k4v[j]) * dt6
+  for i in 0 ..< tree.links.len:
+    if i == 0 and tree.floatingBase: continue
+    template link(): untyped = tree.links[i]
+    case link.jointKind
+    of ajFixed: discard
+    of ajRevolute, ajPrismatic:
+      let qOff = tree.qOffset[i]
+      tree.q[qOff] = scratch.q0[qOff] +
+        (scratch.k1q[qOff] + T(2) * scratch.k2q[qOff] + T(2) * scratch.k3q[qOff] + scratch.k4q[qOff]) * dt6
+    of ajSpherical:
+      let qOff = tree.qOffset[i]
+      let qn = normalize(fQuat(
+        scratch.q0[qOff] + (scratch.k1q[qOff] + T(2) * scratch.k2q[qOff] + T(2) * scratch.k3q[qOff] + scratch.k4q[qOff]) * dt6,
+        scratch.q0[qOff + 1] + (scratch.k1q[qOff + 1] + T(2) * scratch.k2q[qOff + 1] + T(2) * scratch.k3q[qOff + 1] + scratch.k4q[qOff + 1]) * dt6,
+        scratch.q0[qOff + 2] + (scratch.k1q[qOff + 2] + T(2) * scratch.k2q[qOff + 2] + T(2) * scratch.k3q[qOff + 2] + scratch.k4q[qOff + 2]) * dt6,
+        scratch.q0[qOff + 3] + (scratch.k1q[qOff + 3] + T(2) * scratch.k2q[qOff + 3] + T(2) * scratch.k3q[qOff + 3] + scratch.k4q[qOff + 3]) * dt6,
+      ))
+      tree.q[qOff] = qn.x; tree.q[qOff + 1] = qn.y; tree.q[qOff + 2] = qn.z; tree.q[qOff + 3] = qn.w
+  tree.forwardKinematics()

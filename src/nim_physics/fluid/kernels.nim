@@ -135,3 +135,30 @@ func evalScorr*[T: SomeFloat](
   for _ in 0 ..< nExp:
     p *= ratio
   -kTensile * p
+
+func evalCohesionC*[T: SomeFloat](r, h: T): T {.inline.} =
+  ## Akinci, Akinci & Teschner (2013) Eq. (1) 3D spline cohesion kernel `C(r, h)`.
+  ## Returns 0 for `r <= 0` or `r >= h`.
+  if r >= h or r <= T(0):
+    return T(0)
+  let h3 = h * h * h
+  let h6 = h3 * h3
+  let h9 = h6 * h3
+  let norm = T(32) / (T(PI) * h9)
+  let d = h - r
+  let d3r3 = (d * d * d) * (r * r * r)
+  if T(2) * r > h:
+    norm * d3r3
+  else:
+    norm * (T(2) * d3r3 - h6 / T(64))
+
+func evalAdhesionA*[T: SomeFloat](r, h: T): T {.inline.} =
+  ## Akinci, Akinci & Teschner (2013) Eq. (7) 3D fluid-solid adhesion kernel `A(r, h)`.
+  ## Non-zero on `(h/2, h)`; returns 0 otherwise.
+  if r >= h or T(2) * r <= h:
+    return T(0)
+  let inner = -(T(4) * r * r) / h + T(6) * r - T(2) * h
+  if inner <= T(0):
+    return T(0)
+  let h325 = pow(h, T(3.25))
+  (T(0.007) / h325) * pow(inner, T(0.25))

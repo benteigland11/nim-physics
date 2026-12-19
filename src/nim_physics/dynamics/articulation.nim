@@ -782,6 +782,167 @@ proc stepArticulationRk4*[T: SomeFloat](
       art.q[qOff + 3] = qn.w
   art.forwardKinematics()
 
+type
+  ArtRk4Scratch*[T: SomeFloat] = object
+    ## Reusable pre-allocated scratch buffers for zero-allocation RK4 integration.
+    q0*, dq0*: seq[T]
+    k1q*, k1v*, k2q*, k2v*, k3q*, k3v*, k4q*, k4v*: seq[T]
+
+proc ensureRk4Scratch*[T: SomeFloat](s: var ArtRk4Scratch[T]; nQ, nV: int) =
+  ## Ensures all RK4 scratch sequences match `(nQ, nV)`. Allocates only on size change.
+  if s.q0.len != nQ:
+    s.q0.setLen(nQ); s.k1q.setLen(nQ); s.k2q.setLen(nQ); s.k3q.setLen(nQ); s.k4q.setLen(nQ)
+  if s.dq0.len != nV:
+    s.dq0.setLen(nV); s.k1v.setLen(nV); s.k2v.setLen(nV); s.k3v.setLen(nV); s.k4v.setLen(nV)
+
+proc evalRk4DerivInPlace[T: SomeFloat](
+  art: var Articulation[T];
+  gravity: Vec3[T];
+  qDot, ddq: var seq[T];
+  basePosDot: var Vec3[T];
+  baseRotDot: var Quat[T];
+  baseAcc: var SpatialVec[T];
+) =
+  for j in 0 ..< ddq.len: ddq[j] = T(0)
+  for j in 0 ..< qDot.len: qDot[j] = T(0)
+  computeAba(art, gravity, baseAcc, ddq, dtImplicit = T(0))
+  if art.floatingBase:
+    basePosDot = rotate(art.baseRot, art.baseVel.lin)
+    baseRotDot = quatScale(
+      art.baseRot * quat(art.baseVel.ang.x, art.baseVel.ang.y, art.baseVel.ang.z, T(0)),
+      T(0.5),
+    )
+  else:
+    basePosDot = zeroVec3[T]()
+    baseRotDot = quat(T(0), T(0), T(0), T(0))
+  for i in 0 ..< art.links.len:
+    if i == 0 and art.floatingBase: continue
+    template link(): untyped = art.links[i]
+    case link.jointKind
+    of ajFixed: discard
+    of ajRevolute, ajPrismatic:
+      qDot[art.qOffset[i]] = art.dq[art.vOffset[i]]
+    of ajSpherical:
+      let qOff = art.qOffset[i]
+      let vOff = art.vOffset[i]
+      let qi = quat(art.q[qOff], art.q[qOff + 1], art.q[qOff + 2], art.q[qOff + 3])
+      let qd = quatScale(
+        qi * quat(art.dq[vOff], art.dq[vOff + 1], art.dq[vOff + 2], T(0)),
+        T(0.5),
+      )
+      qDot[qOff] = qd.x
+      qDot[qOff + 1] = qd.y
+      qDot[qOff + 2] = qd.z
+      qDot[qOff + 3] = qd.w
+
+proc applyRk4StageInPlace[T: SomeFloat](
+  art: var Articulation[T];
+  q0, dq0: seq[T];
+  bp0: Vec3[T];
+  br0: Quat[T];
+  bv0: SpatialVec[T];
+  qDot, ddq: seq[T];
+  bpd: Vec3[T];
+  brd: Quat[T];
+  ba: SpatialVec[T];
+  h: T;
+) =
+  if art.floatingBase:
+    art.basePos = bp0 + bpd * h
+    art.baseRot = normalize(quat(
+      br0.x + brd.x * h,
+      br0.y + brd.y * h,
+      br0.z + brd.z * h,
+      br0.w + brd.w * h,
+    ))
+    art.baseVel = bv0 + ba * h
+  for j in 0 ..< art.nV:
+    art.dq[j] = dq0[j] + ddq[j] * h
+  for i in 0 ..< art.links.len:
+    if i == 0 and art.floatingBase: continue
+    template link(): untyped = art.links[i]
+    case link.jointKind
+    of ajFixed: discard
+    of ajRevolute, ajPrismatic:
+      let qOff = art.qOffset[i]
+      art.q[qOff] = q0[qOff] + qDot[qOff] * h
+    of ajSpherical:
+      let qOff = art.qOffset[i]
+      let qn = normalize(quat(
+        q0[qOff] + qDot[qOff] * h,
+        q0[qOff + 1] + qDot[qOff + 1] * h,
+        q0[qOff + 2] + qDot[qOff + 2] * h,
+        q0[qOff + 3] + qDot[qOff + 3] * h,
+      ))
+      art.q[qOff] = qn.x
+      art.q[qOff + 1] = qn.y
+      art.q[qOff + 2] = qn.z
+      art.q[qOff + 3] = qn.w
+
+proc stepArticulationRk4ZeroAlloc*[T: SomeFloat](
+  art: var Articulation[T];
+  gravity: Vec3[T];
+  dt: T;
+  scratch: var ArtRk4Scratch[T];
+) =
+  ## Zero-allocation 4th-order Runge-Kutta integrator using pre-allocated `ArtRk4Scratch[T]`.
+  ## Bitwise-identical to `stepArticulationRk4` with 0.00 steady-state heap allocations/step.
+  if dt <= T(0) or art.links.len == 0:
+    return
+  art.ensureScratch()
+  scratch.ensureRk4Scratch(art.nQ, art.nV)
+  for j in 0 ..< art.nQ: scratch.q0[j] = art.q[j]
+  for j in 0 ..< art.nV: scratch.dq0[j] = art.dq[j]
+  let bp0 = art.basePos
+  let br0 = art.baseRot
+  let bv0 = art.baseVel
+  var bp1, bp2, bp3, bp4: Vec3[T]
+  var br1, br2, br3, br4: Quat[T]
+  var ba1, ba2, ba3, ba4: SpatialVec[T]
+  evalRk4DerivInPlace(art, gravity, scratch.k1q, scratch.k1v, bp1, br1, ba1)
+  applyRk4StageInPlace(art, scratch.q0, scratch.dq0, bp0, br0, bv0, scratch.k1q, scratch.k1v, bp1, br1, ba1, dt * T(0.5))
+  evalRk4DerivInPlace(art, gravity, scratch.k2q, scratch.k2v, bp2, br2, ba2)
+  applyRk4StageInPlace(art, scratch.q0, scratch.dq0, bp0, br0, bv0, scratch.k2q, scratch.k2v, bp2, br2, ba2, dt * T(0.5))
+  evalRk4DerivInPlace(art, gravity, scratch.k3q, scratch.k3v, bp3, br3, ba3)
+  applyRk4StageInPlace(art, scratch.q0, scratch.dq0, bp0, br0, bv0, scratch.k3q, scratch.k3v, bp3, br3, ba3, dt)
+  evalRk4DerivInPlace(art, gravity, scratch.k4q, scratch.k4v, bp4, br4, ba4)
+
+  let dt6 = dt / T(6)
+  if art.floatingBase:
+    art.basePos = bp0 + (bp1 + bp2 * T(2) + bp3 * T(2) + bp4) * dt6
+    art.baseRot = normalize(quat(
+      br0.x + (br1.x + T(2) * br2.x + T(2) * br3.x + br4.x) * dt6,
+      br0.y + (br1.y + T(2) * br2.y + T(2) * br3.y + br4.y) * dt6,
+      br0.z + (br1.z + T(2) * br2.z + T(2) * br3.z + br4.z) * dt6,
+      br0.w + (br1.w + T(2) * br2.w + T(2) * br3.w + br4.w) * dt6,
+    ))
+    art.baseVel = bv0 + (ba1 + ba2 * T(2) + ba3 * T(2) + ba4) * dt6
+  for j in 0 ..< art.nV:
+    art.dq[j] = scratch.dq0[j] +
+      (scratch.k1v[j] + T(2) * scratch.k2v[j] + T(2) * scratch.k3v[j] + scratch.k4v[j]) * dt6
+  for i in 0 ..< art.links.len:
+    if i == 0 and art.floatingBase: continue
+    template link(): untyped = art.links[i]
+    case link.jointKind
+    of ajFixed: discard
+    of ajRevolute, ajPrismatic:
+      let qOff = art.qOffset[i]
+      art.q[qOff] = scratch.q0[qOff] +
+        (scratch.k1q[qOff] + T(2) * scratch.k2q[qOff] + T(2) * scratch.k3q[qOff] + scratch.k4q[qOff]) * dt6
+    of ajSpherical:
+      let qOff = art.qOffset[i]
+      let qn = normalize(quat(
+        scratch.q0[qOff] + (scratch.k1q[qOff] + T(2) * scratch.k2q[qOff] + T(2) * scratch.k3q[qOff] + scratch.k4q[qOff]) * dt6,
+        scratch.q0[qOff + 1] + (scratch.k1q[qOff + 1] + T(2) * scratch.k2q[qOff + 1] + T(2) * scratch.k3q[qOff + 1] + scratch.k4q[qOff + 1]) * dt6,
+        scratch.q0[qOff + 2] + (scratch.k1q[qOff + 2] + T(2) * scratch.k2q[qOff + 2] + T(2) * scratch.k3q[qOff + 2] + scratch.k4q[qOff + 2]) * dt6,
+        scratch.q0[qOff + 3] + (scratch.k1q[qOff + 3] + T(2) * scratch.k2q[qOff + 3] + T(2) * scratch.k3q[qOff + 3] + scratch.k4q[qOff + 3]) * dt6,
+      ))
+      art.q[qOff] = qn.x
+      art.q[qOff + 1] = qn.y
+      art.q[qOff + 2] = qn.z
+      art.q[qOff + 3] = qn.w
+  art.forwardKinematics()
+
 # ---------------------------------------------------------------------------
 # O(d) / O(n) Featherstone Impulse Propagation
 # ---------------------------------------------------------------------------

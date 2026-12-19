@@ -365,3 +365,56 @@ func applyCanonicalBarycentricReactions*[T: SomeFloat](
         let im = invMass[vi]
         if im > T(0):
           vertexPos[vi] = vertexPos[vi] + r.impulse * (wv * im)
+
+func evalCohesionC*[T: SomeFloat](r, h: T): T {.inline.} =
+  ## Akinci, Akinci & Teschner (2013) Eq. (1) 3D spline cohesion kernel `C(r, h)`.
+  ## Returns 0 for `r <= 0` or `r >= h`.
+  if r >= h or r <= T(0):
+    return T(0)
+  let h3 = h * h * h
+  let h6 = h3 * h3
+  let h9 = h6 * h3
+  let norm = T(32) / (T(PI) * h9)
+  let d = h - r
+  let d3r3 = (d * d * d) * (r * r * r)
+  if T(2) * r > h:
+    norm * d3r3
+  else:
+    norm * (T(2) * d3r3 - h6 / T(64))
+
+func evalAdhesionA*[T: SomeFloat](r, h: T): T {.inline.} =
+  ## Akinci, Akinci & Teschner (2013) Eq. (7) 3D fluid-solid adhesion kernel `A(r, h)`.
+  ## Non-zero on `(h/2, h)`; returns 0 otherwise.
+  if r >= h or T(2) * r <= h:
+    return T(0)
+  let inner = -(T(4) * r * r) / h + T(6) * r - T(2) * h
+  if inner <= T(0):
+    return T(0)
+  let h325 = pow(h, T(3.25))
+  (T(0.007) / h325) * pow(inner, T(0.25))
+
+func computeBoundaryViscosityImpulse*[T: SomeFloat](
+  xib, vib: FcVec3[T];
+  gradW: FcVec3[T];
+  h, dt, nuB, fluidMass, psiB, rhoFluid, rho0, wPair: T;
+  neighborCount: int = 1;
+): FcVec3[T] {.inline.} =
+  ## Central Monaghan-Cleary / Akinci (2012) fluid-solid boundary viscosity impulse on the fluid particle.
+  ## Collinear with `xib` (via `gradW`), so applying `+J` to fluid at `x_i` and `-J` to solid at `x_b`
+  ## conserves both linear and angular momentum identically. Clamped for unconditional passivity.
+  let r2 = dot(xib, xib)
+  if nuB <= T(0) or r2 <= T(1e-24) or r2 >= h * h:
+    return zeroFcVec3[T]()
+  let r = sqrt(r2)
+  let eps2 = T(0.01) * h * h
+  let vDotX = dot(vib, xib)
+  let coeff = dt * nuB * fluidMass * psiB * (T(2) * h / (rhoFluid + rho0)) / (r2 + eps2)
+  var jVisc = gradW * (coeff * vDotX)
+  if wPair > T(0):
+    let invR = T(1) / r
+    let eHat = xib * invR
+    let maxJ = abs(dot(vib, eHat)) / (wPair * T(max(1, neighborCount)))
+    let jLen = length(jVisc)
+    if jLen > maxJ and jLen > T(1e-24):
+      jVisc = jVisc * (maxJ / jLen)
+  jVisc

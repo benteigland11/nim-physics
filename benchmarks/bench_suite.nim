@@ -1086,6 +1086,99 @@ proc runPbfDamBreak1728Bench[T: SomeFloat](
       hashHex: toHex(h, 16),
     ))
 
+proc runPbfMortonMixedBench[T: SomeFloat](
+  precName: string;
+  nx, ny, nz: int;
+  sceneLabel: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildMixedFluid(mortonEvery: int): PbfFluidSystem[T] =
+    let sp = T(0.05)
+    var cfg = defaultPbfConfig[T](sp)
+    cfg.supportScale = T(2.1)
+    cfg.kernelKind = fkWendlandC2
+    cfg.solverMode = psmJacobi
+    cfg.substeps = 1
+    cfg.iterations = 4
+    cfg.vorticityEps = T(0.01)
+    cfg.mortonSortInterval = mortonEvery
+    result = initPbfFluid[T](cfg, nx * ny * nz)
+    result.addFluidBox(vec3(sp, sp, sp), nx, ny, nz)
+    # Deterministic Fisher-Yates shuffle + swirling turbulent velocity field
+    var rng = 0x9E3779B9'u32
+    for i in countdown(result.pos.len - 1, 1):
+      rng = rng * 1664525'u32 + 1013904223'u32
+      let j = int(rng mod uint32(i + 1))
+      swap(result.pos[i], result.pos[j])
+    for i in 0 ..< result.pos.len:
+      let p = result.pos[i]
+      result.vel[i] = vec3(sin(p.y * T(6.0)), cos(p.z * T(6.0)), sin(p.x * T(6.0))) * T(0.6)
+    let tank = sampleTankBoundary(
+      zeroVec3[T](),
+      vec3(T(nx + 4) * sp, T(ny + 6) * sp, T(nz + 4) * sp),
+      sp, layers = 1, openTop = true,
+    )
+    result.setStaticBoundaries(tank)
+    result.reserveFluidScratch(result.pos.len, tank.len, 32)
+
+  let dt = T(1.0 / 60.0)
+  let warmup = min(opt.warmup, 4)
+  let frames = min(opt.frames, 16)
+
+  for mortonEvery in [0, 16]:
+    let tag = if mortonEvery == 0: sceneLabel & "_morton0" else: sceneLabel & "_morton16"
+    var refHash = 0'u64
+    block:
+      var f = buildMixedFluid(mortonEvery)
+      for _ in 0 ..< warmup:
+        f.step(dt)
+      var samples = newSeq[float64](frames)
+      let allocs = measureAllocDelta:
+        for fr in 0 ..< frames:
+          let t0 = getMonoTime()
+          f.step(dt)
+          let t1 = getMonoTime()
+          samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+      refHash = fluidStateHash(f)
+      let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+      emitRecord(records, BenchRecord(
+        name: tag,
+        prec: precName,
+        threads: 1,
+        stats: computeBenchStats(samples),
+        allocsPerStep: allocPerStep,
+        hashHex: toHex(refHash, 16),
+      ))
+
+    for nt in selectedThreadCounts(opt):
+      var f = buildMixedFluid(mortonEvery)
+      var pool = initForkJoinPool(nt)
+      for _ in 0 ..< warmup:
+        f.stepParallel(dt, pool)
+      var samples = newSeq[float64](frames)
+      let allocs = measureAllocDelta:
+        for fr in 0 ..< frames:
+          let t0 = getMonoTime()
+          f.stepParallel(dt, pool)
+          let t1 = getMonoTime()
+          samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+      let h = fluidStateHash(f)
+      pool.shutdown()
+      if opt.validateHashes and h != refHash:
+        echo "HASH MISMATCH ", tag, " (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
+        hashOk = false
+      let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+      emitRecord(records, BenchRecord(
+        name: tag & "_par",
+        prec: precName,
+        threads: nt,
+        stats: computeBenchStats(samples),
+        allocsPerStep: allocPerStep,
+        hashHex: toHex(h, 16),
+      ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -1126,6 +1219,10 @@ proc runAllForPrec[T: SomeFloat](
     runRotationalCcdBladesBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "pbf_dam_break_1728"):
     runPbfDamBreak1728Bench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "pbf_morton_mixed_16k"):
+    runPbfMortonMixedBench[T](precName, 32, 32, 16, "pbf_morton_mixed_16k", opt, records, hashOk)
+  if shouldRunScene(opt, "pbf_morton_mixed_32k"):
+    runPbfMortonMixedBench[T](precName, 32, 32, 32, "pbf_morton_mixed_32k", opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()
