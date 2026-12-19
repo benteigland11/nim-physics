@@ -588,3 +588,12 @@ Answered in `062-hydrodynamic-viscosity-surface-tension-and-solid-unification.md
 ### Next: Cycle 69 (Slot 1 — Research for Build Slice 18)
 - Research & prototype **`ContigSlab + Simd4` inside `MultiPhysicsCoupler[T]`** (extending Slice 17's 2.4×+ fluid speedup to coupled fluid–solid Pass A/B) AND **Multiphase PBF + Deterministic CFL integration inside `MultiPhysicsCoupler[T]`** (submerged rigid/soft/articulated bodies crossing a 2:1 oil–water density interface, unified CFL substepping under sudden mid-frame solid impact, and zero-alloc multiphase Morton sorting).
 - Evaluate Candidate 3 (persistent Soft–Articulation contact warm-starting) for inclusion or deferral to Slice 19.
+
+### Done: Cycle 69 (Slot 1 — Research, `070-multiphysics-slab-simd4-multiphase-coupling-and-unified-cfl.md`)
+- **`ContigSlab + Simd4` Unified 4-Paradigm Pass A/B:** Verified **`2.76×–2.98×`** coupled fluid–solid speedup at `N=16,250, T=8` (`4.03 ms` f32 SSE2, `4.13 ms` f64 AVX2) with 100% bitwise `T=1==T=8` & `SSE2==AVX2` hashes across single-phase and 2:1 multiphase fluid.
+- **Multiphase Fluid–Solid Coupling:** Verified phase-independent Akinci $V_b = \psi_b / \rho_{0,\text{ref}}$ gives 4-digit `f32`/`f64` Archimedes interface stratification (`yMed(750) = 0.2741 / 0.2740 m` between water and oil) and machine-precision 10:1 momentum conservation (`|dP| = 3.304e-14` f64, `9.912e-06` f32).
+- **All-Paradigm Frame-Level CFL (Design A+):** Proved fluid-only CFL fails on Frame 0 when a 12 m/s rigid sphere strikes quiescent fluid (`nSub=1, disp=4.0dx, maxC=0.242`), whereas All-Paradigm Design A+ selects `nSub=10, disp=0.40dx, maxC=0.023` (**10.5×** lower error, bitwise `T=1..8`).
+- **Zero-Alloc Multiphase Morton & Candidate 3:** Verified `0.00 allocs/step` (`0.256 ms` f64 / `0.253 ms` f32 at `N=8,192`) under `-d:nimAllocStats`; deferred `SaWarmCache[T]` to Slice 19.
+
+### Next: Cycle 70 (Slot 2 — Build Slice 18 Pre-Flight Spec Freeze) → Build Slice 18 (Cycle 71)
+- Audit live `pbf_solver.nim` and `multiphysics_world.nim` for integration traps, freeze exact Slice 18 APIs (`FluidPhaseDef[T]`, multiphase `PbfFluidSystem[T]`, All-Paradigm CFL in `MultiPhysicsCoupler[T]`, `ContigSlab+Simd4` unified Pass A/B, `universal-pbf-fluid3d-nim` v1.3.0), and verify composed pre-flight prototype against live `src/nim_physics`.
