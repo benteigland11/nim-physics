@@ -632,6 +632,13 @@ Completed in `072-slice18-build-results.md`:
 - **Unified Multiphase XSPH / Vorticity / Akinci Cohesion inside `MultiPhysicsCoupler[T]`:** Verified Slab + CSR, serial + parallel `ForkJoinPool` pass reusing existing `PbfScratch[T]` SoA buffers (0 new fields): `xsphCohMax|dP| = 3.58–5.35e-15` (f64) / `3.82–4.29e-06` (f32) at 10:1 density ratio, **2.31–2.49×** oil–water KE damping around submerged rigid + soft bodies, `2.76–2.92 ms` at `N=2,048 T=8`, `(allocCount: 0, deallocCount: 0)` (ARC & ORC), and 100% bitwise-exact `S==T1==T4==T8` & `SSE2==AVX2==ORC`.
 - **Cartograph Audit:** Planned `universal-fluid-coupling3d-nim` `v1.2.0` upgrade alongside `universal-rheology3d-nim` `v1.0.0` and `universal-pbf-fluid3d-nim` `v1.4.0` for Build Slice 19.
 
-### Next: Cycle 74 (Slot 2 — Build Slice 19 Pre-Flight Spec Freeze)
-- Audit live `src/nim_physics/fluid/{pbf_solver,multiphysics_world,kernels}.nim` and `tests/test_slice{17,18}_*.nim` for integration traps.
-- Freeze exact Build Slice 19 APIs, numerical invariant gates (`RHEO-1..6`, `SA-WS-1..4`, `MP-XSPH-1..3`), and Cartograph extraction/upgrade specs (`universal-rheology3d-nim` `v1.0.0`, `universal-pbf-fluid3d-nim` `v1.4.0`, `universal-fluid-coupling3d-nim` `v1.2.0`) so Cycle 75 (Slot 3) builds cleanly.
+## Done: Cycle 74 (Slot 2) — Build Slice 19 Pre-Flight Spec Freeze (`075-slice19-preflight.md`)
+
+- **Live Audit (8 Traps Resolved):** Multiphase `vol0` Drucker–Prager pressure, lazy zero-alloc `ensureRheologyScratch`, CSR fallback parity (`max|dv| = 4.443e-16` f64 / `2.385e-07` f32), Macklin granular pre-commit ordering, packing `velX/Y/Z` inside `stepMultiPhysicsImpl`, cohesion double-counting policy, early-return `SaWarmCache` swap, and `f32` vorticity epsilon + `isBounce` gate.
+- **Combined Pre-Flight Prototype (`cycle74_slice19_preflight.nim`):** Verified 3:1 Bingham + Newtonian + Cleary XSPH + Akinci Cohesion with `|dP| = 2.751e-11` (f64) / `2.419e-05` (f32), `(0, 0)` allocations (SSE2 ARC & ORC), and bitwise-exact `S==T1==T4==T8` & `SSE2==AVX2==ORC` (`558673DE2A1965CD` f64, `AB58DC07F8B47A81` f32).
+- **Frozen Build Slice 19 Spec:** APIs frozen for `src/nim_physics/fluid/rheology.nim`, `pbf_solver.nim`, `multiphysics_world.nim`, 13-gate invariant test plan (`tests/test_slice19_rheology_warmstart_xsph.nim`), and Cartograph deliverables (`universal-rheology3d-nim` `v1.0.0`, `universal-pbf-fluid3d-nim` `v1.4.0`, `universal-fluid-coupling3d-nim` `v1.2.0`).
+
+### Next: Cycle 75 (Slot 3 — Build Slice 19 Implementation)
+- Implement `src/nim_physics/fluid/rheology.nim` (export from `src/nim_physics.nim`), integrate Weiler (2018) PCG + Macklin (2014) granular friction in `pbf_solver.nim`, and integrate `SaWarmCache[T]` + `applyUnifiedFluidXsphCohesion` + coupled rheology in `multiphysics_world.nim`.
+- Add `tests/test_slice19_rheology_warmstart_xsph.nim` covering all 13 gates (`RHEO-1..6`, `SA-WS-1..4`, `MP-XSPH-1..3`) in `float32` & `float64` and verify 100% `nimble test` pass.
+- Create/validate/check in Cartograph `universal-rheology3d-nim` `v1.0.0` and upgrade/validate/check in `universal-pbf-fluid3d-nim` `v1.4.0` and `universal-fluid-coupling3d-nim` `v1.2.0`.
