@@ -192,3 +192,8 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 
 ### Planned Build Slice 16 Direction (Researched in Cycle 60)
 - **Unified 4-Paradigm Multi-Physics Coupling (`MultiPhysicsWorld[T]`):** Single tagged dynamic-boundary SoA buffer (`KindRigid`/`KindSoft`/`KindArt`) + single parallel CSR query + additive Schur-complement $S_i = S_i^{\text{fluid}} + S_i^{\text{rigid}} + S_i^{\text{soft}} + S_i^{\text{art}}$ in lockstep-substepped Arch B, with zero-alloc `ArtRk4Scratch[T]` for floating-base articulations (`8.27e-14` f64 linear momentum conservation, `0.00 allocs/step`, `4.65–5.00×` at `T=8`, bitwise-exact ARC/ORC).
+- **Hydrodynamic Boundary Viscosity, Surface Tension/Adhesion & Solid Unification (Researched in Cycle 61, Note 062):**
+  - Central Monaghan–Cleary fluid–solid boundary viscosity conserves both $\mathbf{P}$ (`5.617e-15`) and $\mathbf{L}$ (`4.453e-16`, 12 orders better than non-central XSPH drag) across all 4 paradigms while transferring tangential shear & spin, with strict passivity clamping.
+  - Opt-in Akinci (2013) cohesion $C(r)$ / curvature surface tension and fluid–solid adhesion $A(r)$ (`evalCohesionC`, `evalAdhesionA` in `fluid/kernels.nim`).
+  - Direct Rigid–Articulation 2-way contact using exact precomputed Featherstone $K_L$ (`0.000e+00` restitution error at $\mu=0$; PGS iterations for off-center $K_{nt}$ friction coupling) + zero-alloc `ArtRk4Scratch[T]` (`0.00 allocs/step`, bitwise-exact vs `stepArticulationRk4`).
+  - Large-scale turbulent Morton Z-order benchmark protocol (pre-shuffled/mixed state, `mortonSortInterval = 16` yields `1.62×` speedup at `T=8` for $N=32,768$).

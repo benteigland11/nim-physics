@@ -515,3 +515,15 @@ Answered in `061-unified-4paradigm-multiphysics-architecture.md` and empirically
 - Research & prototype Akinci (2012) tangential fluid–solid boundary viscosity (conserving total `P` and `L` across rigid/soft/articulated bodies) and Akinci (2013) surface tension / Morris shear viscosity.
 - Prototype direct Rigid–Soft (`soft/coupling.nim`) and Rigid–Articulation contact alongside unified fluid coupling inside `MultiPhysicsWorld[T]`, plus zero-alloc `ArtRk4Scratch[T]`.
 - Design the large-scale Morton Z-order cache-locality benchmark (`N = 8,192..32,768`) for `benchmarks/bench_suite.nim`.
+
+### Resolved in Cycle 61 (Slot 1 — Hydrodynamic Boundary Viscosity, Surface Tension/Adhesion & Solid Unification)
+Answered in `062-hydrodynamic-viscosity-surface-tension-and-solid-unification.md` and empirically verified via `vault/prototypes/cycle61_hydro_solid_proto.nim` & `cycle61_verify_proto.nim` (Nim 2.4.4, Release ARC & ORC, `-ffp-contract=off`):
+- Proved & verified that **Central Monaghan–Cleary boundary viscosity** conserves total $\mathbf{P}$ (`5.617e-15`) and $\mathbf{L}$ (`4.453e-16`) across all 4 paradigms (12 orders better than non-central XSPH drag at `1.671e-04`) while producing genuine tangential shear drag & rigid spin and guaranteed passivity.
+- Verified **Akinci (2013) Cohesion $C(r)$** zero-G cube-to-sphere contraction (`maxR/meanR: 1.5199 -> 1.2433`, `|dP|=1.121e-13`, `|dL|=3.334e-15`) and **Adhesion $A(r)$** fluid–rigid wetting (`|dP|=3.480e-18`, `|dL|=5.424e-20`).
+- Verified **direct Rigid–Articulation 2-way contact** using precomputed Featherstone $K_L$ (`|dP|=2.220e-16`, `|dL|=0`, exact `e=0.750000000000` at $\mu=0$) and documented the off-center $K_{nt}$ friction cross-coupling effect.
+- Verified **zero-alloc `ArtRk4Scratch[T]`**: `10.00 -> 0.00 allocs/step` (ARC & ORC) with `0.000e+00` bitwise-exact match vs `stepArticulationRk4`.
+- Caught the lattice-order Morton benchmark trap and verified turbulent/mixed **Morton Z-order scaling** at $N=8,000 / 16,128 / 32,768$ (`0.00 allocs/step`, **`1.62×`** speedup at `T=8` for $N=32,768$, rescuing parallel scaling from `4.80×` to `6.90×`).
+
+### Next: Cycle 62 (Slot 2 — Build Slice 16 Pre-Flight Spec)
+- Freeze exact public APIs for `MultiPhysicsWorld[T]` (`src/nim_physics/fluid/multiphysics_world.nim`), `ArtRk4Scratch[T]` (`dynamics/articulation.nim`), `evalCohesionC` / `evalAdhesionA` (`fluid/kernels.nim`), and `pbf_morton_mixed_16k/32k` (`benchmarks/bench_suite.nim`).
+- Freeze Build Slice 16 numerical verification gates (`MPW-1..8`, `HYD-1..4`, `RK4-Z1`) and Cartograph widget upgrade/extraction plan (`universal-featherstone-aba-nim` v1.1.0, `universal-fluid-coupling3d-nim` v1.1.0) so Cycle 63 (Slot 3) executes cleanly.
