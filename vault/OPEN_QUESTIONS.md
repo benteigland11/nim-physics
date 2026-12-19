@@ -618,3 +618,13 @@ Completed in `072-slice18-build-results.md`:
 1. **Persistent Soft–Articulation Contact Warm-Starting (`SaWarmCache[T]`):** Multi-frame soft-body grasping/draping stability against Featherstone articulations.
 2. **Multiphase XSPH & Inter-Phase Cohesion inside `MultiPhysicsCoupler[T]`:** Unify standalone fluid viscosity/cohesion with 4-paradigm coupled steps while preserving `0.00 allocs/step` and `|dP| < 1e-11`.
 3. **Viscoplastic / Granular PBF & Non-Newtonian Rheology:** Bingham/Herschel–Bulkley yield stress or Drucker–Prager granular plasticity over the existing `ContigSlab + Simd4` PBF infrastructure.
+
+## Done: Cycle 72 (Slot 0) — Viscoplastic / Granular PBF & Non-Newtonian Rheology (`073-viscoplastic-granular-pbf-and-non-newtonian-rheology.md`)
+
+- **Unified Implicit Continuum Viscoplasticity (`Weiler 2018` Block-Jacobi PCG + `Papanastasiou 1987`):** Prototyped & verified Newtonian, Power-Law, Bingham, Herschel–Bulkley, and Drucker–Prager / $\mu(I)$ over live `ContigSlab + Simd4`. Standalone 10:1 multiphase PCG achieves `|dP| = 1.271e-11, |dL| = 1.966e-12` (f64) and `7.341e-05 / 6.028e-05` (f32); rigid-body rotation invariance is exact (`0.000e+00` f64, `2.064e-09` f32); analytical 3D channel flow caught a `cGradW * invH` bug and verified 98.3% above-yield Bingham blocking.
+- **Dry vs Cohesive Granular Discovery:** Proved continuum Drucker–Prager excels for cohesive mud/wet sand (`26.2°`), while cohesionless dry sand needs Macklin (2014) Jacobi pairwise granular contact + Coulomb friction (`12.7° -> 31.8° -> 36.5°`) because unilateral PBF sets $p_i = 0$ at free surfaces.
+- **Throughput & Determinism (`N=8,192, T=8`):** `6.46–6.70 ms/frame` (f32) / `9.09 ms/frame` (f64), `(allocCount: 0, deallocCount: 0)` (ARC & ORC), and 100% bitwise-exact `S==T1==T4==T8` & `SSE2==AVX2==ORC` (`A7A4AA00FEB35937` f64, `3A6B261FA8977EC0` f32).
+- **Cartograph Audit:** No existing rheology/granular Nim widget in `.cartograph/library/`; planned `universal-rheology3d-nim` `v1.0.0` extraction + `universal-pbf-fluid3d-nim` `v1.4.0` upgrade for Slice 19.
+
+### Next: Cycle 73 (Slot 1 — Research for Build Slice 19)
+- Research & prototype **Persistent Soft–Articulation Contact Warm-Starting (`SaWarmCache[T]`)** for multi-frame soft-body grasping/draping stability against Featherstone articulations, AND **Multiphase XSPH + Inter-Phase Cohesion inside `MultiPhysicsCoupler[T]`** (unifying standalone multiphase viscosity/cohesion with 4-paradigm coupled steps at `0.00 allocs/step` and `|dP| < 1e-11`).
