@@ -1,4 +1,4 @@
-import std/[math, unittest]
+import std/[math, unittest, algorithm]
 import ../src/pbf_fluid3d_lib
 
 proc verifyKernels[T: SomeFloat]() =
@@ -98,3 +98,67 @@ suite "universal-pbf-fluid3d-nim":
     for _ in 0 ..< 10:
       f.step(1.0 / 60.0)
     check fluidStateHash(f) != 0'u64
+
+  test "ContigSlab normal (96) & forced-overflow (16) exactness and physical equivalence (f32 & f64)":
+    proc verifySlab[T: SomeFloat]() =
+      let sp = T(0.05)
+      for maxSlab in [96'i32, 16'i32]:
+        var cfg = defaultPbfConfig[T](sp)
+        cfg.substeps = 2; cfg.iterations = 4
+        cfg.useSlabSimd = true; cfg.slabMaxPerParticle = maxSlab
+        var f = initPbfFluid[T](cfg, 216)
+        f.addFluidBox(zeroPbfVec3[T](), 6, 6, 6)
+        let tank = sampleTankBoundary(zeroPbfVec3[T](), pbfVec3(T(0.45), T(0.45), T(0.45)), sp)
+        f.setStaticBoundaries(tank)
+        f.reserveFluidScratch(f.pos.len, tank.len)
+        f.step(T(1.0 / 60.0))
+
+        let nf = f.pos.len
+        for i in 0 ..< nf:
+          f.scratch.pred[i] = f.pos[i]
+          f.scratch.predX[i] = f.pos[i].x; f.scratch.predY[i] = f.pos[i].y; f.scratch.predZ[i] = f.pos[i].z
+        f.fluidGrid.rebuildFluidGridSoa(
+          f.scratch.predX.toOpenArray(0, nf - 1),
+          f.scratch.predY.toOpenArray(0, nf - 1),
+          f.scratch.predZ.toOpenArray(0, nf - 1),
+        )
+        f.scratch.ffSlab.maxSlab = maxSlab
+        f.fluidGrid.queryFluidNeighborsSlab(
+          f.scratch.predX.toOpenArray(0, nf - 1),
+          f.scratch.predY.toOpenArray(0, nf - 1),
+          f.scratch.predZ.toOpenArray(0, nf - 1),
+          f.kernel.h, true, f.scratch.ffSlab,
+        )
+        f.fluidGrid.queryFluidNeighbors(
+          f.scratch.pred.toOpenArray(0, nf - 1),
+          f.scratch.pred.toOpenArray(0, nf - 1),
+          f.kernel.h, true, f.scratch.ffCounts, f.scratch.ffOff, f.scratch.ffIdx,
+        )
+        for i in 0 ..< nf:
+          var a: seq[int32] = @[]
+          for j in f.fluidNeighbors(i): a.add(j)
+          var b: seq[int32] = @[]
+          for k in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]): b.add(f.scratch.ffIdx[k])
+          a.sort(); b.sort()
+          check a == b
+        if maxSlab == 16'i32:
+          check f.scratch.ffSlab.hasOverflow
+        else:
+          check not f.scratch.ffSlab.hasOverflow
+
+      # Physical equivalence: useSlabSimd = true vs false
+      var cfgA = defaultPbfConfig[T](sp); cfgA.useSlabSimd = true; cfgA.iterations = 4
+      var cfgB = cfgA; cfgB.useSlabSimd = false
+      var fA = initPbfFluid[T](cfgA, 125); var fB = initPbfFluid[T](cfgB, 125)
+      fA.addFluidBox(zeroPbfVec3[T](), 5, 5, 5); fB.addFluidBox(zeroPbfVec3[T](), 5, 5, 5)
+      let tank = sampleTankBoundary(zeroPbfVec3[T](), pbfVec3(T(0.35), T(0.40), T(0.35)), sp)
+      fA.setStaticBoundaries(tank); fB.setStaticBoundaries(tank)
+      fA.step(T(1.0 / 60.0)); fB.step(T(1.0 / 60.0))
+      var maxDiff = T(0)
+      for i in 0 ..< fA.pos.len:
+        maxDiff = max(maxDiff, length(fA.pos[i] - fB.pos[i]))
+      let tol = when T is float64: T(1e-13) else: T(1e-5)
+      check maxDiff < tol
+
+    verifySlab[float32]()
+    verifySlab[float64]()

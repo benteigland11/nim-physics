@@ -20,10 +20,10 @@
 ## - Featherstone (2008), Rigid Body Dynamics Algorithms
 
 import std/math
-import ../math/[vec3, mat3, quat, transform]
+import ../math/[vec3, mat3, quat, transform, aabb]
 import ../determinism
-import ../collision/analytic
-import ../dynamics/[arena, spatial, articulation, world]
+import ../collision/[shapes, analytic]
+import ../dynamics/[arena, spatial, articulation, contact_cache, world]
 import ../soft/[soft_body, xpbd, coupling]
 import ../parallel/pool
 import ./[kernels, boundary, pbf_solver, fluid_coupling, fluid_multiphysics]
@@ -47,8 +47,37 @@ type
     rigidArtPgsIters*: int      ## Default 4
     rigidArtBaumgarte*: T       ## Default 0.2
     rigidArtSlop*: T            ## Default 0.001
+    enableRigidArtWarmStart*: bool     ## Default true (persistent contact warm-start cache)
+    rigidArtWarmStartScale*: T         ## Default 0.95
+    rigidArtRestitutionThresh*: T      ## Default 0.25 m/s (bounce guard skips warm-start)
+    enableSoftArtContact*: bool        ## Default true (completes 6/6 pairwise couplings)
+    softArtPgsIters*: int              ## Default 6
+    softArtBaumgarte*: T               ## Default 0.2
+    softArtSlop*: T                    ## Default 0.0005
+    softArtPosPushFrac*: T             ## Default 0.8 (mass-weighted positional pushback)
+    softArtFriction*: T                ## Default 0.5
+    softArtRestitution*: T             ## Default 0.1
     useArtRk4*: bool            ## Default true (zero-alloc RK4 for articulations)
     softSubstepsPerFluidSubstep*: int ## Default 1
+
+  RaWarmEntry*[T: SomeFloat] = object
+    artIdx*, linkIdx*, rBindIdx*: int32
+    featureId*: uint64
+    localOnRigid*, normal*: Vec3[T]
+    jn*, jt1*, jt2*: T
+
+  RaContact[T: SomeFloat] = object
+    rBindIdx, rDense, artIdx, linkIdx: int32
+    featureId: uint64
+    localOnRigid, pt, nOnRigid, t1, t2: Vec3[T]
+    pen, targetVn, fric: T
+    jnAcc, jt1Acc, jt2Acc: T
+
+  SaContact[T: SomeFloat] = object
+    softIdx, vertIdx, artIdx, linkIdx: int32
+    pt, nOnSoft, t1, t2: Vec3[T]
+    pen, targetVn, fric: T
+    jnAcc, jt1Acc, jt2Acc: T
 
   MpRigidView[T: SomeFloat] = object
     isDyn: bool
@@ -102,8 +131,13 @@ type
     # Fluid surface-tension & hydro scratch
     surfNormals: seq[Vec3[T]]
     hydroDv: seq[Vec3[T]]
-    # Rigid-Art contact scratch (per rigid-link contact pair)
-    raContacts: seq[tuple[rBindIdx: int32, rDense: int32, artIdx: int32, linkIdx: int32, pt: Vec3[T], nOnRigid: Vec3[T], pen: T, targetVn: T, fric: T, jnAcc: T, jtAcc: Vec3[T]]]
+    # Rigid-Art & Soft-Art contact scratch + persistent warm-start cache (zero-alloc)
+    raContacts: seq[RaContact[T]]
+    raWarmPrev*, raWarmCurr*: seq[RaWarmEntry[T]]
+    raWarmHits*: int
+    saContacts: seq[SaContact[T]]
+    softAabbs: seq[Aabb[T]]
+    artKFresh: seq[bool]
 
 proc defaultMultiPhysicsConfig*[T: SomeFloat](): MultiPhysicsConfig[T] =
   MultiPhysicsConfig[T](
@@ -116,6 +150,16 @@ proc defaultMultiPhysicsConfig*[T: SomeFloat](): MultiPhysicsConfig[T] =
     rigidArtPgsIters: 4,
     rigidArtBaumgarte: T(0.2),
     rigidArtSlop: T(0.001),
+    enableRigidArtWarmStart: true,
+    rigidArtWarmStartScale: T(0.95),
+    rigidArtRestitutionThresh: T(0.25),
+    enableSoftArtContact: true,
+    softArtPgsIters: 6,
+    softArtBaumgarte: T(0.2),
+    softArtSlop: T(0.0005),
+    softArtPosPushFrac: T(0.8),
+    softArtFriction: T(0.5),
+    softArtRestitution: T(0.1),
     useArtRk4: true,
     softSubstepsPerFluidSubstep: 1,
   )
@@ -123,7 +167,14 @@ proc defaultMultiPhysicsConfig*[T: SomeFloat](): MultiPhysicsConfig[T] =
 proc initMultiPhysicsCoupler*[T: SomeFloat](
   cfg: MultiPhysicsConfig[T] = defaultMultiPhysicsConfig[T]()
 ): MultiPhysicsCoupler[T] =
-  MultiPhysicsCoupler[T](cfg: cfg, dynGridInit: false)
+  MultiPhysicsCoupler[T](
+    cfg: cfg,
+    dynGridInit: false,
+    raContacts: newSeqOfCap[RaContact[T]](128),
+    raWarmPrev: newSeqOfCap[RaWarmEntry[T]](128),
+    raWarmCurr: newSeqOfCap[RaWarmEntry[T]](128),
+    saContacts: newSeqOfCap[SaContact[T]](256),
+  )
 
 func worldPointWrenchInLink[T: SomeFloat](xW: SpatialTransform[T]; pt, fWorld: Vec3[T]): SpatialVec[T] {.inline.} =
   let rWorld = pt - xW.r
@@ -442,14 +493,49 @@ proc surfTensionWorker[T: SomeFloat](startIdx, endIdx: int; ctxPtr: pointer) {.g
         acc = acc + fTot * kFac
     ctx.dvOut[i] = acc * ctx.dt
 
-# --- Direct Rigid-Articulation Narrowphase Contact (collideShapes + Featherstone K_L + PGS) ---
-proc resolveRigidArtContacts[T: SomeFloat](
+# --- Shared Featherstone K_L Precomputation Helper (Trap 7) ---
+proc ensureArtKReady[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  arts: var openArray[Articulation[T]];
+  reuseFresh: bool;
+) =
+  let na = arts.len
+  if c.artKDiag.len < na: c.artKDiag.setLen(na)
+  if c.artKFull.len < na: c.artKFull.setLen(na)
+  if c.artDvBuf.len < na: c.artDvBuf.setLen(na)
+  if c.artDdqBuf.len < na: c.artDdqBuf.setLen(na)
+  if c.artKFresh.len < na: c.artKFresh.setLen(na)
+  for aIdx in 0 ..< na:
+    let nL = arts[aIdx].links.len
+    if c.artKDiag[aIdx].len != nL: c.artKDiag[aIdx].setLen(nL)
+    if c.artKFull[aIdx].len != nL * nL: c.artKFull[aIdx].setLen(nL * nL)
+    if c.artDvBuf[aIdx].len != nL: c.artDvBuf[aIdx].setLen(nL)
+    if c.artDdqBuf[aIdx].len != arts[aIdx].nV: c.artDdqBuf[aIdx].setLen(arts[aIdx].nV)
+    if (not reuseFresh) or (not c.artKFresh[aIdx]):
+      var tmpBaseAcc: SpatialVec[T]
+      arts[aIdx].computeAba(zeroVec3[T](), tmpBaseAcc, c.artDdqBuf[aIdx])
+      arts[aIdx].precomputeSpatialInvInertia(
+        c.artKDiag[aIdx], c.artKFull[aIdx], c.artDvBuf[aIdx],
+        computeCrossLinks = false,
+      )
+      c.artKFresh[aIdx] = true
+
+# --- Direct Rigid-Articulation Narrowphase Contact (AABB + Persistent Warm-Start + Featherstone K_L + PGS) ---
+proc resolveRigidArtContacts*[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
   w: var PhysicsWorld[T];
   arts: var openArray[Articulation[T]];
   subDt: T;
+  reuseArtK: bool = false;
 ) =
   c.raContacts.setLen(0)
+  c.raWarmCurr.setLen(0)
+  c.raWarmHits = 0
+  let wsEnabled = c.cfg.enableRigidArtWarmStart and c.cfg.rigidArtWarmStartScale > T(0)
+  let wsScale = c.cfg.rigidArtWarmStartScale
+  let restThresh = c.cfg.rigidArtRestitutionThresh
+  let matchRadSq = T(0.02) * T(0.02)
+
   for aIdx in 0 ..< arts.len:
     arts[aIdx].forwardKinematics()
     let nL = arts[aIdx].links.len
@@ -458,40 +544,104 @@ proc resolveRigidArtContacts[T: SomeFloat](
       if not link.hasCollider: continue
       let xW = arts[aIdx].xWorld[lIdx]
       let linkXf = transform(arts[aIdx].qWorld[lIdx], xW.r) * link.colliderOffset
+      let linkAabb = computeAabb(link.shape, linkXf)
       for rBindIdx in 0 ..< c.rigidBinds.len:
         let dIdx = w.arena.denseIndex(c.rigidBinds[rBindIdx].handle)
         if dIdx < 0: continue
         template sim(): untyped = w.arena.sims[dIdx]
         let rXf = transform(sim.rot, sim.pos)
+        let rAabb = computeAabb(sim.shape, rXf)
+        if not overlaps(linkAabb, rAabb): continue
         let mf = collideShapes(sim.shape, rXf, link.shape, linkXf)
         if mf.count > 0:
           let rest = max(sim.restitution, link.restitution)
           let fric = sqrt(max(T(0), sim.friction * link.friction))
+          let invRotR = inverse(sim.rot)
           for pIdx in 0 ..< mf.count:
             let pt = (mf.points[pIdx].worldA + mf.points[pIdx].worldB) * T(0.5)
             let nOnR = -mf.normal
+            let (t1, t2) = duffOnb(nOnR)
             let vArt0 = linkPointVelocityWorld(xW, arts[aIdx].v[lIdx], pt)
             let vRig0 = w.arena.states[dIdx].linVel + cross(w.arena.states[dIdx].angVel, pt - sim.pos)
             let vn0 = dot(vRig0 - vArt0, nOnR)
             let penVal = mf.points[pIdx].penetration
+            let isBounce = vn0 < -restThresh
             let tVn =
-              if vn0 < T(-0.01): -rest * vn0
+              if isBounce: -rest * vn0
               elif penVal > c.cfg.rigidArtSlop and c.cfg.rigidArtBaumgarte > T(0):
                 (c.cfg.rigidArtBaumgarte / subDt) * (penVal - c.cfg.rigidArtSlop)
               else: T(0)
-            c.raContacts.add((
-              rBindIdx: int32(rBindIdx), rDense: int32(dIdx), artIdx: int32(aIdx), linkIdx: int32(lIdx),
-              pt: pt, nOnRigid: nOnR, pen: penVal,
-              targetVn: tVn, fric: fric, jnAcc: T(0), jtAcc: zeroVec3[T]()
-            ))
-  if c.raContacts.len == 0: return
+            let localR = rotate(invRotR, pt - sim.pos)
+            let fid = mf.points[pIdx].featureId
 
-  # Ensure K_diag is fresh for all involved articulations
-  for aIdx in 0 ..< arts.len:
-    arts[aIdx].precomputeSpatialInvInertia(c.artKDiag[aIdx], c.artKFull[aIdx], c.artDvBuf[aIdx], computeCrossLinks = false)
+            var jnInit = T(0)
+            var jt1Init = T(0)
+            var jt2Init = T(0)
+            if wsEnabled and (not isBounce) and c.raWarmPrev.len > 0:
+              var bestIdx = -1
+              var bestDistSq = matchRadSq
+              for p in 0 ..< c.raWarmPrev.len:
+                if c.raWarmPrev[p].artIdx != int32(aIdx) or
+                   c.raWarmPrev[p].linkIdx != int32(lIdx) or
+                   c.raWarmPrev[p].rBindIdx != int32(rBindIdx):
+                  continue
+                if fid != 0'u64 and c.raWarmPrev[p].featureId == fid:
+                  bestIdx = p
+                  break
+                let dSq = lengthSq(c.raWarmPrev[p].localOnRigid - localR)
+                if dSq < bestDistSq:
+                  bestDistSq = dSq
+                  bestIdx = p
+              if bestIdx >= 0:
+                let prev = c.raWarmPrev[bestIdx]
+                jnInit = max(T(0), prev.jn * wsScale)
+                let (rj1, rj2) = reprojectTangentImpulse(
+                  prev.normal, nOnR, prev.jt1 * wsScale, prev.jt2 * wsScale
+                )
+                jt1Init = rj1
+                jt2Init = rj2
+                let maxJt = fric * jnInit
+                let jtLen = sqrt(jt1Init * jt1Init + jt2Init * jt2Init)
+                if jtLen > maxJt and jtLen > T(1e-24):
+                  let sc = maxJt / jtLen
+                  jt1Init *= sc
+                  jt2Init *= sc
+                inc c.raWarmHits
+
+            c.raContacts.add(RaContact[T](
+              rBindIdx: int32(rBindIdx), rDense: int32(dIdx),
+              artIdx: int32(aIdx), linkIdx: int32(lIdx),
+              featureId: fid, localOnRigid: localR,
+              pt: pt, nOnRigid: nOnR, t1: t1, t2: t2, pen: penVal,
+              targetVn: tVn, fric: fric,
+              jnAcc: jnInit, jt1Acc: jt1Init, jt2Acc: jt2Init,
+            ))
+
+  if c.raContacts.len == 0:
+    swap(c.raWarmPrev, c.raWarmCurr)
+    return
+
+  ensureArtKReady(c, arts, reuseArtK)
+
+  # Apply warm-start impulses before PGS iterations
+  if c.raWarmHits > 0:
+    for ci in 0 ..< c.raContacts.len:
+      let ct = c.raContacts[ci]
+      let imp = ct.nOnRigid * ct.jnAcc + ct.t1 * ct.jt1Acc + ct.t2 * ct.jt2Acc
+      if lengthSq(imp) > T(0):
+        let dIdx = int(ct.rDense)
+        let aIdx = int(ct.artIdx)
+        let lIdx = int(ct.linkIdx)
+        template sim(): untyped = w.arena.sims[dIdx]
+        if sim.kind == btDynamic and sim.invMass > T(0):
+          let rRigid = ct.pt - sim.pos
+          w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + imp * sim.invMass
+          w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + sim.invInertiaWorld * cross(rRigid, imp)
+          w.wakeBody(c.rigidBinds[ct.rBindIdx].handle)
+        arts[aIdx].applyImpulseFullTree(lIdx, worldPointWrenchInLink(arts[aIdx].xWorld[lIdx], ct.pt, -imp))
 
   let nIters = max(1, c.cfg.rigidArtPgsIters)
-  for iter in 0 ..< nIters:
+  for _ in 0 ..< nIters:
     for ci in 0 ..< c.raContacts.len:
       let ct = c.raContacts[ci]
       let dIdx = int(ct.rDense)
@@ -503,8 +653,7 @@ proc resolveRigidArtContacts[T: SomeFloat](
       let vArt = linkPointVelocityWorld(xW, arts[aIdx].v[lIdx], ct.pt)
       let rRigid = ct.pt - sim.pos
       let vRigid = w.arena.states[dIdx].linVel + cross(w.arena.states[dIdx].angVel, rRigid)
-      let vRel = vRigid - vArt
-      let vn = dot(vRel, ct.nOnRigid)
+      let vn = dot(vRigid - vArt, ct.nOnRigid)
 
       var kRigid = T(0)
       if isRigidDyn:
@@ -516,8 +665,8 @@ proc resolveRigidArtContacts[T: SomeFloat](
       if kTot <= T(1e-24): continue
 
       let dJnRaw = (ct.targetVn - vn) / kTot
-      let newJn = max(T(0), ct.jnAcc + dJnRaw)
-      let dJn = newJn - ct.jnAcc
+      let newJn = max(T(0), c.raContacts[ci].jnAcc + dJnRaw)
+      let dJn = newJn - c.raContacts[ci].jnAcc
       c.raContacts[ci].jnAcc = newJn
       if dJn != T(0):
         let impN = ct.nOnRigid * dJn
@@ -528,35 +677,210 @@ proc resolveRigidArtContacts[T: SomeFloat](
         arts[aIdx].applyImpulseFullTree(lIdx, worldPointWrenchInLink(xW, ct.pt, -impN))
 
       if ct.fric > T(0) and c.raContacts[ci].jnAcc > T(0):
-        arts[aIdx].forwardKinematics()
-        let vArt2 = linkPointVelocityWorld(arts[aIdx].xWorld[lIdx], arts[aIdx].v[lIdx], ct.pt)
+        let vArt2 = linkPointVelocityWorld(xW, arts[aIdx].v[lIdx], ct.pt)
         let vRigid2 = w.arena.states[dIdx].linVel + cross(w.arena.states[dIdx].angVel, rRigid)
         let vRel2 = vRigid2 - vArt2
-        let vT = vRel2 - ct.nOnRigid * dot(vRel2, ct.nOnRigid)
-        let vTLen = length(vT)
-        if vTLen > T(1e-12):
-          let tHat = vT * (T(1) / vTLen)
-          var kRigidT = T(0)
+        let vt1 = dot(vRel2, ct.t1)
+        let vt2 = dot(vRel2, ct.t2)
+
+        var kRigT1 = T(0); var kRigT2 = T(0)
+        if isRigidDyn:
+          let rt1 = cross(rRigid, ct.t1)
+          let rt2 = cross(rRigid, ct.t2)
+          kRigT1 = sim.invMass + dot(rt1, sim.invInertiaWorld * rt1)
+          kRigT2 = sim.invMass + dot(rt2, sim.invInertiaWorld * rt2)
+        let wT1 = worldPointWrenchInLink(xW, ct.pt, ct.t1)
+        let wT2 = worldPointWrenchInLink(xW, ct.pt, ct.t2)
+        let kTotT1 = kRigT1 + quadFormMat6(c.artKDiag[aIdx][lIdx], wT1)
+        let kTotT2 = kRigT2 + quadFormMat6(c.artKDiag[aIdx][lIdx], wT2)
+        var newJt1 = c.raContacts[ci].jt1Acc + (if kTotT1 > T(1e-24): -vt1 / kTotT1 else: T(0))
+        var newJt2 = c.raContacts[ci].jt2Acc + (if kTotT2 > T(1e-24): -vt2 / kTotT2 else: T(0))
+        let maxJt = ct.fric * c.raContacts[ci].jnAcc
+        let jtLen = sqrt(newJt1 * newJt1 + newJt2 * newJt2)
+        if jtLen > maxJt and jtLen > T(1e-24):
+          let sc = maxJt / jtLen
+          newJt1 *= sc
+          newJt2 *= sc
+        let dJt1 = newJt1 - c.raContacts[ci].jt1Acc
+        let dJt2 = newJt2 - c.raContacts[ci].jt2Acc
+        c.raContacts[ci].jt1Acc = newJt1
+        c.raContacts[ci].jt2Acc = newJt2
+        let appliedJt = ct.t1 * dJt1 + ct.t2 * dJt2
+        if lengthSq(appliedJt) > T(0):
           if isRigidDyn:
-            let rt = cross(rRigid, tHat)
-            kRigidT = sim.invMass + dot(rt, sim.invInertiaWorld * rt)
-          let wT = worldPointWrenchInLink(arts[aIdx].xWorld[lIdx], ct.pt, tHat)
-          let kArtT = quadFormMat6(c.artKDiag[aIdx][lIdx], wT)
-          let kTotT = kRigidT + kArtT
-          if kTotT > T(1e-24):
-            let dJtVec = tHat * (-vTLen / kTotT)
-            var newJt = c.raContacts[ci].jtAcc + dJtVec
-            let maxJt = ct.fric * c.raContacts[ci].jnAcc
-            let newJtLen = length(newJt)
-            if newJtLen > maxJt and newJtLen > T(1e-24):
-              newJt = newJt * (maxJt / newJtLen)
-            let appliedJt = newJt - c.raContacts[ci].jtAcc
-            c.raContacts[ci].jtAcc = newJt
-            if lengthSq(appliedJt) > T(0):
-              if isRigidDyn:
-                w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + appliedJt * sim.invMass
-                w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + sim.invInertiaWorld * cross(rRigid, appliedJt)
-              arts[aIdx].applyImpulseFullTree(lIdx, worldPointWrenchInLink(arts[aIdx].xWorld[lIdx], ct.pt, -appliedJt))
+            w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + appliedJt * sim.invMass
+            w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + sim.invInertiaWorld * cross(rRigid, appliedJt)
+          arts[aIdx].applyImpulseFullTree(lIdx, worldPointWrenchInLink(xW, ct.pt, -appliedJt))
+
+  for ci in 0 ..< c.raContacts.len:
+    let ct = c.raContacts[ci]
+    c.raWarmCurr.add(RaWarmEntry[T](
+      artIdx: ct.artIdx, linkIdx: ct.linkIdx, rBindIdx: ct.rBindIdx,
+      featureId: ct.featureId, localOnRigid: ct.localOnRigid,
+      normal: ct.nOnRigid, jn: ct.jnAcc, jt1: ct.jt1Acc, jt2: ct.jt2Acc,
+    ))
+  swap(c.raWarmPrev, c.raWarmCurr)
+
+# --- Direct Soft-Articulation 2-Way Contact (AABB + testVertexVsShape + Featherstone K_L + PGS + Pushback) ---
+proc resolveSoftArtContacts*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  softs: var openArray[SoftBody[T]];
+  arts: var openArray[Articulation[T]];
+  subDt: T;
+  reuseArtK: bool = false;
+) =
+  c.saContacts.setLen(0)
+  let ns = softs.len
+  let na = arts.len
+  if ns == 0 or na == 0: return
+
+  if c.softAabbs.len != ns: c.softAabbs.setLen(ns)
+  for sIdx in 0 ..< ns:
+    let nv = softs[sIdx].localPos.len
+    if nv == 0:
+      c.softAabbs[sIdx] = Aabb[T](min: zeroVec3[T](), max: zeroVec3[T]())
+      continue
+    let orig = softs[sIdx].origin
+    let vr = softs[sIdx].vertexRadius
+    var bMin = orig + softs[sIdx].localPos[0]
+    var bMax = bMin
+    for v in 1 ..< nv:
+      let p = orig + softs[sIdx].localPos[v]
+      if p.x < bMin.x: bMin.x = p.x
+      if p.y < bMin.y: bMin.y = p.y
+      if p.z < bMin.z: bMin.z = p.z
+      if p.x > bMax.x: bMax.x = p.x
+      if p.y > bMax.y: bMax.y = p.y
+      if p.z > bMax.z: bMax.z = p.z
+    let pad = vec3(vr, vr, vr)
+    c.softAabbs[sIdx] = Aabb[T](min: bMin - pad, max: bMax + pad)
+
+  let restThresh = c.cfg.rigidArtRestitutionThresh
+  for aIdx in 0 ..< na:
+    arts[aIdx].forwardKinematics()
+    let nL = arts[aIdx].links.len
+    for lIdx in 0 ..< nL:
+      template link(): untyped = arts[aIdx].links[lIdx]
+      if not link.hasCollider: continue
+      let xW = arts[aIdx].xWorld[lIdx]
+      let linkXf = transform(arts[aIdx].qWorld[lIdx], xW.r) * link.colliderOffset
+      let linkAabb = computeAabb(link.shape, linkXf)
+      let rest = max(c.cfg.softArtRestitution, link.restitution)
+      let fric =
+        if c.cfg.softArtFriction > T(0) and link.friction > T(0):
+          sqrt(c.cfg.softArtFriction * link.friction)
+        else: T(0)
+      for sIdx in 0 ..< ns:
+        if softs[sIdx].localPos.len == 0: continue
+        if not overlaps(linkAabb, c.softAabbs[sIdx]): continue
+        let vRad = softs[sIdx].vertexRadius
+        let orig = softs[sIdx].origin
+        for vIdx in 0 ..< softs[sIdx].localPos.len:
+          let pWorld = orig + softs[sIdx].localPos[vIdx]
+          let hit = testVertexVsShape(pWorld, vRad, link.shape, linkXf)
+          if hit.hit:
+            let nOnS = hit.normal
+            let (t1, t2) = duffOnb(nOnS)
+            # Apply impulse at pWorld on both vertex and link for exact linear & angular momentum conservation
+            let vArt0 = linkPointVelocityWorld(xW, arts[aIdx].v[lIdx], pWorld)
+            let vSoft0 = softs[sIdx].vel[vIdx]
+            let vn0 = dot(vSoft0 - vArt0, nOnS)
+            let tVn =
+              if vn0 < -restThresh: -rest * vn0
+              elif hit.penetration > c.cfg.softArtSlop and c.cfg.softArtBaumgarte > T(0):
+                (c.cfg.softArtBaumgarte / subDt) * (hit.penetration - c.cfg.softArtSlop)
+              else: T(0)
+            c.saContacts.add(SaContact[T](
+              softIdx: int32(sIdx), vertIdx: int32(vIdx),
+              artIdx: int32(aIdx), linkIdx: int32(lIdx),
+              pt: pWorld, nOnSoft: nOnS, t1: t1, t2: t2,
+              pen: hit.penetration, targetVn: tVn, fric: fric,
+              jnAcc: T(0), jt1Acc: T(0), jt2Acc: T(0),
+            ))
+
+  if c.saContacts.len == 0: return
+
+  ensureArtKReady(c, arts, reuseArtK)
+
+  let nIters = max(1, c.cfg.softArtPgsIters)
+  for _ in 0 ..< nIters:
+    for ci in 0 ..< c.saContacts.len:
+      let ct = c.saContacts[ci]
+      let sIdx = int(ct.softIdx)
+      let vIdx = int(ct.vertIdx)
+      let aIdx = int(ct.artIdx)
+      let lIdx = int(ct.linkIdx)
+      let wSoft = softs[sIdx].invMass[vIdx]
+      let xW = arts[aIdx].xWorld[lIdx]
+      let vArt = linkPointVelocityWorld(xW, arts[aIdx].v[lIdx], ct.pt)
+      let vSoft = softs[sIdx].vel[vIdx]
+      let vn = dot(vSoft - vArt, ct.nOnSoft)
+
+      let wN = worldPointWrenchInLink(xW, ct.pt, ct.nOnSoft)
+      let kArt = quadFormMat6(c.artKDiag[aIdx][lIdx], wN)
+      let kTot = wSoft + kArt
+      if kTot <= T(1e-24): continue
+
+      let dJnRaw = (ct.targetVn - vn) / kTot
+      let newJn = max(T(0), c.saContacts[ci].jnAcc + dJnRaw)
+      let dJn = newJn - c.saContacts[ci].jnAcc
+      c.saContacts[ci].jnAcc = newJn
+      if dJn != T(0):
+        let impN = ct.nOnSoft * dJn
+        if wSoft > T(0):
+          softs[sIdx].vel[vIdx] = softs[sIdx].vel[vIdx] + impN * wSoft
+        arts[aIdx].applyImpulseFullTree(lIdx, worldPointWrenchInLink(xW, ct.pt, -impN))
+
+      if ct.fric > T(0) and c.saContacts[ci].jnAcc > T(0):
+        let vArt2 = linkPointVelocityWorld(xW, arts[aIdx].v[lIdx], ct.pt)
+        let vSoft2 = softs[sIdx].vel[vIdx]
+        let vRel2 = vSoft2 - vArt2
+        let vt1 = dot(vRel2, ct.t1)
+        let vt2 = dot(vRel2, ct.t2)
+
+        let wT1 = worldPointWrenchInLink(xW, ct.pt, ct.t1)
+        let wT2 = worldPointWrenchInLink(xW, ct.pt, ct.t2)
+        let kTotT1 = wSoft + quadFormMat6(c.artKDiag[aIdx][lIdx], wT1)
+        let kTotT2 = wSoft + quadFormMat6(c.artKDiag[aIdx][lIdx], wT2)
+        var newJt1 = c.saContacts[ci].jt1Acc + (if kTotT1 > T(1e-24): -vt1 / kTotT1 else: T(0))
+        var newJt2 = c.saContacts[ci].jt2Acc + (if kTotT2 > T(1e-24): -vt2 / kTotT2 else: T(0))
+        let maxJt = ct.fric * c.saContacts[ci].jnAcc
+        let jtLen = sqrt(newJt1 * newJt1 + newJt2 * newJt2)
+        if jtLen > maxJt and jtLen > T(1e-24):
+          let sc = maxJt / jtLen
+          newJt1 *= sc
+          newJt2 *= sc
+        let dJt1 = newJt1 - c.saContacts[ci].jt1Acc
+        let dJt2 = newJt2 - c.saContacts[ci].jt2Acc
+        c.saContacts[ci].jt1Acc = newJt1
+        c.saContacts[ci].jt2Acc = newJt2
+        let appliedJt = ct.t1 * dJt1 + ct.t2 * dJt2
+        if lengthSq(appliedJt) > T(0):
+          if wSoft > T(0):
+            softs[sIdx].vel[vIdx] = softs[sIdx].vel[vIdx] + appliedJt * wSoft
+          arts[aIdx].applyImpulseFullTree(lIdx, worldPointWrenchInLink(xW, ct.pt, -appliedJt))
+
+  # Mass-weighted positional pushback (reduces gravity sag without altering velocities)
+  let pushFrac = c.cfg.softArtPosPushFrac
+  if pushFrac > T(0):
+    let slop = c.cfg.softArtSlop
+    for ci in 0 ..< c.saContacts.len:
+      let ct = c.saContacts[ci]
+      let excess = ct.pen - slop
+      if excess <= T(0): continue
+      let sIdx = int(ct.softIdx)
+      let vIdx = int(ct.vertIdx)
+      let wSoft = softs[sIdx].invMass[vIdx]
+      if wSoft <= T(0): continue
+      let aIdx = int(ct.artIdx)
+      let lIdx = int(ct.linkIdx)
+      let wN = worldPointWrenchInLink(arts[aIdx].xWorld[lIdx], ct.pt, ct.nOnSoft)
+      let kArt = quadFormMat6(c.artKDiag[aIdx][lIdx], wN)
+      let denom = wSoft + kArt
+      if denom > T(1e-24):
+        let dp = ct.nOnSoft * (pushFrac * (wSoft / denom) * excess)
+        softs[sIdx].localPos[vIdx] = softs[sIdx].localPos[vIdx] + dp
+        softs[sIdx].prevLocalPos[vIdx] = softs[sIdx].prevLocalPos[vIdx] + dp
 
 # --- Main Unified Stepper (Serial or Parallel via optional pool) ---
 proc stepMultiPhysicsImpl[T: SomeFloat](
@@ -583,9 +907,11 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
     c.rDenseIdx.setLen(nr); c.rViews.setLen(nr); c.rVel.setLen(nr); c.rOmega.setLen(nr)
     c.rLinImp.setLen(nr); c.rAngImp.setLen(nr); c.rTouched.setLen(nr)
   if c.sViews.len != ns: c.sViews.setLen(ns)
+  if c.softAabbs.len != ns: c.softAabbs.setLen(ns)
   if c.aViews.len != na:
     c.aViews.setLen(na); c.artKDiag.setLen(na); c.artKFull.setLen(na)
-    c.artDvBuf.setLen(na); c.artDdqBuf.setLen(na); c.artLinkImp.setLen(na); c.artRk4Scratch.setLen(na)
+    c.artDvBuf.setLen(na); c.artDdqBuf.setLen(na); c.artLinkImp.setLen(na)
+    c.artRk4Scratch.setLen(na); c.artKFresh.setLen(na)
   for a in 0 ..< na:
     let nL = arts[a].links.len
     if c.artKDiag[a].len != nL: c.artKDiag[a].setLen(nL)
@@ -632,9 +958,12 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
       else:
         stepArticulationSE(arts[a], gravity, subDt)
 
-    # 2. Direct Rigid-Articulation 2-way contact (collideShapes + Featherstone K_L + PGS)
+    # 2. Direct Solid-Articulation 2-way contacts (Rigid-Art warm-start + Soft-Art, sharing fresh K_L)
+    for a in 0 ..< na: c.artKFresh[a] = false
     if c.cfg.enableRigidArtContact and nr > 0 and na > 0:
-      resolveRigidArtContacts(c, w, arts, subDt)
+      resolveRigidArtContacts(c, w, arts, subDt, reuseArtK = true)
+    if c.cfg.enableSoftArtContact and ns > 0 and na > 0:
+      resolveSoftArtContacts(c, softs, arts, subDt, reuseArtK = true)
 
     # 3. Refresh solid views & K_L / K_{b,a}, pack unified tagged dynamic-boundary SoA
     var dbCount = 0

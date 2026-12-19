@@ -7,6 +7,8 @@ proc main() =
   cfg.substeps = 2
   cfg.iterations = 6
   cfg.vorticityEps = 0.01
+  cfg.useSlabSimd = true
+  cfg.slabMaxPerParticle = 96'i32
 
   var fluid = initPbfFluid[float64](cfg, 216)
   fluid.addFluidBox(zeroPbfVec3[float64](), 6, 6, 6)
@@ -25,8 +27,10 @@ proc main() =
   var maxX = 0.0
   for p in fluid.pos:
     if p.x > maxX: maxX = p.x
+  var n0 = 0
+  for _ in fluid.fluidNeighbors(0): inc n0
   let h = fluidStateHash(fluid)
-  echo fmt"Simulated {fluid.pos.len} particles for 20 steps: surge front x={maxX:.3f} m, hash=0x{toHex(h, 16)}"
+  echo fmt"Simulated {fluid.pos.len} particles for 20 steps (ContigSlab+4-wide): surge front x={maxX:.3f} m, p0 neighbors={n0}, hash=0x{toHex(h, 16)}"
 
 # Run example
 main()

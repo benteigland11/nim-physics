@@ -243,7 +243,14 @@ proc stepSoftWithWorldZeroAlloc*[T: SomeFloat](
 
   scratch.candIds.setLen(0)
   w.bvh.queryAabb(sbAabb, scratch.candIds, scratch.bvhStack)
-  scratch.candIds.sort()
+  # Zero-alloc insertion sort (std/algorithm.sort allocates a merge buffer for len >= 2)
+  for ii in 1 ..< scratch.candIds.len:
+    let key = scratch.candIds[ii]
+    var jj = ii - 1
+    while jj >= 0 and scratch.candIds[jj] > key:
+      scratch.candIds[jj + 1] = scratch.candIds[jj]
+      dec jj
+    scratch.candIds[jj + 1] = key
 
   scratch.rigids.setLen(0)
   for id in scratch.candIds:

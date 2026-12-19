@@ -564,3 +564,15 @@ Answered in `062-hydrodynamic-viscosity-surface-tension-and-solid-unification.md
 - Implement `RaWarmCache[T]`, `resolveSoftArtContacts`, and AABB broadphase pre-filtering in `src/nim_physics/fluid/multiphysics_world.nim`.
 - Implement `tests/test_slice17_slab_simd_and_6way_coupling.nim` (`PBF-SLAB-1..2`, `RA-WS-1..2`, `SA-1..3`), run full `nimble test` (Debug, Release ARC, Release ORC) + `pbf_morton_mixed_32k` benchmark.
 - Upgrade, validate (`cartograph validate`), and check in (`cartograph checkin`) `universal-pbf-fluid3d-nim` v1.2.0.
+
+## Done: Cycle 67 (Slot 3) — Build Slice 17 Complete (`068-slice17-build-results.md`)
+
+- Shipped `ContigSlab` (`FluidSlabNeighbors`) + fused $r$-cancelled Wendland C2 `Simd4` fast path in `src/nim_physics/fluid/pbf_solver.nim` (`2.51×` at 16k f32, `2.40×` at 32k f32, `1.68×` at 16k f64 at `T=8`) and updated `FLD-5` in `test_slice14_pbf_fluid.nim` to use `fluidNeighbors`.
+- Shipped persistent Rigid–Articulation warm-starting (`RaWarmEntry[T]`, `19.6×` tilt reduction), direct Soft–Articulation 2-way contact (`resolveSoftArtContacts`, completing 6/6 pairwise couplings), and AABB broadphase pre-filtering in `src/nim_physics/fluid/multiphysics_world.nim`, plus zero-alloc insertion sort in `src/nim_physics/soft/coupling.nim`.
+- Verified 18/18 `nimble test` suites + 14/14 Slice 17 gates across `f32`/`f64`, ARC/ORC/AVX2, and `-d:nimAllocStats` (`0.00 allocs/step`, bitwise-exact `serial==T=1,2,4,8` & `SSE2==AVX2==ORC`).
+- Upgraded, validated, and checked in Cartograph widget `universal-pbf-fluid3d-nim` `v1.2.0`.
+
+### Next: Cycle 68 (Slot 0 — Research for Build Slice 18)
+- **Candidate 1:** Extend `ContigSlab + Simd4` to unified 4-paradigm `MultiPhysicsCoupler[T]` fluid–solid Pass A/B.
+- **Candidate 2:** Multiphase / variable-density PBF fluids (per-particle rest density & viscosity, immiscible phase separation) + deterministic CFL adaptive substepping.
+- **Candidate 3:** Persistent Soft–Articulation contact warm-starting cache for heavy deformable-on-robot manipulation.

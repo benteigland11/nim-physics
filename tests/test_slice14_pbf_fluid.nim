@@ -331,8 +331,8 @@ proc runFld5[T: SomeFloat](label: string) =
       ke += 0.5 * m * float64(lengthSq(f.vel[i]))
       pe += m * 9.81 * float64(f.pos[i].y)
       var w = zeroVec3[T]()
-      for k in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]):
-        let j = int(f.scratch.ffIdx[k])
+      for j32 in f.fluidNeighbors(i):
+        let j = int(j32)
         let rv = f.pos[i] - f.pos[j]
         w = w + cross(f.vel[j] - f.vel[i], evalGradW(f.kernel, rv, length(rv)))
       w = w * T(vol0)
