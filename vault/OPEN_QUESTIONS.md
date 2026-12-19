@@ -506,3 +506,14 @@ Implemented all three Build Slice 19 pillars (`rheology.nim`, Weiler 2018 Block-
 1. **Implicit Fluid–Dynamic-Solid Viscous Coupling:** Couple `dbSlab` dynamic rigid/soft/articulation boundary velocities into Weiler (2018) PCG for stiff viscoplastic mud/magma interacting with lightweight dynamic solids.
 2. **Dynamic-Boundary Granular Friction:** Extend Macklin (2014) granular friction to `dbSlab` with equal-and-opposite reaction impulses for sand on moving articulated shovels / rigid scoops.
 3. **Thermal / Phase-Change SPH Rheology:** Add per-particle temperature diffusion + Arrhenius viscosity $mu(T)$ for melting/freezing solids on top of `FluidRheologyDef[T]`.
+
+## Done: Cycle 76 (Slot 0) — Monolithic Implicit Fluid–Dynamic-Solid Viscous Coupling & Dynamic-Boundary Granular Friction
+
+Answered in `077-implicit-fluid-solid-viscosity-and-granular-dynamic-boundaries.md`:
+- Proved frozen-$v_b$ semi-implicit viscous coupling explodes on lightweight dynamic solids (`1.07×` KE at $\mu=10$ up to `38,180×` at $\mu=10^4, m_R=0.005$); formulated and verified monolithic SPD coupled PCG across fluid + rigid ($6\times 6$ Cholesky) + soft ($3\times 3$) + Featherstone articulation ($O(L)$ symmetric $\mathbf{M}\mathbf{u}$, `|symErr|=1.11e-16`) with unconditional stability, exact rigid-rotation nullspace (`1.60e-16`), and `|dP|<=7.49e-9, |dL|<=4.54e-10`.
+- Verified impulse-space dynamic-boundary Macklin (2014) granular friction with `1/nContacts` Jacobi averaging (`|dP|=8.44e-17`, `dKE<0`, `0.0000 m/s` stick for $a<\mu_s g$, `0.009%` kinetic slide error at $a>\mu_s g$).
+- Audited Cartograph: planned Slice 20 upgrades to `universal-fluid-coupling3d-nim` (`v1.2.0 -> v1.3.0`) and `universal-pbf-fluid3d-nim` (`v1.4.0 -> v1.5.0`).
+
+### Next: Cycle 77 (Slot 1 — Thermal / Phase-Change SPH Rheology)
+- Research & prototype Cleary & Monaghan (1999) harmonic-mean SPH thermal conduction (explicit vs. implicit PCG heat diffusion), Arrhenius / VFT / mushy-zone viscosity $\mu(T)$, and latent-heat enthalpy melting/freezing on top of `FluidRheologyDef[T]`.
+- Evaluate dense $n_{\text{dof}}\times n_{\text{dof}}$ Cholesky articulation block preconditioning for monolithic viscous PCG in Cycle 78 pre-flight.
