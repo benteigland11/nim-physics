@@ -524,6 +524,11 @@ Answered in `062-hydrodynamic-viscosity-surface-tension-and-solid-unification.md
 - Verified **zero-alloc `ArtRk4Scratch[T]`**: `10.00 -> 0.00 allocs/step` (ARC & ORC) with `0.000e+00` bitwise-exact match vs `stepArticulationRk4`.
 - Caught the lattice-order Morton benchmark trap and verified turbulent/mixed **Morton Z-order scaling** at $N=8,000 / 16,128 / 32,768$ (`0.00 allocs/step`, **`1.62×`** speedup at `T=8` for $N=32,768$, rescuing parallel scaling from `4.80×` to `6.90×`).
 
-### Next: Cycle 62 (Slot 2 — Build Slice 16 Pre-Flight Spec)
-- Freeze exact public APIs for `MultiPhysicsWorld[T]` (`src/nim_physics/fluid/multiphysics_world.nim`), `ArtRk4Scratch[T]` (`dynamics/articulation.nim`), `evalCohesionC` / `evalAdhesionA` (`fluid/kernels.nim`), and `pbf_morton_mixed_16k/32k` (`benchmarks/bench_suite.nim`).
-- Freeze Build Slice 16 numerical verification gates (`MPW-1..8`, `HYD-1..4`, `RK4-Z1`) and Cartograph widget upgrade/extraction plan (`universal-featherstone-aba-nim` v1.1.0, `universal-fluid-coupling3d-nim` v1.1.0) so Cycle 63 (Slot 3) executes cleanly.
+### Done: Cycle 62 (Slot 2 — Build Slice 16 Pre-Flight Spec, `063-slice16-preflight.md`)
+- Froze exact public APIs for `MultiPhysicsCoupler[T]` (`src/nim_physics/fluid/multiphysics_world.nim`), `ArtRk4Scratch[T]` (`dynamics/articulation.nim`), `SoftRigidScratch[T]` (`soft/coupling.nim`), `evalCohesionC` / `evalAdhesionA` (`fluid/kernels.nim`), and `pbf_morton_mixed_16k` (`benchmarks/bench_suite.nim`).
+- Empirically verified the full composed 4-paradigm system in `vault/prototypes/slice16_preflight_verify.nim` across `f32`/`f64` & ARC/ORC (`0.00 allocs/step`, bitwise-exact `T=1..8`, `rel|dP|=1.680e-13` f64, `e=0.750000000000`), catching and resolving 4 integration traps (PGS restitution unwind, `stepSoftWithWorld` 6 seq allocs, `reserveFluidScratch` 27 allocs/step, ARC seq value copies).
+- Froze `RK4-Z1`, `HYD-1..4`, `MPW-1..8` verification gates and Cartograph v1.1.0 upgrade specs (`universal-featherstone-aba-nim`, `universal-fluid-coupling3d-nim`).
+
+### Next: Cycle 63 (Slot 3 — Build Slice 16 Implementation)
+- Implement `ArtRk4Scratch[T]` + `stepArticulationRk4ZeroAlloc`, `SoftRigidScratch[T]` + `stepSoftWithWorldZeroAlloc`, `evalCohesionC` / `evalAdhesionA`, `src/nim_physics/fluid/multiphysics_world.nim`, `tests/test_slice16_multiphysics_world.nim`, and `pbf_morton_mixed_16k` in `benchmarks/bench_suite.nim`.
+- Run `nimble test` across `f32`/`f64`/ARC/ORC + `-d:nimAllocStats`, upgrade & validate Cartograph widgets `universal-featherstone-aba-nim` v1.1.0 and `universal-fluid-coupling3d-nim` v1.1.0, and record Build Slice 16 results in `vault/064-slice16-build-results.md`.
