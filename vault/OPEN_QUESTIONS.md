@@ -576,3 +576,15 @@ Answered in `062-hydrodynamic-viscosity-surface-tension-and-solid-unification.md
 - **Candidate 1:** Extend `ContigSlab + Simd4` to unified 4-paradigm `MultiPhysicsCoupler[T]` fluid–solid Pass A/B.
 - **Candidate 2:** Multiphase / variable-density PBF fluids (per-particle rest density & viscosity, immiscible phase separation) + deterministic CFL adaptive substepping.
 - **Candidate 3:** Persistent Soft–Articulation contact warm-starting cache for heavy deformable-on-robot manipulation.
+
+## Done: Cycle 68 (Slot 0) — Multiphase XPBD-PBF & Deterministic CFL Adaptive Substepping (`069-multiphase-pbf-and-deterministic-cfl-substepping.md`)
+
+- **Volume-Fraction Variational XPBD-PBF (Hu & Adams 2007; Solenthaler & Pajarola 2008):** Verified on 2:1, 5:1, 10:1, and 50:1 density ratios in `f32` & `f64` — cuts spurious zero-g interface velocity up to **9.44×** vs naive mass-summation PBF while staying stable with Jacobi $\omega = 0.50$ and reusing phase-independent Akinci boundary volume $V_b = \psi_b / \rho_{0,\text{ref}}$.
+- **Exact Momentum Conservation at 10:1 Ratio:** Verified Cleary harmonic-mean symmetric XSPH + central Akinci inter-phase cohesion achieves `|dP| = 3.251e-14` (`6.09e-15` rel, f64) and `8.875e-06` (f32) vs **54.19%** momentum error for naive XSPH. Verified Rayleigh–Taylor 2:1 turnover and 1:2 submerged oil-in-water buoyant rise.
+- **Deterministic CFL Adaptive Substepping:** Eliminated 100% wall tunneling on a 15 m/s fluid jet (`27/27 -> 0/27` escaped) with 100% bitwise-exact `T=1 == T=4 == T=8` hashes (`c50e9b736933a8fe` f64, `6bc229a0b95efadb` f32).
+- **Multiphase `Simd4` Throughput:** Verified `N=16,384` 6×(Pass A+B) at `2.913 ms` (`f32` SSE2, `5.15×`) and `2.269 ms` (`f64` AVX2, `7.19×`) at `T=8` with 100% bitwise-exact `T=1==T=8` and `SSE2==AVX2` hashes.
+- **Cartograph Audit:** Searched `.cartograph/library/`; no existing multiphase/CFL Nim widget. Planned `universal-pbf-fluid3d-nim` `v1.3.0` upgrade for Slice 18.
+
+### Next: Cycle 69 (Slot 1 — Research for Build Slice 18)
+- Research & prototype **`ContigSlab + Simd4` inside `MultiPhysicsCoupler[T]`** (extending Slice 17's 2.4×+ fluid speedup to coupled fluid–solid Pass A/B) AND **Multiphase PBF + Deterministic CFL integration inside `MultiPhysicsCoupler[T]`** (submerged rigid/soft/articulated bodies crossing a 2:1 oil–water density interface, unified CFL substepping under sudden mid-frame solid impact, and zero-alloc multiphase Morton sorting).
+- Evaluate Candidate 3 (persistent Soft–Articulation contact warm-starting) for inclusion or deferral to Slice 19.
