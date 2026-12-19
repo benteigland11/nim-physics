@@ -551,3 +551,13 @@ Frozen in `079-slice20-preflight.md` and empirically verified on Nim 2.4.4 (`-d:
 - Implement frozen Slice 20 spec across `src/nim_physics/fluid/{rheology,pbf_solver,multiphysics_world}.nim` and `tests/test_slice20.nim`.
 - Verify all 20 `nimble test` suites (`MV-1..4`, `DG-1..2`, `TH-1..3` + all 19 existing suites) across `float32`/`float64`, Debug/Release, ARC & ORC with `0.00 allocs/step` and bitwise-exact `T=1..8`.
 - Upgrade, validate, and check in Cartograph widgets: `universal-rheology3d-nim` v1.1.0, `universal-pbf-fluid3d-nim` v1.5.0, and `universal-fluid-coupling3d-nim` v1.3.0.
+
+## Done: Cycle 80 (Slot 0) — Thermal Buoyancy & Conservative Marangoni Thermocapillary Flow (`081-thermal-buoyancy-and-marangoni-thermocapillary-sph.md`)
+
+- Synthesized Boussinesq / variable-density thermal expansion natural convection (de Vahl Davis 1983, Rayleigh–Bénard, Brunt–Väisälä) and single-phase SPH Marangoni flow (Bierwisch 2021 CSF vs Lafaurie/Hu–Adams/Adami Conservative CSS).
+- Empirically verified on Nim 2.4.4 (`f64` & `f32`, ARC, `-ffp-contract=off`): discrete $\Xi_1 = 1.0017$ (vs continuum $2.0$), Conservative CSS `1.02%` error on Bierwisch $-10\text{ Pa}$ traction with `3.05e-19 N` droplet momentum conservation (16 orders of magnitude better than CSF), dynamic Marangoni basin eddy (`0.12%` f32/f64 parity), and settled differentially-heated natural convection vs stable stratification (`Lz = -6.31e-4` vs `-7.21e-16`).
+- Audited Cartograph: planned v1.2.0 upgrade for `universal-rheology3d-nim` and v1.6.0 for `universal-pbf-fluid3d-nim`.
+
+### Next: Cycle 81 (Slot 1 — Build Slice 21 Companion Research)
+- Research **Thermal Surface Boundary Conditions (Newton/Robin Convective Cooling & Stefan–Boltzmann Radiation, Bierwisch 2021 §2.2.4 & §3.8) + Non-Boussinesq Thermal Expansion & Coupled Multi-Physics Thermal Buoyancy/Marangoni** (fluid–rigid thermocapillary/buoyancy feedback + analytical infinite-plate Robin cooling benchmark), OR begin **3D MLS-MPM** if Slice 21 is focused purely on completing the thermal-fluid + surface-BC physics layer.
+- Then Cycle 82 (Slot 2) freezes Build Slice 21 pre-flight spec, and Cycle 83 (Slot 3) implements Build Slice 21.
