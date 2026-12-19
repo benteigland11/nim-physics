@@ -162,3 +162,71 @@ suite "universal-pbf-fluid3d-nim":
 
     verifySlab[float32]()
     verifySlab[float64]()
+
+  test "v1.3.0 Multiphase volume-fraction XPBD-PBF, Cleary XSPH, cohesion, Morton & CFL (f32 & f64)":
+    proc verifyV13[T: SomeFloat]() =
+      let sp = T(0.05)
+      let dt = T(1.0 / 60.0)
+      # 1. 50:1 density ratio zero-g stability
+      var cfg = defaultPbfConfig[T](sp)
+      cfg.gravity = zeroPbfVec3[T]()
+      cfg.substeps = 2; cfg.iterations = 6
+      var f50 = initPbfFluid[T](cfg, 256)
+      let pL = f50.addFluidPhase(FluidPhaseDef[T](restDensity: T(1000.0), xsphViscosity: T(0.02), vorticityEps: T(0)))
+      let pH = f50.addFluidPhase(FluidPhaseDef[T](restDensity: T(50000.0), xsphViscosity: T(0.02), vorticityEps: T(0)))
+      f50.addFluidBox(pbfVec3(T(0.05), T(0.05), T(0.05)), 3, 3, 3, pL)
+      f50.addFluidBox(pbfVec3(T(0.20), T(0.05), T(0.05)), 3, 3, 3, pH)
+      let tank = sampleTankBoundary(zeroPbfVec3[T](), pbfVec3(T(0.40), T(0.25), T(0.25)), sp, layers = 1, openTop = false)
+      f50.setStaticBoundaries(tank)
+      for _ in 0 ..< 15: f50.step(dt)
+      for i in 0 ..< f50.pos.len:
+        check f50.vel[i].isFinite
+        check length(f50.vel[i]) < T(2.0)
+
+      # 2. 10:1 momentum conservation (PBF + Cleary XSPH + Akinci cohesion)
+      var fm = initPbfFluid[T](cfg, 128)
+      let mL = fm.addFluidPhase(FluidPhaseDef[T](restDensity: T(500.0), xsphViscosity: T(0.05), vorticityEps: T(0)))
+      let mH = fm.addFluidPhase(FluidPhaseDef[T](restDensity: T(5000.0), xsphViscosity: T(0.02), vorticityEps: T(0)))
+      fm.setPhaseCohesion(mL, mL, T(0.15))
+      fm.setPhaseCohesion(mH, mH, T(0.15))
+      fm.setPhaseCohesion(mL, mH, T(0.05))
+      fm.addFluidBox(pbfVec3(T(0.0), T(0.0), T(0.0)), 3, 3, 3, mL, vel = pbfVec3(T(1.5), T(0), T(0)))
+      fm.addFluidBox(pbfVec3(T(0.20), T(0.04), T(0.02)), 3, 3, 3, mH, vel = pbfVec3(T(-0.8), T(0), T(0)))
+      var p0 = zeroPbfVec3[T]()
+      for i in 0 ..< fm.pos.len: p0 = p0 + fm.vel[i] * fm.pMass[i]
+      for _ in 0 ..< 15: fm.step(dt)
+      var p1 = zeroPbfVec3[T]()
+      for i in 0 ..< fm.pos.len: p1 = p1 + fm.vel[i] * fm.pMass[i]
+      let tolP = when T is float64: T(1e-11) else: T(1e-3)
+      check length(p1 - p0) < tolP
+
+      # 3. Single-phase parity
+      var cfgS = defaultPbfConfig[T](sp)
+      cfgS.xsphViscosity = T(0); cfgS.vorticityEps = T(0)
+      var fs = initPbfFluid[T](cfgS, 128)
+      var fm1 = initPbfFluid[T](cfgS, 128)
+      let p0Id = fm1.addFluidPhase(FluidPhaseDef[T](restDensity: cfgS.restDensity, xsphViscosity: T(0), vorticityEps: T(0)))
+      fs.addFluidBox(pbfVec3(T(0.05), T(0.05), T(0.05)), 4, 4, 4)
+      fm1.addFluidBox(pbfVec3(T(0.05), T(0.05), T(0.05)), 4, 4, 4, p0Id)
+      fs.setStaticBoundaries(tank); fm1.setStaticBoundaries(tank)
+      for _ in 0 ..< 3: fs.step(dt); fm1.step(dt)
+      var maxD = T(0)
+      for i in 0 ..< fs.pos.len: maxD = max(maxD, length(fs.pos[i] - fm1.pos[i]))
+      let tolEq = when T is float64: T(1e-13) else: T(1e-5)
+      check maxD < tolEq
+
+      # 4. CFL Design A & Design B jet containment
+      for mode in [pcmFrameLevel, pcmMidFrame]:
+        var cCfg = defaultPbfConfig[T](sp)
+        cCfg.gravity = zeroPbfVec3[T]()
+        cCfg.enableCfl = true; cCfg.cflMode = mode; cCfg.cflMaxSubsteps = 24
+        var fc = initPbfFluid[T](cCfg, 128)
+        fc.addFluidBox(pbfVec3(T(0.10), T(0.10), T(0.10)), 3, 3, 3, vel = pbfVec3(T(15.0), T(0), T(0)))
+        let jTank = sampleTankBoundary(zeroPbfVec3[T](), pbfVec3(T(0.40), T(0.35), T(0.35)), sp, layers = 1, openTop = false)
+        fc.setStaticBoundaries(jTank)
+        for _ in 0 ..< 6: fc.step(dt)
+        for p in fc.pos:
+          check p.x <= T(0.42) and p.x >= T(-0.02)
+
+    verifyV13[float32]()
+    verifyV13[float64]()

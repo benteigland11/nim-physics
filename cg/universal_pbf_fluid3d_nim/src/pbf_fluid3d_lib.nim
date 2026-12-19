@@ -41,6 +41,15 @@ type
     psmJacobi
     psmGaussSeidel
 
+  PbfCflMode* = enum
+    pcmFrameLevel
+    pcmMidFrame
+
+  FluidPhaseDef*[T: SomeFloat] = object
+    restDensity*: T
+    xsphViscosity*: T
+    vorticityEps*: T
+
   PbfConfig*[T: SomeFloat] = object
     restDensity*: T
     particleSpacing*: T
@@ -60,6 +69,11 @@ type
     mortonSortInterval*: int
     useSlabSimd*: bool
     slabMaxPerParticle*: int32
+    enableCfl*: bool
+    cflFactor*: T
+    cflMinSubsteps*: int
+    cflMaxSubsteps*: int
+    cflMode*: PbfCflMode
 
   PbfScratch*[T: SomeFloat] = object
     pred*, dp*, vort*: seq[PbfVec3[T]]
@@ -77,6 +91,9 @@ type
     mortonTmpPos*: seq[PbfVec3[T]]
     mortonTmpVel*: seq[PbfVec3[T]]
     mortonTmpIds*: seq[int32]
+    mortonTmpPhaseId*: seq[uint16]
+    mortonTmpMass*: seq[T]
+    mortonTmpInvMass*: seq[T]
 
   PbfFluidSystem*[T: SomeFloat] = object
     cfg*: PbfConfig[T]
@@ -90,6 +107,13 @@ type
     scratch*: PbfScratch[T]
     particleIds*: seq[int32]
     stepCounter*: int
+    isMultiphase*: bool
+    phases*: seq[FluidPhaseDef[T]]
+    cohesionMatrix*: seq[T]
+    phaseId*: seq[uint16]
+    pMass*: seq[T]
+    pInvMass*: seq[T]
+    lastSubsteps*: int
 
 # --- 3D Vector Math ---
 
@@ -225,6 +249,21 @@ func evalScorr*[T: SomeFloat](
   -kTensile * p
 
 # --- Power-of-Two Spatial Hash Grid & 2-Pass CSR Neighbor Search ---
+
+func evalCohesionC*[T: SomeFloat](r, h: T): T {.inline.} =
+  ## Akinci, Akinci & Teschner (2013) Eq. (1) 3D spline cohesion kernel C(r, h).
+  if r >= h or r <= T(0):
+    return T(0)
+  let h3 = h * h * h
+  let h6 = h3 * h3
+  let h9 = h6 * h3
+  let norm = T(32) / (T(PI) * h9)
+  let d = h - r
+  let d3r3 = (d * d * d) * (r * r * r)
+  if T(2) * r > h:
+    norm * d3r3
+  else:
+    norm * (T(2) * d3r3 - h6 / T(64))
 
 func nextPow2(x: int): int {.inline.} =
   var p = 64
@@ -727,6 +766,11 @@ func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T]
     mortonSortInterval: 0,
     useSlabSimd: true,
     slabMaxPerParticle: 96'i32,
+    enableCfl: false,
+    cflFactor: T(0.45),
+    cflMinSubsteps: 1,
+    cflMaxSubsteps: 16,
+    cflMode: pcmFrameLevel,
   )
 
 func reserveFluidScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; maxFluid, maxStaticB: int) =
@@ -753,6 +797,9 @@ func reserveFluidScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; maxFluid, maxS
   f.scratch.mortonTmpPos = newSeqOfCap[PbfVec3[T]](nf)
   f.scratch.mortonTmpVel = newSeqOfCap[PbfVec3[T]](nf)
   f.scratch.mortonTmpIds = newSeqOfCap[int32](nf)
+  f.scratch.mortonTmpPhaseId = newSeqOfCap[uint16](nf)
+  f.scratch.mortonTmpMass = newSeqOfCap[T](nf)
+  f.scratch.mortonTmpInvMass = newSeqOfCap[T](nf)
   let ms = max(1'i32, f.cfg.slabMaxPerParticle)
   f.scratch.predX = newSeq[T](nf); f.scratch.predY = newSeq[T](nf); f.scratch.predZ = newSeq[T](nf)
   f.scratch.velX = newSeq[T](nf); f.scratch.velY = newSeq[T](nf); f.scratch.velZ = newSeq[T](nf)
@@ -787,6 +834,57 @@ func initPbfFluid*[T: SomeFloat](
   )
   result.reserveFluidScratch(cap, 256)
 
+func backfillMultiphaseParticles[T: SomeFloat](f: var PbfFluidSystem[T]) =
+  let n = f.pos.len
+  if f.phaseId.len < n:
+    let sp = f.cfg.particleSpacing
+    let vol0 = sp * sp * sp
+    let rho0 = if f.phases.len > 0: f.phases[0].restDensity else: f.cfg.restDensity
+    let m0 = rho0 * vol0
+    let invM0 = T(1) / m0
+    let oldLen = f.phaseId.len
+    f.phaseId.setLen(n)
+    f.pMass.setLen(n)
+    f.pInvMass.setLen(n)
+    for i in oldLen ..< n:
+      f.phaseId[i] = 0'u16
+      f.pMass[i] = m0
+      f.pInvMass[i] = invM0
+
+func addFluidPhase*[T: SomeFloat](f: var PbfFluidSystem[T]; def: FluidPhaseDef[T]): uint16 =
+  assert def.restDensity > T(0), "FluidPhaseDef.restDensity must be positive"
+  let oldP = f.phases.len
+  if oldP == 0 and f.pos.len > 0:
+    let n = f.pos.len
+    let sp = f.cfg.particleSpacing
+    let m0 = f.cfg.restDensity * sp * sp * sp
+    let invM0 = T(1) / m0
+    f.phaseId.setLen(n)
+    f.pMass.setLen(n)
+    f.pInvMass.setLen(n)
+    for i in 0 ..< n:
+      f.phaseId[i] = 0'u16
+      f.pMass[i] = m0
+      f.pInvMass[i] = invM0
+  f.phases.add(def)
+  f.isMultiphase = true
+  let newP = f.phases.len
+  if f.cohesionMatrix.len > 0 and oldP > 0:
+    var newMat = newSeq[T](newP * newP)
+    for r in 0 ..< oldP:
+      for c in 0 ..< oldP:
+        newMat[r * newP + c] = f.cohesionMatrix[r * oldP + c]
+    f.cohesionMatrix = newMat
+  result = uint16(newP - 1)
+
+func setPhaseCohesion*[T: SomeFloat](f: var PbfFluidSystem[T]; p, q: uint16; gamma: T) =
+  let nP = f.phases.len
+  assert int(p) < nP and int(q) < nP, "Phase index out of range"
+  if f.cohesionMatrix.len != nP * nP:
+    f.cohesionMatrix = newSeq[T](nP * nP)
+  f.cohesionMatrix[int(p) * nP + int(q)] = gamma
+  f.cohesionMatrix[int(q) * nP + int(p)] = gamma
+
 func addFluidParticle*[T: SomeFloat](
   f: var PbfFluidSystem[T];
   pos: PbfVec3[T];
@@ -794,6 +892,30 @@ func addFluidParticle*[T: SomeFloat](
 ) =
   f.pos.add(pos)
   f.vel.add(vel)
+  if f.isMultiphase:
+    let sp = f.cfg.particleSpacing
+    let rho0 = if f.phases.len > 0: f.phases[0].restDensity else: f.cfg.restDensity
+    let m0 = rho0 * sp * sp * sp
+    f.phaseId.add(0'u16)
+    f.pMass.add(m0)
+    f.pInvMass.add(T(1) / m0)
+
+func addFluidParticle*[T: SomeFloat](
+  f: var PbfFluidSystem[T];
+  pos: PbfVec3[T];
+  vel: PbfVec3[T];
+  phase: uint16;
+) =
+  assert int(phase) < f.phases.len, "Phase index out of range; call addFluidPhase first"
+  f.isMultiphase = true
+  f.backfillMultiphaseParticles()
+  let sp = f.cfg.particleSpacing
+  let m = f.phases[int(phase)].restDensity * sp * sp * sp
+  f.pos.add(pos)
+  f.vel.add(vel)
+  f.phaseId.add(phase)
+  f.pMass.add(m)
+  f.pInvMass.add(T(1) / m)
 
 func addFluidBox*[T: SomeFloat](
   f: var PbfFluidSystem[T];
@@ -813,6 +935,50 @@ func addFluidBox*[T: SomeFloat](
           ),
           vel,
         )
+
+func addFluidBox*[T: SomeFloat](
+  f: var PbfFluidSystem[T];
+  minCorner: PbfVec3[T];
+  nx, ny, nz: int;
+  phase: uint16;
+  vel: PbfVec3[T] = zeroPbfVec3[T]();
+) =
+  let sp = f.cfg.particleSpacing
+  for iy in 0 ..< ny:
+    for iz in 0 ..< nz:
+      for ix in 0 ..< nx:
+        f.addFluidParticle(
+          pbfVec3(
+            minCorner.x + (T(ix) + T(0.5)) * sp,
+            minCorner.y + (T(iy) + T(0.5)) * sp,
+            minCorner.z + (T(iz) + T(0.5)) * sp,
+          ),
+          vel,
+          phase,
+        )
+
+func computeCflSubsteps*[T: SomeFloat](
+  f: PbfFluidSystem[T];
+  dt: T;
+  extraMaxSpeed: T = T(0);
+): int =
+  let minSub = max(1, f.cfg.cflMinSubsteps)
+  let maxSub = max(minSub, f.cfg.cflMaxSubsteps)
+  if dt <= T(0):
+    return minSub
+  let dx = f.cfg.particleSpacing
+  let cfl = if f.cfg.cflFactor > T(0): f.cfg.cflFactor else: T(0.45)
+  var maxV2 = T(0)
+  for i in 0 ..< f.vel.len:
+    let v2 = lengthSq(f.vel[i])
+    if v2 > maxV2: maxV2 = v2
+  let vFluid = sqrt(maxV2)
+  let gMag = length(f.cfg.gravity)
+  let vMax = max(max(vFluid, extraMaxSpeed) + gMag * dt, sqrt(dx * gMag))
+  let denom = cfl * dx
+  if vMax <= T(1e-12) or denom <= T(1e-12):
+    return minSub
+  clamp(int(ceil((dt * vMax) / denom)), minSub, maxSub)
 
 func setStaticBoundaries*[T: SomeFloat](f: var PbfFluidSystem[T]; pts: openArray[PbfVec3[T]]) =
   f.staticBoundaryPos = @pts
@@ -948,6 +1114,19 @@ func sortParticlesMorton*[T: SomeFloat](f: var PbfFluidSystem[T]) =
       f.scratch.mortonTmpIds[i] = f.particleIds[src]
     for i in 0 ..< n:
       f.particleIds[i] = f.scratch.mortonTmpIds[i]
+  if f.isMultiphase and f.phaseId.len == n:
+    if f.scratch.mortonTmpPhaseId.len < n: f.scratch.mortonTmpPhaseId.setLen(n)
+    if f.scratch.mortonTmpMass.len < n: f.scratch.mortonTmpMass.setLen(n)
+    if f.scratch.mortonTmpInvMass.len < n: f.scratch.mortonTmpInvMass.setLen(n)
+    for i in 0 ..< n:
+      let src = int(f.scratch.mortonEntries[i].idx)
+      f.scratch.mortonTmpPhaseId[i] = f.phaseId[src]
+      f.scratch.mortonTmpMass[i] = f.pMass[src]
+      f.scratch.mortonTmpInvMass[i] = f.pInvMass[src]
+    for i in 0 ..< n:
+      f.phaseId[i] = f.scratch.mortonTmpPhaseId[i]
+      f.pMass[i] = f.scratch.mortonTmpMass[i]
+      f.pInvMass[i] = f.scratch.mortonTmpInvMass[i]
 
 func sortStaticBoundariesMortonInternal[T: SomeFloat](f: var PbfFluidSystem[T]) =
   let n = f.staticBoundaryPos.len
@@ -1012,39 +1191,9 @@ func ensureScratch[T: SomeFloat](f: var PbfFluidSystem[T]) =
     f.scratch.ffSlab.reserveSlab(nf, ms)
     f.scratch.sbSlab.reserveSlab(nf, ms)
 
-func step*[T: SomeFloat](f: var PbfFluidSystem[T]; dt: T) =
+func stepOneSubstepSingle[T: SomeFloat](f: var PbfFluidSystem[T]; subDt: T) =
   let nf = f.pos.len
-  if nf == 0 or dt <= T(0):
-    return
-  f.ensureScratch()
-  if f.staticGridDirty:
-    let ns = f.staticBoundaryPos.len
-    if ns > 0:
-      if f.cfg.mortonSortInterval > 0:
-        sortStaticBoundariesMortonInternal(f)
-      if f.staticGrid.tableSize < ns * 2:
-        f.staticGrid = initFluidHashGrid[T](f.kernel.h, ns)
-      if f.scratch.sbPosX.len < ns:
-        f.scratch.sbPosX.setLen(ns); f.scratch.sbPosY.setLen(ns); f.scratch.sbPosZ.setLen(ns)
-      for b in 0 ..< ns:
-        f.scratch.sbPosX[b] = f.staticBoundaryPos[b].x
-        f.scratch.sbPosY[b] = f.staticBoundaryPos[b].y
-        f.scratch.sbPosZ[b] = f.staticBoundaryPos[b].z
-      f.staticGrid.rebuildFluidGridSoa(
-        f.scratch.sbPosX.toOpenArray(0, ns - 1),
-        f.scratch.sbPosY.toOpenArray(0, ns - 1),
-        f.scratch.sbPosZ.toOpenArray(0, ns - 1),
-      )
-    f.staticGridDirty = false
-  if f.cfg.mortonSortInterval > 0 and (f.stepCounter mod f.cfg.mortonSortInterval) == 0:
-    f.sortParticlesMorton()
-  inc f.stepCounter
-  if f.fluidGrid.tableSize < nf * 2:
-    f.fluidGrid = initFluidHashGrid[T](f.kernel.h, nf)
-
-  let nSub = max(1, f.cfg.substeps)
   let nIter = max(1, f.cfg.iterations)
-  let subDt = dt / T(nSub)
   let invSubDt = T(1) / subDt
   let m = f.particleMass
   let invM = f.invParticleMass
@@ -1083,7 +1232,7 @@ func step*[T: SomeFloat](f: var PbfFluidSystem[T]; dt: T) =
     let doXsph = f.cfg.xsphViscosity > T(0)
     let doVort = f.cfg.vorticityEps > T(0)
 
-    for _ in 0 ..< nSub:
+    block:
       if f.cfg.enableDomainClamp:
         let dMin = f.cfg.domainMin; let dMax = f.cfg.domainMax
         for i in 0 ..< nf:
@@ -1427,7 +1576,7 @@ func step*[T: SomeFloat](f: var PbfFluidSystem[T]; dt: T) =
 
   f.scratch.ffSlab.active = false
   f.scratch.sbSlab.active = false
-  for _ in 0 ..< nSub:
+  block:
     for i in 0 ..< nf:
       f.vel[i] = f.vel[i] + f.cfg.gravity * subDt
       f.scratch.pred[i] = f.pos[i] + f.vel[i] * subDt
@@ -1591,6 +1740,506 @@ func step*[T: SomeFloat](f: var PbfFluidSystem[T]; dt: T) =
     for i in 0 ..< nf:
       f.pos[i] = f.scratch.pred[i]
 
+
+
+func stepOneSubstepMultiphase[T: SomeFloat](f: var PbfFluidSystem[T]; subDt: T) =
+  let nf = f.pos.len
+  let nIter = max(1, f.cfg.iterations)
+  let invSubDt = T(1) / subDt
+  let sp = f.cfg.particleSpacing
+  let vol0 = sp * sp * sp
+  let invRho0Ref = T(1) / f.cfg.restDensity
+  let wSelf = f.kernel.wZero
+  let omega = f.cfg.jacobiOmega
+  let alphaTilde = f.cfg.compliance / (subDt * subDt)
+  let relaxEps = f.cfg.relaxationEps
+  let vortNormEps = when T is float32: T(1e-5) else: T(1e-8)
+  let normEps = when T is float32: T(1e-6) else: T(1e-12)
+  let hasStatic = f.staticBoundaryPos.len > 0
+  let nP = f.phases.len
+  let hasCohesion = f.cohesionMatrix.len == nP * nP and nP > 0
+  var anyXsph = false
+  var anyVort = false
+  for p in 0 ..< nP:
+    if f.phases[p].xsphViscosity > T(0): anyXsph = true
+    if f.phases[p].vorticityEps > T(0): anyVort = true
+
+  if f.cfg.useSlabSimd and f.cfg.kernelKind == fkWendlandC2 and f.cfg.solverMode == psmJacobi:
+    let ms = max(1'i32, f.cfg.slabMaxPerParticle)
+    f.scratch.ffSlab.maxSlab = ms
+    f.scratch.sbSlab.maxSlab = ms
+    let invH = f.kernel.invH
+    let h = f.kernel.h
+    let h2 = f.kernel.h2
+    let cW = f.kernel.cW
+    let cGradW = f.kernel.cGradW
+    let one4 = pbfSplat4(T(1))
+    let zero4 = pbfSplat4(T(0))
+    let four4 = pbfSplat4(T(4))
+    let invH4 = pbfSplat4(invH)
+    let cW4 = pbfSplat4(cW)
+    let cG4 = pbfSplat4(cGradW)
+    let vol04 = pbfSplat4(vol0)
+    let invRho04 = pbfSplat4(invRho0Ref)
+
+    if f.cfg.enableDomainClamp:
+      let dMin = f.cfg.domainMin; let dMax = f.cfg.domainMax
+      for i in 0 ..< nf:
+        f.vel[i] = f.vel[i] + f.cfg.gravity * subDt
+        let p = f.pos[i] + f.vel[i] * subDt
+        f.scratch.predX[i] = clamp(p.x, dMin.x, dMax.x)
+        f.scratch.predY[i] = clamp(p.y, dMin.y, dMax.y)
+        f.scratch.predZ[i] = clamp(p.z, dMin.z, dMax.z)
+    else:
+      for i in 0 ..< nf:
+        f.vel[i] = f.vel[i] + f.cfg.gravity * subDt
+        let p = f.pos[i] + f.vel[i] * subDt
+        f.scratch.predX[i] = p.x; f.scratch.predY[i] = p.y; f.scratch.predZ[i] = p.z
+
+    f.fluidGrid.rebuildFluidGridSoa(
+      f.scratch.predX.toOpenArray(0, nf - 1),
+      f.scratch.predY.toOpenArray(0, nf - 1),
+      f.scratch.predZ.toOpenArray(0, nf - 1),
+    )
+    f.fluidGrid.queryFluidNeighborsSlab(
+      f.scratch.predX.toOpenArray(0, nf - 1),
+      f.scratch.predY.toOpenArray(0, nf - 1),
+      f.scratch.predZ.toOpenArray(0, nf - 1),
+      h, true, f.scratch.ffSlab,
+    )
+    if hasStatic:
+      f.staticGrid.queryFluidNeighborsSlab(
+        f.scratch.predX.toOpenArray(0, nf - 1),
+        f.scratch.predY.toOpenArray(0, nf - 1),
+        f.scratch.predZ.toOpenArray(0, nf - 1),
+        h, false, f.scratch.sbSlab,
+      )
+    else:
+      f.scratch.sbSlab.active = false
+      f.scratch.sbSlab.hasOverflow = false
+
+    for i in 0 ..< nf: f.scratch.lam[i] = T(0)
+
+    let ffMax = int(f.scratch.ffSlab.maxSlab)
+    let sbMax = int(f.scratch.sbSlab.maxSlab)
+    let ffHasOv = f.scratch.ffSlab.hasOverflow
+    let sbHasOv = hasStatic and f.scratch.sbSlab.hasOverflow
+
+    for _ in 0 ..< nIter:
+      # Pass A
+      for i in 0 ..< nf:
+        let pxi = f.scratch.predX[i]; let pyi = f.scratch.predY[i]; let pzi = f.scratch.predZ[i]
+        let pxv = pbfSplat4(pxi); let pyv = pbfSplat4(pyi); let pzv = pbfSplat4(pzi)
+        var phiA = pbfSplat4(T(0))
+        var gxA = pbfSplat4(T(0)); var gyA = pbfSplat4(T(0)); var gzA = pbfSplat4(T(0))
+        var sJA = pbfSplat4(T(0))
+        let fCnt = int(f.scratch.ffSlab.counts[i])
+        let fBase = i * ffMax
+        var k = 0
+        while k + 4 <= fCnt:
+          let j0 = f.scratch.ffSlab.slab[fBase + k]
+          let j1 = f.scratch.ffSlab.slab[fBase + k + 1]
+          let j2 = f.scratch.ffSlab.slab[fBase + k + 2]
+          let j3 = f.scratch.ffSlab.slab[fBase + k + 3]
+          let rx = pbfSub4(pxv, pbfSet4(f.scratch.predX[j0], f.scratch.predX[j1], f.scratch.predX[j2], f.scratch.predX[j3]))
+          let ry = pbfSub4(pyv, pbfSet4(f.scratch.predY[j0], f.scratch.predY[j1], f.scratch.predY[j2], f.scratch.predY[j3]))
+          let rz = pbfSub4(pzv, pbfSet4(f.scratch.predZ[j0], f.scratch.predZ[j1], f.scratch.predZ[j2], f.scratch.predZ[j3]))
+          let r = pbfSqrt4(pbfAdd4(pbfAdd4(pbfMul4(rx, rx), pbfMul4(ry, ry)), pbfMul4(rz, rz)))
+          let q = pbfMul4(r, invH4)
+          let d = pbfMax4(zero4, pbfSub4(one4, q))
+          let d2 = pbfMul4(d, d)
+          phiA = pbfAdd4(phiA, pbfMul4(pbfMul4(cW4, pbfMul4(d2, d2)), pbfMul4(pbfAdd4(one4, pbfMul4(four4, q)), vol04)))
+          let gs = pbfMul4(pbfMul4(cG4, pbfMul4(d2, d)), vol04)
+          let gx = pbfMul4(rx, gs); let gy = pbfMul4(ry, gs); let gz = pbfMul4(rz, gs)
+          gxA = pbfAdd4(gxA, gx); gyA = pbfAdd4(gyA, gy); gzA = pbfAdd4(gzA, gz)
+          let wj = pbfSet4(f.pInvMass[j0], f.pInvMass[j1], f.pInvMass[j2], f.pInvMass[j3])
+          sJA = pbfAdd4(sJA, pbfMul4(wj, pbfAdd4(pbfAdd4(pbfMul4(gx, gx), pbfMul4(gy, gy)), pbfMul4(gz, gz))))
+          k += 4
+        var phi = vol0 * wSelf + pbfHsum4(phiA)
+        var gxI = pbfHsum4(gxA); var gyI = pbfHsum4(gyA); var gzI = pbfHsum4(gzA)
+        var sumG = pbfHsum4(sJA)
+        template accumF(jIdx: int32) =
+          let rx = pxi - f.scratch.predX[jIdx]; let ry = pyi - f.scratch.predY[jIdx]; let rz = pzi - f.scratch.predZ[jIdx]
+          let r2 = rx * rx + ry * ry + rz * rz
+          if r2 < h2:
+            let r = sqrt(r2); let q = r * invH; let d = T(1) - q; let d2 = d * d
+            phi += vol0 * cW * (d2 * d2) * (T(1) + T(4) * q)
+            let gs = cGradW * (d2 * d) * vol0
+            let gx = rx * gs; let gy = ry * gs; let gz = rz * gs
+            gxI += gx; gyI += gy; gzI += gz
+            sumG += f.pInvMass[jIdx] * (gx * gx + gy * gy + gz * gz)
+        while k < fCnt: accumF(f.scratch.ffSlab.slab[fBase + k]); inc k
+        if ffHasOv:
+          for e in int(f.scratch.ffSlab.ovOff[i]) ..< int(f.scratch.ffSlab.ovOff[i + 1]): accumF(f.scratch.ffSlab.ovIdx[e])
+        if hasStatic:
+          let sCnt = int(f.scratch.sbSlab.counts[i])
+          let sBase = i * sbMax
+          var ks = 0
+          var sPhi = pbfSplat4(T(0)); var sgx = pbfSplat4(T(0)); var sgy = pbfSplat4(T(0)); var sgz = pbfSplat4(T(0))
+          while ks + 4 <= sCnt:
+            let b0 = f.scratch.sbSlab.slab[sBase + ks]
+            let b1 = f.scratch.sbSlab.slab[sBase + ks + 1]
+            let b2 = f.scratch.sbSlab.slab[sBase + ks + 2]
+            let b3 = f.scratch.sbSlab.slab[sBase + ks + 3]
+            let rx = pbfSub4(pxv, pbfSet4(f.scratch.sbPosX[b0], f.scratch.sbPosX[b1], f.scratch.sbPosX[b2], f.scratch.sbPosX[b3]))
+            let ry = pbfSub4(pyv, pbfSet4(f.scratch.sbPosY[b0], f.scratch.sbPosY[b1], f.scratch.sbPosY[b2], f.scratch.sbPosY[b3]))
+            let rz = pbfSub4(pzv, pbfSet4(f.scratch.sbPosZ[b0], f.scratch.sbPosZ[b1], f.scratch.sbPosZ[b2], f.scratch.sbPosZ[b3]))
+            let r = pbfSqrt4(pbfAdd4(pbfAdd4(pbfMul4(rx, rx), pbfMul4(ry, ry)), pbfMul4(rz, rz)))
+            let q = pbfMul4(r, invH4)
+            let d = pbfMax4(zero4, pbfSub4(one4, q))
+            let d2 = pbfMul4(d, d)
+            let vb = pbfMul4(pbfSet4(f.staticBoundaryPsi[b0], f.staticBoundaryPsi[b1], f.staticBoundaryPsi[b2], f.staticBoundaryPsi[b3]), invRho04)
+            sPhi = pbfAdd4(sPhi, pbfMul4(pbfMul4(cW4, pbfMul4(d2, d2)), pbfMul4(pbfAdd4(one4, pbfMul4(four4, q)), vb)))
+            let gs = pbfMul4(pbfMul4(cG4, pbfMul4(d2, d)), vb)
+            sgx = pbfAdd4(sgx, pbfMul4(rx, gs)); sgy = pbfAdd4(sgy, pbfMul4(ry, gs)); sgz = pbfAdd4(sgz, pbfMul4(rz, gs))
+            ks += 4
+          phi += pbfHsum4(sPhi); gxI += pbfHsum4(sgx); gyI += pbfHsum4(sgy); gzI += pbfHsum4(sgz)
+          template accumS(bIdx: int32) =
+            let rx = pxi - f.scratch.sbPosX[bIdx]; let ry = pyi - f.scratch.sbPosY[bIdx]; let rz = pzi - f.scratch.sbPosZ[bIdx]
+            let r2 = rx * rx + ry * ry + rz * rz
+            if r2 < h2:
+              let r = sqrt(r2); let q = r * invH; let d = T(1) - q; let d2 = d * d
+              let vb = f.staticBoundaryPsi[bIdx] * invRho0Ref
+              phi += vb * cW * (d2 * d2) * (T(1) + T(4) * q)
+              let gs = cGradW * (d2 * d) * vb
+              gxI += rx * gs; gyI += ry * gs; gzI += rz * gs
+          while ks < sCnt: accumS(f.scratch.sbSlab.slab[sBase + ks]); inc ks
+          if sbHasOv:
+            for e in int(f.scratch.sbSlab.ovOff[i]) ..< int(f.scratch.sbSlab.ovOff[i + 1]): accumS(f.scratch.sbSlab.ovIdx[e])
+        sumG += f.pInvMass[i] * (gxI * gxI + gyI * gyI + gzI * gzI)
+        f.scratch.rho[i] = phi * f.phases[int(f.phaseId[i])].restDensity
+        let ci = phi - T(1)
+        if ci <= T(0) and f.scratch.lam[i] >= T(0):
+          f.scratch.dLam[i] = T(0)
+        else:
+          var dl = -omega * (ci + alphaTilde * f.scratch.lam[i]) / (sumG + alphaTilde + relaxEps)
+          let nl = min(T(0), f.scratch.lam[i] + dl)
+          dl = nl - f.scratch.lam[i]
+          f.scratch.lam[i] = nl
+          f.scratch.dLam[i] = dl
+
+      # Pass B
+      for i in 0 ..< nf:
+        let pxi = f.scratch.predX[i]; let pyi = f.scratch.predY[i]; let pzi = f.scratch.predZ[i]
+        let pxv = pbfSplat4(pxi); let pyv = pbfSplat4(pyi); let pzv = pbfSplat4(pzi)
+        let li = f.scratch.dLam[i]
+        let liv = pbfSplat4(li)
+        var dxA = pbfSplat4(T(0)); var dyA = pbfSplat4(T(0)); var dzA = pbfSplat4(T(0))
+        let fCnt = int(f.scratch.ffSlab.counts[i])
+        let fBase = i * ffMax
+        var k = 0
+        while k + 4 <= fCnt:
+          let j0 = f.scratch.ffSlab.slab[fBase + k]
+          let j1 = f.scratch.ffSlab.slab[fBase + k + 1]
+          let j2 = f.scratch.ffSlab.slab[fBase + k + 2]
+          let j3 = f.scratch.ffSlab.slab[fBase + k + 3]
+          let rx = pbfSub4(pxv, pbfSet4(f.scratch.predX[j0], f.scratch.predX[j1], f.scratch.predX[j2], f.scratch.predX[j3]))
+          let ry = pbfSub4(pyv, pbfSet4(f.scratch.predY[j0], f.scratch.predY[j1], f.scratch.predY[j2], f.scratch.predY[j3]))
+          let rz = pbfSub4(pzv, pbfSet4(f.scratch.predZ[j0], f.scratch.predZ[j1], f.scratch.predZ[j2], f.scratch.predZ[j3]))
+          let r = pbfSqrt4(pbfAdd4(pbfAdd4(pbfMul4(rx, rx), pbfMul4(ry, ry)), pbfMul4(rz, rz)))
+          let d = pbfMax4(zero4, pbfSub4(one4, pbfMul4(r, invH4)))
+          let lj = pbfSet4(f.scratch.dLam[j0], f.scratch.dLam[j1], f.scratch.dLam[j2], f.scratch.dLam[j3])
+          let s = pbfMul4(pbfMul4(cG4, pbfMul4(d, pbfMul4(d, d))), pbfMul4(vol04, pbfAdd4(liv, lj)))
+          dxA = pbfAdd4(dxA, pbfMul4(rx, s)); dyA = pbfAdd4(dyA, pbfMul4(ry, s)); dzA = pbfAdd4(dzA, pbfMul4(rz, s))
+          k += 4
+        var dpx = pbfHsum4(dxA); var dpy = pbfHsum4(dyA); var dpz = pbfHsum4(dzA)
+        template accumFB(jIdx: int32) =
+          let dlSum = li + f.scratch.dLam[jIdx]
+          if dlSum != T(0):
+            let rx = pxi - f.scratch.predX[jIdx]; let ry = pyi - f.scratch.predY[jIdx]; let rz = pzi - f.scratch.predZ[jIdx]
+            let r2 = rx * rx + ry * ry + rz * rz
+            if r2 < h2:
+              let d = T(1) - sqrt(r2) * invH
+              let s = cGradW * (d * d * d) * vol0 * dlSum
+              dpx += rx * s; dpy += ry * s; dpz += rz * s
+        while k < fCnt: accumFB(f.scratch.ffSlab.slab[fBase + k]); inc k
+        if ffHasOv:
+          for e in int(f.scratch.ffSlab.ovOff[i]) ..< int(f.scratch.ffSlab.ovOff[i + 1]): accumFB(f.scratch.ffSlab.ovIdx[e])
+        if hasStatic and li != T(0):
+          let sCnt = int(f.scratch.sbSlab.counts[i])
+          let sBase = i * sbMax
+          var ks = 0
+          template accumSB(bIdx: int32) =
+            let rx = pxi - f.scratch.sbPosX[bIdx]; let ry = pyi - f.scratch.sbPosY[bIdx]; let rz = pzi - f.scratch.sbPosZ[bIdx]
+            let r2 = rx * rx + ry * ry + rz * rz
+            if r2 < h2:
+              let d = T(1) - sqrt(r2) * invH
+              let s = cGradW * (d * d * d) * (f.staticBoundaryPsi[bIdx] * invRho0Ref) * li
+              dpx += rx * s; dpy += ry * s; dpz += rz * s
+          while ks < sCnt: accumSB(f.scratch.sbSlab.slab[sBase + ks]); inc ks
+          if sbHasOv:
+            for e in int(f.scratch.sbSlab.ovOff[i]) ..< int(f.scratch.sbSlab.ovOff[i + 1]): accumSB(f.scratch.sbSlab.ovIdx[e])
+        let invMi = f.pInvMass[i]
+        f.scratch.dpX[i] = dpx * invMi; f.scratch.dpY[i] = dpy * invMi; f.scratch.dpZ[i] = dpz * invMi
+      for i in 0 ..< nf:
+        f.scratch.predX[i] += f.scratch.dpX[i]
+        f.scratch.predY[i] += f.scratch.dpY[i]
+        f.scratch.predZ[i] += f.scratch.dpZ[i]
+
+    for i in 0 ..< nf:
+      let pxi = f.scratch.predX[i]; let pyi = f.scratch.predY[i]; let pzi = f.scratch.predZ[i]
+      f.scratch.velX[i] = (pxi - f.pos[i].x) * invSubDt
+      f.scratch.velY[i] = (pyi - f.pos[i].y) * invSubDt
+      f.scratch.velZ[i] = (pzi - f.pos[i].z) * invSubDt
+      f.pos[i] = pbfVec3(pxi, pyi, pzi)
+
+    if anyXsph or anyVort or hasCohesion:
+      if anyVort:
+        for i in 0 ..< nf:
+          let pxi = f.scratch.predX[i]; let pyi = f.scratch.predY[i]; let pzi = f.scratch.predZ[i]
+          let vxi = f.scratch.velX[i]; let vyi = f.scratch.velY[i]; let vzi = f.scratch.velZ[i]
+          var wx = T(0); var wy = T(0); var wz = T(0)
+          template accC(jIdx: int32) =
+            let rx = pxi - f.scratch.predX[jIdx]; let ry = pyi - f.scratch.predY[jIdx]; let rz = pzi - f.scratch.predZ[jIdx]
+            let r2 = rx * rx + ry * ry + rz * rz
+            if r2 < h2:
+              let d = T(1) - sqrt(r2) * invH
+              let gs = cGradW * (d * d * d) * vol0
+              let gx = rx * gs; let gy = ry * gs; let gz = rz * gs
+              let dvx = f.scratch.velX[jIdx] - vxi; let dvy = f.scratch.velY[jIdx] - vyi; let dvz = f.scratch.velZ[jIdx] - vzi
+              wx += dvy * gz - dvz * gy; wy += dvz * gx - dvx * gz; wz += dvx * gy - dvy * gx
+          let fCnt = int(f.scratch.ffSlab.counts[i]); let fBase = i * ffMax
+          for k in 0 ..< fCnt: accC(f.scratch.ffSlab.slab[fBase + k])
+          if ffHasOv:
+            for e in int(f.scratch.ffSlab.ovOff[i]) ..< int(f.scratch.ffSlab.ovOff[i + 1]): accC(f.scratch.ffSlab.ovIdx[e])
+          f.scratch.vortX[i] = wx; f.scratch.vortY[i] = wy; f.scratch.vortZ[i] = wz
+          f.scratch.vortMag[i] = sqrt(wx * wx + wy * wy + wz * wz)
+
+      for i in 0 ..< nf:
+        let pxi = f.scratch.predX[i]; let pyi = f.scratch.predY[i]; let pzi = f.scratch.predZ[i]
+        let vxi = f.scratch.velX[i]; let vyi = f.scratch.velY[i]; let vzi = f.scratch.velZ[i]
+        let pi = int(f.phaseId[i]); let mi = f.pMass[i]
+        let phI = f.phases[pi]; let ci = phI.xsphViscosity; let veI = phI.vorticityEps
+        let phiI = max(f.scratch.rho[i] / phI.restDensity, T(0.5))
+        var dvx = T(0); var dvy = T(0); var dvz = T(0)
+        var ex = T(0); var ey = T(0); var ez = T(0)
+        template accVX(jIdx: int32) =
+          let rx = pxi - f.scratch.predX[jIdx]; let ry = pyi - f.scratch.predY[jIdx]; let rz = pzi - f.scratch.predZ[jIdx]
+          let r2 = rx * rx + ry * ry + rz * rz
+          if r2 < h2:
+            let r = sqrt(r2); let q = r * invH; let d = T(1) - q; let d2 = d * d
+            let pj = int(f.phaseId[jIdx]); let mj = f.pMass[jIdx]
+            if ci > T(0):
+              let phJ = f.phases[pj]; let cj = phJ.xsphViscosity
+              if cj > T(0):
+                let cIJ = (T(2) * ci * cj) / (ci + cj)
+                let phiJ = max(f.scratch.rho[jIdx] / phJ.restDensity, T(0.5))
+                let w = cW * (d2 * d2) * (T(1) + T(4) * q)
+                let s = cIJ * (T(2) * mj / (mi + mj)) * (T(2) * vol0 / (phiI + phiJ)) * w
+                dvx += (f.scratch.velX[jIdx] - vxi) * s
+                dvy += (f.scratch.velY[jIdx] - vyi) * s
+                dvz += (f.scratch.velZ[jIdx] - vzi) * s
+            if hasCohesion and r > normEps:
+              let gam = f.cohesionMatrix[pi * nP + pj]
+              if gam != T(0):
+                let cVal = evalCohesionC(r, h)
+                if cVal != T(0):
+                  let scale = -gam * mj * cVal * subDt / r
+                  dvx += rx * scale; dvy += ry * scale; dvz += rz * scale
+            if veI > T(0):
+              let gs = cGradW * (d2 * d) * f.scratch.vortMag[jIdx] * vol0
+              ex += rx * gs; ey += ry * gs; ez += rz * gs
+        let fCnt = int(f.scratch.ffSlab.counts[i]); let fBase = i * ffMax
+        for k in 0 ..< fCnt: accVX(f.scratch.ffSlab.slab[fBase + k])
+        if ffHasOv:
+          for e in int(f.scratch.ffSlab.ovOff[i]) ..< int(f.scratch.ffSlab.ovOff[i + 1]): accVX(f.scratch.ffSlab.ovIdx[e])
+        var vnx = vxi + dvx; var vny = vyi + dvy; var vnz = vzi + dvz
+        if veI > T(0):
+          let eLen = sqrt(ex * ex + ey * ey + ez * ez)
+          if eLen > vortNormEps:
+            let invE = T(1) / eLen
+            let nx = ex * invE; let ny = ey * invE; let nz = ez * invE
+            let wx = f.scratch.vortX[i]; let wy = f.scratch.vortY[i]; let wz = f.scratch.vortZ[i]
+            vnx += (ny * wz - nz * wy) * veI * subDt
+            vny += (nz * wx - nx * wz) * veI * subDt
+            vnz += (nx * wy - ny * wx) * veI * subDt
+        f.scratch.dpX[i] = vnx; f.scratch.dpY[i] = vny; f.scratch.dpZ[i] = vnz
+      for i in 0 ..< nf:
+        f.vel[i] = pbfVec3(f.scratch.dpX[i], f.scratch.dpY[i], f.scratch.dpZ[i])
+    else:
+      for i in 0 ..< nf:
+        f.vel[i] = pbfVec3(f.scratch.velX[i], f.scratch.velY[i], f.scratch.velZ[i])
+    return
+
+  # CSR multiphase fallback
+  f.scratch.ffSlab.active = false
+  f.scratch.sbSlab.active = false
+  for i in 0 ..< nf:
+    f.vel[i] = f.vel[i] + f.cfg.gravity * subDt
+    f.scratch.pred[i] = f.pos[i] + f.vel[i] * subDt
+    if f.cfg.enableDomainClamp:
+      f.scratch.pred[i].x = clamp(f.scratch.pred[i].x, f.cfg.domainMin.x, f.cfg.domainMax.x)
+      f.scratch.pred[i].y = clamp(f.scratch.pred[i].y, f.cfg.domainMin.y, f.cfg.domainMax.y)
+      f.scratch.pred[i].z = clamp(f.scratch.pred[i].z, f.cfg.domainMin.z, f.cfg.domainMax.z)
+  f.fluidGrid.rebuildFluidGrid(f.scratch.pred.toOpenArray(0, nf - 1))
+  f.fluidGrid.queryFluidNeighbors(f.scratch.pred.toOpenArray(0, nf - 1), f.scratch.pred.toOpenArray(0, nf - 1), f.kernel.h, true, f.scratch.ffCounts, f.scratch.ffOff, f.scratch.ffIdx)
+  if hasStatic:
+    f.staticGrid.queryFluidNeighbors(f.scratch.pred.toOpenArray(0, nf - 1), f.staticBoundaryPos, f.kernel.h, false, f.scratch.sbCounts, f.scratch.sbOff, f.scratch.sbIdx)
+  else:
+    for i in 0 .. nf: f.scratch.sbOff[i] = 0'i32
+  for i in 0 ..< nf: f.scratch.lam[i] = T(0)
+
+  for _ in 0 ..< nIter:
+    for i in 0 ..< nf:
+      let pi = f.scratch.pred[i]
+      var phi = vol0 * wSelf
+      var gradI = zeroPbfVec3[T]()
+      var sumG = T(0)
+      for k in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]):
+        let j = int(f.scratch.ffIdx[k])
+        let rv = pi - f.scratch.pred[j]
+        let r = length(rv)
+        phi += vol0 * evalW(f.kernel, r)
+        let g = evalGradW(f.kernel, rv, r) * vol0
+        gradI = gradI + g
+        sumG += f.pInvMass[j] * lengthSq(g)
+      for k in int(f.scratch.sbOff[i]) ..< int(f.scratch.sbOff[i + 1]):
+        let b = int(f.scratch.sbIdx[k])
+        let rv = pi - f.staticBoundaryPos[b]
+        let r = length(rv)
+        let vb = f.staticBoundaryPsi[b] * invRho0Ref
+        phi += vb * evalW(f.kernel, r)
+        gradI = gradI + evalGradW(f.kernel, rv, r) * vb
+      sumG += f.pInvMass[i] * lengthSq(gradI)
+      f.scratch.rho[i] = phi * f.phases[int(f.phaseId[i])].restDensity
+      let ci = phi - T(1)
+      if ci <= T(0) and f.scratch.lam[i] >= T(0):
+        f.scratch.dLam[i] = T(0)
+      else:
+        var dl = -omega * (ci + alphaTilde * f.scratch.lam[i]) / (sumG + alphaTilde + relaxEps)
+        let nl = min(T(0), f.scratch.lam[i] + dl)
+        dl = nl - f.scratch.lam[i]
+        f.scratch.lam[i] = nl
+        f.scratch.dLam[i] = dl
+    for i in 0 ..< nf:
+      let pi = f.scratch.pred[i]; let li = f.scratch.dLam[i]
+      var dpi = zeroPbfVec3[T]()
+      for k in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]):
+        let j = int(f.scratch.ffIdx[k])
+        let rv = pi - f.scratch.pred[j]
+        dpi = dpi + evalGradW(f.kernel, rv, length(rv)) * (vol0 * (li + f.scratch.dLam[j]))
+      if li != T(0):
+        for k in int(f.scratch.sbOff[i]) ..< int(f.scratch.sbOff[i + 1]):
+          let b = int(f.scratch.sbIdx[k])
+          let rv = pi - f.staticBoundaryPos[b]
+          dpi = dpi + evalGradW(f.kernel, rv, length(rv)) * (li * f.staticBoundaryPsi[b] * invRho0Ref)
+      f.scratch.dp[i] = dpi * f.pInvMass[i]
+    for i in 0 ..< nf: f.scratch.pred[i] = f.scratch.pred[i] + f.scratch.dp[i]
+
+  for i in 0 ..< nf:
+    f.vel[i] = (f.scratch.pred[i] - f.pos[i]) * invSubDt
+  if anyXsph or anyVort or hasCohesion:
+    if anyVort:
+      for i in 0 ..< nf:
+        let pi = f.scratch.pred[i]; let vi = f.vel[i]
+        var w = zeroPbfVec3[T]()
+        for k in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]):
+          let j = int(f.scratch.ffIdx[k])
+          let rv = pi - f.scratch.pred[j]
+          w = w + cross(f.vel[j] - vi, evalGradW(f.kernel, rv, length(rv)) * vol0)
+        f.scratch.vort[i] = w; f.scratch.vortMag[i] = length(w)
+    for i in 0 ..< nf:
+      let xi = f.scratch.pred[i]; let vi = f.vel[i]
+      let pi = int(f.phaseId[i]); let mi = f.pMass[i]
+      let phI = f.phases[pi]; let ci = phI.xsphViscosity; let veI = phI.vorticityEps
+      let phiI = max(f.scratch.rho[i] / phI.restDensity, T(0.5))
+      var dv = zeroPbfVec3[T](); var eta = zeroPbfVec3[T]()
+      for k in int(f.scratch.ffOff[i]) ..< int(f.scratch.ffOff[i + 1]):
+        let j = int(f.scratch.ffIdx[k])
+        let rv = xi - f.scratch.pred[j]
+        let r = length(rv)
+        if r < f.kernel.h:
+          let pj = int(f.phaseId[j]); let mj = f.pMass[j]
+          if ci > T(0):
+            let phJ = f.phases[pj]; let cj = phJ.xsphViscosity
+            if cj > T(0):
+              let cIJ = (T(2) * ci * cj) / (ci + cj)
+              let phiJ = max(f.scratch.rho[j] / phJ.restDensity, T(0.5))
+              let s = cIJ * (T(2) * mj / (mi + mj)) * (T(2) * vol0 / (phiI + phiJ)) * evalW(f.kernel, r)
+              dv = dv + (f.vel[j] - vi) * s
+          if hasCohesion and r > normEps:
+            let gam = f.cohesionMatrix[pi * nP + pj]
+            if gam != T(0):
+              let cVal = evalCohesionC(r, f.kernel.h)
+              if cVal != T(0):
+                dv = dv + rv * (-gam * mj * cVal * subDt / r)
+          if veI > T(0):
+            eta = eta + evalGradW(f.kernel, rv, r) * (f.scratch.vortMag[j] * vol0)
+      var vNew = vi + dv
+      if veI > T(0):
+        let eLen = length(eta)
+        if eLen > vortNormEps:
+          vNew = vNew + cross(eta * (T(1) / eLen), f.scratch.vort[i]) * (veI * subDt)
+      f.scratch.dp[i] = vNew
+    for i in 0 ..< nf: f.vel[i] = f.scratch.dp[i]
+  for i in 0 ..< nf: f.pos[i] = f.scratch.pred[i]
+
+func step*[T: SomeFloat](f: var PbfFluidSystem[T]; dt: T) =
+  let nf = f.pos.len
+  if nf == 0 or dt <= T(0):
+    f.lastSubsteps = 0
+    return
+  f.ensureScratch()
+  if f.staticGridDirty:
+    let ns = f.staticBoundaryPos.len
+    if ns > 0:
+      if f.cfg.mortonSortInterval > 0:
+        sortStaticBoundariesMortonInternal(f)
+      if f.staticGrid.tableSize < ns * 2:
+        f.staticGrid = initFluidHashGrid[T](f.kernel.h, ns)
+      if f.scratch.sbPosX.len < ns:
+        f.scratch.sbPosX.setLen(ns); f.scratch.sbPosY.setLen(ns); f.scratch.sbPosZ.setLen(ns)
+      for b in 0 ..< ns:
+        f.scratch.sbPosX[b] = f.staticBoundaryPos[b].x
+        f.scratch.sbPosY[b] = f.staticBoundaryPos[b].y
+        f.scratch.sbPosZ[b] = f.staticBoundaryPos[b].z
+      f.staticGrid.rebuildFluidGridSoa(
+        f.scratch.sbPosX.toOpenArray(0, ns - 1),
+        f.scratch.sbPosY.toOpenArray(0, ns - 1),
+        f.scratch.sbPosZ.toOpenArray(0, ns - 1),
+      )
+    f.staticGridDirty = false
+  if f.cfg.mortonSortInterval > 0 and (f.stepCounter mod f.cfg.mortonSortInterval) == 0:
+    f.sortParticlesMorton()
+  inc f.stepCounter
+  if f.fluidGrid.tableSize < nf * 2:
+    f.fluidGrid = initFluidHashGrid[T](f.kernel.h, nf)
+
+  if f.cfg.enableCfl and f.cfg.cflMode == pcmMidFrame:
+    let minSub = max(1, f.cfg.cflMinSubsteps)
+    let maxSub = max(minSub, f.cfg.cflMaxSubsteps)
+    let dx = f.cfg.particleSpacing
+    let cfl = if f.cfg.cflFactor > T(0): f.cfg.cflFactor else: T(0.45)
+    let gMag = length(f.cfg.gravity)
+    let vGravChar = sqrt(dx * gMag)
+    let dtMin = dt / T(maxSub)
+    let dtMax = dt / T(minSub)
+    let tEps = dt * T(1e-6)
+    var tRem = dt
+    var steps = 0
+    while tRem > tEps and steps < maxSub:
+      var maxV2 = T(0)
+      for i in 0 ..< nf:
+        let v2 = lengthSq(f.vel[i])
+        if v2 > maxV2: maxV2 = v2
+      let vMax = max(sqrt(maxV2) + gMag * min(tRem, dtMax), vGravChar)
+      var subDt = if vMax > T(1e-12): (cfl * dx) / vMax else: dtMax
+      subDt = clamp(subDt, dtMin, dtMax)
+      if steps + 1 == maxSub or subDt >= tRem * T(0.999999):
+        subDt = tRem
+      if f.isMultiphase: stepOneSubstepMultiphase(f, subDt)
+      else: stepOneSubstepSingle(f, subDt)
+      tRem -= subDt
+      inc steps
+    f.lastSubsteps = steps
+  else:
+    let nSub = if f.cfg.enableCfl: computeCflSubsteps(f, dt) else: max(1, f.cfg.substeps)
+    let subDt = dt / T(nSub)
+    for _ in 0 ..< nSub:
+      if f.isMultiphase: stepOneSubstepMultiphase(f, subDt)
+      else: stepOneSubstepSingle(f, subDt)
+    f.lastSubsteps = nSub
+
 func fluidPressureAt*[T: SomeFloat](f: PbfFluidSystem[T]; i: int; subDt: T): T {.inline.} =
   if i < 0 or i >= f.scratch.lam.len or subDt <= T(0):
     return T(0)
@@ -1619,11 +2268,21 @@ func hashFloat[T: SomeFloat](h: var uint64; v: T) {.inline.} =
 func fluidStateHash*[T: SomeFloat](f: PbfFluidSystem[T]): uint64 =
   var h = FnvOffsetBasis64
   mixBytes(h, uint64(f.pos.len), 8)
-  for i in 0 ..< f.pos.len:
-    hashFloat(h, f.pos[i].x)
-    hashFloat(h, f.pos[i].y)
-    hashFloat(h, f.pos[i].z)
-    hashFloat(h, f.vel[i].x)
-    hashFloat(h, f.vel[i].y)
-    hashFloat(h, f.vel[i].z)
+  if f.isMultiphase and f.phaseId.len == f.pos.len:
+    for i in 0 ..< f.pos.len:
+      hashFloat(h, f.pos[i].x)
+      hashFloat(h, f.pos[i].y)
+      hashFloat(h, f.pos[i].z)
+      hashFloat(h, f.vel[i].x)
+      hashFloat(h, f.vel[i].y)
+      hashFloat(h, f.vel[i].z)
+      mixBytes(h, uint64(f.phaseId[i]), 8)
+  else:
+    for i in 0 ..< f.pos.len:
+      hashFloat(h, f.pos[i].x)
+      hashFloat(h, f.pos[i].y)
+      hashFloat(h, f.pos[i].z)
+      hashFloat(h, f.vel[i].x)
+      hashFloat(h, f.vel[i].y)
+      hashFloat(h, f.vel[i].z)
   h

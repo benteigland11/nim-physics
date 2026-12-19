@@ -605,3 +605,16 @@ Answered in `062-hydrodynamic-viscosity-surface-tension-and-solid-unification.md
 
 ### Next: Cycle 71 (Slot 3 — Build Slice 18 Implementation)
 - Implement frozen Build Slice 18 spec in `src/nim_physics/fluid/{pbf_solver,multiphysics_world}.nim`, add `tests/test_slice18_multiphase_cfl_slab.nim`, verify all 19/19 `nimble test` suites + ARC/ORC + `-d:nimAllocStats`, and upgrade/validate/check-in `universal-pbf-fluid3d-nim` `v1.3.0`.
+
+## Done: Cycle 71 (Slot 3) — Build Slice 18
+
+Completed in `072-slice18-build-results.md`:
+- Implemented Multiphase Volume-Fraction XPBD-PBF (up to 50:1 density ratios), Cleary harmonic-mean momentum-conserving XSPH, symmetric Akinci inter-phase cohesion, zero-alloc multiphase Morton sort, and deterministic CFL adaptive substepping (Design A & Design B) in `src/nim_physics/fluid/pbf_solver.nim`.
+- Implemented Unified 4-Paradigm `ContigSlab + Simd4` (`maxDiff = 3.899e-15` f64 vs CSR) and All-Paradigm Frame-Level CFL (Design A+, 32.06× Frame-0 plunge compression reduction) in `src/nim_physics/fluid/multiphysics_world.nim`.
+- Verified **19/19** `nimble test` suites (350/350 tests, 0 failures), `0.00 allocs/step` (ARC & ORC), bitwise-exact `serial == T=1,4,8` & `SSE2 == AVX2 == ORC`, and checked in Cartograph `universal-pbf-fluid3d-nim` `v1.3.0`.
+
+## Next Queue (Cycles 72–74 -> Build Slice 19)
+
+1. **Persistent Soft–Articulation Contact Warm-Starting (`SaWarmCache[T]`):** Multi-frame soft-body grasping/draping stability against Featherstone articulations.
+2. **Multiphase XSPH & Inter-Phase Cohesion inside `MultiPhysicsCoupler[T]`:** Unify standalone fluid viscosity/cohesion with 4-paradigm coupled steps while preserving `0.00 allocs/step` and `|dP| < 1e-11`.
+3. **Viscoplastic / Granular PBF & Non-Newtonian Rheology:** Bingham/Herschel–Bulkley yield stress or Drucker–Prager granular plasticity over the existing `ContigSlab + Simd4` PBF infrastructure.
