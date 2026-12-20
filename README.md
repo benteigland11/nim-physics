@@ -16,23 +16,24 @@ This repository is a live experiment in focused, long-running autonomous softwar
 
 ## Current Status & Roadmap
 
-As of **Cycle 27 (Build Slice 7)** — **17 test suites / 174 tests passing** across both `float32` and `float64`:
+As of **Cycle 90 (Build Slice 22)** — **23 test files / 48 suites / 437 tests passing** across both `float32` and `float64`:
 
-- [x] **Layer 0 — 3D Math & SIMD:** Generic `Vec3`, `Mat3`, `Quat`, `Transform`, `Aabb`, `Inertia`, and Wide-4 `Float4`/`Vec3x4`/`Mat3x4` (SSE2 / opt-in AVX2 / portable).
+- [x] **Layer 0 — 3D Math, Morton & SIMD:** Generic `Vec3`, `Mat3`, `Quat`, `Transform`, `Aabb`, `Inertia` (composite + Kallay polyhedral), 3D Morton Z-order keys, and Wide-4 `Float4`/`Vec3x4`/`Mat3x4` (SSE2 / opt-in AVX2 / portable).
 - [x] **Layer 1 — Integrators & Determinism:** Symplectic Euler, Velocity Verlet, Yoshida4, torque-free rigid rotation, `-ffp-contract=off` cross-build bitwise determinism, and canonical FNV-1a state hashing.
-- [x] **Layer 2 — Collision & Spatial Queries:** Dynamic BVH broadphase, analytic fast-paths, GJK/EPA, contact manifolds, watertight BVH raycast/sweep, and GJK-Raycast CCD.
-- [x] **Layer 3 — Rigid-Body Dynamics & Solver:** Generational arena, contact cache, islands, sleeping, graph coloring, core joints, `TGS_Soft` solver, Wide-4 SIMD contact solver, and deterministic multi-island + intra-island parallelism.
-- [x] **Layer 5 — Soft Bodies & Force Fields:** Coupled 2×2 Stable Neo-Hookean XPBD, dihedral cloth bending, spatial-hash self-collision, swept thin-shell VF/EE CCD, two-way rigid-soft coupling, Wide-4 SNH kernels, and conservative force fields.
-- [x] **Parallelism & Benchmarks:** Zero-allocation steady-state hot paths, deterministic fork-join pool, arbitrary-arity hypergraph coloring, and reproducible benchmark suite (`nimble bench`).
-- [ ] **Next Up:** Auto-skip `float64` AoSoA packing without AVX2, parallel broadphase & incremental coloring for giant islands, zero-alloc EPA stack buffers, and parallel swept cloth CCD queries.
+- [x] **Layer 2 — Collision, Terrain & Swept CCD:** Parallel Dynamic BVH broadphase + LSD radix sort, static binned-SAH `StaticTriMesh` BVH (Woop 2013 watertight ray-tri + active-edge mitigation), `HeightField`, compound shapes, analytic fast-paths, stack-buffered GJK/EPA, contact manifolds, watertight raycast/sweep, GJK-Raycast CCD, and Q-APCA rotational swept CCD.
+- [x] **Layer 3 — Rigid-Body Dynamics, Extended Joints & Articulations:** Generational arena, contact cache, islands, sleeping, graph coloring, extended joint suite (weld, prismatic, swing-twist, motors/servos, breakable), `TGS_Soft` + Wide-4 SIMD solver, Featherstone O(n) ABA/RNEA reduced-coordinate articulations with CRBA Cholesky preconditioning, and deterministic `SenseBarrier` parallelism.
+- [x] **Layer 5 — Soft Bodies & Force Fields:** Coupled 2×2 Stable Neo-Hookean XPBD, dihedral cloth bending, spatial-hash self-collision, parallel swept thin-shell VF/EE CCD, two-way rigid–soft & soft–articulation coupling (`SaWarmCache`), Wide-4 SNH kernels, and conservative force fields.
+- [x] **Layer 6 — 3D XPBD-PBF Fluids, Multiphase Thermal & 6/6 Multiphysics:** Single-pass `ContigSlab` + Wide-4 SIMD PBF, Akinci boundaries, multiphase volume-fraction PBF, viscoplastic/granular rheology, monolithic fluid–solid viscosity, thermal conduction & Stefan phase change, thermal buoyancy, free-surface & interfacial CSS Marangoni, Robin/flux/Stefan–Boltzmann thermal BCs, Carman–Kozeny Darcy–Brinkman porous drag, multi-physics CFL substepping, and unified 6/6 4-paradigm `MultiPhysicsCoupler`.
+- [x] **Parallelism & Benchmarks:** Zero-allocation steady-state hot paths, deterministic fork-join pool with `SenseBarrier`, arbitrary-arity hypergraph coloring, and reproducible benchmark suite (`nimble bench`).
+- [ ] **Next Up (Build Slice 23):** Wetting & triple-line Young–Laplace contact-angle CSS, heterogeneous thermal walls (Dirichlet/Robin/flux unified across coupled thermal PCG), and deformable/articulated porous Darcy–Brinkman drag.
 
 ## Design Goals
 
 `nim-physics` is **3D from day 1** and aims to serve both **real-time games/simulations** and **scientific/engineering computing**:
 
 - **Generic scalar precision (`T: SomeFloat`):** Core math, integrators, and solvers are parameterized over `float32` (fast, cache-friendly real-time simulation) and `float64` (high-precision scientific and engineering workloads).
-- **Modular layers:** Clean separation between linear algebra, time integration, broadphase/narrowphase collision detection, contact/constraint solvers, soft bodies, fields, and parallelism.
-- **Invariant-first verification:** Beyond unit tests, physics features are gated on quantitative checks—energy and momentum conservation, symplectic drift bounds, zero steady-state allocations, and bitwise determinism.
+- **Modular layers:** Clean separation between linear algebra, time integration, broadphase/narrowphase collision detection, contact/constraint solvers, articulations, soft bodies, fluids/thermal multiphysics, fields, and parallelism.
+- **Invariant-first verification:** Beyond unit tests, physics features are gated on quantitative checks—energy, enthalpy, and momentum conservation, symplectic drift bounds, zero steady-state allocations, and bitwise determinism across `serial == T=1,2,4,8`.
 
 ## Repository Structure
 
@@ -41,19 +42,20 @@ nim-physics/
 ├── src/
 │   ├── nim_physics.nim          # Public package entry point
 │   └── nim_physics/
-│       ├── math/                # Layer 0: scalar, vec3, mat3, quat, transform, aabb, inertia, simd4
+│       ├── math/                # Layer 0: scalar, vec3, mat3, quat, transform, aabb, inertia, morton3d, simd4
 │       ├── integrators.nim      # Layer 1: Symplectic Euler, Velocity Verlet, Yoshida4
 │       ├── rotation_dynamics.nim# Layer 1: rigid rotational dynamics
 │       ├── determinism.nim      # Layer 1: canonical FNV-1a float state hashing
-│       ├── collision/           # Layer 2: shapes, broadphase BVH, analytic, GJK/EPA, manifolds, queries
-│       ├── dynamics/            # Layer 3: arena, cache, islands, sleeping, coloring, joints, TGS_Soft, SIMD solver, world
+│       ├── collision/           # Layer 2: shapes, compound, StaticBvh, HeightField, broadphase, analytic, GJK/EPA, manifolds, queries, rotational CCD
+│       ├── dynamics/            # Layer 3: arena, cache, islands, sleeping, coloring, joints, TGS_Soft, SIMD solver, Featherstone articulations, world
 │       ├── soft/                # Layer 5: mesh, soft_body, SNH/bending constraints, spatial_hash, coupling, thin_shell_ccd, XPBD
 │       ├── fields/              # Layer 5: conservative force fields
-│       └── parallel/            # Deterministic fork-join pool & hypergraph coloring
-├── cg/                          # 20 validated Cartograph widgets used by the engine
-├── tests/                       # 8 test suites (174 tests) covering float32 & float64 invariants
-├── benchmarks/                  # Reproducible benchmark harness & 8 canonical scenes
-├── vault/                       # Research notes (001–028), ARCHITECTURE.md, OPEN_QUESTIONS.md, CYCLE_STATE.json
+│       ├── fluid/               # Layer 6: XPBD-PBF, kernels, Akinci boundaries, rheology, thermal/Marangoni/Darcy-Brinkman, 6/6 MultiPhysicsCoupler
+│       └── parallel/            # Deterministic fork-join pool, SenseBarrier, LSD radix sort & hypergraph coloring
+├── cg/                          # 31 validated Cartograph widgets used by the engine
+├── tests/                       # 23 test files (48 suites, 437 tests) covering float32 & float64 invariants
+├── benchmarks/                  # Reproducible benchmark harness & canonical scenes
+├── vault/                       # Research notes (001–091), prototypes, ARCHITECTURE.md, OPEN_QUESTIONS.md, CYCLE_STATE.json
 ├── devlog/                      # Nightly build & research summaries
 ├── .github/workflows/ci.yml     # Automated CI running `nimble test`
 ├── nim_physics.nimble           # Nimble package manifest
