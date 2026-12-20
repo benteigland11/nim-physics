@@ -3470,6 +3470,16 @@ type
     xiWallTl*: T
     xi1*: T
     gradEps*: T
+    # v1.9.0: dynamic wetting (hysteresis, Cox-Voinov, thermocapillary)
+    thetaRecRad*: T
+    thetaAdvRad*: T
+    hysteresisVelScale*: T
+    coxVoinovLogRatio*: T
+    coxVoinovViscosity*: T
+    sigmaT*: T
+    tRef*: T
+    sigmaMin*: T
+    thetaT*: T
 
 func initPbfWettingModel*[T: SomeFloat](
   sigma0, contactAngleRad: T;
@@ -3618,3 +3628,148 @@ proc sortPbfStaticBoundariesMortonLockstep*[T: SomeFloat](
   if hasH: robinH = nH
   if hasQ: imposedFlux = nQ
   if hasN: normal = nN
+
+# ==============================================================================
+# v1.9.0: Dynamic Wetting (Hysteresis, Cox-Voinov, Thermocapillary) &
+#         Kernel-Weighted Moving-Wall Galilean Invariance
+# ==============================================================================
+
+func evalPbfWettingSigmaAndAngles*[T: SomeFloat](
+  m: PbfWettingModel[T]; temp: T; hasTemp: bool
+): tuple[sigma, thetaEq, thetaRec, thetaAdv: T] {.inline.} =
+  const thMin = T(0.05)
+  const thMax = T(PI) - T(0.05)
+  let dT = if hasTemp: temp - m.tRef else: T(0)
+  let sMin = if m.sigmaMin > T(0): m.sigmaMin else: T(1e-6)
+  let sigma =
+    if hasTemp and m.sigmaT != T(0): max(sMin, m.sigma0 + m.sigmaT * dT)
+    else: m.sigma0
+  let thShift = if hasTemp and m.thetaT != T(0): m.thetaT * dT else: T(0)
+  let thEq =
+    if thShift != T(0): clamp(m.contactAngleRad + thShift, thMin, thMax)
+    else: m.contactAngleRad
+  let hasHys = m.thetaAdvRad > m.thetaRecRad and m.hysteresisVelScale > T(0)
+  if hasHys:
+    let thRec = clamp(min(m.thetaRecRad + thShift, thEq), thMin, thMax)
+    let thAdv = clamp(max(m.thetaAdvRad + thShift, thEq), thMin, thMax)
+    (sigma, thEq, thRec, thAdv)
+  else:
+    (sigma, thEq, thEq, thEq)
+
+func evalPbfDynamicWettingCosTheta*[T: SomeFloat](
+  m: PbfWettingModel[T];
+  sigma, thetaEq, thetaRec, thetaAdv, uCl, muFluid, aStiff: T
+): T {.inline.} =
+  const thMin = T(0.05)
+  const thMax = T(PI) - T(0.05)
+  let cEq = cos(thetaEq)
+  let hasHys = thetaAdv > thetaRec and m.hysteresisVelScale > T(0)
+  let mu = if m.coxVoinovViscosity > T(0): m.coxVoinovViscosity else: muFluid
+  let hasCv = m.coxVoinovLogRatio > T(0) and mu > T(0) and sigma > T(0)
+  if (not hasHys) and (not hasCv):
+    return cEq
+  var cHys = cEq
+  var hysSlope = T(0)
+  if hasHys:
+    if uCl >= T(0):
+      let dc = cos(thetaAdv) - cEq
+      cHys = cEq + dc * tanh(uCl / m.hysteresisVelScale)
+      hysSlope = abs(dc) / m.hysteresisVelScale
+    else:
+      let dc = cos(thetaRec) - cEq
+      cHys = cEq + dc * tanh((-uCl) / m.hysteresisVelScale)
+      hysSlope = abs(dc) / m.hysteresisVelScale
+  let thHys = arccos(clamp(cHys, T(-1), T(1)))
+  var thD = thHys
+  var cvSlope = T(0)
+  if hasCv:
+    let ca = (mu * uCl) / sigma
+    let rhs = thHys * thHys * thHys + T(9) * m.coxVoinovLogRatio * ca
+    thD = cbrt(clamp(rhs, thMin * thMin * thMin, thMax * thMax * thMax))
+    let thRef = max(thHys, thMin)
+    cvSlope = (T(3) * m.coxVoinovLogRatio * mu * sin(thRef)) / (sigma * thRef * thRef)
+  let dcDyn = cos(thD) - cEq
+  if aStiff <= T(0) or abs(dcDyn) <= T(0):
+    return cEq + dcDyn
+  let uSmall = when T is float32: T(1e-4) else: T(1e-9)
+  let s = if abs(uCl) > uSmall: abs(dcDyn) / abs(uCl) else: hysSlope + cvSlope
+  var dcImp = dcDyn / (T(1) + aStiff * s)
+  if abs(uCl) > T(0):
+    let maxDc = abs(uCl) / aStiff
+    if abs(dcImp) > maxDc:
+      dcImp = (if dcImp >= T(0): maxDc else: -maxDc)
+  cEq + dcImp
+
+proc applyPbfDynamicTripleLineWetting*[T: SomeFloat](
+  f: var PbfFluidSystem[T];
+  w: PbfWettingModel[T];
+  dynPos: openArray[PbfVec3[T]];
+  dynPsi: openArray[T];
+  dynVel: openArray[PbfVec3[T]];
+  temp: openArray[T];
+  muFluid, dt: T;
+  outTlForce: var seq[PbfVec3[T]];
+) =
+  ## Galilean-invariant dynamic TL-CSS wetting with kernel-weighted moving wall velocity,
+  ## velocity-regularized hysteresis, Cox-Voinov cubic law, thermocapillary sigma(T)/theta(T),
+  ## and unconditionally passive secant damping.
+  let nf = f.pos.len
+  outTlForce.setLen(nf)
+  for i in 0 ..< nf: outTlForce[i] = zeroPbfVec3[T]()
+  if nf == 0 or dt <= T(0) or not w.enabled or w.sigma0 <= T(0):
+    return
+  let nStat = f.staticBoundaryPos.len
+  let nDyn = min(dynPos.len, min(dynPsi.len, dynVel.len))
+  if nStat == 0 and nDyn == 0:
+    return
+  let h = f.kernel.h; let h2 = f.kernel.h2
+  let sp = f.cfg.particleSpacing; let vol0 = sp * sp * sp
+  let invRho0 = T(1) / f.cfg.restDensity
+  let xi1 = if w.xi1 > T(0): w.xi1 else: T(1.0017)
+  let xiW = if w.xiWallTl > T(0): w.xiWallTl else: T(PbfXiWallTripleLineWendlandC2)
+  let gEps = if w.gradEps > T(0): w.gradEps else: T(1e-6)
+  let hasTemp = temp.len == nf
+  for i in 0 ..< nf:
+    let pi = f.pos[i]
+    var g1 = zeroPbfVec3[T]()
+    var gw = zeroPbfVec3[T]()
+    var wsum = T(0)
+    var wvel = zeroPbfVec3[T]()
+    for j in 0 ..< nf:
+      if j != i:
+        let rv = pi - f.pos[j]; let r2 = rv.x * rv.x + rv.y * rv.y + rv.z * rv.z
+        if r2 < h2 and r2 > T(1e-24):
+          g1 = g1 + evalGradW(f.kernel, rv, sqrt(r2)) * vol0
+    for b in 0 ..< nStat:
+      let rv = pi - f.staticBoundaryPos[b]; let r2 = rv.x * rv.x + rv.y * rv.y + rv.z * rv.z
+      if r2 < h2 and r2 > T(1e-24):
+        let r = sqrt(r2); let vb = f.staticBoundaryPsi[b] * invRho0
+        let g = evalGradW(f.kernel, rv, r) * vb
+        g1 = g1 + g; gw = gw - g; wsum += vb * evalW(f.kernel, r)
+    for b in 0 ..< nDyn:
+      let rv = pi - dynPos[b]; let r2 = rv.x * rv.x + rv.y * rv.y + rv.z * rv.z
+      if r2 < h2 and r2 > T(1e-24):
+        let r = sqrt(r2); let vb = dynPsi[b] * invRho0
+        let g = evalGradW(f.kernel, rv, r) * vb
+        let ww = vb * evalW(f.kernel, r)
+        g1 = g1 + g; gw = gw - g; wsum += ww
+        wvel = wvel + dynVel[b] * ww
+    let gLen = length(g1)
+    let gwLen = length(gw)
+    if wsum > T(0) and gLen * h >= T(0.05) and gLen > gEps and gwLen > T(1e-12):
+      let nOut = g1 * (T(-1) / gLen)
+      let nw = gw * (T(1) / gwLen)
+      let tRaw = nOut - nw * (nOut.x * nw.x + nOut.y * nw.y + nOut.z * nw.z)
+      let tLen = length(tRaw)
+      if tLen > T(1e-12):
+        let tHat = tRaw * (T(1) / tLen)
+        let vw = wvel * (T(1) / wsum)
+        let vRel = f.vel[i] - vw
+        let uCl = vRel.x * tHat.x + vRel.y * tHat.y + vRel.z * tHat.z
+        let deltaSurf = (T(2) * gLen) / xi1
+        let sa = evalPbfWettingSigmaAndAngles(w, if hasTemp: temp[i] else: T(0), hasTemp)
+        let aStiff = (dt * f.invParticleMass) * vol0 * sa.sigma * deltaSurf * ((T(2) * gwLen) / xiW) * tLen
+        let cosTh = evalPbfDynamicWettingCosTheta(w, sa.sigma, sa.thetaEq, sa.thetaRec, sa.thetaAdv, uCl, muFluid, aStiff)
+        let fTl = evalPbfTripleLineYoungForce(vol0, sa.sigma, cosTh, deltaSurf, w.xiWallTl, nOut, gw)
+        outTlForce[i] = fTl
+        f.vel[i] = f.vel[i] + fTl * (dt * f.invParticleMass)

@@ -73,6 +73,31 @@ type
     enableDynamicBoundaryGranular*: bool ## Default: false (Slice 20: Macklin granular friction on dynamic solids)
     enableSolidThermalCoupling*: bool    ## Default: false (Slice 20: two-way fluid-solid thermal dT-PCG)
     porousUseJacobi*: bool               ## Default: false (Slice 22: false = GS, true = per-body count-scaled Jacobi)
+    enableSolidContactConduction*: bool  ## Default: false (Slice 24: conjugate solid-solid thermal contact conduction)
+    solidContactThermal*: ThermalContactModel[T] ## Default: tccNone (Slice 24)
+
+  DynThermalSample*[T: SomeFloat] = object
+    ## Slice 24: optional per-sample heterogeneous dynamic boundary thermal properties.
+    active*: bool
+    conductivity*: T       ## k_b (W/(m*K)); 0 with robinH <= 0 => adiabatic patch
+    robinH*: T             ## Robin heat transfer coefficient h_b (W/(m^2*K))
+    imposedFlux*: T        ## Imposed surface flux q''_b (W/m^2)
+    localNormal*: Vec3[T]  ## Outward normal in body/link local frame (zero => isotropic area)
+    hasNormal*: bool
+
+  SoftRigidThermalContact*[T: SomeFloat] = object
+    softIdx*, rigidDense*: int32
+    impulse*: T            ## Accumulated normal impulse (N*s) over the soft substeps
+
+  SolidThermalEdge*[T: SomeFloat] = object
+    ## Slice 24: canonical pair-aggregated solid-solid thermal contact edge.
+    kindA*, kindB*: uint8
+    ownA*, subA*, ownB*, subB*: int32
+    nodeA*, nodeB*: int32  ## thermal DOF index, -1 = isothermal (Dirichlet) solid
+    impulse*: T
+    forceN*: T
+    conductance*: T
+    kA*, kB*, tA*, tB*: T
 
   RaWarmEntry*[T: SomeFloat] = object
     artIdx*, linkIdx*, rBindIdx*: int32
@@ -122,6 +147,7 @@ type
     temp*: T               ## Current solid temperature (K)
     heatCapacity*: T       ## Total heat capacity C_s = m_s * c_p (J/K); <= 0 = isothermal wall
     conductivity*: T       ## Thermal conductivity k_s (W/(m*K))
+    heatSourceW*: T        ## Slice 24: internal heat source Q_s (W) for finite-capacity solids (default 0)
 
   MultiPhysicsCoupler*[T: SomeFloat] = object
     cfg*: MultiPhysicsConfig[T]
@@ -216,6 +242,19 @@ type
     porousArtBestR2: seq[T]
     porousArtCount: seq[int32]
     porousArtLinkImp: seq[seq[SpatialVec[T]]]
+    # Slice 24: heterogeneous dynamic thermal boundary samples, solid-solid contact edges & soft-rigid contacts
+    hasDynHetThermal*: bool
+    rigidDynTherm: seq[seq[DynThermalSample[T]]]
+    softDynTherm: seq[seq[DynThermalSample[T]]]
+    artDynTherm: seq[seq[seq[DynThermalSample[T]]]]
+    dbCond, dbRobinH, dbFlux: seq[T]
+    dbNormal: seq[Vec3[T]]
+    dbHet: seq[bool]
+    dbSampleIdx: seq[int32]
+    srContacts: seq[SoftRigidThermalContact[T]]
+    solidThermalEdges*: seq[SolidThermalEdge[T]]
+    denseToRigidBind: seq[int32]
+    lastSubDt*: T
 
 proc defaultMultiPhysicsConfig*[T: SomeFloat](): MultiPhysicsConfig[T] =
   MultiPhysicsConfig[T](
@@ -254,6 +293,8 @@ proc defaultMultiPhysicsConfig*[T: SomeFloat](): MultiPhysicsConfig[T] =
     enableDynamicBoundaryGranular: false,
     enableSolidThermalCoupling: false,
     porousUseJacobi: false,
+    enableSolidContactConduction: false,
+    solidContactThermal: defaultThermalContactModel[T](),
   )
 
 proc initMultiPhysicsCoupler*[T: SomeFloat](
@@ -430,6 +471,66 @@ proc setArtLinkThermal*[T: SomeFloat](
       c.artLinkThermal[artBindIdx][k] = defaultSolidThermal[T]()
   c.artLinkThermal[artBindIdx][linkIdx] = st
 
+
+proc hasAnyEnabledSolidThermal*[T: SomeFloat](c: MultiPhysicsCoupler[T]): bool {.inline.} =
+  ## True if any registered rigid, soft, or articulation link has an enabled solid thermal state.
+  for st in c.rigidThermal:
+    if st.enabled: return true
+  for st in c.softThermal:
+    if st.enabled: return true
+  for arr in c.artLinkThermal:
+    for st in arr:
+      if st.enabled: return true
+  false
+
+proc setRigidBoundaryThermalSample*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T]; rigidBindIdx, sampleIdx: int;
+  conductivity, robinH, imposedFlux: T; localNormal: Vec3[T] = zeroVec3[T]()
+) =
+  ## Slice 24: sets per-sample heterogeneous dynamic thermal properties on a rigid boundary sample.
+  if rigidBindIdx < 0 or sampleIdx < 0 or rigidBindIdx >= c.rigidBinds.len: return
+  if c.rigidDynTherm.len < c.rigidBinds.len: c.rigidDynTherm.setLen(c.rigidBinds.len)
+  if c.rigidDynTherm[rigidBindIdx].len < c.rigidBinds[rigidBindIdx].localPts.len:
+    c.rigidDynTherm[rigidBindIdx].setLen(c.rigidBinds[rigidBindIdx].localPts.len)
+  if sampleIdx >= c.rigidDynTherm[rigidBindIdx].len: return
+  c.rigidDynTherm[rigidBindIdx][sampleIdx] = DynThermalSample[T](
+    active: true, conductivity: conductivity, robinH: robinH, imposedFlux: imposedFlux,
+    localNormal: localNormal, hasNormal: lengthSq(localNormal) > T(1e-20))
+  c.hasDynHetThermal = true
+
+proc setSoftBoundaryThermalSample*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T]; softBindIdx, sampleIdx: int;
+  conductivity, robinH, imposedFlux: T
+) =
+  ## Slice 24: sets per-sample heterogeneous thermal properties on a soft-body boundary sample
+  ## (the live deformed triangle unit normal is used automatically).
+  if softBindIdx < 0 or sampleIdx < 0 or softBindIdx >= c.softBinds.len: return
+  if c.softDynTherm.len < c.softBinds.len: c.softDynTherm.setLen(c.softBinds.len)
+  if c.softDynTherm[softBindIdx].len < c.softBinds[softBindIdx].triVerts.len:
+    c.softDynTherm[softBindIdx].setLen(c.softBinds[softBindIdx].triVerts.len)
+  if sampleIdx >= c.softDynTherm[softBindIdx].len: return
+  c.softDynTherm[softBindIdx][sampleIdx] = DynThermalSample[T](
+    active: true, conductivity: conductivity, robinH: robinH, imposedFlux: imposedFlux,
+    hasNormal: true)
+  c.hasDynHetThermal = true
+
+proc setArtLinkBoundaryThermalSample*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T]; artBindIdx, linkIdx, sampleIdx: int;
+  conductivity, robinH, imposedFlux: T; localNormal: Vec3[T] = zeroVec3[T]()
+) =
+  ## Slice 24: sets per-sample heterogeneous dynamic thermal properties on an articulation link boundary sample.
+  if artBindIdx < 0 or linkIdx < 0 or sampleIdx < 0 or artBindIdx >= c.artBinds.len: return
+  if linkIdx >= c.artBinds[artBindIdx].links.len: return
+  if c.artDynTherm.len < c.artBinds.len: c.artDynTherm.setLen(c.artBinds.len)
+  if c.artDynTherm[artBindIdx].len < c.artBinds[artBindIdx].links.len:
+    c.artDynTherm[artBindIdx].setLen(c.artBinds[artBindIdx].links.len)
+  if c.artDynTherm[artBindIdx][linkIdx].len < c.artBinds[artBindIdx].links[linkIdx].localPts.len:
+    c.artDynTherm[artBindIdx][linkIdx].setLen(c.artBinds[artBindIdx].links[linkIdx].localPts.len)
+  if sampleIdx >= c.artDynTherm[artBindIdx][linkIdx].len: return
+  c.artDynTherm[artBindIdx][linkIdx][sampleIdx] = DynThermalSample[T](
+    active: true, conductivity: conductivity, robinH: robinH, imposedFlux: imposedFlux,
+    localNormal: localNormal, hasNormal: lengthSq(localNormal) > T(1e-20))
+  c.hasDynHetThermal = true
 
 # --- Unified Pass A (Read-Only Parallel Worker — CSR Fallback, Single & Multiphase) ---
 type
@@ -2984,6 +3085,142 @@ proc applyDynamicBoundaryGranularFriction*[T: SomeFloat](
         else:
           f.scratch.pred[i] = f.scratch.pred[i] + c.granDbDp[i]
 
+func solidThermalKeyLess[T: SomeFloat](a, b: SolidThermalEdge[T]): bool {.inline.} =
+  if a.kindA != b.kindA: return a.kindA < b.kindA
+  if a.ownA != b.ownA: return a.ownA < b.ownA
+  if a.subA != b.subA: return a.subA < b.subA
+  if a.kindB != b.kindB: return a.kindB < b.kindB
+  if a.ownB != b.ownB: return a.ownB < b.ownB
+  a.subB < b.subB
+
+func solidThermalSamePair[T: SomeFloat](a, b: SolidThermalEdge[T]): bool {.inline.} =
+  a.kindA == b.kindA and a.ownA == b.ownA and a.subA == b.subA and
+    a.kindB == b.kindB and a.ownB == b.ownB and a.subB == b.subB
+
+proc addSolidThermalEdge[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  kindA: uint8; ownA, subA: int32; kindB: uint8; ownB, subB: int32; forceN: T
+) =
+  var e = SolidThermalEdge[T](kindA: kindA, ownA: ownA, subA: subA, kindB: kindB, ownB: ownB, subB: subB, forceN: forceN)
+  let swap = (kindB < kindA) or (kindB == kindA and (ownB < ownA or (ownB == ownA and subB < subA)))
+  if swap:
+    e = SolidThermalEdge[T](kindA: kindB, ownA: ownB, subA: subB, kindB: kindA, ownB: ownA, subB: subA, forceN: forceN)
+  c.solidThermalEdges.add(e)
+
+proc solidThermalProps[T: SomeFloat](
+  c: MultiPhysicsCoupler[T]; kind: uint8; own, sub: int32
+): tuple[enabled: bool, k, temp, cap, qs: T] =
+  let o = int(own)
+  if kind == MpKindRigid:
+    if o < c.rigidThermal.len:
+      let st = c.rigidThermal[o]
+      return (st.enabled, st.conductivity, st.temp, st.heatCapacity, st.heatSourceW)
+  elif kind == MpKindSoft:
+    if o < c.softThermal.len:
+      let st = c.softThermal[o]
+      return (st.enabled, st.conductivity, st.temp, st.heatCapacity, st.heatSourceW)
+  else:
+    let l = int(sub)
+    if o < c.artLinkThermal.len and l < c.artLinkThermal[o].len:
+      let st = c.artLinkThermal[o][l]
+      return (st.enabled, st.conductivity, st.temp, st.heatCapacity, st.heatSourceW)
+  (false, T(0), T(0), T(0), T(0))
+
+proc solidThermalNodeOf[T: SomeFloat](c: MultiPhysicsCoupler[T]; kind: uint8; own, sub: int32): int32 =
+  let o = int(own)
+  if kind == MpKindRigid:
+    if o < c.thermRigidNodeIdx.len: return c.thermRigidNodeIdx[o]
+  elif kind == MpKindSoft:
+    if o < c.thermSoftNodeIdx.len: return c.thermSoftNodeIdx[o]
+  else:
+    let l = int(sub)
+    if o < c.thermArtNodeIdx.len and l < c.thermArtNodeIdx[o].len: return c.thermArtNodeIdx[o][l]
+  -1'i32
+
+proc gatherSolidThermalEdges*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T]; w: PhysicsWorld[T]; subDt: T
+) =
+  ## Slice 24: gathers solid-solid mechanical contacts from all 4 paths (Rigid-Rigid via w.cache.prev,
+  ## Rigid-Soft via c.srContacts, Rigid-Art via c.raContacts, Soft-Art via c.saContacts), converts
+  ## normal impulses to pair normal forces, canonically sorts and merges by unique solid pair.
+  c.solidThermalEdges.setLen(0)
+  if subDt <= T(0): return
+  let nr = c.rigidBinds.len
+  # dense -> rigid bind map
+  let nDense = w.arena.len
+  if c.denseToRigidBind.len < nDense: c.denseToRigidBind.setLen(nDense)
+  for d in 0 ..< nDense: c.denseToRigidBind[d] = -1'i32
+  for r in 0 ..< nr:
+    let d = w.arena.denseIndex(c.rigidBinds[r].handle)
+    if d >= 0 and d < nDense: c.denseToRigidBind[d] = int32(r)
+
+  template bindOfDense(d: int): int =
+    (if d >= 0 and d < c.denseToRigidBind.len: int(c.denseToRigidBind[d]) else: -1)
+
+  # Rigid-Rigid: h_rigid = subDt / max(1, w.cfg.substeps)
+  let hRigid = subDt / T(max(1, w.cfg.substeps))
+  for cc in w.cache.prev:
+    let lo = int(int32(cc.key shr 36))
+    let hi = int(int32((cc.key shr 8) and 0x0FFF_FFFF'u64))
+    let rA = bindOfDense(lo)
+    let rB = bindOfDense(hi)
+    if rA < 0 or rB < 0 or rA == rB: continue
+    var jSum = T(0)
+    for pi in 0 ..< cc.manifold.count:
+      jSum += cc.manifold.points[pi].normalImpulse
+    if jSum > T(0):
+      c.addSolidThermalEdge(MpKindRigid, int32(rA), 0'i32, MpKindRigid, int32(rB), 0'i32, jSum / hRigid)
+
+  # Rigid-Soft
+  for sc in c.srContacts:
+    let rB = bindOfDense(int(sc.rigidDense))
+    if rB < 0 or sc.impulse <= T(0): continue
+    c.addSolidThermalEdge(MpKindSoft, sc.softIdx, 0'i32, MpKindRigid, int32(rB), 0'i32, sc.impulse / subDt)
+
+  # Rigid-Art
+  for rc in c.raContacts:
+    if rc.jnAcc <= T(0): continue
+    c.addSolidThermalEdge(MpKindRigid, rc.rBindIdx, 0'i32, MpKindArt, rc.artIdx, rc.linkIdx, rc.jnAcc / subDt)
+
+  # Soft-Art
+  for sc in c.saContacts:
+    if sc.jnAcc <= T(0): continue
+    c.addSolidThermalEdge(MpKindSoft, sc.softIdx, 0'i32, MpKindArt, sc.artIdx, sc.linkIdx, sc.jnAcc / subDt)
+
+  # Zero-alloc insertion sort by canonical pair key
+  for ii in 1 ..< c.solidThermalEdges.len:
+    let key = c.solidThermalEdges[ii]
+    var jj = ii - 1
+    while jj >= 0 and solidThermalKeyLess(key, c.solidThermalEdges[jj]):
+      c.solidThermalEdges[jj + 1] = c.solidThermalEdges[jj]
+      dec jj
+    c.solidThermalEdges[jj + 1] = key
+
+  # Merge identical pairs by summing forces (in place)
+  var wIdx = 0
+  for rd in 0 ..< c.solidThermalEdges.len:
+    if wIdx > 0 and solidThermalSamePair(c.solidThermalEdges[wIdx - 1], c.solidThermalEdges[rd]):
+      c.solidThermalEdges[wIdx - 1].forceN += c.solidThermalEdges[rd].forceN
+    else:
+      if wIdx != rd: c.solidThermalEdges[wIdx] = c.solidThermalEdges[rd]
+      inc wIdx
+  c.solidThermalEdges.setLen(wIdx)
+
+  # Resolve nodes, conductivities and conductance once per unique pair
+  for ei in 0 ..< c.solidThermalEdges.len:
+    var e = c.solidThermalEdges[ei]
+    let pA = solidThermalProps(c, e.kindA, e.ownA, e.subA)
+    let pB = solidThermalProps(c, e.kindB, e.ownB, e.subB)
+    e.nodeA = if pA.enabled and pA.cap > T(0): solidThermalNodeOf(c, e.kindA, e.ownA, e.subA) else: -1'i32
+    e.nodeB = if pB.enabled and pB.cap > T(0): solidThermalNodeOf(c, e.kindB, e.ownB, e.subB) else: -1'i32
+    e.kA = pA.k; e.kB = pB.k
+    e.tA = pA.temp; e.tB = pB.temp
+    if pA.enabled and pB.enabled:
+      e.conductance = evalSolidContactConductance(c.cfg.solidContactThermal, pA.k, pB.k, e.forceN)
+    else:
+      e.conductance = T(0)
+    c.solidThermalEdges[ei] = e
+
 proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
   f: var PbfFluidSystem[T];
@@ -2997,17 +3234,27 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   ## Finite heatCapacity > 0 solids enter the SPD system as dynamic thermal DOFs
   ## conserving E_th = sum(m_i H_i) + sum(C_s T_s) to machine precision;
   ## heatCapacity <= 0 solids act as isothermal Dirichlet boundaries.
-  let nf = f.pos.len
-  if nf == 0 or subDt <= T(0) or not f.hasActiveThermal():
+  let nfRaw = f.pos.len
+  let fluidThermal = nfRaw > 0 and f.hasActiveThermal()
+  let solidDry = c.cfg.enableSolidThermalCoupling and
+    (c.cfg.enableSolidContactConduction or c.hasAnyEnabledSolidThermal())
+  if subDt <= T(0):
     return 0
-  if not c.cfg.enableSolidThermalCoupling or dbCount == 0:
+  if not fluidThermal:
+    # Slice 24 dry mode (nf == 0 or fluid thermal inactive): solid-only monolithic solve
+    if not solidDry:
+      return 0
+  elif not c.cfg.enableSolidThermalCoupling or (dbCount == 0 and not (c.cfg.enableSolidContactConduction)):
     return applyThermalImplicitPcg(f, subDt, useSlab, pool)
+  let nf = if fluidThermal: nfRaw else: 0
+  let useContactEdges = c.cfg.enableSolidThermalCoupling and c.cfg.enableSolidContactConduction and
+    c.cfg.solidContactThermal.kind != tccNone
 
-  if f.temp.len != nf or f.enthalpy.len != nf or f.liquidFrac.len != nf:
+  if nf > 0 and (f.temp.len != nf or f.enthalpy.len != nf or f.liquidFrac.len != nf):
     let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
     f.initThermalState(tDef)
   let nc = (nf + 63) div 64
-  if f.scratch.thermB.len < nf or f.scratch.pcgChunkSums.len < nc:
+  if nf > 0 and (f.scratch.thermB.len < nf or f.scratch.pcgChunkSums.len < nc):
     f.ensureThermalScratch(nf)
 
   # Map enabled dynamic solid thermal nodes (heatCapacity > 0) to 0 ..< nNodes
@@ -3120,26 +3367,57 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   let maxIters = max(1, f.cfg.thermalMaxIters)
   let rTol = if f.cfg.thermalTol > T(0): f.cfg.thermalTol else: (when T is float32: T(1e-6) else: T(1e-12))
 
+  let hetDb = c.hasDynHetThermal and c.dbHet.len >= dbCount and dbCount > 0
+  let dbXiDir = T(1) / (if f.xiWallFlux > T(0): f.xiWallFlux else: T(XiWallFluxDirectedWendlandC2))
+  let dbXiIso = T(1) / (if f.xiWallFluxIso > T(0): f.xiWallFluxIso else: T(XiWallFluxIsotropicWendlandC2))
+
+  template dbPairConductance(bIdx: int32; ki, sK, vi, vb: T; diff: Vec3[T]; r2, negWpor: T; outDtG, outQpow: var T) =
+    ## Slice 24: heterogeneous dynamic boundary sample conductance (Robin-Cleary series) + imposed flux power.
+    ## Falls back to the Slice 23 Cleary conductance bit-identically when the sample is not heterogeneous.
+    outDtG = T(0); outQpow = T(0)
+    if hetDb and c.dbHet[bIdx]:
+      let kb = c.dbCond[bIdx]
+      let hb = c.dbRobinH[bIdx]
+      let qb = c.dbFlux[bIdx]
+      var aEff = T(0)
+      if hb > T(0) or qb != T(0):
+        let nb = c.dbNormal[bIdx]
+        if lengthSq(nb) > T(1e-12):
+          let dotN = dot(diff, nb)
+          aEff = if dotN > T(0): dbXiDir * vi * vb * negWpor * dotN else: T(0)
+        else:
+          aEff = dbXiIso * vi * vb * negWpor * sqrt(r2)
+      if ki > T(0) and (kb > T(0) or hb > T(0)):
+        let gBase = vi * vb * negWpor * r2 / (r2 + eps2)
+        outDtG = subDt * evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+      if qb != T(0) and aEff > T(0):
+        outQpow = evalWallImposedFluxPower(qb, aEff)
+    else:
+      outDtG = subDt * vi * vb * clearyConductance(ki, sK) * negWpor * r2 / (r2 + eps2)
+
   template solidThermalLookup(bIdx: int32; outEnabled: var bool; outK, outT: var T; outNode: var int32) =
     let kind = c.dbKind[bIdx]
     let own = int(c.dbOwnerIdx[bIdx])
     let sub = int(c.dbSubIdx[bIdx])
     outEnabled = false; outK = T(0); outT = T(0); outNode = -1'i32
     if kind == MpKindRigid:
-      if own < c.rigidThermal.len and c.rigidThermal[own].enabled and c.rigidThermal[own].conductivity > T(0):
+      if own < c.rigidThermal.len and c.rigidThermal[own].enabled and
+         (c.rigidThermal[own].conductivity > T(0) or (hetDb and c.dbHet[bIdx])):
         outEnabled = true
         outK = c.rigidThermal[own].conductivity
         outNode = c.thermRigidNodeIdx[own]
         outT = if outNode >= 0: c.thermSolidTStar[outNode] else: c.rigidThermal[own].temp
     elif kind == MpKindSoft:
-      if own < c.softThermal.len and c.softThermal[own].enabled and c.softThermal[own].conductivity > T(0):
+      if own < c.softThermal.len and c.softThermal[own].enabled and
+         (c.softThermal[own].conductivity > T(0) or (hetDb and c.dbHet[bIdx])):
         outEnabled = true
         outK = c.softThermal[own].conductivity
         outNode = c.thermSoftNodeIdx[own]
         outT = if outNode >= 0: c.thermSolidTStar[outNode] else: c.softThermal[own].temp
     else:
       if own < c.artLinkThermal.len and sub < c.artLinkThermal[own].len and
-         c.artLinkThermal[own][sub].enabled and c.artLinkThermal[own][sub].conductivity > T(0):
+         c.artLinkThermal[own][sub].enabled and
+         (c.artLinkThermal[own][sub].conductivity > T(0) or (hetDb and c.dbHet[bIdx])):
         outEnabled = true
         outK = c.artLinkThermal[own][sub].conductivity
         outNode = c.thermArtNodeIdx[own][sub]
@@ -3150,11 +3428,51 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
     for k in 0 ..< nNodes: tot += sVecA[k] * sVecB[k]
     tot
 
+  # Slice 24: resolve thermal nodes & conductance of pair-aggregated solid-solid contact edges
+  if useContactEdges:
+    for ei in 0 ..< c.solidThermalEdges.len:
+      var e = c.solidThermalEdges[ei]
+      let pA = solidThermalProps(c, e.kindA, e.ownA, e.subA)
+      let pB = solidThermalProps(c, e.kindB, e.ownB, e.subB)
+      e.nodeA = if pA.enabled and pA.cap > T(0): solidThermalNodeOf(c, e.kindA, e.ownA, e.subA) else: -1'i32
+      e.nodeB = if pB.enabled and pB.cap > T(0): solidThermalNodeOf(c, e.kindB, e.ownB, e.subB) else: -1'i32
+      e.tA = pA.temp; e.tB = pB.temp
+      e.conductance = if pA.enabled and pB.enabled: evalSolidContactConductance(c.cfg.solidContactThermal, pA.k, pB.k, e.forceN) else: T(0)
+      c.solidThermalEdges[ei] = e
+
+  template solidHeatSource(k: int): T =
+    block:
+      let kindQ = c.thermSolidKind[k]
+      let ownQ = int(c.thermSolidOwn[k])
+      let subQ = int(c.thermSolidSub[k])
+      if kindQ == MpKindRigid: c.rigidThermal[ownQ].heatSourceW
+      elif kindQ == MpKindSoft: c.softThermal[ownQ].heatSourceW
+      else: c.artLinkThermal[ownQ][subQ].heatSourceW
+
   var totalIters = 0
   for pic in 0 ..< maxPicard:
     for k in 0 ..< nNodes:
       c.thermSolidDiag[k] = c.thermSolidC[k]
       c.thermSolidB[k] = -c.thermSolidC[k] * (c.thermSolidTStar[k] - c.thermSolidT0[k])
+      let qsK = solidHeatSource(k)
+      if qsK != T(0): c.thermSolidB[k] += subDt * qsK
+
+    if useContactEdges:
+      for ei in 0 ..< c.solidThermalEdges.len:
+        let e = c.solidThermalEdges[ei]
+        if e.conductance <= T(0): continue
+        let dtG = subDt * e.conductance
+        let nA = int(e.nodeA); let nB = int(e.nodeB)
+        if nA >= 0 and nB >= 0:
+          let flux = dtG * (c.thermSolidTStar[nA] - c.thermSolidTStar[nB])
+          c.thermSolidDiag[nA] += dtG; c.thermSolidDiag[nB] += dtG
+          c.thermSolidB[nA] -= flux; c.thermSolidB[nB] += flux
+        elif nA >= 0:
+          c.thermSolidDiag[nA] += dtG
+          c.thermSolidB[nA] -= dtG * (c.thermSolidTStar[nA] - e.tB)
+        elif nB >= 0:
+          c.thermSolidDiag[nB] += dtG
+          c.thermSolidB[nB] -= dtG * (c.thermSolidTStar[nB] - e.tA)
 
     for i in 0 ..< nf:
       let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
@@ -3201,10 +3519,12 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
             let r2 = lengthSq(diff)
             if r2 < h2 and r2 > T(1e-24):
               let vb = c.dbPsi[bIdx] * invRho0Ref
-              let dtG = subDt * vi * vb * clearyConductance(ki, sK) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+              var dtG, qPow: T
+              dbPairConductance(bIdx, ki, sK, vi, vb, diff, r2, -mpWPrimeOverR(f.kernel, r2), dtG, qPow)
               let flux = dtG * (ti - sT)
               dAcc += dtG
               bAcc -= flux
+              bAcc += subDt * qPow
               if sNode >= 0:
                 c.thermSolidDiag[sNode] += dtG
                 c.thermSolidB[sNode] += flux
@@ -3285,6 +3605,19 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
       let rNorm = sqrt(coupledThermDot(f.scratch.thermR, f.scratch.thermR, c.thermSolidR, c.thermSolidR))
       if rNorm <= tolAbs: break
       for k in 0 ..< nNodes: c.thermSolidAp[k] = c.thermSolidC[k] * c.thermSolidP[k]
+      if useContactEdges:
+        for ei in 0 ..< c.solidThermalEdges.len:
+          let e = c.solidThermalEdges[ei]
+          if e.conductance <= T(0): continue
+          let dtG = subDt * e.conductance
+          let nA = int(e.nodeA); let nB = int(e.nodeB)
+          if nA >= 0 and nB >= 0:
+            let fVal = dtG * (c.thermSolidP[nA] - c.thermSolidP[nB])
+            c.thermSolidAp[nA] += fVal; c.thermSolidAp[nB] -= fVal
+          elif nA >= 0:
+            c.thermSolidAp[nA] += dtG * c.thermSolidP[nA]
+          elif nB >= 0:
+            c.thermSolidAp[nB] += dtG * c.thermSolidP[nB]
       for i in 0 ..< nf:
         let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
         let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
@@ -3327,7 +3660,8 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
               let r2 = lengthSq(diff)
               if r2 < h2 and r2 > T(1e-24):
                 let vb = c.dbPsi[bIdx] * invRho0Ref
-                let dtG = subDt * vi * vb * clearyConductance(ki, sK) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+                var dtG, qPow: T
+                dbPairConductance(bIdx, ki, sK, vi, vb, diff, r2, -mpWPrimeOverR(f.kernel, r2), dtG, qPow)
                 if sNode >= 0:
                   let fVal = dtG * (ui - c.thermSolidP[sNode])
                   ax += fVal
@@ -3469,9 +3803,11 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
           let r2 = lengthSq(diff)
           if r2 < h2 and r2 > T(1e-24):
             let vb = c.dbPsi[bIdx] * invRho0Ref
-            let dtG = subDt * vi * vb * clearyConductance(ki, sK) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+            var dtG, qPow: T
+            dbPairConductance(bIdx, ki, sK, vi, vb, diff, r2, -mpWPrimeOverR(f.kernel, r2), dtG, qPow)
             let flux = dtG * (ti - sT)
             qOut += flux
+            qOut -= subDt * qPow
             if sNode >= 0: c.thermSolidB[sNode] += flux
       if useSlab:
         let dCnt = int(c.dbSlab.counts[i])
@@ -3519,8 +3855,22 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
           qOut -= dtVd * evalSurfaceHeatFlux(sbc, ti)
     f.scratch.thermHCur[i] = f.scratch.thermH0[i] - qOut / max(mi, T(1e-30))
 
+  if useContactEdges:
+    for ei in 0 ..< c.solidThermalEdges.len:
+      let e = c.solidThermalEdges[ei]
+      if e.conductance <= T(0): continue
+      let dtG = subDt * e.conductance
+      let nA = int(e.nodeA); let nB = int(e.nodeB)
+      if nA >= 0 and nB >= 0:
+        let flux = dtG * (c.thermSolidTStar[nA] - c.thermSolidTStar[nB])
+        c.thermSolidB[nA] -= flux; c.thermSolidB[nB] += flux
+      elif nA >= 0:
+        c.thermSolidB[nA] -= dtG * (c.thermSolidTStar[nA] - e.tB)
+      elif nB >= 0:
+        c.thermSolidB[nB] -= dtG * (c.thermSolidTStar[nB] - e.tA)
   for k in 0 ..< nNodes:
-    c.thermSolidTStar[k] = c.thermSolidT0[k] + c.thermSolidB[k] / max(c.thermSolidC[k], T(1e-30))
+    let qsK = solidHeatSource(k)
+    c.thermSolidTStar[k] = c.thermSolidT0[k] + (c.thermSolidB[k] + subDt * qsK) / max(c.thermSolidC[k], T(1e-30))
 
   # Commit converged fluid & solid thermal states
   for i in 0 ..< nf:
@@ -4258,6 +4608,9 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
     c.dbPos.setLen(totalDb); c.dbPosX.setLen(totalDb); c.dbPosY.setLen(totalDb); c.dbPosZ.setLen(totalDb)
     c.dbVel.setLen(totalDb); c.dbPsi.setLen(totalDb)
     c.dbKind.setLen(totalDb); c.dbOwnerIdx.setLen(totalDb); c.dbSubIdx.setLen(totalDb)
+  if c.hasDynHetThermal and c.dbCond.len != totalDb:
+    c.dbCond.setLen(totalDb); c.dbRobinH.setLen(totalDb); c.dbFlux.setLen(totalDb)
+    c.dbNormal.setLen(totalDb); c.dbHet.setLen(totalDb); c.dbSampleIdx.setLen(totalDb)
   if not c.dynGridInit or c.dynGrid.tableSize < totalDb * 2:
     c.dynGrid = initFluidHashGrid[T](f.kernel.h, max(64, totalDb))
     if f.scratch.dbIdx.len < nf * 64: f.scratch.dbIdx = newSeqOfCap[int32](nf * 64)
@@ -4273,9 +4626,20 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
   for sub in 0 ..< nSub:
     # 1. Advance Rigid, Soft, and Articulation by subDt (Arch B lockstep)
     w.step(subDt)
+    c.lastSubDt = subDt
+    let drainSr = c.cfg.enableSolidThermalCoupling and c.cfg.enableSolidContactConduction
+    if drainSr: c.srContacts.setLen(0)
     for s in 0 ..< ns:
       if c.cfg.enableRigidSoftContact:
         stepSoftWithWorldZeroAlloc(softs[s], w, subDt, c.softRigidScratch, gravity)
+        if drainSr and c.softRigidScratch.normalImpulse.len >= softs[s].invMass.len:
+          # Drain this soft body's per-vertex impulses before the shared scratch is overwritten by the next soft body
+          for vi in 0 ..< softs[s].invMass.len:
+            let imp = c.softRigidScratch.normalImpulse[vi]
+            let ri = int(c.softRigidScratch.normalImpulseRigid[vi])
+            if imp > T(0) and ri >= 0 and ri < c.softRigidScratch.rigids.len:
+              c.srContacts.add(SoftRigidThermalContact[T](
+                softIdx: int32(s), rigidDense: int32(c.softRigidScratch.rigids[ri].denseIdx), impulse: imp))
       else:
         stepSoftBody(softs[s], subDt, gravity)
     for a in 0 ..< na:
@@ -4316,6 +4680,15 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
         c.dbKind[dbCount] = MpKindRigid
         c.dbOwnerIdx[dbCount] = int32(r)
         c.dbSubIdx[dbCount] = int32(k)
+        if c.hasDynHetThermal:
+          c.dbHet[dbCount] = false
+          if r < c.rigidDynTherm.len and k < c.rigidDynTherm[r].len and c.rigidDynTherm[r][k].active:
+            let smp = c.rigidDynTherm[r][k]
+            c.dbHet[dbCount] = true
+            c.dbCond[dbCount] = smp.conductivity
+            c.dbRobinH[dbCount] = smp.robinH
+            c.dbFlux[dbCount] = smp.imposedFlux
+            c.dbNormal[dbCount] = if smp.hasNormal: rotate(sim.rot, smp.localNormal) else: zeroVec3[T]()
         inc dbCount
 
     for s in 0 ..< ns:
@@ -4341,6 +4714,17 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
         c.dbPosX[dbCount] = xb.x; c.dbPosY[dbCount] = xb.y; c.dbPosZ[dbCount] = xb.z
         c.dbVel[dbCount] = vb; c.dbPsi[dbCount] = c.softBinds[s].restPsi[k]
         c.dbKind[dbCount] = MpKindSoft; c.dbOwnerIdx[dbCount] = int32(s); c.dbSubIdx[dbCount] = int32(k)
+        if c.hasDynHetThermal:
+          c.dbHet[dbCount] = false
+          if s < c.softDynTherm.len and k < c.softDynTherm[s].len and c.softDynTherm[s][k].active:
+            let smp = c.softDynTherm[s][k]
+            c.dbHet[dbCount] = true
+            c.dbCond[dbCount] = smp.conductivity
+            c.dbRobinH[dbCount] = smp.robinH
+            c.dbFlux[dbCount] = smp.imposedFlux
+            let nTri = cross(p1 - p0, p2 - p0)
+            let nlT = length(nTri)
+            c.dbNormal[dbCount] = if nlT > T(1e-12): nTri * (T(1) / nlT) else: zeroVec3[T]()
         inc dbCount
 
     for a in 0 ..< na:
@@ -4363,6 +4747,16 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
           c.dbPosX[dbCount] = xb.x; c.dbPosY[dbCount] = xb.y; c.dbPosZ[dbCount] = xb.z
           c.dbVel[dbCount] = vb; c.dbPsi[dbCount] = c.artBinds[a].links[lIdx].psi[k]
           c.dbKind[dbCount] = MpKindArt; c.dbOwnerIdx[dbCount] = int32(a); c.dbSubIdx[dbCount] = int32(lIdx)
+          if c.hasDynHetThermal:
+            c.dbHet[dbCount] = false
+            if a < c.artDynTherm.len and lIdx < c.artDynTherm[a].len and k < c.artDynTherm[a][lIdx].len and
+               c.artDynTherm[a][lIdx][k].active:
+              let smp = c.artDynTherm[a][lIdx][k]
+              c.dbHet[dbCount] = true
+              c.dbCond[dbCount] = smp.conductivity
+              c.dbRobinH[dbCount] = smp.robinH
+              c.dbFlux[dbCount] = smp.imposedFlux
+              c.dbNormal[dbCount] = if smp.hasNormal: eT * smp.localNormal else: zeroVec3[T]()
           inc dbCount
 
     # Zero solid reaction accumulators
@@ -4700,14 +5094,23 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
         dbOff = if (not useSlab) and dbCount > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.dbOff[0]) else: nil,
         dbIdx = if (not useSlab) and dbCount > 0 and f.scratch.dbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.dbIdx[0]) else: nil,
         computeWallGrad = useWet,
+        dbVel = if dbCount > 0 and c.dbVel.len >= dbCount: cast[ptr UncheckedArray[Vec3[T]]](addr c.dbVel[0]) else: nil,
+        computeWallVel = useWet and dbCount > 0 and f.hasActiveDynamicWetting(),
       )
+    let contactTherm = c.cfg.enableSolidThermalCoupling and c.cfg.enableSolidContactConduction
+    if contactTherm:
+      c.gatherSolidThermalEdges(w, subDt)
     if nf > 0 and f.hasActiveThermal():
-      if c.cfg.enableSolidThermalCoupling and dbCount > 0:
+      if c.cfg.enableSolidThermalCoupling and (dbCount > 0 or contactTherm):
         c.lastCoupledThermalIters = applyCoupledThermalImplicitPcg(c, f, subDt, dbCount, useSlab, pool)
         f.lastThermalIters = c.lastCoupledThermalIters
       else:
         f.lastThermalIters = applyThermalImplicitPcg(f, subDt, useSlab, pool)
         c.lastCoupledThermalIters = 0
+    elif c.cfg.enableSolidThermalCoupling and (contactTherm or c.hasAnyEnabledSolidThermal()) and c.hasAnyEnabledSolidThermal():
+      # Slice 24 dry-mode solid thermal solve (nf == 0 or fluid thermal inactive)
+      c.lastCoupledThermalIters = applyCoupledThermalImplicitPcg(c, f, subDt, dbCount, useSlab, pool)
+      f.lastThermalIters = 0
     else:
       f.lastThermalIters = 0
       c.lastCoupledThermalIters = 0
@@ -4988,6 +5391,9 @@ proc prepareCoupledNeighbors*[T: SomeFloat](
     c.dbPos.setLen(totalDb); c.dbPosX.setLen(totalDb); c.dbPosY.setLen(totalDb); c.dbPosZ.setLen(totalDb)
     c.dbVel.setLen(totalDb); c.dbPsi.setLen(totalDb)
     c.dbKind.setLen(totalDb); c.dbOwnerIdx.setLen(totalDb); c.dbSubIdx.setLen(totalDb)
+  if c.hasDynHetThermal and c.dbCond.len != totalDb:
+    c.dbCond.setLen(totalDb); c.dbRobinH.setLen(totalDb); c.dbFlux.setLen(totalDb)
+    c.dbNormal.setLen(totalDb); c.dbHet.setLen(totalDb); c.dbSampleIdx.setLen(totalDb)
   if not c.dynGridInit or c.dynGrid.tableSize < totalDb * 2:
     c.dynGrid = initFluidHashGrid[T](f.kernel.h, max(64, totalDb))
     if f.scratch.dbIdx.len < nf * 64: f.scratch.dbIdx = newSeqOfCap[int32](nf * 64)

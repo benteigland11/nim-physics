@@ -156,6 +156,8 @@ type
     sbMortonTmpRobinH*: seq[T]
     sbMortonTmpImposedFlux*: seq[T]
     sbMortonTmpNormal*: seq[Vec3[T]]
+    # Lazily reserved Slice 24 kernel-weighted dynamic wall velocity (dynamic wetting)
+    wallVelX*, wallVelY*, wallVelZ*: seq[T]
 
   PbfFluidSystem*[T: SomeFloat] = object
     cfg*: PbfConfig[T]
@@ -905,6 +907,16 @@ proc ensureSurfaceScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; n: int) =
     f.scratch.tlForceY.setLen(c)
     f.scratch.tlForceZ.setLen(c)
 
+proc hasActiveDynamicWetting*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Slice 24: true if any active wetting model has velocity-dependent (hysteresis / Cox-Voinov) dynamics.
+  if f.wetting.enabled and f.wetting.sigma0 > T(0) and hasVelocityDependentWetting(f.wetting):
+    return true
+  if f.isMultiphase:
+    for p in 0 ..< f.phases.len:
+      if f.phases[p].wetting.enabled and f.phases[p].wetting.sigma0 > T(0) and hasVelocityDependentWetting(f.phases[p].wetting):
+        return true
+  false
+
 proc hasActiveThermalVisc*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
   if f.isMultiphase and f.phases.len > 0:
     for i in 0 ..< f.phases.len:
@@ -1404,8 +1416,12 @@ proc collectMultiPhysicsCflBounds*[T: SomeFloat](
           if dtRef > dTMax: dTMax = dtRef
       if ph.wetting.enabled and ph.wetting.sigma0 > sigmaMax:
         sigmaMax = ph.wetting.sigma0
+      if ph.wetting.enabled and abs(ph.wetting.sigmaT) > sigmaTMax:
+        sigmaTMax = abs(ph.wetting.sigmaT)
     if f.wetting.enabled and f.wetting.sigma0 > sigmaMax:
       sigmaMax = f.wetting.sigma0
+    if f.wetting.enabled and abs(f.wetting.sigmaT) > sigmaTMax:
+      sigmaTMax = abs(f.wetting.sigmaT)
     if f.interfacialTensionMatrix.len == nP * nP:
       for p in 0 ..< nP:
         for q in (p + 1) ..< nP:
@@ -1433,6 +1449,8 @@ proc collectMultiPhysicsCflBounds*[T: SomeFloat](
         dTMax = max(dTMax, max(abs(tMax - f.cfg.marangoni.tRef), abs(tMin - f.cfg.marangoni.tRef)))
     if f.wetting.enabled and f.wetting.sigma0 > sigmaMax:
       sigmaMax = f.wetting.sigma0
+    if f.wetting.enabled and abs(f.wetting.sigmaT) > sigmaTMax:
+      sigmaTMax = abs(f.wetting.sigmaT)
   (betaMax, dTMax, rhoMin, sigmaMax, sigmaTMax)
 
 proc computeCflSubsteps*[T: SomeFloat](
@@ -3505,7 +3523,7 @@ type
   SurfGrad1Ctx[T: SomeFloat] = object
     n: int
     vol0Single, invRho0Ref, h, h2, invH, cGradW: T
-    isMultiphase, useSlab, ffHasOv, hasStatic, sbHasOv, hasDyn, dbHasOv, computeWallGrad: bool
+    isMultiphase, useSlab, ffHasOv, hasStatic, sbHasOv, hasDyn, dbHasOv, computeWallGrad, computeWallVel: bool
     ffMax, sbMax, dbMax: int32
     kernel: FluidKernel[T]
     singleSurfBc: ThermalSurfaceBcDef[T]
@@ -3518,6 +3536,7 @@ type
     sbx, sby, sbz, sbPsi: ptr UncheckedArray[T]
     dbPos: ptr UncheckedArray[Vec3[T]]
     dbx, dby, dbz, dbPsi: ptr UncheckedArray[T]
+    dbVel: ptr UncheckedArray[Vec3[T]]
     ffCnt, ffSlab, ffOvOff, ffOvIdx: ptr UncheckedArray[int32]
     ffOff, ffIdx: ptr UncheckedArray[int32]
     sbCnt, sbSlab, sbOvOff, sbOvIdx: ptr UncheckedArray[int32]
@@ -3526,6 +3545,7 @@ type
     dbOff, dbIdx: ptr UncheckedArray[int32]
     g1x, g1y, g1z, delta: ptr UncheckedArray[T]
     wgx, wgy, wgz, wSum: ptr UncheckedArray[T]
+    wvx, wvy, wvz: ptr UncheckedArray[T]
 
 proc surfGrad1Worker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
   let c = cast[ptr SurfGrad1Ctx[T]](rawCtx)
@@ -3536,6 +3556,7 @@ proc surfGrad1Worker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nim
     let zi = if c.useSlab: c.pz[i] else: c.posVec[i].z
     var gx = T(0); var gy = T(0); var gz = T(0)
     var wgx = T(0); var wgy = T(0); var wgz = T(0); var wsum = T(0)
+    var wvx = T(0); var wvy = T(0); var wvz = T(0)
 
     template accF(jIdx: int32) =
       let j = int(jIdx)
@@ -3623,6 +3644,9 @@ proc surfGrad1Worker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nim
             if c.computeWallGrad:
               wgx -= g.x; wgy -= g.y; wgz -= g.z
               wsum += vb * evalW(c.kernel, r)
+          if c.computeWallVel and c.dbVel != nil:
+            let wvW = vb * evalW(c.kernel, r)
+            wvx += wvW * c.dbVel[b].x; wvy += wvW * c.dbVel[b].y; wvz += wvW * c.dbVel[b].z
 
       if c.useSlab:
         let dcnt = int(c.dbCnt[i])
@@ -3644,6 +3668,12 @@ proc surfGrad1Worker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nim
     c.delta[i] = if gLen * h >= gMin: (T(2) * gLen) / xi1 else: T(0)
     if c.computeWallGrad:
       c.wgx[i] = wgx; c.wgy[i] = wgy; c.wgz[i] = wgz; c.wSum[i] = wsum
+    if c.computeWallVel:
+      if wsum > T(0):
+        let invWs = T(1) / wsum
+        c.wvx[i] = wvx * invWs; c.wvy[i] = wvy * invWs; c.wvz[i] = wvz * invWs
+      else:
+        c.wvx[i] = T(0); c.wvy[i] = T(0); c.wvz[i] = T(0)
 
 proc computeSurfaceUnityGrad*[T: SomeFloat](
   f: var PbfFluidSystem[T];
@@ -3664,6 +3694,8 @@ proc computeSurfaceUnityGrad*[T: SomeFloat](
   dbOff: ptr UncheckedArray[int32] = nil;
   dbIdx: ptr UncheckedArray[int32] = nil;
   computeWallGrad: bool = false;
+  dbVel: ptr UncheckedArray[Vec3[T]] = nil;
+  computeWallVel: bool = false;
 ) =
   ## Computes boundary-masked surface unity gradient grad1_i and unified surface delta_i = 2*|grad1_i|/Xi1
   ## shared across Conservative CSS Marangoni and Bierwisch (2021) thermal surface BCs.
@@ -3671,6 +3703,11 @@ proc computeSurfaceUnityGrad*[T: SomeFloat](
   if nf == 0: return
   if f.scratch.surfGrad1X.len < nf:
     f.ensureSurfaceScratch(nf)
+  let doWallVel = computeWallVel and computeWallGrad
+  if doWallVel and f.scratch.wallVelX.len < nf:
+    f.scratch.wallVelX.setLen(max(16, nf))
+    f.scratch.wallVelY.setLen(max(16, nf))
+    f.scratch.wallVelZ.setLen(max(16, nf))
   let sp = f.cfg.particleSpacing
   let vol0 = sp * sp * sp
   let hasStatic = f.staticBoundaryPos.len > 0
@@ -3687,6 +3724,7 @@ proc computeSurfaceUnityGrad*[T: SomeFloat](
     hasDyn: hasDyn,
     dbHasOv: useSlab and hasDyn and dbHasOv,
     computeWallGrad: computeWallGrad,
+    computeWallVel: doWallVel,
     ffMax: f.scratch.ffSlab.maxSlab,
     sbMax: f.scratch.sbSlab.maxSlab,
     dbMax: dbMax,
@@ -3705,6 +3743,7 @@ proc computeSurfaceUnityGrad*[T: SomeFloat](
     sbz: if useSlab and hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosZ[0]) else: nil,
     sbPsi: if hasStatic: cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0]) else: nil,
     dbPos: dbPos, dbx: dbx, dby: dby, dbz: dbz, dbPsi: dbPsi,
+    dbVel: if doWallVel and hasDyn: dbVel else: nil,
     ffCnt: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0]) else: nil,
     ffSlab: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0]) else: nil,
     ffOvOff: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0]) else: nil,
@@ -3727,6 +3766,9 @@ proc computeSurfaceUnityGrad*[T: SomeFloat](
     wgy: if computeWallGrad: cast[ptr UncheckedArray[T]](addr f.scratch.wallGradY[0]) else: nil,
     wgz: if computeWallGrad: cast[ptr UncheckedArray[T]](addr f.scratch.wallGradZ[0]) else: nil,
     wSum: if computeWallGrad: cast[ptr UncheckedArray[T]](addr f.scratch.wallWSum[0]) else: nil,
+    wvx: if doWallVel: cast[ptr UncheckedArray[T]](addr f.scratch.wallVelX[0]) else: nil,
+    wvy: if doWallVel: cast[ptr UncheckedArray[T]](addr f.scratch.wallVelY[0]) else: nil,
+    wvz: if doWallVel: cast[ptr UncheckedArray[T]](addr f.scratch.wallVelZ[0]) else: nil,
   )
   if pool != nil:
     pool[].parallelFor(nf, 32, surfGrad1Worker[T], addr ctx)
@@ -3977,6 +4019,11 @@ type
     ffOff, ffIdx: ptr UncheckedArray[int32]
     g1x, g1y, g1z, wgx, wgy, wgz, wSum: ptr UncheckedArray[T]
     tlx, tly, tlz: ptr UncheckedArray[T]
+    # Slice 24 dynamic wetting
+    dtWet: T
+    muSingle: T
+    useWallVel, useSlabVel: bool
+    wvx, wvy, wvz: ptr UncheckedArray[T]
 
 proc tlWettingWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
   let c = cast[ptr TlWettingCtx[T]](rawCtx)
@@ -4013,9 +4060,38 @@ proc tlWettingWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nim
         let nOut = vec3(-gx * invG, -gy * invG, -gz * invG)
         let xi1 = if wModel.xi1 > T(0): wModel.xi1 else: T(1.0017)
         let deltaSurf = (T(2) * gLen) / xi1
-        fTl = fTl + evalTripleLineYoungForce(
-          volI, wModel.sigma0, cos(wModel.contactAngleRad), deltaSurf, wModel.xiWallTl, nOut, gw
-        )
+        if not hasDynamicWetting(wModel):
+          fTl = fTl + evalTripleLineYoungForce(
+            volI, wModel.sigma0, cos(wModel.contactAngleRad), deltaSurf, wModel.xiWallTl, nOut, gw
+          )
+        else:
+          # Slice 24: thermocapillary sigma(T)/theta(T) + velocity-regularized hysteresis + secant-damped Cox-Voinov
+          let ti = if c.hasTemp: c.temp[i] else: T(0)
+          let (sigI, thEq, thRec, thAdv) = evalWettingSigmaAndAngles(wModel, ti, c.hasTemp)
+          let gwLen = length(gw)
+          let nw = gw * (T(1) / gwLen)
+          let tRaw = nOut - nw * dot(nOut, nw)
+          let tLen = length(tRaw)
+          var cEff = cos(thEq)
+          if tLen > T(1e-12) and hasVelocityDependentWetting(wModel):
+            let tHat = tRaw * (T(1) / tLen)
+            let vi = c.velVec[i]
+            var vw = zeroVec3[T]()
+            if c.useWallVel:
+              vw = vec3(c.wvx[i], c.wvy[i], c.wvz[i])
+            let uCl = dot(vi - vw, tHat)
+            let xiW = if wModel.xiWallTl > T(0): wModel.xiWallTl else: T(XiWallTripleLineWendlandC2)
+            let deltaW = (T(2) * gwLen) / xiW
+            let aStiff = c.dtWet * invMi * volI * sigI * deltaSurf * deltaW * tLen
+            var muF = wModel.coxVoinovViscosity
+            if muF <= T(0):
+              let rh = if c.isMultiphase: c.phases[alpha].rheology else: defaultRheology[T]()
+              muF = if c.isMultiphase: rh.viscosity else: c.muSingle
+              if muF < T(0): muF = T(0)
+            cEff = evalDynamicWettingCosTheta(wModel, sigI, thEq, thRec, thAdv, uCl, muF, aStiff)
+          fTl = fTl + evalTripleLineYoungForce(
+            volI, sigI, cEff, deltaSurf, wModel.xiWallTl, nOut, gw
+          )
 
     # 2. Multi-phase liquid-liquid-solid wetting via supplementary contact angle matrix
     if c.hasInterfacial and c.isMultiphase and c.numPhases >= 2:
@@ -4141,6 +4217,12 @@ proc applyTripleLineWetting*[T: SomeFloat](
     tlx: cast[ptr UncheckedArray[T]](addr f.scratch.tlForceX[0]),
     tly: cast[ptr UncheckedArray[T]](addr f.scratch.tlForceY[0]),
     tlz: cast[ptr UncheckedArray[T]](addr f.scratch.tlForceZ[0]),
+    dtWet: dt,
+    muSingle: f.cfg.rheology.viscosity,
+    useWallVel: f.scratch.wallVelX.len >= nf,
+    wvx: if f.scratch.wallVelX.len >= nf: cast[ptr UncheckedArray[T]](addr f.scratch.wallVelX[0]) else: nil,
+    wvy: if f.scratch.wallVelX.len >= nf: cast[ptr UncheckedArray[T]](addr f.scratch.wallVelY[0]) else: nil,
+    wvz: if f.scratch.wallVelX.len >= nf: cast[ptr UncheckedArray[T]](addr f.scratch.wallVelZ[0]) else: nil,
   )
   if pool != nil:
     pool[].parallelFor(nf, 32, tlWettingWorker[T], addr ctx)

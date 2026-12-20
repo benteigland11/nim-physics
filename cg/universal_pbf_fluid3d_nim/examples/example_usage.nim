@@ -43,3 +43,16 @@ let wet = initPbfWettingModel[float64](0.0728, 45.0 * PI / 180.0)
 let fTl = evalPbfTripleLineYoungForce(1e-6, wet.sigma0, cos(wet.contactAngleRad), 100.0, wet.xiWallTl, pbfVec3(0.0, 0.0, 1.0), pbfVec3(-10.0, 0.0, 0.0))
 let gRob = evalPbfRobinWallConductance(10.0, 400.0, 50.0, 0.01, 0.5)
 echo "v1.8.0 TL-CSS Fz=", fTl.z, " Robin-Cleary G_eff=", gRob
+
+# v1.9.0: Dynamic TL-CSS wetting with moving wall Galilean invariance
+var wDyn = initPbfWettingModel[float64](0.0728, 80.0 * PI / 180.0)
+wDyn.thetaRecRad = 50.0 * PI / 180.0; wDyn.thetaAdvRad = 110.0 * PI / 180.0
+wDyn.hysteresisVelScale = 0.01; wDyn.coxVoinovLogRatio = 8.0
+var outDyn: seq[PbfVec3[float64]]
+let dynP = @[pbfVec3(0.0, 0.0, 0.0)]; let dynPsi = @[0.125]; let dynV = @[pbfVec3(0.5, 0.0, 0.0)]
+var dynCfg = defaultPbfConfig[float64](0.05)
+dynCfg.restDensity = 1000.0
+var dynSys = initPbfFluid[float64](dynCfg, 4)
+dynSys.pos = @[pbfVec3(0.0, 0.05, 0.0)]; dynSys.vel = @[pbfVec3(0.1, 0.0, 0.0)]
+applyPbfDynamicTripleLineWetting(dynSys, wDyn, dynP, dynPsi, dynV, newSeq[float64](0), 0.001, 0.001, outDyn)
+echo "v1.9.0 dynamic TL-CSS computed for ", outDyn.len, " particles"

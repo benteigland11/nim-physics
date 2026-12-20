@@ -702,6 +702,16 @@ type
     xiWallTl*: T         ## Calibrated wall-delta quadrature factor (default 0.848080)
     xi1*: T              ## Surface unity-gradient quadrature factor (default 1.0017)
     gradEps*: T          ## Minimum gradient threshold (default 1e-6)
+    # Slice 24: dynamic wetting (all default 0 => exact Slice 23 behaviour)
+    thetaRecRad*: T         ## Receding contact angle theta_rec (rad); hysteresis active iff thetaAdv > thetaRec and hysteresisVelScale > 0
+    thetaAdvRad*: T         ## Advancing contact angle theta_adv (rad)
+    hysteresisVelScale*: T  ## Velocity regularization scale u_hys (m/s)
+    coxVoinovLogRatio*: T   ## Lambda = ln(L / L_m) (Cox-Voinov); active iff > 0
+    coxVoinovViscosity*: T  ## Cox-Voinov viscosity mu (Pa*s); <= 0 falls back to fluid/phase viscosity
+    sigmaT*: T              ## d(sigma)/dT (N/(m*K))
+    tRef*: T                ## Reference temperature for sigma(T), theta(T) (K)
+    sigmaMin*: T            ## Lower clamp on sigma(T) (<= 0 => 1e-6)
+    thetaT*: T              ## d(theta)/dT (rad/K)
 
 func defaultWettingModel*[T: SomeFloat](): WettingModel[T] {.inline.} =
   WettingModel[T](
@@ -776,3 +786,143 @@ func evalWallImposedFluxPower*[T: SomeFloat](
   if areaEff <= T(0) or qFluxWall == T(0):
     return T(0)
   qFluxWall * areaEff
+
+# ------------------------------------------------------------------------------
+# Slice 24: Dynamic Wetting (Hysteresis, Cox-Voinov, Thermocapillary) &
+#           Solid-Solid Thermal Contact Conductance Kernels
+# ------------------------------------------------------------------------------
+
+func hasDynamicWetting*[T: SomeFloat](m: WettingModel[T]): bool {.inline.} =
+  ## True if any Slice 24 dynamic wetting feature (hysteresis, Cox-Voinov, thermocapillary) is configured.
+  (m.thetaAdvRad > m.thetaRecRad and m.hysteresisVelScale > T(0)) or
+    m.coxVoinovLogRatio > T(0) or m.sigmaT != T(0) or m.thetaT != T(0)
+
+func hasVelocityDependentWetting*[T: SomeFloat](m: WettingModel[T]): bool {.inline.} =
+  ## True if the contact angle depends on the wall-relative contact-line velocity.
+  (m.thetaAdvRad > m.thetaRecRad and m.hysteresisVelScale > T(0)) or m.coxVoinovLogRatio > T(0)
+
+func evalWettingSigmaAndAngles*[T: SomeFloat](
+  m: WettingModel[T]; temp: T; hasTemp: bool
+): tuple[sigma, thetaEq, thetaRec, thetaAdv: T] {.inline.} =
+  ## Thermocapillary sigma(T) = max(sigmaMin, sigma0 + sigmaT*(T - tRef)) and
+  ## theta_eq/rec/adv(T) = clamp(theta_0 + thetaT*(T - tRef)) with theta_rec <= theta_eq <= theta_adv.
+  ## Without temperature (or with sigmaT == thetaT == 0) returns the static Slice 23 values exactly.
+  const thMin = T(0.05)
+  const thMax = T(PI) - T(0.05)
+  let dT = if hasTemp: temp - m.tRef else: T(0)
+  let sMin = if m.sigmaMin > T(0): m.sigmaMin else: T(1e-6)
+  let sigma =
+    if hasTemp and m.sigmaT != T(0): max(sMin, m.sigma0 + m.sigmaT * dT)
+    else: m.sigma0
+  let thShift = if hasTemp and m.thetaT != T(0): m.thetaT * dT else: T(0)
+  let thEq =
+    if thShift != T(0): clamp(m.contactAngleRad + thShift, thMin, thMax)
+    else: m.contactAngleRad
+  let hasHys = m.thetaAdvRad > m.thetaRecRad and m.hysteresisVelScale > T(0)
+  if hasHys:
+    let thRec = clamp(min(m.thetaRecRad + thShift, thEq), thMin, thMax)
+    let thAdv = clamp(max(m.thetaAdvRad + thShift, thEq), thMin, thMax)
+    (sigma, thEq, thRec, thAdv)
+  else:
+    (sigma, thEq, thEq, thEq)
+
+func evalDynamicWettingCosTheta*[T: SomeFloat](
+  m: WettingModel[T];
+  sigma, thetaEq, thetaRec, thetaAdv, uCl, muFluid, aStiff: T
+): T {.inline.} =
+  ## Effective cos(theta_d) for velocity-regularized hysteresis + Cox-Voinov
+  ## (theta_d^3 = theta_hys^3 + 9*Lambda*mu*u_cl/sigma, Landau-Levich clamped) with
+  ## unconditionally passive backward-Euler secant damping of stiffness aStiff = A_i.
+  ## Returns cos(thetaEq) exactly when neither hysteresis nor Cox-Voinov is active.
+  const thMin = T(0.05)
+  const thMax = T(PI) - T(0.05)
+  let cEq = cos(thetaEq)
+  let hasHys = thetaAdv > thetaRec and m.hysteresisVelScale > T(0)
+  let mu = if m.coxVoinovViscosity > T(0): m.coxVoinovViscosity else: muFluid
+  let hasCv = m.coxVoinovLogRatio > T(0) and mu > T(0) and sigma > T(0)
+  if (not hasHys) and (not hasCv):
+    return cEq
+
+  var cHys = cEq
+  var hysSlope = T(0)
+  if hasHys:
+    if uCl >= T(0):
+      let dc = cos(thetaAdv) - cEq
+      cHys = cEq + dc * tanh(uCl / m.hysteresisVelScale)
+      hysSlope = abs(dc) / m.hysteresisVelScale
+    else:
+      let dc = cos(thetaRec) - cEq
+      cHys = cEq + dc * tanh((-uCl) / m.hysteresisVelScale)
+      hysSlope = abs(dc) / m.hysteresisVelScale
+  let thHys = arccos(clamp(cHys, T(-1), T(1)))
+
+  var thD = thHys
+  var cvSlope = T(0)
+  if hasCv:
+    let ca = (mu * uCl) / sigma
+    let rhs = thHys * thHys * thHys + T(9) * m.coxVoinovLogRatio * ca
+    let rhsClamped = clamp(rhs, thMin * thMin * thMin, thMax * thMax * thMax)
+    thD = cbrt(rhsClamped)
+    let thRef = max(thHys, thMin)
+    cvSlope = (T(3) * m.coxVoinovLogRatio * mu * sin(thRef)) / (sigma * thRef * thRef)
+
+  let dcDyn = cos(thD) - cEq
+  if aStiff <= T(0) or abs(dcDyn) <= T(0):
+    return cEq + dcDyn
+
+  let uSmall = when T is float32: T(1e-4) else: T(1e-9)
+  let s =
+    if abs(uCl) > uSmall: abs(dcDyn) / abs(uCl)
+    else: hysSlope + cvSlope
+  var dcImp = dcDyn / (T(1) + aStiff * s)
+  if abs(uCl) > T(0):
+    let maxDc = abs(uCl) / aStiff
+    if abs(dcImp) > maxDc:
+      dcImp = (if dcImp >= T(0): maxDc else: -maxDc)
+  cEq + dcImp
+
+type
+  ThermalContactKind* = enum
+    tccNone          ## Disabled (0 overhead)
+    tccConstant      ## Constant pair conductance G_0 (W/K) while F_n > 0
+    tccCmyPlastic    ## Cooper-Mikic-Yovanovich (1969) plastic asperity model (G ~ F_n^0.95)
+    tccHertzElastic  ## Holm (1958) / Batchelor-O'Brien (1977) Hertzian constriction (G ~ F_n^(1/3))
+
+  ThermalContactModel*[T: SomeFloat] = object
+    kind*: ThermalContactKind
+    constantConductance*: T  ## G_0 (W/K) for tccConstant
+    roughnessRms*: T         ## Combined RMS roughness sigma_r (m)
+    asperitySlope*: T        ## Combined RMS asperity slope m
+    microhardness*: T        ## Softer Vickers microhardness H_c (Pa)
+    apparentArea*: T         ## Apparent contact area A_app (m^2)
+    effectiveRadius*: T      ## Hertz effective radius R* (m)
+    effectiveModulus*: T     ## Hertz effective modulus E* (Pa)
+
+func defaultThermalContactModel*[T: SomeFloat](): ThermalContactModel[T] {.inline.} =
+  ThermalContactModel[T](kind: tccNone)
+
+func evalSolidContactConductance*[T: SomeFloat](
+  m: ThermalContactModel[T]; kA, kB, normalForceN: T
+): T {.inline.} =
+  ## Pair-aggregated solid-solid thermal contact conductance G_c (W/K) for total pair normal force F_n.
+  if m.kind == tccNone or normalForceN <= T(0):
+    return T(0)
+  if m.kind == tccConstant:
+    return max(T(0), m.constantConductance)
+  if kA <= T(0) or kB <= T(0):
+    return T(0)
+  let ks = (T(2) * kA * kB) / (kA + kB)
+  case m.kind
+  of tccCmyPlastic:
+    if m.roughnessRms <= T(0) or m.asperitySlope <= T(0) or m.microhardness <= T(0) or m.apparentArea <= T(0):
+      return T(0)
+    let ratio = normalForceN / (m.apparentArea * m.microhardness)
+    if ratio <= T(0): return T(0)
+    T(1.25) * ks * (m.asperitySlope / m.roughnessRms) * m.apparentArea * pow(ratio, T(0.95))
+  of tccHertzElastic:
+    if m.effectiveRadius <= T(0) or m.effectiveModulus <= T(0):
+      return T(0)
+    let aH = cbrt((T(0.75) * normalForceN * m.effectiveRadius) / m.effectiveModulus)
+    T(2) * ks * aH
+  else:
+    T(0)

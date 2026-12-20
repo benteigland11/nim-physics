@@ -791,3 +791,167 @@ func evalPorousArtLinkDarcyImpulse*[T: SomeFloat](
   let s1 = if b <= T(0): s0 / a else: (T(2) * s0) / (a + sqrt(a * a + T(4) * b * s0))
   let impF = u0 * ((s1 - s0) / (s0 * wEff))
   (impF, -impF)
+
+# ==============================================================================
+# v1.7.0: Solid-Solid Thermal Contact Conduction, Pair Aggregation &
+#         Monolithic Implicit Backward-Euler Solid Thermal Step
+# ==============================================================================
+
+type
+  FcThermalContactKind* = enum
+    fcTccNone
+    fcTccConstant
+    fcTccCmyPlastic
+    fcTccHertzElastic
+
+  FcThermalContactModel*[T: SomeFloat] = object
+    kind*: FcThermalContactKind
+    constantConductance*: T
+    roughnessRms*: T
+    asperitySlope*: T
+    microhardness*: T
+    apparentArea*: T
+    effectiveRadius*: T
+    effectiveModulus*: T
+
+  FcSolidThermalNode*[T: SomeFloat] = object
+    temperature*: T
+    heatCapacity*: T   ## C = m * c_p (J/K); <= 0 => isothermal reservoir
+    conductivity*: T   ## k (W/(m*K))
+    heatSourceW*: T    ## Internal volumetric heat source Q_s (W)
+
+  FcSolidThermalEdge*[T: SomeFloat] = object
+    nodeA*, nodeB*: int32
+    normalForceN*: T
+    conductance*: T
+
+func evalFcSolidContactConductance*[T: SomeFloat](
+  m: FcThermalContactModel[T]; kA, kB, normalForceN: T
+): T {.inline.} =
+  if m.kind == fcTccNone or normalForceN <= T(0):
+    return T(0)
+  if m.kind == fcTccConstant:
+    return max(T(0), m.constantConductance)
+  if kA <= T(0) or kB <= T(0):
+    return T(0)
+  let ks = (T(2) * kA * kB) / (kA + kB)
+  case m.kind
+  of fcTccCmyPlastic:
+    if m.roughnessRms <= T(0) or m.asperitySlope <= T(0) or m.microhardness <= T(0) or m.apparentArea <= T(0):
+      return T(0)
+    let ratio = normalForceN / (m.apparentArea * m.microhardness)
+    if ratio <= T(0): return T(0)
+    T(1.25) * ks * (m.asperitySlope / m.roughnessRms) * m.apparentArea * pow(ratio, T(0.95))
+  of fcTccHertzElastic:
+    if m.effectiveRadius <= T(0) or m.effectiveModulus <= T(0):
+      return T(0)
+    let aH = cbrt((T(0.75) * normalForceN * m.effectiveRadius) / m.effectiveModulus)
+    T(2) * ks * aH
+  else:
+    T(0)
+
+proc aggregateSolidThermalEdges*[T: SomeFloat](
+  rawEdges: openArray[tuple[a, b: int32, normalForceN: T]];
+  nodes: openArray[FcSolidThermalNode[T]];
+  model: FcThermalContactModel[T];
+  outEdges: var seq[FcSolidThermalEdge[T]];
+) =
+  ## Canonical pair-aggregated solid-solid thermal contact edges (manifold-point-count invariant).
+  outEdges.setLen(0)
+  for e in rawEdges:
+    if e.a == e.b or e.normalForceN <= T(0): continue
+    let lo = min(e.a, e.b); let hi = max(e.a, e.b)
+    var found = -1
+    for idx in 0 ..< outEdges.len:
+      if outEdges[idx].nodeA == lo and outEdges[idx].nodeB == hi:
+        found = idx; break
+    if found >= 0:
+      outEdges[found].normalForceN += e.normalForceN
+    else:
+      outEdges.add(FcSolidThermalEdge[T](nodeA: lo, nodeB: hi, normalForceN: e.normalForceN, conductance: T(0)))
+  # Canonical ascending (nodeA, nodeB) insertion sort
+  for i in 1 ..< outEdges.len:
+    let cur = outEdges[i]
+    var j = i - 1
+    while j >= 0 and (outEdges[j].nodeA > cur.nodeA or (outEdges[j].nodeA == cur.nodeA and outEdges[j].nodeB > cur.nodeB)):
+      outEdges[j + 1] = outEdges[j]
+      dec j
+    outEdges[j + 1] = cur
+  for i in 0 ..< outEdges.len:
+    let a = outEdges[i].nodeA; let b = outEdges[i].nodeB
+    outEdges[i].conductance = evalFcSolidContactConductance(
+      model, nodes[a].conductivity, nodes[b].conductivity, outEdges[i].normalForceN)
+
+proc stepImplicitSolidThermalNetwork*[T: SomeFloat](
+  nodes: var seq[FcSolidThermalNode[T]];
+  edges: openArray[FcSolidThermalEdge[T]];
+  dt: T;
+  maxIters: int = 128;
+  tol: T = T(0);
+) =
+  ## Monolithic SPD implicit backward-Euler PCG solver for finite-capacity + isothermal solid
+  ## thermal nodes with internal heat sources Q_s and pair-aggregated contact conductances.
+  let n = nodes.len
+  if n == 0 or dt <= T(0): return
+  var diag = newSeq[T](n)
+  var rhs = newSeq[T](n)
+  var x = newSeq[T](n)
+  for i in 0 ..< n:
+    x[i] = nodes[i].temperature
+    if nodes[i].heatCapacity > T(0):
+      diag[i] = nodes[i].heatCapacity
+      rhs[i] = nodes[i].heatCapacity * nodes[i].temperature + dt * nodes[i].heatSourceW
+    else:
+      diag[i] = T(1)
+      rhs[i] = nodes[i].temperature
+  for e in edges:
+    if e.conductance <= T(0): continue
+    let gDt = dt * e.conductance
+    let dynA = nodes[e.nodeA].heatCapacity > T(0)
+    let dynB = nodes[e.nodeB].heatCapacity > T(0)
+    if dynA and dynB:
+      diag[e.nodeA] += gDt; diag[e.nodeB] += gDt
+    elif dynA:
+      diag[e.nodeA] += gDt; rhs[e.nodeA] += gDt * nodes[e.nodeB].temperature
+    elif dynB:
+      diag[e.nodeB] += gDt; rhs[e.nodeB] += gDt * nodes[e.nodeA].temperature
+  template spmv(v, av: untyped) =
+    for i in 0 ..< n: av[i] = diag[i] * v[i]
+    for e in edges:
+      if e.conductance <= T(0): continue
+      if nodes[e.nodeA].heatCapacity > T(0) and nodes[e.nodeB].heatCapacity > T(0):
+        let gDt = dt * e.conductance
+        av[e.nodeA] -= gDt * v[e.nodeB]
+        av[e.nodeB] -= gDt * v[e.nodeA]
+  var r = newSeq[T](n); var z = newSeq[T](n); var p = newSeq[T](n); var ap = newSeq[T](n)
+  spmv(x, ap)
+  var bNorm2 = T(0); var rz = T(0)
+  for i in 0 ..< n:
+    r[i] = rhs[i] - ap[i]
+    bNorm2 += rhs[i] * rhs[i]
+    z[i] = r[i] / max(diag[i], T(1e-30))
+    p[i] = z[i]
+    rz += r[i] * z[i]
+  let effTol = if tol > T(0): tol else: (when T is float32: T(1e-6) else: T(1e-13))
+  let stop2 = effTol * effTol * max(bNorm2, T(1))
+  for _ in 0 ..< maxIters:
+    var r2 = T(0)
+    for i in 0 ..< n: r2 += r[i] * r[i]
+    if r2 <= stop2: break
+    spmv(p, ap)
+    var pAp = T(0)
+    for i in 0 ..< n: pAp += p[i] * ap[i]
+    if pAp <= T(1e-30): break
+    let alpha = rz / pAp
+    var rzNew = T(0)
+    for i in 0 ..< n:
+      x[i] += alpha * p[i]
+      r[i] -= alpha * ap[i]
+      z[i] = r[i] / max(diag[i], T(1e-30))
+      rzNew += r[i] * z[i]
+    let beta = rzNew / max(rz, T(1e-30))
+    for i in 0 ..< n: p[i] = z[i] + beta * p[i]
+    rz = rzNew
+  for i in 0 ..< n:
+    if nodes[i].heatCapacity > T(0):
+      nodes[i].temperature = x[i]

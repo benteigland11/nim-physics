@@ -679,3 +679,11 @@ Verified in `084-slice21-build-results.md`:
 - Audited live `dynamics/world.nim`, `soft/coupling.nim`, `fluid/pbf_solver.nim`, and `fluid/multiphysics_world.nim`, catching **9 integration traps** (critical: `w.cache.endFrame()` swaps `curr -> prev` so live Rigid–Rigid impulses live in `w.cache.prev` scaled by $h_{\text{rigid}} = \text{subDt}/\max(1, w.\text{cfg.substeps})$; `SoftRigidScratch` is reused across soft bodies and lacked `normalImpulse`; `applyCoupledThermalImplicitPcg` exited early when `nf == 0`).
 - Verified `vault/prototypes/cycle94_slice24_preflight_proto.nim` directly against live `src/nim_physics` in `float64` & `float32` across `ARC SSE2 == ARC AVX2 == ORC SSE2` (100% bitwise identical).
 - **Ready for Cycle 95 (Slot 3 — Build Slice 24):** Execute frozen spec in `vault/095-slice24-preflight.md`, pass all `nimble test` suites + `tests/test_slice24.nim` (`DWET-1..4`, `DTW-1..2`, `SCC-1..3`, `REG-1`, `ALLOC-1`, `DET-1`), and upgrade/validate/check in Cartograph widgets `universal-rheology3d-nim` (`v1.5.0`), `universal-pbf-fluid3d-nim` (`v1.9.0`), and `universal-fluid-coupling3d-nim` (`v1.7.0`).
+
+## Done: Cycle 95 (Slot 3) — Build Slice 24
+
+Implemented dynamic wetting (Furmidge hysteresis, Cox–Voinov with passive secant damping, thermocapillary $\sigma(T)/\theta(T)$, moving-wall Galilean invariance) and heterogeneous dynamic thermal walls + conjugate solid–solid contact conduction (CMY/Hertz/constant, `heatSourceW`, dry & 4-domain wet monolithic PCG). Verified all 25 `nimble test` suites (481 `[OK]`, 0 failures) and `tests/test_slice24.nim` (11 gates across Debug/Release ARC/ORC `f32`/`f64`, `(0, 0)` steady-state allocs, bitwise `S==T1==T4==T8` determinism). Upgraded, validated, and checked in Cartograph `universal-rheology3d-nim` (v1.5.0), `universal-pbf-fluid3d-nim` (v1.9.0), and `universal-fluid-coupling3d-nim` (v1.7.0). Recorded in `096-slice24-build-results.md`.
+
+### Next: Cycle 96 (Slot 0 — Build Slice 25 Research)
+- Primary candidate: **Anisotropic Porous Media (SPD Tensor Permeability `K`) & Deformable Porosity Feedback `K(J)` (Kozeny–Carman)**.
+- Companion candidate: **Frictional Heating at Solid–Solid Contacts (Blok/Charron heat partitioning)** coupled into `applyCoupledThermalImplicitPcg`.

@@ -25,3 +25,14 @@ let (tlS, tlAng) = evalCoupledTripleLineWallReaction(fcVec3(0.0, 0.0, 0.25), fcV
 let (psF, _) = evalPorousSoftDarcyImpulse(fcVec3(2.0, -0.5, 0.3), [zeroFcVec3[float64](), zeroFcVec3[float64](), zeroFcVec3[float64]()], [0.5, 0.3, 0.2], [0.0, 10.0, 10.0], [4'i32, 4'i32, 4'i32], 0.05, 0.01, 5000.0, 50.0, true)
 let (paF, paS) = evalPorousArtLinkDarcyImpulse(fcVec3(1.5, -0.4, 0.2), zeroFcVec3[float64](), 0.5, 25.0, 0.01, 2000.0, 20.0, 16'i32)
 echo fmt"v1.6.0 TL reaction |tlS|={length(tlS):.3e}, |tlAng|={length(tlAng):.3e}, Soft |psF|={length(psF):.3e}, Art |paF+paS|={length(paF + paS):.3e}"
+
+# v1.7.0: Pair-aggregated solid-solid contact conduction & implicit thermal step
+var sNodes = @[
+  FcSolidThermalNode[float64](temperature: 400.0, heatCapacity: 500.0, conductivity: 200.0, heatSourceW: 10.0),
+  FcSolidThermalNode[float64](temperature: 300.0, heatCapacity: 800.0, conductivity: 100.0, heatSourceW: 0.0),
+]
+let cmyM = FcThermalContactModel[float64](kind: fcTccCmyPlastic, roughnessRms: 1e-6, asperitySlope: 0.1, microhardness: 1e9, apparentArea: 1e-4)
+var sEdges: seq[FcSolidThermalEdge[float64]]
+aggregateSolidThermalEdges(@[(0'i32, 1'i32, 20.0), (1'i32, 0'i32, 20.0)], sNodes, cmyM, sEdges)
+stepImplicitSolidThermalNetwork(sNodes, sEdges, 0.5)
+echo fmt"v1.7.0 solid contact: edges={sEdges.len}, G={sEdges[0].conductance:.4f} W/K, T=({sNodes[0].temperature:.3f}, {sNodes[1].temperature:.3f}) K"

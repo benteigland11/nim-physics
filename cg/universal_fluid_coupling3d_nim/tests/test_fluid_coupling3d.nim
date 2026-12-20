@@ -160,3 +160,28 @@ suite "universal-fluid-coupling3d-nim":
       check length(aF) > T(0)
     runV16[float32]()
     runV16[float64]()
+
+test "v1.7.0: Pair-aggregated solid-solid thermal contact conduction & heatSourceW conservation (f32 & f64)":
+  proc runV17[T: SomeFloat]() =
+    var nodes = @[
+      FcSolidThermalNode[T](temperature: T(400), heatCapacity: T(500), conductivity: T(200), heatSourceW: T(10)),
+      FcSolidThermalNode[T](temperature: T(300), heatCapacity: T(800), conductivity: T(100), heatSourceW: T(0)),
+    ]
+    var m = FcThermalContactModel[T](
+      kind: fcTccCmyPlastic, roughnessRms: T(1e-6), asperitySlope: T(0.1),
+      microhardness: T(1e9), apparentArea: T(1e-4))
+    # 4 manifold points summing to 40 N must give identical edge conductance to 1 point of 40 N
+    var e1, e4: seq[FcSolidThermalEdge[T]]
+    aggregateSolidThermalEdges(@[(0'i32, 1'i32, T(40))], nodes, m, e1)
+    aggregateSolidThermalEdges(@[(0'i32, 1'i32, T(10)), (1'i32, 0'i32, T(10)), (0'i32, 1'i32, T(10)), (1'i32, 0'i32, T(10))], nodes, m, e4)
+    check e1.len == 1 and e4.len == 1
+    let tol = when T is float32: T(1e-5) else: T(1e-12)
+    check abs(e1[0].conductance - e4[0].conductance) <= tol * max(T(1), e1[0].conductance)
+    let e0 = nodes[0].heatCapacity * nodes[0].temperature + nodes[1].heatCapacity * nodes[1].temperature
+    let dt = T(0.5)
+    stepImplicitSolidThermalNetwork(nodes, e4, dt)
+    let eAfter = nodes[0].heatCapacity * nodes[0].temperature + nodes[1].heatCapacity * nodes[1].temperature
+    check abs((eAfter - e0) - dt * T(10)) / e0 <= tol
+    check nodes[0].temperature < T(400.01) and nodes[1].temperature > T(300)
+  runV17[float32]()
+  runV17[float64]()

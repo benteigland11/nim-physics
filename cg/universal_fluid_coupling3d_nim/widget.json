@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-fluid-coupling3d-nim",
     "name": "Fluid Coupling3D",
-    "version": "1.6.0",
+    "version": "1.7.0",
     "domain": "universal",
     "tags": [
       "fluid-coupling",
@@ -20,7 +20,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-20T08:12:08.698769+00:00",
+    "validated_at": "2026-12-20T12:59:00.712280+00:00",
     "runtime": "nim 2.4.4"
   }
 }

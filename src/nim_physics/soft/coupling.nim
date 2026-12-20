@@ -215,6 +215,9 @@ type
     penNormal*: seq[Vec3[T]]
     penMu*: seq[T]
     touchedRigid*: seq[int32]
+    # Slice 24: per-vertex accumulated normal contact impulse sum_sub m_i * penAccum_i / h_soft (N*s)
+    normalImpulse*: seq[T]
+    normalImpulseRigid*: seq[int32]  ## scratch.rigids index of the rigid that received the impulse (-1 = none)
 
 func defaultEarthGravity[T: SomeFloat](): Vec3[T] {.inline.} = vec3(T(0), T(-9.81), T(0))
 
@@ -285,6 +288,12 @@ proc stepSoftWithWorldZeroAlloc*[T: SomeFloat](
     scratch.penNormal.setLen(n)
     scratch.penMu.setLen(n)
     scratch.touchedRigid.setLen(n)
+  if scratch.normalImpulse.len < n:
+    scratch.normalImpulse.setLen(n)
+    scratch.normalImpulseRigid.setLen(n)
+  for i in 0 ..< n:
+    scratch.normalImpulse[i] = T(0)
+    scratch.normalImpulseRigid[i] = -1'i32
 
   for _ in 0 ..< substeps:
     # 1. Predict soft vertices
@@ -351,6 +360,12 @@ proc stepSoftWithWorldZeroAlloc*[T: SomeFloat](
         ):
           scratch.rigids[ri].dLinVel = scratch.rigids[ri].dLinVel + (scratch.rigids[ri].linVel - oldLin)
           scratch.rigids[ri].dAngVel = scratch.rigids[ri].dAngVel + (scratch.rigids[ri].angVel - oldAng)
+
+    # 5b. Slice 24: accumulate normal contact impulse (rigid substep length h)
+    for i in 0 ..< n:
+      if sb.invMass[i] > T(0) and scratch.penAccum[i] > T(0) and scratch.touchedRigid[i] >= 0:
+        scratch.normalImpulse[i] += (T(1) / sb.invMass[i]) * scratch.penAccum[i] * invH
+        scratch.normalImpulseRigid[i] = scratch.touchedRigid[i]
 
     # 6. Linear velocity damping
     if cfg.velDamping > T(0):

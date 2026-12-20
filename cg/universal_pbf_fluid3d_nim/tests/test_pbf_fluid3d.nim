@@ -373,3 +373,34 @@ suite "universal-pbf-fluid3d-nim":
       check pos[0].x == T(0.0) and psi[0] == T(2) and tmp[0] == T(300) and cnd[0] == T(0) and rob[0] == T(20) and flx[0] == T(200) and nrm[0].y == T(1)
     verifyV18[float32]()
     verifyV18[float64]()
+
+test "v1.9.0: Dynamic TL-CSS wetting Galilean invariance & thermocapillary sensitivity (f32 & f64)":
+  proc runV19[T: SomeFloat]() =
+    var cfg = defaultPbfConfig[T](T(0.05))
+    cfg.restDensity = T(1000.0)
+    var fRest = initPbfFluid[T](cfg, 4)
+    var fBoost = initPbfFluid[T](cfg, 4)
+    fRest.pos = @[pbfVec3(T(0.0), T(0.05), T(0.0)), pbfVec3(T(0.05), T(0.05), T(0.0))]
+    fRest.vel = @[pbfVec3(T(0.2), T(0.0), T(0.0)), pbfVec3(T(0.2), T(0.0), T(0.0))]
+    let boost = pbfVec3(T(1.5), T(-0.7), T(0.4))
+    fBoost.pos = fRest.pos
+    fBoost.vel = @[fRest.vel[0] + boost, fRest.vel[1] + boost]
+    let dPos = @[pbfVec3(T(0.0), T(0.0), T(0.0)), pbfVec3(T(0.05), T(0.0), T(0.0))]
+    let dPsi = @[T(0.125), T(0.125)]
+    let dVelRest = @[zeroPbfVec3[T](), zeroPbfVec3[T]()]
+    let dVelBoost = @[boost, boost]
+    var w = initPbfWettingModel[T](T(0.0728), T(80.0) * T(PI) / T(180.0))
+    w.thetaRecRad = T(50.0) * T(PI) / T(180.0)
+    w.thetaAdvRad = T(110.0) * T(PI) / T(180.0)
+    w.hysteresisVelScale = T(0.01)
+    w.coxVoinovLogRatio = T(8.0)
+    w.coxVoinovViscosity = T(0.001)
+    var outRest, outBoost: seq[PbfVec3[T]]
+    applyPbfDynamicTripleLineWetting(fRest, w, dPos, dPsi, dVelRest, newSeq[T](0), T(0.001), T(0.001), outRest)
+    applyPbfDynamicTripleLineWetting(fBoost, w, dPos, dPsi, dVelBoost, newSeq[T](0), T(0.001), T(0.001), outBoost)
+    let tol = when T is float32: T(1e-6) else: T(1e-14)
+    for i in 0 ..< outRest.len:
+      check length(outRest[i] - outBoost[i]) <= tol
+    check length(outRest[0]) > T(0)
+  runV19[float32]()
+  runV19[float64]()

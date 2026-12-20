@@ -56,3 +56,14 @@ let fTl = evalTripleLineYoungForce(1e-6, wet.sigma0, cos(wet.contactAngleRad), 1
 let gEff = evalRobinWallConductance(10.0, 400.0, 50.0, 0.01, 0.5)
 let pWall = evalWallImposedFluxPower(1000.0, 0.01)
 echo &"TL-CSS Fz={fTl.z:.4e} N, Robin-Cleary G_eff={gEff:.4f} W/K, Imposed flux P={pWall:.2f} W"
+
+# v1.5.0: Dynamic wetting & solid-solid thermal contact conductance
+var dwet = initWettingModel[float64](0.0728, 80.0 * PI / 180.0)
+dwet.thetaRecRad = 50.0 * PI / 180.0; dwet.thetaAdvRad = 110.0 * PI / 180.0
+dwet.hysteresisVelScale = 0.01; dwet.coxVoinovLogRatio = 10.0; dwet.coxVoinovViscosity = 0.001
+let cAdv = evalDynamicWettingCosTheta(dwet, dwet.sigma0, dwet.contactAngleRad, dwet.thetaRecRad, dwet.thetaAdvRad, 0.1, 0.001, 2.0)
+var cmyDemo = defaultThermalContactModel[float64]()
+cmyDemo.kind = tccCmyPlastic; cmyDemo.roughnessRms = 1e-6; cmyDemo.asperitySlope = 0.1
+cmyDemo.microhardness = 1e9; cmyDemo.apparentArea = 1e-4
+let gCmy = evalSolidContactConductance(cmyDemo, 100.0, 200.0, 50.0)
+echo &"Dynamic wetting cos(theta_d)={cAdv:.4f}, CMY G_c(50 N)={gCmy:.4f} W/K"
