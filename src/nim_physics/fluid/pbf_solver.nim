@@ -40,6 +40,7 @@ type
     buoyancy*: ThermalBuoyancyDef[T]       ## Default: defaultThermalBuoyancy[T]() (tbkNone)
     marangoni*: MarangoniDef[T]            ## Default: defaultMarangoni[T]() (mkNone)
     thermalSurfaceBc*: ThermalSurfaceBcDef[T] ## Default: defaultThermalSurfaceBc[T]() (disabled)
+    darcy*: DarcyPorousDef[T]              ## Default: defaultDarcyPorous[T]() (dpkNone); construct via default* helpers so nested defaults are non-zero
 
   PbfConfig*[T: SomeFloat] = object
     restDensity*: T           ## Default: 1000.0 kg/m^3
@@ -77,6 +78,8 @@ type
     buoyancy*: ThermalBuoyancyDef[T]       ## Default: defaultThermalBuoyancy[T]() (tbkNone)
     marangoni*: MarangoniDef[T]            ## Default: defaultMarangoni[T]() (mkNone)
     thermalSurfaceBc*: ThermalSurfaceBcDef[T] ## Default: defaultThermalSurfaceBc[T]() (disabled)
+    darcy*: DarcyPorousDef[T]              ## Default: defaultDarcyPorous[T]() (dpkNone)
+    multiPhysicsCfl*: MultiPhysicsCflDef[T] ## Default: defaultMultiPhysicsCfl[T]() (all flags false)
 
   FluidHashGrid*[T: SomeFloat] = object
     invH*: T
@@ -136,6 +139,9 @@ type
     marPi*: seq[SymMat3[T]]
     marDvX*, marDvY*, marDvZ*: seq[T]
     thermVol0*: seq[T]
+    # Lazily reserved Slice 22 Interfacial CSS & Darcy-Brinkman scratch
+    cssVol*: seq[T]
+    darcyAlpha*: seq[T]
 
   PbfFluidSystem*[T: SomeFloat] = object
     cfg*: PbfConfig[T]
@@ -154,6 +160,7 @@ type
     isMultiphase*: bool       ## Default: false (zero-overhead single-phase fast path)
     phases*: seq[FluidPhaseDef[T]]
     cohesionMatrix*: seq[T]   ## Flattened P x P symmetric matrix gamma[p * P + q]
+    interfacialTensionMatrix*: seq[InterfacialTensionPairDef[T]] ## Flattened P x P symmetric matrix (diagonal ignored)
     phaseId*: seq[uint16]     ## Per-particle phase index (len == pos.len when isMultiphase)
     pMass*: seq[T]            ## Per-particle mass m_i = rho_{0,p} * sp^3
     pInvMass*: seq[T]         ## Per-particle inverse mass w_i = 1 / m_i
@@ -205,6 +212,8 @@ func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T]
     buoyancy: defaultThermalBuoyancy[T](),
     marangoni: defaultMarangoni[T](),
     thermalSurfaceBc: defaultThermalSurfaceBc[T](),
+    darcy: defaultDarcyPorous[T](),
+    multiPhysicsCfl: defaultMultiPhysicsCfl[T](),
   )
 
 func nextPow2Fluid(x: int): int {.inline.} =
@@ -814,6 +823,21 @@ proc hasActiveMarangoni*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
     return false
   f.cfg.marangoni.kind != mkNone and f.cfg.marangoni.sigmaT != T(0)
 
+proc hasActiveInterfacialTension*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Returns true when any off-diagonal pair (p != q) has non-zero sigma0 or sigmaT.
+  if not f.isMultiphase or f.phases.len < 2:
+    return false
+  let nP = f.phases.len
+  if f.interfacialTensionMatrix.len != nP * nP:
+    return false
+  for p in 0 ..< nP:
+    for q in 0 ..< nP:
+      if p != q:
+        let pair = f.interfacialTensionMatrix[p * nP + q]
+        if pair.sigma0 != T(0) or pair.sigmaT != T(0):
+          return true
+  false
+
 proc hasActiveThermal*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
   ## Returns true if thermal conduction, phase-change, or surface thermal BCs are enabled.
   if f.isMultiphase and f.phases.len > 0:
@@ -836,6 +860,8 @@ proc ensureSurfaceScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; n: int) =
     f.scratch.marDvY.setLen(c)
     f.scratch.marDvZ.setLen(c)
     f.scratch.thermVol0.setLen(c)
+  if f.scratch.cssVol.len < c:
+    f.scratch.cssVol.setLen(c)
 
 proc hasActiveThermalVisc*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
   if f.isMultiphase and f.phases.len > 0:
@@ -853,6 +879,24 @@ proc hasActiveRheology*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
         return true
     return false
   f.cfg.rheology.kind != rkNone or f.cfg.thermalVisc.kind != tvkNone
+
+proc hasActiveDarcy*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Returns true when any single-phase or multiphase Carman-Kozeny / porous Darcy drag is active.
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].darcy.kind != dpkNone:
+        return true
+    return false
+  f.cfg.darcy.kind != dpkNone
+
+proc hasActiveImplicitVelocitySolve*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Returns true when either implicit viscosity/rheology or Darcy porous drag is active.
+  f.hasActiveRheology() or f.hasActiveDarcy()
+
+proc ensureDarcyScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; n: int) =
+  let c = max(16, n)
+  if f.scratch.darcyAlpha.len < c:
+    f.scratch.darcyAlpha.setLen(c)
 
 proc ensureThermalScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; n: int) =
   ## Lazily reserves Cleary-Monaghan dT-PCG & Voller-Prakash enthalpy scratch buffers.
@@ -994,9 +1038,11 @@ proc reserveFluidScratch*[T: SomeFloat](
   f.scratch.mortonTmpInvMass = newSeqOfCap[T](nf)
   if f.hasActiveRheology():
     f.ensureRheologyScratch(nf)
+  if f.hasActiveDarcy():
+    f.ensureDarcyScratch(nf)
   if f.hasActiveThermal():
     f.ensureThermalScratch(nf)
-  if f.hasActiveMarangoni() or f.hasActiveThermalSurfaceBc() or f.hasActiveThermalExpansion():
+  if f.hasActiveMarangoni() or f.hasActiveInterfacialTension() or f.hasActiveThermalSurfaceBc() or f.hasActiveThermalExpansion():
     f.ensureSurfaceScratch(nf)
 
 proc initPbfFluid*[T: SomeFloat](
@@ -1065,6 +1111,8 @@ proc addFluidPhase*[T: SomeFloat](f: var PbfFluidSystem[T]; def: FluidPhaseDef[T
     f.ensureRheologyScratch(max(16, max(f.pos.len, f.scratch.predX.len)))
   if def.thermal.enabled or def.thermalSurfaceBc.enabled:
     f.ensureThermalScratch(max(16, max(f.pos.len, f.scratch.predX.len)))
+  if def.darcy.kind != dpkNone:
+    f.ensureDarcyScratch(max(16, max(f.pos.len, f.scratch.predX.len)))
   if def.marangoni.kind != mkNone or def.thermalSurfaceBc.enabled or def.buoyancy.kind == tbkThermalExpansion:
     f.ensureSurfaceScratch(max(16, max(f.pos.len, f.scratch.predX.len)))
   let newP = f.phases.len
@@ -1074,7 +1122,31 @@ proc addFluidPhase*[T: SomeFloat](f: var PbfFluidSystem[T]; def: FluidPhaseDef[T
       for c in 0 ..< oldP:
         newMat[r * newP + c] = f.cohesionMatrix[r * oldP + c]
     f.cohesionMatrix = newMat
+  if f.interfacialTensionMatrix.len > 0 and oldP > 0:
+    var newInt = newSeq[InterfacialTensionPairDef[T]](newP * newP)
+    for idx in 0 ..< newInt.len:
+      newInt[idx] = defaultInterfacialTensionPair[T]()
+    for r in 0 ..< oldP:
+      for c in 0 ..< oldP:
+        newInt[r * newP + c] = f.interfacialTensionMatrix[r * oldP + c]
+    f.interfacialTensionMatrix = newInt
   result = uint16(newP - 1)
+
+proc setPhaseInterfacialTension*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; p, q: uint16; def: InterfacialTensionPairDef[T]
+) =
+  ## Sets symmetric liquid-liquid interfacial tension pair def[p, q] = def[q, p] = def.
+  ## Diagonal entries (p == q) are ignored during interfacial tensor assembly.
+  let nP = f.phases.len
+  assert int(p) < nP and int(q) < nP, "Phase index out of range"
+  if f.interfacialTensionMatrix.len != nP * nP:
+    f.interfacialTensionMatrix.setLen(nP * nP)
+    for idx in 0 ..< f.interfacialTensionMatrix.len:
+      f.interfacialTensionMatrix[idx] = defaultInterfacialTensionPair[T]()
+  f.interfacialTensionMatrix[int(p) * nP + int(q)] = def
+  f.interfacialTensionMatrix[int(q) * nP + int(p)] = def
+  if p != q and (def.sigma0 != T(0) or def.sigmaT != T(0)):
+    f.ensureSurfaceScratch(max(16, max(f.pos.len, f.scratch.predX.len)))
 
 proc setPhaseCohesion*[T: SomeFloat](f: var PbfFluidSystem[T]; p, q: uint16; gamma: T) =
   ## Sets symmetric Akinci (2013) inter-phase cohesion coefficient `gamma[p, q] = gamma[q, p] = gamma`.
@@ -1171,12 +1243,79 @@ proc addFluidBox*[T: SomeFloat](
           phase,
         )
 
+proc collectMultiPhysicsCflBounds*[T: SomeFloat](
+  f: PbfFluidSystem[T]
+): tuple[betaMax, dTMax, rhoMin, sigmaMax, sigmaTMax: T] =
+  ## Deterministic IEEE-754 min/max bounds for opt-in multi-physics CFL (capillary/Marangoni/buoyancy).
+  var rhoMin = f.cfg.restDensity
+  var betaMax = T(0)
+  var sigmaMax = T(0)
+  var sigmaTMax = T(0)
+  var dTMax = T(0)
+
+  let hasT = f.temp.len == f.pos.len and f.pos.len > 0
+  var tMin = T(0); var tMax = T(0)
+  if hasT:
+    tMin = f.temp[0]; tMax = f.temp[0]
+    for i in 1 ..< f.pos.len:
+      let ti = f.temp[i]
+      if ti < tMin: tMin = ti
+      if ti > tMax: tMax = ti
+    dTMax = tMax - tMin
+
+  if f.isMultiphase and f.phases.len > 0:
+    rhoMin = f.phases[0].restDensity
+    let nP = f.phases.len
+    for p in 0 ..< nP:
+      let ph = f.phases[p]
+      if ph.restDensity > T(0) and ph.restDensity < rhoMin:
+        rhoMin = ph.restDensity
+      if ph.buoyancy.kind != tbkNone:
+        let bAbs = abs(ph.buoyancy.beta)
+        if bAbs > betaMax: betaMax = bAbs
+        if hasT:
+          let dtRef = max(abs(tMax - ph.buoyancy.tRef), abs(tMin - ph.buoyancy.tRef))
+          if dtRef > dTMax: dTMax = dtRef
+      if ph.marangoni.kind != mkNone:
+        let sT = abs(ph.marangoni.sigmaT)
+        if sT > sigmaTMax: sigmaTMax = sT
+        if ph.marangoni.sigma0 > sigmaMax: sigmaMax = ph.marangoni.sigma0
+        if hasT and sT > T(0):
+          let dtRef = max(abs(tMax - ph.marangoni.tRef), abs(tMin - ph.marangoni.tRef))
+          if dtRef > dTMax: dTMax = dtRef
+    if f.interfacialTensionMatrix.len == nP * nP:
+      for p in 0 ..< nP:
+        for q in (p + 1) ..< nP:
+          let pair = f.interfacialTensionMatrix[p * nP + q]
+          if pair.sigma0 > sigmaMax: sigmaMax = pair.sigma0
+          let sT = abs(pair.sigmaT)
+          if sT > sigmaTMax: sigmaTMax = sT
+          if hasT:
+            let sLo = evalInterfacialSigma(pair, tMin)
+            let sHi = evalInterfacialSigma(pair, tMax)
+            if sLo > sigmaMax: sigmaMax = sLo
+            if sHi > sigmaMax: sigmaMax = sHi
+            if sT > T(0):
+              let dtRef = max(abs(tMax - pair.tRef), abs(tMin - pair.tRef))
+              if dtRef > dTMax: dTMax = dtRef
+  else:
+    if f.cfg.buoyancy.kind != tbkNone:
+      betaMax = abs(f.cfg.buoyancy.beta)
+      if hasT:
+        dTMax = max(dTMax, max(abs(tMax - f.cfg.buoyancy.tRef), abs(tMin - f.cfg.buoyancy.tRef)))
+    if f.cfg.marangoni.kind != mkNone:
+      sigmaTMax = abs(f.cfg.marangoni.sigmaT)
+      sigmaMax = max(sigmaMax, f.cfg.marangoni.sigma0)
+      if hasT and sigmaTMax > T(0):
+        dTMax = max(dTMax, max(abs(tMax - f.cfg.marangoni.tRef), abs(tMin - f.cfg.marangoni.tRef)))
+  (betaMax, dTMax, rhoMin, sigmaMax, sigmaTMax)
+
 proc computeCflSubsteps*[T: SomeFloat](
   f: PbfFluidSystem[T];
   dt: T;
   extraMaxSpeed: T = T(0);
 ): int =
-  ## Deterministic IEEE-754 max-speed CFL substep estimator.
+  ## Deterministic IEEE-754 max-speed (+ opt-in multi-physics) CFL substep estimator.
   ## Bitwise-identical regardless of thread count because max over IEEE-754 floats is associative.
   let minSub = max(1, f.cfg.cflMinSubsteps)
   let maxSub = max(minSub, f.cfg.cflMaxSubsteps)
@@ -1191,14 +1330,23 @@ proc computeCflSubsteps*[T: SomeFloat](
       maxV2 = v2
   let vFluid = sqrt(maxV2)
   let gMag = length(f.cfg.gravity)
-  let vBase = max(vFluid, extraMaxSpeed) + gMag * dt
-  let vGravChar = sqrt(dx * gMag)
-  let vMax = max(vBase, vGravChar)
-  let denom = cfl * dx
-  if vMax <= T(1e-12) or denom <= T(1e-12):
-    return minSub
-  let nEst = int(ceil((dt * vMax) / denom))
-  clamp(nEst, minSub, maxSub)
+  let mp = f.cfg.multiPhysicsCfl
+  let anyMp = mp.enableCapillary or mp.enableMarangoni or mp.enableBuoyancy
+  if not anyMp:
+    let vBase = max(vFluid, extraMaxSpeed) + gMag * dt
+    let vGravChar = sqrt(dx * gMag)
+    let vMax = max(vBase, vGravChar)
+    let denom = cfl * dx
+    if vMax <= T(1e-12) or denom <= T(1e-12):
+      return minSub
+    let nEst = int(ceil((dt * vMax) / denom))
+    return clamp(nEst, minSub, maxSub)
+  let b = collectMultiPhysicsCflBounds(f)
+  computeMultiPhysicsCflSubsteps(
+    dt, dx, f.kernel.h, max(vFluid, extraMaxSpeed), gMag,
+    b.betaMax, b.dTMax, b.rhoMin, b.sigmaMax, b.sigmaTMax,
+    cfl, mp.cCap, minSub, maxSub, mp
+  )
 
 proc setStaticBoundaries*[T: SomeFloat](f: var PbfFluidSystem[T]; pts: openArray[Vec3[T]]) =
   f.staticBoundaryPos = @pts
@@ -2398,9 +2546,9 @@ type
     phaseId: ptr UncheckedArray[uint16]
     phases: ptr UncheckedArray[FluidPhaseDef[T]]
     singleRheo: FluidRheologyDef[T]
-    hasThermal: bool
+    hasThermal, hasDarcy: bool
     singleThermVisc: ThermalViscDef[T]
-    temp, liquidFrac: ptr UncheckedArray[T]
+    temp, liquidFrac, darcyAlpha: ptr UncheckedArray[T]
     ffCnt, ffSlab, ffOvOff, ffOvIdx: ptr UncheckedArray[int32]
     ffOff, ffIdx: ptr UncheckedArray[int32]
     sbx, sby, sbz, sbPsi: ptr UncheckedArray[T]
@@ -2498,8 +2646,9 @@ proc rheoDiagWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimc
     let mi = if ctx.isMultiphase: ctx.pMass[i] else: ctx.mSingle
     let vi = ctx.vol[i]; let mui = ctx.muEff[i]
     let xi = ctx.px[i]; let yi = ctx.py[i]; let zi = ctx.pz[i]
-    var a00 = mi; var a01 = T(0); var a02 = T(0)
-    var a11 = mi; var a12 = T(0); var a22 = mi
+    let mDiag = if ctx.hasDarcy: mi * (T(1) + ctx.dt * ctx.darcyAlpha[i]) else: mi
+    var a00 = mDiag; var a01 = T(0); var a02 = T(0)
+    var a11 = mDiag; var a12 = T(0); var a22 = mDiag
 
     if mui > T(0):
       template accPair(xj, yj, zj, vj, muPair: T) =
@@ -2556,7 +2705,8 @@ proc rheoSpmvWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimc
     let vi = ctx.vol[i]; let mui = ctx.muEff[i]
     let xi = ctx.px[i]; let yi = ctx.py[i]; let zi = ctx.pz[i]
     let uxi = ctx.inX[i]; let uyi = ctx.inY[i]; let uzi = ctx.inZ[i]
-    var ax = mi * uxi; var ay = mi * uyi; var az = mi * uzi
+    let mDiag = if ctx.hasDarcy: mi * (T(1) + ctx.dt * ctx.darcyAlpha[i]) else: mi
+    var ax = mDiag * uxi; var ay = mDiag * uyi; var az = mDiag * uzi
 
     if mui > T(0):
       template accPair(xj, yj, zj, uxj, uyj, uzj, vj, muPair: T) =
@@ -2677,17 +2827,60 @@ proc rheoDetDot[T: SomeFloat](
     sum += chunks[c]
   sum
 
+proc updateDarcyAlpha*[T: SomeFloat](f: var PbfFluidSystem[T]) =
+  ## Updates per-particle Darcy drag coefficient alpha_D (1/s) using physical phase rest
+  ## density rho0Rest (never volume-fraction scratch.rho).
+  let nf = f.pos.len
+  if nf == 0 or not f.hasActiveDarcy():
+    return
+  if f.scratch.darcyAlpha.len < nf:
+    f.ensureDarcyScratch(nf)
+  let hasFl = f.liquidFrac.len == nf
+  for i in 0 ..< nf:
+    let dDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].darcy else: f.cfg.darcy
+    let rho0Rest = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
+    case dDef.kind
+    of dpkNone:
+      f.scratch.darcyAlpha[i] = T(0)
+    of dpkMushyCarmanKozeny:
+      let tDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
+      if tDef.latentHeat > T(0) and hasFl:
+        f.scratch.darcyAlpha[i] = evalCarmanKozenyAlpha(dDef, f.liquidFrac[i], rho0Rest)
+      else:
+        f.scratch.darcyAlpha[i] = T(0)
+    of dpkConstantPorous:
+      let rDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].rheology else: f.cfg.rheology
+      let muF = if rDef.viscosity > T(0): rDef.viscosity else: rDef.muMin
+      let (aD, _) = evalConstantPorousCoeffs(dDef, muF, rho0Rest)
+      f.scratch.darcyAlpha[i] = aD
+
 proc applyRheologyImplicitPcg*[T: SomeFloat](
   f: var PbfFluidSystem[T]; subDt: T; useSlab: bool; pool: ptr ForkJoinPool
 ): int =
   ## Runs matrix-free Weiler et al. (2018) 3x3 Block-Jacobi PCG implicit viscoplasticity
-  ## over either ContigSlab+Simd4 (useSlab=true) or CSR fallback (useSlab=false).
-  ## Conserves linear & angular momentum to machine precision, vanishes for rigid-body
-  ## rotation, is bitwise-identical Serial == T1 == T4 == T8, and performs zero
-  ## steady-state heap allocations.
+  ## with monolithic Darcy-Brinkman diagonal (+m_i*dt*alpha_D) over ContigSlab+Simd4 or CSR.
+  ## When only Darcy is active (no rheology), reduces directly to the exact Citardauq update.
   let nf = f.pos.len
-  if nf == 0 or subDt <= T(0) or not f.hasActiveRheology():
+  if nf == 0 or subDt <= T(0) or not f.hasActiveImplicitVelocitySolve():
     return 0
+  let hasDarcy = f.hasActiveDarcy()
+  if hasDarcy:
+    f.updateDarcyAlpha()
+  if not f.hasActiveRheology():
+    # Darcy-only path: diagonal matrix reduces exactly to Citardauq Darcy-Forchheimer update
+    for i in 0 ..< nf:
+      let dDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].darcy else: f.cfg.darcy
+      let alphaD = f.scratch.darcyAlpha[i]
+      var betaF = T(0)
+      if dDef.kind == dpkConstantPorous and dDef.permeability > T(0) and dDef.forchheimer > T(0):
+        betaF = dDef.forchheimer / sqrt(dDef.permeability)
+      if alphaD > T(0) or betaF > T(0):
+        f.vel[i] = solveImplicitDarcyForchheimer(f.vel[i], subDt, alphaD, betaF, T(1))
+        if useSlab:
+          f.scratch.velX[i] = f.vel[i].x
+          f.scratch.velY[i] = f.vel[i].y
+          f.scratch.velZ[i] = f.vel[i].z
+    return 1
   let nc = (nf + 63) div 64
   if f.scratch.rheoGdot.len < nf or f.scratch.pcgChunkSums.len < nc:
     f.ensureRheologyScratch(nf)
@@ -2738,9 +2931,11 @@ proc applyRheologyImplicitPcg*[T: SomeFloat](
     phases: if f.isMultiphase and f.phases.len > 0: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
     singleRheo: f.cfg.rheology,
     hasThermal: f.temp.len == nf and f.liquidFrac.len == nf,
+    hasDarcy: hasDarcy,
     singleThermVisc: f.cfg.thermalVisc,
     temp: if f.temp.len == nf: cast[ptr UncheckedArray[T]](addr f.temp[0]) else: nil,
     liquidFrac: if f.liquidFrac.len == nf: cast[ptr UncheckedArray[T]](addr f.liquidFrac[0]) else: nil,
+    darcyAlpha: if hasDarcy: cast[ptr UncheckedArray[T]](addr f.scratch.darcyAlpha[0]) else: nil,
     ffCnt: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0]) else: nil,
     ffSlab: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0]) else: nil,
     ffOvOff: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0]) else: nil,
@@ -3368,17 +3563,18 @@ proc computeSurfaceUnityGrad*[T: SomeFloat](
 
 type
   MarangoniCtx[T: SomeFloat] = object
-    n: int
-    mSingle, rho0Single, dt, h, h2, invH, cGradW: T
-    isMultiphase, useSlab, ffHasOv, hasStatic, sbHasOv: bool
+    n, numPhases: int
+    mSingle, invMSingle, rho0Single, dt, h, h2, invH, cGradW: T
+    isMultiphase, hasInterfacial, useSlab, ffHasOv, hasStatic, sbHasOv: bool
     ffMax, sbMax: int32
     kernel: FluidKernel[T]
     singleMar: MarangoniDef[T]
     posVec: ptr UncheckedArray[Vec3[T]]
     px, py, pz: ptr UncheckedArray[T]
-    rho, temp, pMass: ptr UncheckedArray[T]
+    rho, temp, pMass, pInvMass, cssVol: ptr UncheckedArray[T]
     phaseId: ptr UncheckedArray[uint16]
     phases: ptr UncheckedArray[FluidPhaseDef[T]]
+    intMat: ptr UncheckedArray[InterfacialTensionPairDef[T]]
     g1x, g1y, g1z: ptr UncheckedArray[T]
     marPi: ptr UncheckedArray[SymMat3[T]]
     dvx, dvy, dvz: ptr UncheckedArray[T]
@@ -3391,22 +3587,64 @@ type
 
 proc marangoniBuildTensorWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
   let c = cast[ptr MarangoniCtx[T]](rawCtx)
+  let h2 = c.h2
   for i in startIdx ..< endIdx:
     let mDef = if c.isMultiphase: c.phases[int(c.phaseId[i])].marangoni else: c.singleMar
-    c.marPi[i] = evalMarangoniStressTensor(mDef, vec3(c.g1x[i], c.g1y[i], c.g1z[i]), c.temp[i], c.h)
+    var pi = evalMarangoniStressTensor(mDef, vec3(c.g1x[i], c.g1y[i], c.g1z[i]), c.temp[i], c.h)
+    if c.hasInterfacial:
+      let phaseI = int(c.phaseId[i])
+      let nP = c.numPhases
+      let xi = if c.useSlab: c.px[i] else: c.posVec[i].x
+      let yi = if c.useSlab: c.py[i] else: c.posVec[i].y
+      let zi = if c.useSlab: c.pz[i] else: c.posVec[i].z
+      let xi1 = if mDef.deltaXi > T(0): mDef.deltaXi else: T(1.0)
+      let gMin = if mDef.surfaceGradMin > T(0): mDef.surfaceGradMin else: T(0.05)
+      for beta in 0 ..< nP:
+        if beta == phaseI: continue
+        let pair = c.intMat[phaseI * nP + beta]
+        if pair.sigma0 == T(0) and pair.sigmaT == T(0): continue
+        var gx = T(0); var gy = T(0); var gz = T(0)
+        template accG(jIdx: int32) =
+          let j = int(jIdx)
+          if j != i and int(c.phaseId[j]) == beta:
+            let rx = xi - (if c.useSlab: c.px[j] else: c.posVec[j].x)
+            let ry = yi - (if c.useSlab: c.py[j] else: c.posVec[j].y)
+            let rz = zi - (if c.useSlab: c.pz[j] else: c.posVec[j].z)
+            let r2 = rx * rx + ry * ry + rz * rz
+            if r2 < h2 and r2 > T(1e-24):
+              let vj = c.cssVol[j]
+              if c.useSlab:
+                let d = T(1) - sqrt(r2) * c.invH
+                let gs = c.cGradW * (d * d * d) * vj
+                gx += rx * gs; gy += ry * gs; gz += rz * gs
+              else:
+                let gw = evalGradW(c.kernel, vec3(rx, ry, rz), sqrt(r2))
+                gx += gw.x * vj; gy += gw.y * vj; gz += gw.z * vj
+        if c.useSlab:
+          let cnt = int(c.ffCnt[i])
+          let base = i * int(c.ffMax)
+          let lim = min(cnt, int(c.ffMax))
+          for k in 0 ..< lim: accG(c.ffSlab[base + k])
+          if c.ffHasOv and cnt > int(c.ffMax):
+            for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): accG(c.ffOvIdx[e])
+        else:
+          for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): accG(c.ffIdx[e])
+        accumInterfacialCssTensor(pi, pair, vec3(gx, gy, gz), c.temp[i], c.h, xi1, gMin)
+    c.marPi[i] = pi
 
 proc marangoniFluidForceWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimcall, gcsafe.} =
+  ## Hu-Adams volume-weighted CSS divergence: F_i = sum_j (V_i^2 Pi_i + V_j^2 Pi_j) gradW_ij.
+  ## Density-ratio-invariant for multiphase and algebraically identical for single-phase.
   let c = cast[ptr MarangoniCtx[T]](rawCtx)
   let h2 = c.h2
   for i in startIdx ..< endIdx:
     let xi = if c.useSlab: c.px[i] else: c.posVec[i].x
     let yi = if c.useSlab: c.py[i] else: c.posVec[i].y
     let zi = if c.useSlab: c.pz[i] else: c.posVec[i].z
-    let rho0i = if c.isMultiphase: c.phases[int(c.phaseId[i])].restDensity else: c.rho0Single
-    let rhoi = if c.rho[i] > T(0): max(c.rho[i], T(0.25) * rho0i) else: rho0i
-    let invRhoI2 = T(1) / (rhoi * rhoi)
+    let vi = c.cssVol[i]
+    let vi2 = vi * vi
     let piI = c.marPi[i]
-    var ax = T(0); var ay = T(0); var az = T(0)
+    var fx = T(0); var fy = T(0); var fz = T(0)
 
     template accF(jIdx: int32) =
       let j = int(jIdx)
@@ -3424,15 +3662,13 @@ proc marangoniFluidForceWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: poin
           else:
             let gw = evalGradW(c.kernel, vec3(rx, ry, rz), sqrt(r2))
             gwx = gw.x; gwy = gw.y; gwz = gw.z
-          let mj = if c.isMultiphase: c.pMass[j] else: c.mSingle
-          let rho0j = if c.isMultiphase: c.phases[int(c.phaseId[j])].restDensity else: c.rho0Single
-          let rhoj = if c.rho[j] > T(0): max(c.rho[j], T(0.25) * rho0j) else: rho0j
-          let invRhoJ2 = T(1) / (rhoj * rhoj)
+          let vj = c.cssVol[j]
+          let vj2 = vj * vj
           let pI = mulSymMat3Vec3(piI, gwx, gwy, gwz)
           let pJ = mulSymMat3Vec3(c.marPi[j], gwx, gwy, gwz)
-          ax += (pI.x * invRhoI2 + pJ.x * invRhoJ2) * mj
-          ay += (pI.y * invRhoI2 + pJ.y * invRhoJ2) * mj
-          az += (pI.z * invRhoI2 + pJ.z * invRhoJ2) * mj
+          fx += pI.x * vi2 + pJ.x * vj2
+          fy += pI.y * vi2 + pJ.y * vj2
+          fz += pI.z * vi2 + pJ.z * vj2
 
     if c.useSlab:
       let cnt = int(c.ffCnt[i])
@@ -3444,31 +3680,44 @@ proc marangoniFluidForceWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: poin
     else:
       for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): accF(c.ffIdx[e])
 
-    c.dvx[i] = ax * c.dt
-    c.dvy[i] = ay * c.dt
-    c.dvz[i] = az * c.dt
+    let invMi = if c.isMultiphase: c.pInvMass[i] else: c.invMSingle
+    let scale = c.dt * invMi
+    c.dvx[i] = fx * scale
+    c.dvy[i] = fy * scale
+    c.dvz[i] = fz * scale
 
 proc applyMarangoniCss*[T: SomeFloat](
   f: var PbfFluidSystem[T]; subDt: T; useSlab: bool; pool: ptr ForkJoinPool
 ) =
-  ## Applies pairwise-antisymmetric Conservative CSS Marangoni thermocapillary stress
+  ## Applies pairwise-antisymmetric Hu-Adams volume-weighted Conservative CSS stress
+  ## (coexisting free-surface Marangoni + multi-phase liquid-liquid interfacial tension)
   ## using precomputed f.scratch.surfGrad1X/Y/Z and current f.temp.
   let nf = f.pos.len
-  if nf == 0 or subDt <= T(0) or not f.hasActiveMarangoni():
+  let hasMar = f.hasActiveMarangoni()
+  let hasInt = f.hasActiveInterfacialTension()
+  if nf == 0 or subDt <= T(0) or not (hasMar or hasInt):
     return
   if f.temp.len != nf:
     let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].marangoni.tRef else: f.cfg.marangoni.tRef
     f.initThermalState(tDef)
-  if f.scratch.marPi.len < nf:
+  if f.scratch.marPi.len < nf or f.scratch.cssVol.len < nf:
     f.ensureSurfaceScratch(nf)
+  for i in 0 ..< nf:
+    let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
+    let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
+    let rhoi = if f.scratch.rho[i] > T(0): max(f.scratch.rho[i], T(0.25) * rho0i) else: rho0i
+    f.scratch.cssVol[i] = mi / rhoi
   let hasStatic = f.staticBoundaryPos.len > 0
   var ctx = MarangoniCtx[T](
     n: nf,
+    numPhases: f.phases.len,
     mSingle: f.particleMass,
+    invMSingle: f.invParticleMass,
     rho0Single: f.cfg.restDensity,
     dt: subDt,
     h: f.kernel.h, h2: f.kernel.h2, invH: f.kernel.invH, cGradW: f.kernel.cGradW,
     isMultiphase: f.isMultiphase,
+    hasInterfacial: hasInt,
     useSlab: useSlab,
     ffHasOv: useSlab and f.scratch.ffSlab.hasOverflow,
     hasStatic: hasStatic,
@@ -3484,8 +3733,11 @@ proc applyMarangoniCss*[T: SomeFloat](
     rho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]),
     temp: cast[ptr UncheckedArray[T]](addr f.temp[0]),
     pMass: if f.isMultiphase: cast[ptr UncheckedArray[T]](addr f.pMass[0]) else: nil,
+    pInvMass: if f.isMultiphase: cast[ptr UncheckedArray[T]](addr f.pInvMass[0]) else: nil,
+    cssVol: cast[ptr UncheckedArray[T]](addr f.scratch.cssVol[0]),
     phaseId: if f.isMultiphase: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
     phases: if f.isMultiphase and f.phases.len > 0: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
+    intMat: if hasInt: cast[ptr UncheckedArray[InterfacialTensionPairDef[T]]](addr f.interfacialTensionMatrix[0]) else: nil,
     g1x: cast[ptr UncheckedArray[T]](addr f.scratch.surfGrad1X[0]),
     g1y: cast[ptr UncheckedArray[T]](addr f.scratch.surfGrad1Y[0]),
     g1z: cast[ptr UncheckedArray[T]](addr f.scratch.surfGrad1Z[0]),
@@ -4175,8 +4427,9 @@ proc stepSubstepSlab[T: SomeFloat](
   let useBouss = f.hasActiveBoussinesq()
   let useThermExp = f.hasActiveThermalExpansion()
   let useMar = f.hasActiveMarangoni()
+  let useInt = f.hasActiveInterfacialTension()
   let useSurfBc = f.hasActiveThermalSurfaceBc()
-  if (useBouss or useThermExp or useMar or f.hasActiveThermal()) and f.temp.len != nf:
+  if (useBouss or useThermExp or useMar or useInt or f.hasActiveThermal()) and f.temp.len != nf:
     let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
     f.initThermalState(tDef)
 
@@ -4349,16 +4602,18 @@ proc stepSubstepSlab[T: SomeFloat](
       f.pos[i] = vec3(pxi, pyi, pzi)
       f.vel[i] = vec3(vxi, vyi, vzi)
 
-    if useMar or useSurfBc:
+    if useMar or useInt or useSurfBc:
       computeSurfaceUnityGrad(f, true, poolPtr)
     if f.hasActiveThermal():
       f.lastThermalIters = applyThermalImplicitPcg(f, subDt, true, poolPtr)
     else:
       f.lastThermalIters = 0
-    if useMar:
+    if f.hasActiveDarcy():
+      f.updateDarcyAlpha()
+    if useMar or useInt:
       applyMarangoniCss(f, subDt, true, poolPtr)
 
-    if f.hasActiveRheology():
+    if f.hasActiveImplicitVelocitySolve():
       f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, true, poolPtr)
       for i in 0 ..< nf:
         f.scratch.velX[i] = f.vel[i].x
@@ -4513,16 +4768,18 @@ proc stepSubstepSlab[T: SomeFloat](
       f.pos[i] = vec3(pxi, pyi, pzi)
       f.vel[i] = vec3(vxi, vyi, vzi)
 
-    if useMar or useSurfBc:
+    if useMar or useInt or useSurfBc:
       computeSurfaceUnityGrad(f, true, poolPtr)
     if f.hasActiveThermal():
       f.lastThermalIters = applyThermalImplicitPcg(f, subDt, true, poolPtr)
     else:
       f.lastThermalIters = 0
-    if useMar:
+    if f.hasActiveDarcy():
+      f.updateDarcyAlpha()
+    if useMar or useInt:
       applyMarangoniCss(f, subDt, true, poolPtr)
 
-    if f.hasActiveRheology():
+    if f.hasActiveImplicitVelocitySolve():
       f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, true, poolPtr)
       for i in 0 ..< nf:
         f.scratch.velX[i] = f.vel[i].x
@@ -4562,8 +4819,9 @@ proc stepSubstepCsr[T: SomeFloat](
   let useBouss = f.hasActiveBoussinesq()
   let useThermExp = f.hasActiveThermalExpansion()
   let useMar = f.hasActiveMarangoni()
+  let useInt = f.hasActiveInterfacialTension()
   let useSurfBc = f.hasActiveThermalSurfaceBc()
-  if (useBouss or useThermExp or useMar or f.hasActiveThermal()) and f.temp.len != nf:
+  if (useBouss or useThermExp or useMar or useInt or f.hasActiveThermal()) and f.temp.len != nf:
     let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
     f.initThermalState(tDef)
 
@@ -4730,17 +4988,19 @@ proc stepSubstepCsr[T: SomeFloat](
     f.vel[i] = (f.scratch.pred[i] - f.pos[i]) * invSubDt
     f.pos[i] = f.scratch.pred[i]
 
-  # 5b. Shared surface unity gradient, Thermal/Surface-BC PCG & Conservative CSS Marangoni (CSR)
-  if useMar or useSurfBc:
+  # 5b. Shared surface unity gradient, Thermal/Surface-BC PCG, Darcy & Conservative CSS (CSR)
+  if useMar or useInt or useSurfBc:
     computeSurfaceUnityGrad(f, false, poolPtr)
   if f.hasActiveThermal():
     f.lastThermalIters = applyThermalImplicitPcg(f, subDt, false, poolPtr)
   else:
     f.lastThermalIters = 0
-  if useMar:
+  if f.hasActiveDarcy():
+    f.updateDarcyAlpha()
+  if useMar or useInt:
     applyMarangoniCss(f, subDt, false, poolPtr)
 
-  if f.hasActiveRheology():
+  if f.hasActiveImplicitVelocitySolve():
     f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, false, poolPtr)
   else:
     f.lastRheologyIters = 0
@@ -4803,13 +5063,17 @@ proc stepImpl[T: SomeFloat](f: var PbfFluidSystem[T]; dt: T; poolPtr: ptr ForkJo
     f.scratch.sbSlab.active = false
 
   if f.cfg.enableCfl and f.cfg.cflMode == pcmMidFrame:
-    # Design B: mid-frame dynamic CFL substepping
+    # Design B: mid-frame dynamic CFL substepping (+ opt-in multi-physics CFL)
     let minSub = max(1, f.cfg.cflMinSubsteps)
     let maxSub = max(minSub, f.cfg.cflMaxSubsteps)
     let dx = f.cfg.particleSpacing
     let cfl = if f.cfg.cflFactor > T(0): f.cfg.cflFactor else: T(0.45)
     let gMag = length(f.cfg.gravity)
     let vGravChar = sqrt(dx * gMag)
+    let mp = f.cfg.multiPhysicsCfl
+    let anyMp = mp.enableCapillary or mp.enableMarangoni or mp.enableBuoyancy
+    let cCapEff = if mp.cCap > T(0): mp.cCap else: T(0.25)
+    let h = f.kernel.h
     let dtMin = dt / T(maxSub)
     let dtMax = dt / T(minSub)
     let tEps = dt * T(1e-6)
@@ -4820,8 +5084,25 @@ proc stepImpl[T: SomeFloat](f: var PbfFluidSystem[T]; dt: T; poolPtr: ptr ForkJo
       for i in 0 ..< nf:
         let v2 = lengthSq(f.vel[i])
         if v2 > maxV2: maxV2 = v2
-      let vMax = max(sqrt(maxV2) + gMag * min(tRem, dtMax), vGravChar)
-      var subDt = if vMax > T(1e-12): (cfl * dx) / vMax else: dtMax
+      var subDt: T
+      if not anyMp:
+        let vMax = max(sqrt(maxV2) + gMag * min(tRem, dtMax), vGravChar)
+        subDt = if vMax > T(1e-12): (cfl * dx) / vMax else: dtMax
+      else:
+        let b = collectMultiPhysicsCflBounds(f)
+        let gEff =
+          if mp.enableBuoyancy and b.betaMax > T(0) and b.dTMax > T(0):
+            gMag * (T(1) + b.betaMax * b.dTMax)
+          else:
+            gMag
+        let vMax = max(sqrt(maxV2) + gEff * min(tRem, dtMax), sqrt(dx * gEff))
+        subDt = if vMax > T(1e-12): (cfl * dx) / vMax else: dtMax
+        if mp.enableCapillary and b.sigmaMax > T(0) and b.rhoMin > T(0) and h > T(0):
+          let dtCap = cCapEff * sqrt((b.rhoMin * h * h * h) / (T(2) * T(PI) * b.sigmaMax))
+          if dtCap < subDt: subDt = dtCap
+        if mp.enableMarangoni and b.sigmaTMax > T(0) and b.dTMax > T(0) and b.rhoMin > T(0) and h > T(0):
+          let dtMar = cCapEff * sqrt((b.rhoMin * h * h * h) / (b.sigmaTMax * b.dTMax))
+          if dtMar < subDt: subDt = dtMar
       subDt = clamp(subDt, dtMin, dtMax)
       if steps + 1 == maxSub or subDt >= tRem * T(0.999999):
         subDt = tRem

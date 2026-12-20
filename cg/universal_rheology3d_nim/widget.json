@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-rheology3d-nim",
     "name": "Rheology3D",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "domain": "universal",
     "tags": [
       "rheology",
@@ -13,7 +13,7 @@
       "3d-simulation"
     ]
   },
-  "description": "Pure-Nim, zero-dependency generic 3D non-Newtonian viscoplasticity, granular rheology, and thermal phase-change library over float32/float64: Papanastasiou (1987) smooth yield regularization, Newtonian/Power-Law/Bingham/Herschel-Bulkley/Drucker-Prager/mu(I) viscosity, closed-form SymMat3 inversion for Weiler (2018) Block-Jacobi PCG, Macklin (2014) granular Coulomb friction, Cleary-Monaghan (1999) harmonic-mean thermal conductance, Voller-Prakash (1987) conservative enthalpy-temperature mapping, Arrhenius/VFT/Carman-Kozeny mushy-zone thermal viscosity, Boussinesq/non-Boussinesq thermal buoyancy, Conservative CSS Marangoni capillary stress tensors, and Robin/Stefan-Boltzmann/flux free-surface thermal BCs.",
+  "description": "Pure-Nim, zero-dependency generic 3D viscoplasticity, granular rheology, thermal-phase, interfacial CSS, Darcy-Brinkman & multi-physics CFL math library over float32/float64.",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -21,7 +21,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-19T23:03:45.670817+00:00",
+    "validated_at": "2026-12-20T04:16:15.572439+00:00",
     "runtime": "nim 2.4.4"
   }
 }

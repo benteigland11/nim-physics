@@ -484,3 +484,145 @@ func evalSurfaceHeatFluxJac*[T: SomeFloat](
     q += eps * T(StefanBoltzmannSigma) * (ta2 * ta2 - t2 * t2)
     dqNeg += T(4) * eps * T(StefanBoltzmannSigma) * t2 * tSafe
   (q, dqNeg)
+
+# ============================================================================
+# Interfacial CSS, Mushy-Zone Darcy-Brinkman & Multi-Physics CFL (v1.3.0)
+# ============================================================================
+
+type
+  InterfacialTensionPairDef*[T: SomeFloat] = object
+    sigma0*: T           ## Reference interfacial tension sigma_{0,ab} (N/m), default 0
+    sigmaT*: T           ## d(sigma_ab)/dT (N/(m*K)), default 0
+    tRef*: T             ## Reference temperature (K), default 293.15
+
+  DarcyKind* = enum
+    dpkNone                    ## Default: zero overhead
+    dpkMushyCarmanKozeny       ## alpha_D = A_mush/rho0 * (1-fl)^2 / (fl^3 + epsMush)
+    dpkConstantPorous          ## alpha_D = mu/(rho0*K), beta_F = C_F/sqrt(K)
+
+  DarcyPorousDef*[T: SomeFloat] = object
+    kind*: DarcyKind
+    mushyCoeff*: T       ## A_mush (kg/(m^3*s)), default 1.6e6
+    mushyEps*: T         ## eps_mush, default 1e-3
+    permeability*: T     ## K (m^2), dpkConstantPorous
+    forchheimer*: T      ## C_F, default 0
+
+  MultiPhysicsCflDef*[T: SomeFloat] = object
+    enableCapillary*: bool
+    enableMarangoni*: bool
+    enableBuoyancy*: bool
+    cCap*: T
+
+func defaultInterfacialTensionPair*[T: SomeFloat](): InterfacialTensionPairDef[T] =
+  InterfacialTensionPairDef[T](sigma0: T(0), sigmaT: T(0), tRef: T(293.15))
+
+func defaultDarcyPorous*[T: SomeFloat](): DarcyPorousDef[T] =
+  DarcyPorousDef[T](kind: dpkNone, mushyCoeff: T(1.6e6), mushyEps: T(1e-3), permeability: T(1e-6), forchheimer: T(0))
+
+func defaultMultiPhysicsCfl*[T: SomeFloat](): MultiPhysicsCflDef[T] =
+  MultiPhysicsCflDef[T](enableCapillary: false, enableMarangoni: false, enableBuoyancy: false, cCap: T(0.25))
+
+func evalInterfacialSigma*[T: SomeFloat](
+  p: InterfacialTensionPairDef[T]; temp: T
+): T {.inline.} =
+  max(T(0), p.sigma0 + p.sigmaT * (temp - p.tRef))
+
+func accumInterfacialCssTensor*[T: SomeFloat](
+  pi: var SymMat3[T];
+  pair: InterfacialTensionPairDef[T];
+  gx, gy, gz, temp, h, xi1, gMin: T;
+) {.inline.} =
+  ## Accumulates two-sided liquid-liquid interfacial CSS tensor (NO factor 2 in delta = |g|/xi1).
+  let gLen = sqrt(gx * gx + gy * gy + gz * gz)
+  let gThresh = if gMin > T(0): gMin else: T(0.05)
+  if gLen * h < gThresh or gLen <= T(1e-24):
+    return
+  let sig = evalInterfacialSigma(pair, temp)
+  if sig <= T(0):
+    return
+  let xiSafe = if xi1 > T(0): xi1 else: T(1.0)
+  let invG = T(1) / gLen
+  let nx = gx * invG; let ny = gy * invG; let nz = gz * invG
+  let s = sig * (gLen / xiSafe)
+  pi.xx += s * (T(1) - nx * nx)
+  pi.xy -= s * nx * ny
+  pi.xz -= s * nx * nz
+  pi.yy += s * (T(1) - ny * ny)
+  pi.yz -= s * ny * nz
+  pi.zz += s * (T(1) - nz * nz)
+
+func evalCarmanKozenyAlpha*[T: SomeFloat](
+  d: DarcyPorousDef[T]; liquidFrac, rho0Rest: T
+): T {.inline.} =
+  if d.kind != dpkMushyCarmanKozeny or d.mushyCoeff <= T(0) or rho0Rest <= T(0):
+    return T(0)
+  let fl = clamp(liquidFrac, T(0), T(1))
+  let om = T(1) - fl
+  let eps = if d.mushyEps > T(0): d.mushyEps else: T(1e-3)
+  (d.mushyCoeff / rho0Rest) * (om * om) / (fl * fl * fl + eps)
+
+func evalConstantPorousCoeffs*[T: SomeFloat](
+  d: DarcyPorousDef[T]; muFluid, rho0Rest: T
+): tuple[alphaD, betaF: T] {.inline.} =
+  if d.kind != dpkConstantPorous or d.permeability <= T(0) or rho0Rest <= T(0):
+    return (T(0), T(0))
+  let alphaD = if muFluid > T(0): muFluid / (rho0Rest * d.permeability) else: T(0)
+  let betaF = if d.forchheimer > T(0): d.forchheimer / sqrt(d.permeability) else: T(0)
+  (alphaD, betaF)
+
+func solveImplicitDarcyForchheimer*[T: SomeFloat](
+  ux, uy, uz, dt, alphaD, betaF, sWeight: T
+): tuple[x, y, z: T] {.inline.} =
+  ## Exact Citardauq implicit Darcy-Forchheimer relative-velocity update.
+  let s0 = sqrt(ux * ux + uy * uy + uz * uz)
+  if s0 <= T(1e-24) or dt <= T(0):
+    return (ux, uy, uz)
+  let aPos = max(T(0), alphaD)
+  let bPos = max(T(0), betaF)
+  if aPos <= T(0) and bPos <= T(0):
+    return (ux, uy, uz)
+  let sw = if sWeight > T(0): sWeight else: T(1)
+  let a = T(1) + dt * aPos * sw
+  let b = dt * bPos * sw
+  if b <= T(0):
+    let invA = T(1) / a
+    return (ux * invA, uy * invA, uz * invA)
+  let s1 = (T(2) * s0) / (a + sqrt(a * a + T(4) * b * s0))
+  let sc = s1 / s0
+  (ux * sc, uy * sc, uz * sc)
+
+func computeMultiPhysicsCflSubsteps*[T: SomeFloat](
+  dt, dx, h, vMax, gMag, betaMax, dTMax, rhoMin, sigmaMax, sigmaTMax: T;
+  cfl, cCap: T; minSub, maxSub: int; mp: MultiPhysicsCflDef[T];
+): int =
+  let loSub = max(1, minSub)
+  let hiSub = max(loSub, maxSub)
+  if dt <= T(0):
+    return loSub
+  let cflEff = if cfl > T(0): cfl else: T(0.45)
+  let denom = cflEff * dx
+  if denom <= T(1e-12):
+    return loSub
+  let anyMp = mp.enableCapillary or mp.enableMarangoni or mp.enableBuoyancy
+  if not anyMp:
+    let vEff = max(vMax + gMag * dt, sqrt(dx * gMag))
+    if vEff <= T(1e-12):
+      return loSub
+    return clamp(int(ceil((dt * vEff) / denom)), loSub, hiSub)
+  let gEff =
+    if mp.enableBuoyancy and betaMax > T(0) and dTMax > T(0):
+      gMag * (T(1) + betaMax * dTMax)
+    else:
+      gMag
+  let vEff = max(vMax + gEff * dt, sqrt(dx * gEff))
+  var dtLim = if vEff > T(1e-12): denom / vEff else: dt
+  let cCapEff = if cCap > T(0): cCap else: (if mp.cCap > T(0): mp.cCap else: T(0.25))
+  if mp.enableCapillary and sigmaMax > T(0) and rhoMin > T(0) and h > T(0):
+    let dtCap = cCapEff * sqrt((rhoMin * h * h * h) / (T(2) * T(PI) * sigmaMax))
+    if dtCap < dtLim: dtLim = dtCap
+  if mp.enableMarangoni and sigmaTMax > T(0) and dTMax > T(0) and rhoMin > T(0) and h > T(0):
+    let dtMar = cCapEff * sqrt((rhoMin * h * h * h) / (sigmaTMax * dTMax))
+    if dtMar < dtLim: dtLim = dtMar
+  if dtLim <= T(1e-18):
+    return hiSub
+  clamp(int(ceil(dt / dtLim)), loSub, hiSub)

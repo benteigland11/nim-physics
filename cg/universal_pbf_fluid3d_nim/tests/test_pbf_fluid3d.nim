@@ -311,3 +311,45 @@ suite "universal-pbf-fluid3d-nim":
         check ts.temp[i] > T(300.0)
     verifyV16[float32]()
     verifyV16[float64]()
+
+  test "v1.7.0 interfacial Hu-Adams CSS conservation, Carman-Kozeny arrest & multi-physics CFL (f32 & f64)":
+    proc verifyV17[T: SomeFloat]() =
+      let sp = T(0.05)
+      var cfg = defaultPbfConfig[T](sp)
+      cfg.gravity = zeroPbfVec3[T]()
+      var f = initPbfFluid[T](cfg, 64)
+      var phaseId: seq[uint16] = @[]
+      var pMass: seq[T] = @[]
+      var temp: seq[T] = @[]
+      let phaseRho0 = @[T(1000), T(10000)] # 10:1 density ratio
+      for ix in 0 ..< 4:
+        for iy in 0 ..< 3:
+          for iz in 0 ..< 3:
+            let pid = if ix < 2: 0'u16 else: 1'u16
+            f.addFluidParticle(pbfVec3(T(ix) * sp, T(iy) * sp, T(iz) * sp))
+            phaseId.add(pid)
+            pMass.add(phaseRho0[int(pid)] * sp * sp * sp)
+            temp.add(T(300) + T(20) * T(ix))
+      var pMat = newSeq[PbfInterfacialPairDef[T]](4)
+      for k in 0 ..< 4: pMat[k] = defaultPbfInterfacialPair[T]()
+      pMat[1].sigma0 = T(0.05); pMat[1].sigmaT = T(-0.0005); pMat[1].tRef = T(300)
+      pMat[2] = pMat[1]
+      applyPbfInterfacialCss(f, phaseId, pMass, phaseRho0, pMat, temp, T(0.001))
+      var pSum = zeroPbfVec3[T]()
+      for i in 0 ..< f.vel.len: pSum = pSum + f.vel[i] * pMass[i]
+      let tol = when T is float32: T(1e-6) else: T(1e-13)
+      check length(pSum) <= tol
+
+      # Carman-Kozeny Darcy arrest at fl = 0
+      f.vel[0] = pbfVec3(T(1.0), T(0), T(0))
+      var d = defaultPbfDarcy[T](); d.kind = pdkMushyCarmanKozeny; d.mushyCoeff = T(1.6e6); d.mushyEps = T(1e-3)
+      var fl = newSeq[T](f.vel.len) # all 0.0 (solid)
+      applyPbfDarcyArrest(f, d, fl, T(6093), T(0), T(0.01))
+      check length(f.vel[0]) < T(1e-3)
+
+      # Multi-physics CFL raises nSub on stiff capillary
+      var mp = defaultPbfMultiPhysicsCfl[T](); mp.enableCapillary = true
+      let nSub = computePbfMultiPhysicsCflSubsteps(T(1) / T(60), T(0.01), T(0.021), T(0), T(9.81), T(0), T(0), T(100), T(0.5), T(0), T(0.45), 1, 64, mp)
+      check nSub == 4
+    verifyV17[float32]()
+    verifyV17[float64]()

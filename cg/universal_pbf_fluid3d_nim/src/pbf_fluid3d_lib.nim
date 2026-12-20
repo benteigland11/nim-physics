@@ -3307,3 +3307,147 @@ proc applyPbfThermalSurfaceBcStep*[T: SomeFloat](
     ts.temp[i] = st.temp
     ts.liquidFrac[i] = st.liquidFrac
   maxIt
+
+# ============================================================================
+# Interfacial Hu-Adams CSS, Darcy-Brinkman Arrest & Multi-Physics CFL (v1.7.0)
+# ============================================================================
+
+type
+  PbfInterfacialPairDef*[T: SomeFloat] = object
+    sigma0*, sigmaT*, tRef*: T
+
+  PbfDarcyKind* = enum
+    pdkNone
+    pdkMushyCarmanKozeny
+    pdkConstantPorous
+
+  PbfDarcyDef*[T: SomeFloat] = object
+    kind*: PbfDarcyKind
+    mushyCoeff*, mushyEps*, permeability*, forchheimer*: T
+
+  PbfMultiPhysicsCflDef*[T: SomeFloat] = object
+    enableCapillary*, enableMarangoni*, enableBuoyancy*: bool
+    cCap*: T
+
+func defaultPbfInterfacialPair*[T: SomeFloat](): PbfInterfacialPairDef[T] =
+  PbfInterfacialPairDef[T](sigma0: T(0), sigmaT: T(0), tRef: T(293.15))
+
+func defaultPbfDarcy*[T: SomeFloat](): PbfDarcyDef[T] =
+  PbfDarcyDef[T](kind: pdkNone, mushyCoeff: T(1.6e6), mushyEps: T(1e-3), permeability: T(1e-6), forchheimer: T(0))
+
+func defaultPbfMultiPhysicsCfl*[T: SomeFloat](): PbfMultiPhysicsCflDef[T] =
+  PbfMultiPhysicsCflDef[T](enableCapillary: false, enableMarangoni: false, enableBuoyancy: false, cCap: T(0.25))
+
+proc applyPbfInterfacialCss*[T: SomeFloat](
+  f: var PbfFluidSystem[T];
+  phaseId: openArray[uint16];
+  pMass: openArray[T];
+  phaseRho0: openArray[T];
+  pairMatrix: openArray[PbfInterfacialPairDef[T]];
+  temp: openArray[T];
+  dt: T;
+  xi1: T = T(1.0);
+  gMin: T = T(0.05);
+) =
+  ## Density-ratio-invariant Hu-Adams volume-weighted multi-phase interfacial CSS
+  ## F_i = sum_j (V_i^2 Pi_i + V_j^2 Pi_j) gradW_ij with exact linear momentum conservation.
+  let nf = f.pos.len
+  let nP = phaseRho0.len
+  if nf == 0 or nP < 2 or dt <= T(0) or pairMatrix.len != nP * nP:
+    return
+  let h = f.kernel.h
+  let h2 = f.kernel.h2
+  var vol = newSeq[T](nf)
+  for i in 0 ..< nf:
+    let rho0i = phaseRho0[int(phaseId[i])]
+    let rhoi = if i < f.scratch.rho.len and f.scratch.rho[i] > T(0): max(f.scratch.rho[i], T(0.25) * rho0i) else: rho0i
+    vol[i] = pMass[i] / rhoi
+  var piArr = newSeq[PbfSymMat3[T]](nf)
+  let xiSafe = if xi1 > T(0): xi1 else: T(1.0)
+  for i in 0 ..< nf:
+    let phaseI = int(phaseId[i])
+    var pi = PbfSymMat3[T]()
+    for beta in 0 ..< nP:
+      if beta == phaseI: continue
+      let pair = pairMatrix[phaseI * nP + beta]
+      if pair.sigma0 == T(0) and pair.sigmaT == T(0): continue
+      var g = zeroPbfVec3[T]()
+      for j in 0 ..< nf:
+        if j != i and int(phaseId[j]) == beta:
+          let rv = f.pos[i] - f.pos[j]
+          let r2 = rv.x * rv.x + rv.y * rv.y + rv.z * rv.z
+          if r2 < h2 and r2 > T(1e-24):
+            g = g + evalGradW(f.kernel, rv, sqrt(r2)) * vol[j]
+      let gLen = length(g)
+      if gLen * h >= gMin and gLen > T(1e-24):
+        let sig = max(T(0), pair.sigma0 + pair.sigmaT * (temp[i] - pair.tRef))
+        if sig > T(0):
+          let invG = T(1) / gLen
+          let nx = g.x * invG; let ny = g.y * invG; let nz = g.z * invG
+          let s = sig * (gLen / xiSafe)
+          pi.xx += s * (T(1) - nx * nx); pi.xy -= s * nx * ny; pi.xz -= s * nx * nz
+          pi.yy += s * (T(1) - ny * ny); pi.yz -= s * ny * nz; pi.zz += s * (T(1) - nz * nz)
+    piArr[i] = pi
+  for i in 0 ..< nf:
+    var fi = zeroPbfVec3[T]()
+    let vi2 = vol[i] * vol[i]
+    for j in 0 ..< nf:
+      if j != i:
+        let rv = f.pos[i] - f.pos[j]
+        let r2 = rv.x * rv.x + rv.y * rv.y + rv.z * rv.z
+        if r2 < h2 and r2 > T(1e-24):
+          let gw = evalGradW(f.kernel, rv, sqrt(r2))
+          let tI = piArr[i]; let tJ = piArr[j]
+          let pI = pbfVec3(tI.xx * gw.x + tI.xy * gw.y + tI.xz * gw.z, tI.xy * gw.x + tI.yy * gw.y + tI.yz * gw.z, tI.xz * gw.x + tI.yz * gw.y + tI.zz * gw.z)
+          let pJ = pbfVec3(tJ.xx * gw.x + tJ.xy * gw.y + tJ.xz * gw.z, tJ.xy * gw.x + tJ.yy * gw.y + tJ.yz * gw.z, tJ.xz * gw.x + tJ.yz * gw.y + tJ.zz * gw.z)
+          fi = fi + pI * vi2 + pJ * (vol[j] * vol[j])
+    f.vel[i] = f.vel[i] + fi * (dt / pMass[i])
+
+proc applyPbfDarcyArrest*[T: SomeFloat](
+  f: var PbfFluidSystem[T];
+  darcy: PbfDarcyDef[T];
+  liquidFrac: openArray[T];
+  rho0Rest, muFluid, dt: T;
+) =
+  ## Unconditionally stable Citardauq implicit Darcy-Forchheimer arrest using physical rho0Rest.
+  if darcy.kind == pdkNone or dt <= T(0) or rho0Rest <= T(0):
+    return
+  for i in 0 ..< f.vel.len:
+    var alphaD = T(0); var betaF = T(0)
+    if darcy.kind == pdkMushyCarmanKozeny:
+      let fl = if i < liquidFrac.len: clamp(liquidFrac[i], T(0), T(1)) else: T(0)
+      let om = T(1) - fl
+      let eps = if darcy.mushyEps > T(0): darcy.mushyEps else: T(1e-3)
+      alphaD = (darcy.mushyCoeff / rho0Rest) * (om * om) / (fl * fl * fl + eps)
+    elif darcy.kind == pdkConstantPorous and darcy.permeability > T(0):
+      if muFluid > T(0): alphaD = muFluid / (rho0Rest * darcy.permeability)
+      if darcy.forchheimer > T(0): betaF = darcy.forchheimer / sqrt(darcy.permeability)
+    let u = f.vel[i]
+    let s0 = length(u)
+    if s0 > T(1e-24) and (alphaD > T(0) or betaF > T(0)):
+      let a = T(1) + dt * alphaD
+      let b = dt * betaF
+      let s1 = if b <= T(0): s0 / a else: (T(2) * s0) / (a + sqrt(a * a + T(4) * b * s0))
+      f.vel[i] = u * (s1 / s0)
+
+proc computePbfMultiPhysicsCflSubsteps*[T: SomeFloat](
+  dt, dx, h, vMax, gMag, betaMax, dTMax, rhoMin, sigmaMax, sigmaTMax: T;
+  cfl: T; minSub, maxSub: int; mp: PbfMultiPhysicsCflDef[T];
+): int =
+  let loS = max(1, minSub); let hiS = max(loS, maxSub)
+  if dt <= T(0): return loS
+  let denom = (if cfl > T(0): cfl else: T(0.45)) * dx
+  if denom <= T(1e-12): return loS
+  if not (mp.enableCapillary or mp.enableMarangoni or mp.enableBuoyancy):
+    let vEff = max(vMax + gMag * dt, sqrt(dx * gMag))
+    if vEff <= T(1e-12): return loS
+    return clamp(int(ceil((dt * vEff) / denom)), loS, hiS)
+  let gEff = if mp.enableBuoyancy and betaMax > T(0) and dTMax > T(0): gMag * (T(1) + betaMax * dTMax) else: gMag
+  let vEff = max(vMax + gEff * dt, sqrt(dx * gEff))
+  var dtLim = if vEff > T(1e-12): denom / vEff else: dt
+  let cCap = if mp.cCap > T(0): mp.cCap else: T(0.25)
+  if mp.enableCapillary and sigmaMax > T(0) and rhoMin > T(0) and h > T(0):
+    dtLim = min(dtLim, cCap * sqrt((rhoMin * h * h * h) / (T(2) * T(PI) * sigmaMax)))
+  if mp.enableMarangoni and sigmaTMax > T(0) and dTMax > T(0) and rhoMin > T(0) and h > T(0):
+    dtLim = min(dtLim, cCap * sqrt((rhoMin * h * h * h) / (sigmaTMax * dTMax)))
+  clamp(int(ceil(dt / max(dtLim, T(1e-18)))), loS, hiS)

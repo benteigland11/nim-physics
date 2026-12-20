@@ -39,3 +39,13 @@ var sbc = defaultThermalSurfaceBc[float64]()
 sbc.enabled = true; sbc.hConv = 50.0; sbc.emissivity = 0.85; sbc.tAmbient = 300.0
 let (qSurf, dqNeg) = evalSurfaceHeatFluxJac(sbc, 1000.0)
 echo &"Buoyancy a_y={aBuoy.y:.4f} m/s^2, Marangoni Pi_xx={piSurf.xx:.3f} Pa, SurfaceBC q={qSurf:.1f} W/m^2, dQdTNeg={dqNeg:.2f}"
+
+# v1.3.0: Interfacial CSS, Carman-Kozeny Darcy-Forchheimer & multi-physics CFL
+var dMush = defaultDarcyPorous[float64]()
+dMush.kind = dpkMushyCarmanKozeny
+let alphaMush = evalCarmanKozenyAlpha(dMush, 0.0, 6093.0)
+let (vx1, _, _) = solveImplicitDarcyForchheimer(1.0, 0.0, 0.0, 0.01, alphaMush, 0.0, 1.0)
+var mpCfl = defaultMultiPhysicsCfl[float64]()
+mpCfl.enableCapillary = true
+let nCap = computeMultiPhysicsCflSubsteps(1.0 / 60.0, 0.01, 0.021, 0.0, 9.81, 0.0, 0.0, 100.0, 0.5, 0.0, 0.45, 0.25, 1, 64, mpCfl)
+echo &"Carman-Kozeny arrest |v1|={vx1:.3e} m/s, capillary CFL nSub={nCap}"

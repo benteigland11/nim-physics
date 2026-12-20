@@ -615,3 +615,14 @@ Verified in `084-slice21-build-results.md`:
 
 ### Next: Cycle 87 (Slot 3 — Build Slice 22 Implementation)
 - Implement Note 087 frozen spec in `rheology.nim`, `pbf_solver.nim`, `multiphysics_world.nim`; add `tests/test_slice22.nim` with gates `MPT-1..2`, `IM-1..3`, `DB-1..3`, `CFL-1`, `REG-1`, `DET-1`; run full `nimble test`; Cartograph validate + checkin `universal-rheology3d-nim` v1.3.0, `universal-pbf-fluid3d-nim` v1.7.0, `universal-fluid-coupling3d-nim` v1.5.0; write `088-slice22-build-results.md`. Tidy up first, then commit locally (no push).
+
+## Done: Cycle 87 (Slot 3) — Build Slice 22 Implementation (`088-slice22-build-results.md`)
+
+- Implemented Note 087 frozen spec across `rheology.nim`, `pbf_solver.nim`, and `multiphysics_world.nim` with all 18 integration traps resolved.
+- Added `tests/test_slice22.nim` (20/20 gates `MPT-1..2`, `IM-1..3`, `DB-1..3`, `CFL-1`, `DET-1` pass in `f64` & `f32`, ARC/ORC/Debug/Release, `(0, 0)` steady-state allocs, bitwise-exact `S==T1==T4==T8`); full `nimble test` passes 23/23 suites (`REG-1`).
+- Upgraded, validated, and checked in Cartograph widgets: `universal-rheology3d-nim` v1.3.0, `universal-pbf-fluid3d-nim` v1.7.0, `universal-fluid-coupling3d-nim` v1.5.0.
+
+### Follow-Up Open Questions (Post-Slice 22)
+- Per-wall / per-particle `staticBoundaryConductivity` for heterogeneous crucible/furnace walls.
+- Explicit Young–Laplace contact-angle normal rotation at fluid–fluid–solid triple lines.
+- Extension of two-way porous Darcy–Forchheimer drag from rigid bodies to deformable soft bodies and articulations.

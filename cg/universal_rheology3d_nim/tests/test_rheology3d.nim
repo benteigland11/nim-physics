@@ -144,3 +144,39 @@ proc runRheologyTests[T: SomeFloat](label: string) =
 
 runRheologyTests[float64]("f64")
 runRheologyTests[float32]("f32")
+
+test "v1.3.0 interfacial CSS tensor, Carman-Kozeny Citardauq & multi-physics CFL parity (f32 & f64)":
+  proc verifyV13[T: SomeFloat]() =
+    var pair = defaultInterfacialTensionPair[T]()
+    pair.sigma0 = T(0.05); pair.sigmaT = T(-0.001); pair.tRef = T(300)
+    var pi = SymMat3[T]()
+    accumInterfacialCssTensor(pi, pair, T(0), T(10), T(0), T(310), T(0.1), T(1), T(0.05))
+    # sigma(310) = 0.04, delta = 10, n = (0,1,0) => xx = zz = 0.4, yy = 0
+    let tol = when T is float32: T(1e-5) else: T(1e-12)
+    check abs(pi.xx - T(0.4)) <= tol
+    check abs(pi.yy) <= tol
+    check abs(pi.zz - T(0.4)) <= tol
+
+    # Citardauq exactness for nonlinear Darcy-Forchheimer
+    let (vx, vy, vz) = solveImplicitDarcyForchheimer(T(3), T(-4), T(0), T(0.01), T(500), T(25), T(2.5))
+    let s1 = sqrt(vx * vx + vy * vy + vz * vz)
+    let res = abs(s1 + T(0.01) * T(2.5) * (T(500) * s1 + T(25) * s1 * s1) - T(5)) / T(5)
+    check res <= tol
+
+    # Extreme Carman-Kozeny A_mush=1e8 finite in float32 & float64
+    var dp = defaultDarcyPorous[T]()
+    dp.kind = dpkMushyCarmanKozeny; dp.mushyCoeff = T(1e8); dp.mushyEps = T(1e-4)
+    let aD = evalCarmanKozenyAlpha(dp, T(0), T(1000))
+    let (ux1, _, _) = solveImplicitDarcyForchheimer(T(1), T(0), T(0), T(0.01), aD, T(0), T(1))
+    check ux1 > T(0) and ux1 < T(1e-6)
+
+    # Multi-physics CFL nSub parity
+    var mp = defaultMultiPhysicsCfl[T]()
+    mp.enableCapillary = true; mp.enableMarangoni = true; mp.enableBuoyancy = true
+    let nCap = computeMultiPhysicsCflSubsteps(
+      T(1) / T(60), T(0.01), T(0.021), T(0), T(9.81), T(0), T(0), T(100), T(0.5), T(0),
+      T(0.45), T(0.25), 1, 64, mp
+    )
+    check nCap == 4
+  verifyV13[float32]()
+  verifyV13[float64]()

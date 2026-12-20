@@ -660,3 +660,57 @@ func evalCoupledMarangoniPairImpulse*[T: SomeFloat](
   let p = mulFcSymMat3Vec3(piI, gradWib)
   let impF = p * (massFluid * psiSolid * invRho2 * dt)
   (impF, -impF)
+
+# ============================================================================
+# Volume-Weighted CSS Wall Impulse, Monolithic Darcy Diagonal & Two-Way Porous
+# Rigid Drag (GS + Per-Body Count-Scaled Jacobi) (v1.5.0)
+# ============================================================================
+
+func evalCoupledMarangoniVolumeImpulse*[T: SomeFloat](
+  piI: FcSymMat3[T];
+  gradWib: FcVec3[T];
+  volFluid, psiSolid, rho0Ref, dt: T;
+): tuple[impFluid, impSolid: FcVec3[T]] {.inline.} =
+  ## Density-ratio-invariant volume-weighted fluid-solid CSS pair impulse
+  ## J_F = V_i * (psi_b / rho0Ref) * Pi_i * gradW_ib * dt, J_S = -J_F.
+  let vb = psiSolid / max(rho0Ref, T(1e-30))
+  let p = mulFcSymMat3Vec3(piI, gradWib)
+  let impF = p * (volFluid * vb * dt)
+  (impF, -impF)
+
+func addMonolithicDarcyDiagonal*[T: SomeFloat](
+  diagBlock: var FcSymMat3[T]; massFluid, dt, alphaD: T
+) {.inline.} =
+  ## Adds isotropic monolithic Darcy diagonal +m_i * dt * alpha_D to a 3x3 fluid SPD block.
+  if alphaD > T(0) and dt > T(0) and massFluid > T(0):
+    let d = massFluid * dt * alphaD
+    diagBlock.xx += d
+    diagBlock.yy += d
+    diagBlock.zz += d
+
+func evalPorousRigidDarcyImpulse*[T: SomeFloat](
+  vFluid, vBodyPoint, rArm: FcVec3[T];
+  massFluid, invMassBody, invInertiaIso: T;
+  dt, alphaD, betaF: T;
+  perBodyCount: int32 = 1'i32;
+): tuple[impFluid, impSolid, angImpSolid: FcVec3[T]] {.inline.} =
+  ## Exact Citardauq two-way porous Darcy-Forchheimer impulse between fluid particle i
+  ## and a dynamic porous rigid body B (perBodyCount = 1 for GS, N_B for count-scaled Jacobi).
+  ## Satisfies impFluid + impSolid == 0 and monotonic kinetic energy dissipation.
+  let u0 = vFluid - vBodyPoint
+  let s0 = length(u0)
+  if s0 <= T(1e-20) or dt <= T(0) or (alphaD <= T(0) and betaF <= T(0)) or massFluid <= T(0):
+    return (zeroFcVec3[T](), zeroFcVec3[T](), zeroFcVec3[T]())
+  let uh = u0 * (T(1) / s0)
+  let rxu = cross(rArm, uh)
+  let wB = invMassBody + invInertiaIso * dot(rxu, rxu)
+  let invMf = T(1) / massFluid
+  let scaleN = T(max(1'i32, perBodyCount))
+  let wEff = invMf + scaleN * wB
+  let sw = massFluid * wEff
+  let a = T(1) + dt * max(T(0), alphaD) * sw
+  let b = dt * max(T(0), betaF) * sw
+  let s1 = if b <= T(0): s0 / a else: (T(2) * s0) / (a + sqrt(a * a + T(4) * b * s0))
+  let impF = uh * ((s1 - s0) / wEff)
+  let impS = -impF
+  (impF, impS, cross(rArm, impS))

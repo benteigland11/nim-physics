@@ -95,3 +95,39 @@ suite "universal-fluid-coupling3d-nim":
       check length(sumImp) <= tol
     runV14[float32]()
     runV14[float64]()
+
+  test "v1.5.0 volume-weighted CSS wall impulse, monolithic Darcy diagonal & two-way porous rigid drag":
+    proc runV15[T: SomeFloat]() =
+      let tol = when T is float64: T(1e-14) else: T(1e-6)
+      # Volume-weighted CSS wall impulse is density-ratio-invariant and exact momentum conserving
+      let pi = FcSymMat3[T](xx: T(-5), yy: T(0), zz: T(-5))
+      let vol = T(0.05 * 0.05 * 0.05)
+      let (jF, jS) = evalCoupledMarangoniVolumeImpulse(pi, fcVec3(T(100), T(0), T(0)), vol, T(1000) * vol, T(1000), T(0.005))
+      check length(jF) > T(0)
+      check length(jF + jS) <= tol
+
+      # Monolithic Darcy diagonal helper
+      var blk = FcSymMat3[T](xx: T(0.125), yy: T(0.125), zz: T(0.125))
+      addMonolithicDarcyDiagonal(blk, T(0.125), T(0.01), T(1000))
+      check abs(blk.xx - T(1.375)) <= tol
+      check abs(blk.yy - T(1.375)) <= tol
+      check abs(blk.zz - T(1.375)) <= tol
+
+      # Two-way porous rigid drag (GS & per-body-count Jacobi) conserves P, L and dissipates KE
+      let mf = T(0.125); let mB = T(0.05); let invI = T(100.0)
+      let rArm = fcVec3(T(0.04), T(0.02), T(-0.01))
+      let vF = fcVec3(T(1.5), T(-0.4), T(0.3))
+      let vB = fcVec3(T(0.2), T(0.1), T(0.0))
+      let wB = fcVec3(T(0), T(0.5), T(0))
+      let vBp = vB + cross(wB, rArm)
+      for nB in [1'i32, 16'i32]:
+        let (impF, impS, angS) = evalPorousRigidDarcyImpulse(vF, vBp, rArm, mf, T(1) / mB, invI, T(0.01), T(1e4), T(5.0), nB)
+        check length(impF + impS) <= tol
+        let vF1 = vF + impF * (T(1) / mf)
+        let vB1 = vB + impS * (T(1) / mB)
+        let wB1 = wB + angS * invI
+        let ke0 = T(0.5) * mf * dot(vF, vF) + T(0.5) * mB * dot(vB, vB) + T(0.5) / invI * dot(wB, wB)
+        let ke1 = T(0.5) * mf * dot(vF1, vF1) + T(0.5) * mB * dot(vB1, vB1) + T(0.5) / invI * dot(wB1, wB1)
+        check ke1 < ke0
+    runV15[float32]()
+    runV15[float64]()

@@ -72,6 +72,7 @@ type
     monolithicViscTol*: T                ## Default: 1e-5 (f32) / 1e-9 (f64)
     enableDynamicBoundaryGranular*: bool ## Default: false (Slice 20: Macklin granular friction on dynamic solids)
     enableSolidThermalCoupling*: bool    ## Default: false (Slice 20: two-way fluid-solid thermal dT-PCG)
+    porousUseJacobi*: bool               ## Default: false (Slice 22: false = GS, true = per-body count-scaled Jacobi)
 
   RaWarmEntry*[T: SomeFloat] = object
     artIdx*, linkIdx*, rBindIdx*: int32
@@ -200,6 +201,10 @@ type
     thermSolidOwn, thermSolidSub: seq[int32]
     thermRigidNodeIdx, thermSoftNodeIdx: seq[int32]
     thermArtNodeIdx: seq[seq[int32]]
+    # Slice 22: Two-way porous rigid Darcy-Forchheimer drag
+    porousRigid*: seq[DarcyPorousDef[T]]
+    porousCount: seq[int32]
+    porousTouchStamp: seq[int32]
 
 proc defaultMultiPhysicsConfig*[T: SomeFloat](): MultiPhysicsConfig[T] =
   MultiPhysicsConfig[T](
@@ -237,6 +242,7 @@ proc defaultMultiPhysicsConfig*[T: SomeFloat](): MultiPhysicsConfig[T] =
     monolithicViscTol: when T is float32: T(1e-5) else: T(1e-9),
     enableDynamicBoundaryGranular: false,
     enableSolidThermalCoupling: false,
+    porousUseJacobi: false,
   )
 
 proc initMultiPhysicsCoupler*[T: SomeFloat](
@@ -252,6 +258,24 @@ proc initMultiPhysicsCoupler*[T: SomeFloat](
     saWarmPrev: newSeqOfCap[SaWarmEntry[T]](256),
     saWarmCurr: newSeqOfCap[SaWarmEntry[T]](256),
   )
+
+proc setRigidPorousDarcy*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T]; rigidBindIdx: int; def: DarcyPorousDef[T]
+) =
+  ## Configures porous Darcy-Forchheimer drag parameters for a bound rigid body.
+  assert rigidBindIdx >= 0 and rigidBindIdx < c.rigidBinds.len, "rigidBindIdx out of range"
+  if c.porousRigid.len < c.rigidBinds.len:
+    let oldLen = c.porousRigid.len
+    c.porousRigid.setLen(c.rigidBinds.len)
+    for r in oldLen ..< c.porousRigid.len:
+      c.porousRigid[r] = defaultDarcyPorous[T]()
+  c.porousRigid[rigidBindIdx] = def
+
+proc hasActivePorousRigid*[T: SomeFloat](c: MultiPhysicsCoupler[T]): bool {.inline.} =
+  for r in 0 ..< min(c.porousRigid.len, c.rigidBinds.len):
+    if c.porousRigid[r].kind != dpkNone:
+      return true
+  false
 
 func worldPointWrenchInLink[T: SomeFloat](xW: SpatialTransform[T]; pt, fWorld: Vec3[T]): SpatialVec[T] {.inline.} =
   let rWorld = pt - xW.r
@@ -2167,8 +2191,13 @@ proc applyMonolithicViscousPcg*[T: SomeFloat](
   ## solids and mu = 1e4 Pa*s, with exact P & L conservation, rigid-body rotation
   ## nullspace, zero steady-state allocs, and bitwise-exact T=1..8 determinism.
   let nf = f.pos.len
-  if nf == 0 or subDt <= T(0) or not f.hasActiveRheology():
+  if nf == 0 or subDt <= T(0) or not f.hasActiveImplicitVelocitySolve():
     return 0
+  let hasDarcy = f.hasActiveDarcy()
+  if hasDarcy:
+    f.updateDarcyAlpha()
+  if not f.hasActiveRheology():
+    return applyRheologyImplicitPcg(f, subDt, useSlab, pool)
   let nr = c.rigidBinds.len
   let ns = c.softBinds.len
   let na = c.artBinds.len
@@ -2245,14 +2274,15 @@ proc applyMonolithicViscousPcg*[T: SomeFloat](
     for l in 0 ..< arts[a].links.len:
       c.aDLinkSp[a][l] = default(SpatialInertia[T])
 
-  # 2. Assemble fluid 3x3 diagonal blocks, solid block preconditioners, and frozen-wall RHS
+  # 2. Assemble fluid 3x3 diagonal blocks (+ monolithic Darcy diagonal), solid preconditioners, and frozen-wall RHS
   for i in 0 ..< nf:
     let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
     let vi = f.scratch.rheoVol[i]
     let mui = f.scratch.rheoMuEff[i]
     let xi = f.pos[i].x; let yi = f.pos[i].y; let zi = f.pos[i].z
-    var a00 = mi; var a01 = T(0); var a02 = T(0)
-    var a11 = mi; var a12 = T(0); var a22 = mi
+    let mDiag = if hasDarcy: mi * (T(1) + subDt * f.scratch.darcyAlpha[i]) else: mi
+    var a00 = mDiag; var a01 = T(0); var a02 = T(0)
+    var a11 = mDiag; var a12 = T(0); var a22 = mDiag
 
     if mui > T(0):
       template accFluidDiag(jIdx: int32) =
@@ -2436,7 +2466,8 @@ proc applyMonolithicViscousPcg*[T: SomeFloat](
       let mui = f.scratch.rheoMuEff[i]
       let xi = f.pos[i].x; let yi = f.pos[i].y; let zi = f.pos[i].z
       let uxi = inFx[i]; let uyi = inFy[i]; let uzi = inFz[i]
-      var ax = mi * uxi; var ay = mi * uyi; var az = mi * uzi
+      let mDiag = if hasDarcy: mi * (T(1) + subDt * f.scratch.darcyAlpha[i]) else: mi
+      var ax = mDiag * uxi; var ay = mDiag * uyi; var az = mDiag * uzi
 
       if mui > T(0):
         template accFluidMv(jIdx: int32) =
@@ -3361,6 +3392,7 @@ proc applyCoupledMarangoniSolidReaction[T: SomeFloat](
   let nf = f.pos.len
   if nf == 0 or dbCount == 0 or subDt <= T(0): return
   let h2 = f.kernel.h2
+  let invRho0Ref = T(1) / f.cfg.restDensity
   for i in 0 ..< nf:
     let piI = f.scratch.marPi[i]
     if piI.xx == T(0) and piI.yy == T(0) and piI.zz == T(0) and
@@ -3370,7 +3402,8 @@ proc applyCoupledMarangoniSolidReaction[T: SomeFloat](
     let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
     let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
     let rhoi = if f.scratch.rho[i] > T(0): max(f.scratch.rho[i], T(0.25) * rho0i) else: rho0i
-    let facBase = mi * subDt / (rhoi * rhoi)
+    let vi = mi / rhoi
+    let facBase = vi * invRho0Ref * subDt
     var jFluid = zeroVec3[T]()
 
     template accDb(bIdx: int32) =
@@ -3381,6 +3414,7 @@ proc applyCoupledMarangoniSolidReaction[T: SomeFloat](
       if r2 < h2 and r2 > T(1e-24):
         let gw = evalGradW(f.kernel, diff, sqrt(r2))
         let pI = mulSymMat3Vec3(piI, gw.x, gw.y, gw.z)
+        # Volume-weighted wall impulse V_i * V_b * Pi_i * gradW * dt (identical to single-phase, density-ratio invariant)
         let impFluid = vec3(pI.x, pI.y, pI.z) * (c.dbPsi[b] * facBase)
         jFluid = jFluid + impFluid
         let impSolid = -impFluid
@@ -3421,6 +3455,143 @@ proc applyCoupledMarangoniSolidReaction[T: SomeFloat](
         f.scratch.velX[i] = f.vel[i].x
         f.scratch.velY[i] = f.vel[i].y
         f.scratch.velZ[i] = f.vel[i].z
+
+proc applyPorousRigidDarcyDrag*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  f: var PbfFluidSystem[T];
+  w: var PhysicsWorld[T];
+  subDt: T;
+  dbCount: int;
+  useSlab: bool;
+  useJacobi: bool = false;
+  flushRigid: bool = false;
+) =
+  ## Two-way porous Darcy-Forchheimer drag between fluid particles and porous dynamic rigid bodies.
+  ## Supports both Gauss-Seidel (useJacobi = false) and per-body count-scaled Jacobi (useJacobi = true).
+  ## Conserves linear & angular momentum to machine precision and dissipates kinetic energy monotonically.
+  let nf = f.pos.len
+  let nr = c.rigidBinds.len
+  if nf == 0 or nr == 0 or dbCount == 0 or subDt <= T(0) or not c.hasActivePorousRigid():
+    return
+  if c.porousCount.len != nr:
+    c.porousCount.setLen(nr)
+  if c.porousTouchStamp.len != nr:
+    c.porousTouchStamp.setLen(nr)
+  for r in 0 ..< nr:
+    c.porousCount[r] = 0'i32
+    c.porousTouchStamp[r] = -1'i32
+    if c.rViews[r].isDyn:
+      let dIdx = int(c.rDenseIdx[r])
+      let sim = w.arena.sims[dIdx]
+      c.rVel[r] = w.arena.states[dIdx].linVel + c.rLinImp[r] * sim.invMass
+      c.rOmega[r] = w.arena.states[dIdx].angVel + sim.invInertiaWorld * c.rAngImp[r]
+
+  let h2 = f.kernel.h2
+  if useJacobi:
+    # Pass 1: count unique coupled fluid particles N_B per porous dynamic rigid body B
+    for i in 0 ..< nf:
+      let stamp = int32(i)
+      let xi = f.pos[i]
+      template countDb(bIdx: int32) =
+        let b = int(bIdx)
+        if c.dbKind[b] == MpKindRigid:
+          let own = int(c.dbOwnerIdx[b])
+          if own < c.porousRigid.len and c.porousRigid[own].kind != dpkNone and c.rViews[own].isDyn:
+            if c.porousTouchStamp[own] != stamp and lengthSq(xi - c.dbPos[b]) < h2:
+              c.porousTouchStamp[own] = stamp
+              inc c.porousCount[own]
+      if useSlab:
+        let dCnt = int(c.dbSlab.counts[i])
+        let dBase = i * int(c.dbSlab.maxSlab)
+        let dLim = min(dCnt, int(c.dbSlab.maxSlab))
+        for dk in 0 ..< dLim: countDb(c.dbSlab.slab[dBase + dk])
+        if c.dbSlab.hasOverflow and dCnt > int(c.dbSlab.maxSlab):
+          for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): countDb(c.dbSlab.ovIdx[e])
+      else:
+        for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): countDb(f.scratch.dbIdx[e])
+    for r in 0 ..< nr:
+      c.porousTouchStamp[r] = -1'i32
+
+  # Pass 2: canonical ascending-i Citardauq impulse solve per unique (fluid i, porous dynamic body r)
+  for i in 0 ..< nf:
+    let stamp = int32(i)
+    let xi = f.pos[i]
+    let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
+    let invMi = if f.isMultiphase: f.pInvMass[i] else: f.invParticleMass
+    let rho0Rest = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
+    let rDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].rheology else: f.cfg.rheology
+    let muF = if rDef.viscosity > T(0): rDef.viscosity elif rDef.muMin > T(0): rDef.muMin else: T(1e-3)
+    var touchedFluid = false
+
+    template solveDb(bIdx: int32) =
+      let b = int(bIdx)
+      if c.dbKind[b] == MpKindRigid:
+        let own = int(c.dbOwnerIdx[b])
+        if own < c.porousRigid.len and c.porousRigid[own].kind != dpkNone and c.rViews[own].isDyn:
+          if c.porousTouchStamp[own] != stamp and lengthSq(xi - c.dbPos[b]) < h2:
+            c.porousTouchStamp[own] = stamp
+            let dDef = c.porousRigid[own]
+            var alphaD = T(0); var betaF = T(0)
+            case dDef.kind
+            of dpkNone: discard
+            of dpkConstantPorous:
+              let (aD, bF) = evalConstantPorousCoeffs(dDef, muF, rho0Rest)
+              alphaD = aD; betaF = bF
+            of dpkMushyCarmanKozeny:
+              let fl = if f.liquidFrac.len == nf: f.liquidFrac[i] else: T(0)
+              alphaD = evalCarmanKozenyAlpha(dDef, fl, rho0Rest)
+            if alphaD > T(0) or betaF > T(0):
+              let rArm = xi - c.rViews[own].pos
+              let vB = c.rVel[own] + cross(c.rOmega[own], rArm)
+              let u0 = f.vel[i] - vB
+              let s0 = length(u0)
+              if s0 > T(1e-20):
+                let uh = u0 * (T(1) / s0)
+                let rxu = cross(rArm, uh)
+                let dIdx = int(c.rDenseIdx[own])
+                let sim = w.arena.sims[dIdx]
+                let wB = sim.invMass + dot(rxu, sim.invInertiaWorld * rxu)
+                let scaleN = if useJacobi: T(max(1'i32, c.porousCount[own])) else: T(1)
+                let wEff = invMi + scaleN * wB
+                let sWeight = mi * wEff
+                let u1 = solveImplicitDarcyForchheimer(u0, subDt, alphaD, betaF, sWeight)
+                let impFluid = (u1 - u0) * (T(1) / wEff)
+                let impSolid = -impFluid
+                f.vel[i] = f.vel[i] + impFluid * invMi
+                c.rLinImp[own] = c.rLinImp[own] + impSolid
+                c.rAngImp[own] = c.rAngImp[own] + cross(rArm, impSolid)
+                c.rTouched[own] = true
+                touchedFluid = true
+                if not useJacobi:
+                  c.rVel[own] = c.rVel[own] + impSolid * sim.invMass
+                  c.rOmega[own] = c.rOmega[own] + sim.invInertiaWorld * cross(rArm, impSolid)
+
+    if useSlab:
+      let dCnt = int(c.dbSlab.counts[i])
+      let dBase = i * int(c.dbSlab.maxSlab)
+      let dLim = min(dCnt, int(c.dbSlab.maxSlab))
+      for dk in 0 ..< dLim: solveDb(c.dbSlab.slab[dBase + dk])
+      if c.dbSlab.hasOverflow and dCnt > int(c.dbSlab.maxSlab):
+        for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): solveDb(c.dbSlab.ovIdx[e])
+    else:
+      for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): solveDb(f.scratch.dbIdx[e])
+
+    if touchedFluid and useSlab:
+      f.scratch.velX[i] = f.vel[i].x
+      f.scratch.velY[i] = f.vel[i].y
+      f.scratch.velZ[i] = f.vel[i].z
+
+  if flushRigid:
+    for r in 0 ..< nr:
+      if c.rTouched[r]:
+        let dIdx = int(c.rDenseIdx[r])
+        let sim = w.arena.sims[dIdx]
+        w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + c.rLinImp[r] * sim.invMass
+        w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + sim.invInertiaWorld * c.rAngImp[r]
+        w.wakeBody(c.rigidBinds[r].handle)
+        c.rLinImp[r] = zeroVec3[T]()
+        c.rAngImp[r] = zeroVec3[T]()
+        c.rTouched[r] = false
 
 proc stepMultiPhysicsImpl[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
@@ -3468,15 +3639,25 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
     let vFluid = sqrt(maxV2)
     let gMag = length(gravity)
     let dx = f.cfg.particleSpacing
-    let vMax = max(max(vFluid, vMaxSolid) + gMag * dt, sqrt(dx * gMag))
     let cfl = if f.cfg.cflFactor > T(0): f.cfg.cflFactor else: T(0.45)
-    let denom = cfl * dx
     let minSub = max(1, f.cfg.cflMinSubsteps)
     let maxSub = max(minSub, f.cfg.cflMaxSubsteps)
-    if vMax > T(1e-12) and denom > T(1e-12):
-      nSub = clamp(int(ceil((dt * vMax) / denom)), minSub, maxSub)
+    let mp = f.cfg.multiPhysicsCfl
+    let anyMp = mp.enableCapillary or mp.enableMarangoni or mp.enableBuoyancy
+    if not anyMp:
+      let vMax = max(max(vFluid, vMaxSolid) + gMag * dt, sqrt(dx * gMag))
+      let denom = cfl * dx
+      if vMax > T(1e-12) and denom > T(1e-12):
+        nSub = clamp(int(ceil((dt * vMax) / denom)), minSub, maxSub)
+      else:
+        nSub = minSub
     else:
-      nSub = minSub
+      let b = collectMultiPhysicsCflBounds(f)
+      nSub = computeMultiPhysicsCflSubsteps(
+        dt, dx, f.kernel.h, max(vFluid, vMaxSolid), gMag,
+        b.betaMax, b.dTMax, b.rhoMin, b.sigmaMax, b.sigmaTMax,
+        cfl, mp.cCap, minSub, maxSub, mp
+      )
   c.lastSubsteps = nSub
   f.lastSubsteps = nSub
 
@@ -3645,8 +3826,9 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
     let useBouss = f.hasActiveBoussinesq()
     let useThermExp = f.hasActiveThermalExpansion()
     let useMar = f.hasActiveMarangoni()
+    let useInt = f.hasActiveInterfacialTension()
     let useSurfBc = f.hasActiveThermalSurfaceBc()
-    if nf > 0 and (useBouss or useThermExp or useMar or f.hasActiveThermal()) and f.temp.len != nf:
+    if nf > 0 and (useBouss or useThermExp or useMar or useInt or f.hasActiveThermal()) and f.temp.len != nf:
       let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
       f.initThermalState(tDef)
     if nf > 0 and useThermExp:
@@ -3943,8 +4125,8 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
         f.vel[i] = (f.scratch.pred[i] - f.pos[i]) * invSubDt
         f.pos[i] = f.scratch.pred[i]
 
-    # 6c. Shared boundary-masked surface unity gradient, Thermal/Surface-BC PCG & Conservative CSS Marangoni
-    if nf > 0 and (useMar or useSurfBc):
+    # 6c. Shared boundary-masked surface unity gradient, Thermal/Surface-BC PCG, Darcy & Conservative CSS
+    if nf > 0 and (useMar or useInt or useSurfBc):
       computeSurfaceUnityGrad(
         f, useSlab, pool,
         hasDyn = dbCount > 0,
@@ -3972,12 +4154,14 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
     else:
       f.lastThermalIters = 0
       c.lastCoupledThermalIters = 0
-    if nf > 0 and useMar:
+    if nf > 0 and f.hasActiveDarcy():
+      f.updateDarcyAlpha()
+    if nf > 0 and (useMar or useInt):
       applyMarangoniCss(f, subDt, useSlab, pool)
       if dbCount > 0:
         applyCoupledMarangoniSolidReaction(c, f, softs, arts, subDt, dbCount, useSlab)
 
-    let useMonolithicVisc = nf > 0 and c.cfg.enableMonolithicViscosity and dbCount > 0 and f.hasActiveRheology()
+    let useMonolithicVisc = nf > 0 and c.cfg.enableMonolithicViscosity and dbCount > 0 and f.hasActiveImplicitVelocitySolve()
     if useMonolithicVisc:
       # Flush PBF/granular solid impulses before monolithic velocity solve
       for r in 0 ..< nr:
@@ -3998,12 +4182,14 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
             c.artLinkImp[a][l] = zeroSpatialVec[T]()
       c.lastMonolithicViscIters = applyMonolithicViscousPcg(c, f, w, softs, arts, subDt, dbCount, useSlab, pool)
       f.lastRheologyIters = c.lastMonolithicViscIters
-    elif nf > 0 and f.hasActiveRheology():
+    elif nf > 0 and f.hasActiveImplicitVelocitySolve():
       f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, useSlab, pool)
       c.lastMonolithicViscIters = 0
     else:
       f.lastRheologyIters = 0
       c.lastMonolithicViscIters = 0
+    if nf > 0 and dbCount > 0 and c.hasActivePorousRigid():
+      applyPorousRigidDarcyDrag(c, f, w, subDt, dbCount, useSlab, c.cfg.porousUseJacobi)
     if nf > 0 and c.cfg.enableFluidXsphCohesion:
       applyUnifiedFluidXsphCohesion(f, subDt, useSlab, pool)
 
@@ -4161,6 +4347,9 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
         w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + c.rLinImp[r] * sim.invMass
         w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + sim.invInertiaWorld * c.rAngImp[r]
         w.wakeBody(c.rigidBinds[r].handle)
+        c.rLinImp[r] = zeroVec3[T]()
+        c.rAngImp[r] = zeroVec3[T]()
+        c.rTouched[r] = false
     for a in 0 ..< na:
       for l in 0 ..< arts[a].links.len:
         let impL = c.artLinkImp[a][l]
