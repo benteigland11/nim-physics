@@ -722,3 +722,12 @@ Recorded in `100-slice25-build-results.md`:
 
 ### Next: Cycle 100 (Slot 0 — Research)
 - Pick the next focused architectural question for Build Slice 26: (1) Surface-to-surface gray-body radiative view-factor exchange inside monolithic thermal PCG, (2) Temperature-dependent friction $\mu(T)$ & thermal softening thermomechanical feedback, or (3) Two-way porous capillary imbibition / unsaturated Richards-equation saturation.
+
+## Done: Cycle 100 (Slot 0) — Gray-Body Radiative Enclosure Exchange inside Monolithic Thermal PCG (`101-graybody-radiative-enclosure-exchange.md`)
+
+- Formulated and verified singularity-free symmetrized Gebhart–Oppenheim gray-body exchange $\mathbf{W} = \mathbf{E}(\mathbf{S}+\mathbf{S}\mathbf{R}^{1/2}\mathbf{M}^{-1}\mathbf{R}^{1/2}\mathbf{S})\mathbf{E}$ (`float64`-promoted SPD Cholesky) across infinite parallel plates (`1.513e-15` f64 / `7.854e-08` f32), concentric spheres (`3.744e-15` / `3.795e-07`), perfect mirrors ($\varepsilon=0$, `0.000e+00` / `2.980e-08`), and 6-face cubes ($\varepsilon \in [10^{-4}, 1.0]$), plus Howell C-41/C-11/C-14 analytical view factors and zero-preserving Sinkhorn–Knopp reciprocity/closure projection.
+- Caught and solved 4 monolithic SPD thermal PCG traps in `vault/prototypes/cycle100_graybody_radiation_proto.nim`: (1) Secant Picard divergence (`relR=5.54e-01`) & Mean-Tangent stalling on stiff hot-foil shocks -> cured by **Symmetric Max-Tangent Majorant** $4\sigma W_{ij}\max(T_i,T_j)^3$ (7–19 iters, exact per-iteration conservation `<= 4.98e-16` f64); (2) `f32` `T^4 - T^4` cancellation (`1.015e-02`) -> cured by `diffT4Factored` (`7.155e-09`, $1.42\times 10^6\times$ better); (3) multi-scale residual blindness -> exact Dirichlet walls; (4) stiff $\Delta t$ ULP amplification -> $D_{ii}$-normalized per-node residual.
+- Audited Cartograph: no duplicate radiation/view-factor widgets exist; Build Slice 26 will extend `universal-rheology3d-nim` (v1.7.0) and `universal-fluid-coupling3d-nim` (v1.9.0).
+
+### Next: Cycle 101 (Slot 1 — Build Slice 26 Research Part B)
+- Research **Temperature-Dependent Friction $\mu(T)$ & Thermal Softening / Wear Feedback** (closing the thermomechanical loop from Slice 25 frictional heating: brake fade / ice-melting lubrication $\mu(T)$, soft-body elastic modulus softening $E(T)$, and passivity/determinism invariants across Rigid, Soft, and Articulation contacts).
