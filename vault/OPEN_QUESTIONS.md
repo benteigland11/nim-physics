@@ -584,3 +584,12 @@ Verified in `084-slice21-build-results.md`:
 
 ### Next: Cycle 84 (Slot 0 — Research)
 - Pick next architectural bottleneck for Slice 22: (a) multi-phase thermal & interfacial Marangoni / latent-heat coupling across distinct fluid species, (b) mushy-zone Carman–Kozeny Darcy–Brinkman porous drag & alloy solidification coupling, or (c) adaptive thermal/capillary CFL time-stepping integrated with PBF & multiphysics substeps.
+
+## Done: Cycle 84 (Slot 0) — Multi-Phase Thermal Conduction & Liquid–Liquid Interfacial Marangoni (`085-multiphase-thermal-and-interfacial-marangoni.md`)
+
+- Verified multi-phase Cleary–Monaghan conduction across 10:1 $k$, 5:1 $\rho$, 8:1 $c_p$ composite slab (`relL2 = 1.94%`, `f64` & `f32`) and mixed latent-heat enthalpy conservation (`0.000e+00`).
+- Formulated and empirically verified Hu & Adams (2006) volume-weighted multi-phase interfacial Conservative CSS ($P\times P$ symmetric $\sigma_{\alpha\beta}(T)$, two-sided $\delta = |\mathbf{g}^{(\alpha\beta)}|/\Xi_1$ with no factor of 2), catching a **72.7% 10:1 density-ratio error** in mass-weighted CSS (`marangoniFluidForceWorker`) and verifying density-ratio invariance (`9.24%` Laplace at both 1:1 and 10:1), 3D droplet Marangoni traction (`-2.342e-02` vs `-2.714e-02 N`), and 3-phase triple-junction momentum conservation (`1.77e-18 N` `f64` / `3.85e-09 N` `f32`).
+- Audited Cartograph: planned Build Slice 22 upgrades for `universal-rheology3d-nim` (`v1.2.0 -> v1.3.0`) and `universal-pbf-fluid3d-nim` (`v1.6.0 -> v1.7.0`).
+
+### Next: Cycle 85 (Slot 1 — Build Slice 22 Research Part B)
+- Research & prototype **Mushy-Zone / Porous-Media Carman–Kozeny Darcy–Brinkman Drag** (implicit momentum damping in solidifying alloys + two-way porous drag on dynamic solids) and **Thermal / Capillary / Buoyancy / Darcy Adaptive CFL Controller** integration into `computeCflSubsteps`.
