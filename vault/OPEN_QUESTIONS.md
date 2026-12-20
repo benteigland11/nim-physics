@@ -687,3 +687,13 @@ Implemented dynamic wetting (Furmidge hysteresis, Cox–Voinov with passive seca
 ### Next: Cycle 96 (Slot 0 — Build Slice 25 Research)
 - Primary candidate: **Anisotropic Porous Media (SPD Tensor Permeability `K`) & Deformable Porosity Feedback `K(J)` (Kozeny–Carman)**.
 - Companion candidate: **Frictional Heating at Solid–Solid Contacts (Blok/Charron heat partitioning)** coupled into `applyCoupledThermalImplicitPcg`.
+
+## Done: Cycle 96 (Slot 0) — Anisotropic Porous Media (SPD Tensor Permeability K) & Deformable Porosity Feedback K(J) (`097-anisotropic-porous-tensor-and-deformable-porosity.md`)
+
+- Formulated guaranteed-SPD anisotropic permeability $\mathbf{K} = \mathbf{Q}\operatorname{diag}(k_1,k_2,k_3)\mathbf{Q}^T$ with Knupp–Lage (1995) variational tensor Forchheimer ($\mathbf{G} = \mathbf{K}^{-1/3}$, strictly convex $C^2$ potential, exact SPD Hessian) coupled to full $3\times 3$ SPD reduced mass $\mathbf{M}_{\text{eff}} = \mathbf{W}_{\text{eff}}^{-1}$ across Rigid, Soft, and Articulation links (`artKDiag`).
+- Caught and solved two numerical traps: (1) linear-Darcy Newton stalling under Forchheimer dominance -> fixed via exact 1D Citardauq ray initialization (exact in 0 Newton steps for isotropic, $\le 7\text{–}9$ iters up to $k_1/k_2 = 10^6$); (2) `float32` Cholesky conditioning loss at $k_1/k_2 = 10^6$ (`9.285e-02`) -> fixed via `float64`-promoted 3×3 inner kernel (`5.124e-09`, $1.8\times 10^7\times$ improvement).
+- Verified deformable Kozeny–Carman & Holmes–Mow porosity feedback $K(J)$ with pore-collapse compaction guard ($J_{\min}=(1-\phi_0)/(1-\phi_{\min})$, finite even for $J < 0$), Ateshian–Weiss unimodular spatial push-forward $f(J)\hat{\mathbf{F}}\mathbf{K}_0\hat{\mathbf{F}}^T$ ($2.041\times$ uniaxial compression anisotropy), 12-sweep cyclic Jacobi 3×3 eigensolver (`1.38e-16` f64 / `7.24e-08` f32), and monolithic 3×3 Darcy–Brinkman PCG symmetry (`8.75e-16` f64) via `vault/prototypes/cycle96_anisotropic_porous_proto.nim`.
+- Audited Cartograph: no duplicate widgets exist; Build Slice 25 will extend `universal-rheology3d-nim` (v1.6.0), `universal-pbf-fluid3d-nim` (v1.10.0), and `universal-fluid-coupling3d-nim` (v1.8.0).
+
+### Next: Cycle 97 (Slot 1 — Build Slice 25 Research)
+- Research **Frictional Heating at Solid–Solid Contacts (Blok/Charron heat partitioning)** coupled into `applyCoupledThermalImplicitPcg` (companion slice for Build Slice 25), verifying mechanical-to-thermal energy conservation ($\Delta E_{\text{mech}} + \Delta E_{\text{therm}} = 0$) across Rigid–Rigid, Rigid–Soft, Rigid–Articulation, and Soft–Articulation contacts.
