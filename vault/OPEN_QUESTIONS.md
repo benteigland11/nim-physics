@@ -652,3 +652,13 @@ Verified in `084-slice21-build-results.md`:
 1. **Dynamic Contact-Angle Hysteresis & Thermocapillary Wetting:** Advancing/receding contact-angle hysteresis (`thetaAdv > thetaRec`), Cox–Voinov velocity-dependent contact angle, and temperature-dependent `sigma0(T)` / `thetaEq(T)` coupling.
 2. **Heterogeneous Dynamic Thermal Boundaries & Conjugate Solid–Solid Conduction:** Extending per-sample `k_b, h_b, q''_b` to dynamic rigid/soft/articulation boundary surfaces and direct solid–solid contact thermal conductance.
 3. **Anisotropic Porous Media & Deformable Porosity Feedback:** Permeability tensor `K(J)` coupled to local soft-body volumetric strain `J = det(F)` (poroelastic consolidation / sponge squeezing).
+
+## Done: Cycle 92 (Slot 0) — Dynamic Contact-Angle Hysteresis, Cox–Voinov & Thermocapillary Wetting (`093-dynamic-wetting-hysteresis-cox-voinov-thermocapillary.md`)
+
+- Proved via Divergence Theorem and verified empirically (`vault/prototypes/cycle92_dynamic_wetting_proto.nim`) that geometric `g1` clips apparent contact angles at `90°` (`-60°` at `150°`) at `h=2 dx`, and wetted-wall subtraction still clips at `102°`.
+- Derived and verified unified velocity-regularized hysteresis (`thetaRec <= thetaEq <= thetaAdv`, scale `uHys`), Cox–Voinov dynamic contact angle (`theta_d^3 = theta_hys^3 + 9*Lambda*Ca` with Landau–Levich clamp), unconditionally passive secant damping (`strictlyMono=true` up to `gamma=500` vs explicit explosion `-223.5 m/s`), and thermocapillary wetting (`sigma(T)` + `thetaEq(T)` + Brzoska critical threshold).
+- Verified `0.877%` Furmidge retention across hydrophilic `[30°,70°]`, mixed `[50°,110°]`, and hydrophobic `[100°,150°]` windows, `0.88%` thermocapillary accuracy across all thermal modes, and exact Galilean & dynamic-wall momentum conservation (`0.000e+00`) in `f64` & `f32`.
+- Audited Cartograph: planned Build Slice 24 upgrades for `universal-rheology3d-nim` (`v1.4.0 -> v1.5.0`), `universal-pbf-fluid3d-nim` (`v1.8.0 -> v1.9.0`), and `universal-fluid-coupling3d-nim` (`v1.6.0 -> v1.7.0`).
+
+### Next: Cycle 93 (Slot 1 — Build Slice 24 Research)
+- Research **Heterogeneous Dynamic Thermal Boundaries & Conjugate Solid–Solid Contact Conduction** (extending per-sample `k_b, h_b, q''_b` to dynamic rigid/soft/articulation boundary samples and direct solid–solid thermal contact conductance) and/or **Anisotropic Porous Media & Deformable Porosity Feedback `K(J)`**.
