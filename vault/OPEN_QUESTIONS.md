@@ -605,3 +605,13 @@ Verified in `084-slice21-build-results.md`:
 ### Next: Cycle 86 (Slot 2 — Build Slice 22 Pre-Flight Spec Freeze)
 - Audit live `rheology.nim`, `pbf_solver.nim`, and `multiphysics_world.nim` for integration traps across Note 085 (multi-phase thermal & Hu–Adams interfacial CSS Marangoni) + Note 086 (monolithic Darcy–Brinkman, two-way porous rigid drag, and multi-phase capillary/Marangoni/buoyancy CFL).
 - Freeze exact public APIs, scratch buffers, `MPT-1..2`, `IM-1..3`, `DB-1..3`, `CFL-1` invariant gates, and Cartograph upgrade specs for Cycle 87 (Slot 3) implementation.
+
+## Done: Cycle 86 (Slot 2) — Build Slice 22 Pre-Flight Spec Freeze (`087-slice22-preflight.md`)
+
+- Audited live `rheology.nim`, `pbf_solver.nim`, `multiphysics_world.nim`, and `src/nim_physics.nim`; caught 18 integration traps (live free-surface CSS blind to immersed liquid–liquid interfaces: droplet `sum|F_live| = 0`; mass-weighted CSS `64.61%` Laplace error at 10:1 density ratio; mass-scaled fluid–solid CSS wall reaction; factor-2/per-phase colour-gradient coexistence; `hasActiveMarangoni()` requires `sigmaT != 0`; SPH-volume definition; `FluidPhaseDef` zero-initialised thermal defaults; disabled thermal phase is an insulator; single scalar wall conductivity; `liquidFrac = 1` for non-latent phases; Darcy skipped when no rheology is active; `scratch.rho` vs phase rest density in `alpha_D`; operator splitting `33.6%/42.6%`; per-body `N_B`; parallel output aliasing and three separate CFL implementations).
+- Combined prototype `vault/prototypes/cycle86_slice22_preflight_proto.nim` run for `f64`/`f32`, ARC/ORC (identical output): Hu–Adams interfacial Laplace `11.50%` at both density ratios; live multi-phase slab L2 `1.1551e-05` (`f64`) / `6.2490e-04` (`f32`); mixed latent `|dH|/H` `1.576e-15` / `2.084e-08`; monolithic Brinkman `0.067%`/`0.310%`; porous drag `|dP| <= 1.526e-15` (`f64`); CFL `nSub` parity `[3, 2, 4, 2, 1]`; combined T7 `ser == T1 == T4 == T8` bitwise with `0` allocs.
+- Froze Slice 22 APIs, scratch buffers, substep ordering, gates `MPT-1..2`, `IM-1..3`, `DB-1..3`, `CFL-1`, `REG-1`, `DET-1`, and Cartograph upgrades.
+- Deferred: per-side/per-wall `staticBoundaryConductivity` (single scalar today).
+
+### Next: Cycle 87 (Slot 3 — Build Slice 22 Implementation)
+- Implement Note 087 frozen spec in `rheology.nim`, `pbf_solver.nim`, `multiphysics_world.nim`; add `tests/test_slice22.nim` with gates `MPT-1..2`, `IM-1..3`, `DB-1..3`, `CFL-1`, `REG-1`, `DET-1`; run full `nimble test`; Cartograph validate + checkin `universal-rheology3d-nim` v1.3.0, `universal-pbf-fluid3d-nim` v1.7.0, `universal-fluid-coupling3d-nim` v1.5.0; write `088-slice22-build-results.md`. Tidy up first, then commit locally (no push).
