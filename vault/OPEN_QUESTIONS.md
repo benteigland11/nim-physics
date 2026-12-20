@@ -593,3 +593,15 @@ Verified in `084-slice21-build-results.md`:
 
 ### Next: Cycle 85 (Slot 1 — Build Slice 22 Research Part B)
 - Research & prototype **Mushy-Zone / Porous-Media Carman–Kozeny Darcy–Brinkman Drag** (implicit momentum damping in solidifying alloys + two-way porous drag on dynamic solids) and **Thermal / Capillary / Buoyancy / Darcy Adaptive CFL Controller** integration into `computeCflSubsteps`.
+
+## Done: Cycle 85 (Slot 1) — Mushy-Zone Carman–Kozeny Darcy–Brinkman Drag & Multi-Physics Adaptive CFL (`086-mushy-darcy-brinkman-and-multiphysics-cfl.md`)
+
+- Derived and empirically verified cancellation-free Citardauq Backward-Euler Darcy–Forchheimer solver (`implicit_resid <= 8.33e-16` f64 / `4.80e-07` f32, terminal velocity `relErr = 1.368e-15` f64 / `8.395e-07` f32) and Brent–Voller–Reid Carman–Kozeny mushy-zone arrest ($A_{\text{mush}} = 1.6\times 10^6$, `f32` finite up to $A_{\text{mush}} = 10^8$).
+- Caught and fixed a **19.9%–42.6% operator-splitting error** in Darcy–Brinkman channel flow by embedding $+\Delta t\,\alpha_D$ monolithically into the implicit viscosity PCG diagonal (`0.033%–0.447%` 1D $L_2$, `9.08%–10.00%` vs `26.6%–33.4%` 3D SPH, fewer `f32` PCG iterations, zero CFL penalty).
+- Verified momentum- and angular-momentum-conserving two-way porous fluid–rigid drag (sequential GS and parallel-safe count-scaled Jacobi: `|dP| <= 7.12e-14`, `|dL| <= 7.44e-15` f64, `dE <= 0` even at $m_f = 5 M_B, \Delta t\alpha_D = 100$).
+- Verified Brackbill–Morris capillary / Marangoni / buoyancy adaptive CFL (`max|eta|/eta0 = 1.039` vs `6.225e+18` advective-only blowup, identical `nSub` across `f64`/`f32`).
+- Audited Cartograph: planned Slice 22 upgrades for `universal-rheology3d-nim` (`v1.3.0`), `universal-pbf-fluid3d-nim` (`v1.7.0`), and `universal-fluid-coupling3d-nim` (`v1.5.0`).
+
+### Next: Cycle 86 (Slot 2 — Build Slice 22 Pre-Flight Spec Freeze)
+- Audit live `rheology.nim`, `pbf_solver.nim`, and `multiphysics_world.nim` for integration traps across Note 085 (multi-phase thermal & Hu–Adams interfacial CSS Marangoni) + Note 086 (monolithic Darcy–Brinkman, two-way porous rigid drag, and multi-phase capillary/Marangoni/buoyancy CFL).
+- Freeze exact public APIs, scratch buffers, `MPT-1..2`, `IM-1..3`, `DB-1..3`, `CFL-1` invariant gates, and Cartograph upgrade specs for Cycle 87 (Slot 3) implementation.
