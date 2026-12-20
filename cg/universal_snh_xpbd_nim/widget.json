@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-snh-xpbd-nim",
     "name": "Snh Xpbd",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "domain": "universal",
     "tags": [
       "xpbd",
@@ -12,7 +12,7 @@
       "simulation"
     ]
   },
-  "description": "Generic T: SomeFloat Coupled 2x2 Block Stable Neo-Hookean XPBD tetrahedral elasticity solver (Macklin & Mueller 2021) with Kuhn 5-tet box mesh builder and inversion recovery.",
+  "description": "Generic T: SomeFloat Coupled 2x2 Block Stable Neo-Hookean XPBD tetrahedral elasticity solver (Macklin & Mueller 2021) with Kuhn 5-tet box mesh builder and inversion recovery. Includes thermal softening invStiffScale, thresholded f32-safe scale-normalized 2x2 determinant, and evalSnhRefEnergy (Slice 26).",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -20,7 +20,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-18T03:44:52.096196+00:00",
+    "validated_at": "2026-12-20T22:16:18.769777+00:00",
     "runtime": "nim 2.4.4"
   }
 }

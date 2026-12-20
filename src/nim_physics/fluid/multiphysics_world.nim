@@ -76,6 +76,8 @@ type
     enableSolidContactConduction*: bool  ## Default: false (Slice 24: conjugate solid-solid thermal contact conduction)
     solidContactThermal*: ThermalContactModel[T] ## Default: tccNone (Slice 24)
     frictionHeating*: FrictionHeatModel[T]       ## Default: fhpNone (Slice 25: solid-solid frictional heating)
+    radAmbientTemp*: T                           ## Default: 300 K (Slice 26: gray-body enclosure ambient temp)
+    solidThermalPicardIters*: int                ## Default: 48 (Slice 26: nonlinear Picard iters for radiation/softening)
 
   DynThermalSample*[T: SomeFloat] = object
     ## Slice 24: optional per-sample heterogeneous dynamic boundary thermal properties.
@@ -91,9 +93,10 @@ type
     impulse*: T            ## Accumulated normal impulse (N*s) over the soft substeps
     frictionEnergyJ*: T    ## Slice 25: accumulated frictional heat (J)
     sweepSpeedA*, sweepSpeedB*: T ## Tangential sweep speeds (m/s) for soft (A) and rigid (B)
+    muEff*: T              ## Slice 26: effective pair friction coefficient for Archard wear
 
   SolidThermalEdge*[T: SomeFloat] = object
-    ## Slice 24/25: canonical pair-aggregated solid-solid thermal contact edge.
+    ## Slice 24/25/26: canonical pair-aggregated solid-solid thermal contact edge.
     kindA*, kindB*: uint8
     ownA*, subA*, ownB*, subB*: int32
     nodeA*, nodeB*: int32  ## thermal DOF index, -1 = isothermal (Dirichlet) solid
@@ -104,6 +107,15 @@ type
     eA*, eB*: T            ## Effective thermal effusivities (W*sqrt(s)/(m^2*K))
     frictionEnergyJ*: T    ## Net pair frictional dissipation (J)
     sweepSpeedA*, sweepSpeedB*: T ## Energy-weighted tangential sweep speeds (m/s)
+    muEff*: T              ## Slice 26: energy-weighted effective friction coefficient
+
+  SolidRadiativeEdge*[T: SomeFloat] = object
+    ## Slice 26: symmetrized Gebhart-Oppenheim gray-body radiative exchange edge.
+    kindA*, kindB*: uint8
+    ownA*, subA*, ownB*, subB*: int32
+    wRad*: T               ## Symmetric exchange area W_ij >= 0 (m^2)
+    nodeA*, nodeB*: int32  ## Resolved thermal DOF index, -1 = isothermal (Dirichlet) solid
+    tA*, tB*: T            ## Resolved surface temperatures (K)
 
   RaWarmEntry*[T: SomeFloat] = object
     artIdx*, linkIdx*, rBindIdx*: int32
@@ -158,6 +170,12 @@ type
     heatSourceW*: T        ## Slice 24: internal heat source Q_s (W) for finite-capacity solids (default 0)
     volumetricHeatCapacity*: T ## Slice 25: rho*c_p (J/(m^3*K)); derives effusivity if thermalEffusivity <= 0
     thermalEffusivity*: T      ## Slice 25: e = sqrt(k*rho*c_p) (W*sqrt(s)/(m^2*K))
+    radAmbientExchange*: T     ## Slice 26: open-enclosure ambient exchange area w_{a,i} >= 0 (m^2)
+    frictionModel*: ThermalFrictionModel[T]   ## Slice 26: temperature-dependent mu(T_int)
+    softeningModel*: ThermalSofteningModel[T] ## Slice 26: soft-body thermal softening phi(T)
+    wearCoeff*: T              ## Slice 26: dimensionless Archard wear coefficient K >= 0
+    hardness0*: T              ## Slice 26: reference indentation hardness H_0 (Pa)
+    wearVolume*: T             ## Slice 26: passive cumulative Archard wear volume (m^3)
 
   MultiPhysicsCoupler*[T: SomeFloat] = object
     cfg*: MultiPhysicsConfig[T]
@@ -265,6 +283,13 @@ type
     solidThermalEdges*: seq[SolidThermalEdge[T]]
     denseToRigidBind: seq[int32]
     lastSubDt*: T
+    # Slice 26: Gray-body radiative enclosure edges & soft-body discrete enthalpy scratch
+    solidRadiativeEdges*: seq[SolidRadiativeEdge[T]]
+    softRefStrainEnergy*: seq[T]
+    thermSolidSoftW0: seq[T]
+    thermSolidPhi0: seq[T]
+    thermSolidBaseDiag: seq[T]
+    thermRadEdgeDtG: seq[T]
 
 proc defaultMultiPhysicsConfig*[T: SomeFloat](): MultiPhysicsConfig[T] =
   MultiPhysicsConfig[T](
@@ -306,6 +331,8 @@ proc defaultMultiPhysicsConfig*[T: SomeFloat](): MultiPhysicsConfig[T] =
     enableSolidContactConduction: false,
     solidContactThermal: defaultThermalContactModel[T](),
     frictionHeating: defaultFrictionHeatModel[T](),
+    radAmbientTemp: T(300),
+    solidThermalPicardIters: 48,
   )
 
 proc initMultiPhysicsCoupler*[T: SomeFloat](
@@ -493,6 +520,110 @@ proc hasAnyEnabledSolidThermal*[T: SomeFloat](c: MultiPhysicsCoupler[T]): bool {
     for st in arr:
       if st.enabled: return true
   false
+
+proc hasAnyThermalFriction*[T: SomeFloat](c: MultiPhysicsCoupler[T]): bool {.inline.} =
+  ## True if any registered enabled solid has an active temperature-dependent friction model.
+  for st in c.rigidThermal:
+    if st.enabled and st.frictionModel.kind != tfmNone: return true
+  for st in c.softThermal:
+    if st.enabled and st.frictionModel.kind != tfmNone: return true
+  for arr in c.artLinkThermal:
+    for st in arr:
+      if st.enabled and st.frictionModel.kind != tfmNone: return true
+  false
+
+proc hasAnyThermalSoftening*[T: SomeFloat](c: MultiPhysicsCoupler[T]): bool {.inline.} =
+  ## True if any registered enabled soft body has an active thermal softening model.
+  for st in c.softThermal:
+    if st.enabled and st.softeningModel.kind != tsmNone: return true
+  false
+
+proc hasAnySolidRadiation*[T: SomeFloat](c: MultiPhysicsCoupler[T]): bool {.inline.} =
+  ## True if any gray-body radiative edge or ambient radiative exchange area is active.
+  if c.solidRadiativeEdges.len > 0:
+    return true
+  for st in c.rigidThermal:
+    if st.enabled and st.radAmbientExchange > T(0): return true
+  for st in c.softThermal:
+    if st.enabled and st.radAmbientExchange > T(0): return true
+  for arr in c.artLinkThermal:
+    for st in arr:
+      if st.enabled and st.radAmbientExchange > T(0): return true
+  false
+
+proc hasAnyArchardWear*[T: SomeFloat](c: MultiPhysicsCoupler[T]): bool {.inline.} =
+  ## True if any registered solid has active passive Archard wear telemetry.
+  for st in c.rigidThermal:
+    if st.wearCoeff > T(0) and st.hardness0 > T(0): return true
+  for st in c.softThermal:
+    if st.wearCoeff > T(0) and st.hardness0 > T(0): return true
+  for arr in c.artLinkThermal:
+    for st in arr:
+      if st.wearCoeff > T(0) and st.hardness0 > T(0): return true
+  false
+
+proc updateSoftRefStrainEnergies*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T]; softs: openArray[SoftBody[T]]
+) =
+  ## Updates pre-allocated reference SNH strain energy W_0(F) for soft bodies with thermal softening.
+  let ns = softs.len
+  if c.softRefStrainEnergy.len < ns:
+    c.softRefStrainEnergy.setLen(ns)
+  for s in 0 ..< ns:
+    if s < c.softThermal.len and c.softThermal[s].enabled and c.softThermal[s].softeningModel.kind != tsmNone:
+      c.softRefStrainEnergy[s] = evalSoftBodyRefStrainEnergy(softs[s])
+    else:
+      c.softRefStrainEnergy[s] = T(0)
+
+proc setRadiativeEnclosure*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  surfaces: openArray[tuple[kind: uint8, own, sub: int32]];
+  areas: openArray[T];
+  emissivity: openArray[T];
+  rawF: openArray[T];
+  closedEnclosure: bool;
+  maxSinkhornIters: int = 200;
+  sinkhornTol: float64 = 1e-13;
+): bool =
+  ## Projects raw view factors via Sinkhorn-Knopp, builds the symmetrized Gebhart-Oppenheim
+  ## gray-body exchange matrix W & ambient vector w_a, populates solidRadiativeEdges,
+  ## and assigns radAmbientExchange on each participating SolidThermalState.
+  let n = surfaces.len
+  c.solidRadiativeEdges.setLen(0)
+  if n == 0:
+    return true
+  if areas.len < n or emissivity.len < n or rawF.len < n * n:
+    return false
+  var symS: seq[T]
+  discard projectSymmetricViewFactors(areas, rawF, n, closedEnclosure, symS, maxSinkhornIters, sinkhornTol)
+  var wMat, wAmb: seq[T]
+  if not buildGrayBodyExchangeMatrix(areas, emissivity, symS, n, wMat, wAmb):
+    return false
+  for i in 0 ..< n:
+    let s = surfaces[i]
+    let o = int(s.own)
+    if s.kind == MpKindRigid:
+      if o >= 0 and o < c.rigidThermal.len:
+        c.rigidThermal[o].radAmbientExchange = wAmb[i]
+    elif s.kind == MpKindSoft:
+      if o >= 0 and o < c.softThermal.len:
+        c.softThermal[o].radAmbientExchange = wAmb[i]
+    else:
+      let l = int(s.sub)
+      if o >= 0 and o < c.artLinkThermal.len and l >= 0 and l < c.artLinkThermal[o].len:
+        c.artLinkThermal[o][l].radAmbientExchange = wAmb[i]
+  for i in 0 ..< n:
+    for j in (i + 1) ..< n:
+      let wij = wMat[i * n + j]
+      if wij > T(0):
+        c.solidRadiativeEdges.add(SolidRadiativeEdge[T](
+          kindA: surfaces[i].kind, ownA: surfaces[i].own, subA: surfaces[i].sub,
+          kindB: surfaces[j].kind, ownB: surfaces[j].own, subB: surfaces[j].sub,
+          wRad: wij,
+          nodeA: -1'i32, nodeB: -1'i32,
+          tA: T(0), tB: T(0),
+        ))
+  true
 
 proc setRigidBoundaryThermalSample*[T: SomeFloat](
   c: var MultiPhysicsCoupler[T]; rigidBindIdx, sampleIdx: int;
@@ -1280,7 +1411,24 @@ proc resolveRigidArtContacts*[T: SomeFloat](
         let mf = collideShapes(sim.shape, rXf, link.shape, linkXf)
         if mf.count > 0:
           let rest = max(sim.restitution, link.restitution)
-          let fric = sqrt(max(T(0), sim.friction * link.friction))
+          var fric = sqrt(max(T(0), sim.friction * link.friction))
+          block:
+            let hasR = rBindIdx < c.rigidThermal.len and c.rigidThermal[rBindIdx].enabled
+            let hasA = aIdx < c.artLinkThermal.len and lIdx < c.artLinkThermal[aIdx].len and c.artLinkThermal[aIdx][lIdx].enabled
+            if (hasR and c.rigidThermal[rBindIdx].frictionModel.kind != tfmNone) or
+               (hasA and c.artLinkThermal[aIdx][lIdx].frictionModel.kind != tfmNone):
+              let stR = if hasR: c.rigidThermal[rBindIdx] else: defaultSolidThermal[T]()
+              let stA = if hasA: c.artLinkThermal[aIdx][lIdx] else: defaultSolidThermal[T]()
+              let eR = if stR.thermalEffusivity > T(0): stR.thermalEffusivity
+                       elif stR.conductivity > T(0) and stR.volumetricHeatCapacity > T(0): sqrt(stR.conductivity * stR.volumetricHeatCapacity)
+                       else: T(0)
+              let eA = if stA.thermalEffusivity > T(0): stA.thermalEffusivity
+                       elif stA.conductivity > T(0) and stA.volumetricHeatCapacity > T(0): sqrt(stA.conductivity * stA.volumetricHeatCapacity)
+                       else: T(0)
+              fric = combineThermalFriction(
+                stR.frictionModel, sim.friction, stR.temp, eR, stR.conductivity,
+                stA.frictionModel, link.friction, stA.temp, eA, stA.conductivity,
+              )
           let invRotR = inverse(sim.rot)
           for pIdx in 0 ..< mf.count:
             let pt = (mf.points[pIdx].worldA + mf.points[pIdx].worldB) * T(0.5)
@@ -1549,12 +1697,30 @@ proc resolveSoftArtContacts*[T: SomeFloat](
       let linkXf = transform(arts[aIdx].qWorld[lIdx], xW.r) * link.colliderOffset
       let linkAabb = computeAabb(link.shape, linkXf)
       let rest = max(c.cfg.softArtRestitution, link.restitution)
-      let fric =
+      let baseFric =
         if c.cfg.softArtFriction > T(0) and link.friction > T(0):
           sqrt(c.cfg.softArtFriction * link.friction)
         else: T(0)
+      let hasArtTherm = aIdx < c.artLinkThermal.len and lIdx < c.artLinkThermal[aIdx].len and c.artLinkThermal[aIdx][lIdx].enabled
       for sIdx in 0 ..< ns:
         if softs[sIdx].localPos.len == 0: continue
+        var fric = baseFric
+        block:
+          let hasS = sIdx < c.softThermal.len and c.softThermal[sIdx].enabled
+          if (hasS and c.softThermal[sIdx].frictionModel.kind != tfmNone) or
+             (hasArtTherm and c.artLinkThermal[aIdx][lIdx].frictionModel.kind != tfmNone):
+            let stS = if hasS: c.softThermal[sIdx] else: defaultSolidThermal[T]()
+            let stA = if hasArtTherm: c.artLinkThermal[aIdx][lIdx] else: defaultSolidThermal[T]()
+            let eS = if stS.thermalEffusivity > T(0): stS.thermalEffusivity
+                     elif stS.conductivity > T(0) and stS.volumetricHeatCapacity > T(0): sqrt(stS.conductivity * stS.volumetricHeatCapacity)
+                     else: T(0)
+            let eA = if stA.thermalEffusivity > T(0): stA.thermalEffusivity
+                     elif stA.conductivity > T(0) and stA.volumetricHeatCapacity > T(0): sqrt(stA.conductivity * stA.volumetricHeatCapacity)
+                     else: T(0)
+            fric = combineThermalFriction(
+              stS.frictionModel, c.cfg.softArtFriction, stS.temp, eS, stS.conductivity,
+              stA.frictionModel, link.friction, stA.temp, eA, stA.conductivity,
+            )
         if not overlaps(linkAabb, c.softAabbs[sIdx]): continue
         let vRad = softs[sIdx].vertexRadius
         let orig = softs[sIdx].origin
@@ -3173,13 +3339,15 @@ func effectiveEffusivity[T: SomeFloat](st: SolidThermalState[T]): T {.inline.} =
 proc addSolidThermalEdge[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
   kindA: uint8; ownA, subA: int32; kindB: uint8; ownB, subB: int32;
-  forceN: T; frictionEnergyJ: T = T(0); sweepSpeedA: T = T(0); sweepSpeedB: T = T(0)
+  forceN: T; frictionEnergyJ: T = T(0); sweepSpeedA: T = T(0); sweepSpeedB: T = T(0);
+  muEff: T = T(0)
 ) =
   var e = SolidThermalEdge[T](
     kindA: kindA, ownA: ownA, subA: subA,
     kindB: kindB, ownB: ownB, subB: subB,
     forceN: forceN, frictionEnergyJ: frictionEnergyJ,
     sweepSpeedA: sweepSpeedA, sweepSpeedB: sweepSpeedB,
+    muEff: muEff,
   )
   let doSwap = (kindB < kindA) or (kindB == kindA and (ownB < ownA or (ownB == ownA and subB < subA)))
   if doSwap:
@@ -3188,6 +3356,7 @@ proc addSolidThermalEdge[T: SomeFloat](
       kindB: kindA, ownB: ownA, subB: subA,
       forceN: forceN, frictionEnergyJ: frictionEnergyJ,
       sweepSpeedA: sweepSpeedB, sweepSpeedB: sweepSpeedA,
+      muEff: muEff,
     )
   c.solidThermalEdges.add(e)
 
@@ -3264,7 +3433,7 @@ proc gatherSolidThermalEdges*[T: SomeFloat](
     if jSum > T(0) or cc.frictionEnergyJ != T(0):
       c.addSolidThermalEdge(
         MpKindRigid, int32(rA), 0'i32, MpKindRigid, int32(rB), 0'i32,
-        jSum / hRigid, cc.frictionEnergyJ, vA, vB
+        jSum / hRigid, cc.frictionEnergyJ, vA, vB, cc.friction
       )
 
   # Rigid-Soft
@@ -3273,7 +3442,7 @@ proc gatherSolidThermalEdges*[T: SomeFloat](
     if rB < 0 or (sc.impulse <= T(0) and sc.frictionEnergyJ == T(0)): continue
     c.addSolidThermalEdge(
       MpKindSoft, sc.softIdx, 0'i32, MpKindRigid, int32(rB), 0'i32,
-      sc.impulse / subDt, sc.frictionEnergyJ, sc.sweepSpeedA, sc.sweepSpeedB
+      sc.impulse / subDt, sc.frictionEnergyJ, sc.sweepSpeedA, sc.sweepSpeedB, sc.muEff
     )
 
   # Rigid-Art
@@ -3281,7 +3450,7 @@ proc gatherSolidThermalEdges*[T: SomeFloat](
     if rc.jnAcc <= T(0) and rc.frictionEnergyJ == T(0): continue
     c.addSolidThermalEdge(
       MpKindRigid, rc.rBindIdx, 0'i32, MpKindArt, rc.artIdx, rc.linkIdx,
-      rc.jnAcc / subDt, rc.frictionEnergyJ, rc.sweepSpeedA, rc.sweepSpeedB
+      rc.jnAcc / subDt, rc.frictionEnergyJ, rc.sweepSpeedA, rc.sweepSpeedB, rc.fric
     )
 
   # Soft-Art
@@ -3289,7 +3458,7 @@ proc gatherSolidThermalEdges*[T: SomeFloat](
     if sc.jnAcc <= T(0) and sc.frictionEnergyJ == T(0): continue
     c.addSolidThermalEdge(
       MpKindSoft, sc.softIdx, 0'i32, MpKindArt, sc.artIdx, sc.linkIdx,
-      sc.jnAcc / subDt, sc.frictionEnergyJ, sc.sweepSpeedA, sc.sweepSpeedB
+      sc.jnAcc / subDt, sc.frictionEnergyJ, sc.sweepSpeedA, sc.sweepSpeedB, sc.fric
     )
 
   # Zero-alloc insertion sort by canonical pair key
@@ -3315,9 +3484,11 @@ proc gatherSolidThermalEdges*[T: SomeFloat](
       if wSum > T(1e-24):
         c.solidThermalEdges[wIdx - 1].sweepSpeedA = (w0 * prev.sweepSpeedA + w1 * cur.sweepSpeedA) / wSum
         c.solidThermalEdges[wIdx - 1].sweepSpeedB = (w0 * prev.sweepSpeedB + w1 * cur.sweepSpeedB) / wSum
+        c.solidThermalEdges[wIdx - 1].muEff = (w0 * prev.muEff + w1 * cur.muEff) / wSum
       else:
         c.solidThermalEdges[wIdx - 1].sweepSpeedA = max(prev.sweepSpeedA, cur.sweepSpeedA)
         c.solidThermalEdges[wIdx - 1].sweepSpeedB = max(prev.sweepSpeedB, cur.sweepSpeedB)
+        c.solidThermalEdges[wIdx - 1].muEff = max(prev.muEff, cur.muEff)
     else:
       if wIdx != rd: c.solidThermalEdges[wIdx] = c.solidThermalEdges[rd]
       inc wIdx
@@ -3339,6 +3510,28 @@ proc gatherSolidThermalEdges*[T: SomeFloat](
     else:
       e.conductance = T(0)
     c.solidThermalEdges[ei] = e
+    # Slice 26 (Trap 7): Zero-double-count passive Archard wear telemetry via Q_fric / mu_eff
+    const wearEps = when T is float32: T(1e-12) else: T(1e-24)
+    if e.frictionEnergyJ > wearEps and e.muEff > T(1e-12):
+      let fnSlip = e.frictionEnergyJ / e.muEff
+      template accumWear(kind: uint8; own, sub: int32) =
+        let o = int(own)
+        if kind == MpKindRigid:
+          if o >= 0 and o < c.rigidThermal.len and c.rigidThermal[o].wearCoeff > T(0) and c.rigidThermal[o].hardness0 > T(0):
+            let phiW = evalStiffnessScale(c.rigidThermal[o].softeningModel, c.rigidThermal[o].temp)
+            c.rigidThermal[o].wearVolume += evalArchardWearVolume(c.rigidThermal[o].wearCoeff, fnSlip, c.rigidThermal[o].hardness0, phiW)
+        elif kind == MpKindSoft:
+          if o >= 0 and o < c.softThermal.len and c.softThermal[o].wearCoeff > T(0) and c.softThermal[o].hardness0 > T(0):
+            let phiW = evalStiffnessScale(c.softThermal[o].softeningModel, c.softThermal[o].temp)
+            c.softThermal[o].wearVolume += evalArchardWearVolume(c.softThermal[o].wearCoeff, fnSlip, c.softThermal[o].hardness0, phiW)
+        else:
+          let l = int(sub)
+          if o >= 0 and o < c.artLinkThermal.len and l >= 0 and l < c.artLinkThermal[o].len and
+             c.artLinkThermal[o][l].wearCoeff > T(0) and c.artLinkThermal[o][l].hardness0 > T(0):
+            let phiW = evalStiffnessScale(c.artLinkThermal[o][l].softeningModel, c.artLinkThermal[o][l].temp)
+            c.artLinkThermal[o][l].wearVolume += evalArchardWearVolume(c.artLinkThermal[o][l].wearCoeff, fnSlip, c.artLinkThermal[o][l].hardness0, phiW)
+      accumWear(e.kindA, e.ownA, e.subA)
+      accumWear(e.kindB, e.ownB, e.subB)
 
 proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
@@ -3356,15 +3549,17 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   let nfRaw = f.pos.len
   let fluidThermal = nfRaw > 0 and f.hasActiveThermal()
   let hasFricHeat = c.cfg.enableSolidThermalCoupling and c.cfg.frictionHeating.kind != fhpNone
+  let hasSolidRad = c.cfg.enableSolidThermalCoupling and c.hasAnySolidRadiation()
+  let hasSoftSoften = c.cfg.enableSolidThermalCoupling and c.hasAnyThermalSoftening()
   let solidDry = c.cfg.enableSolidThermalCoupling and
-    (c.cfg.enableSolidContactConduction or hasFricHeat or c.hasAnyEnabledSolidThermal())
+    (c.cfg.enableSolidContactConduction or hasFricHeat or hasSolidRad or hasSoftSoften or c.hasAnyEnabledSolidThermal())
   if subDt <= T(0):
     return 0
   if not fluidThermal:
-    # Slice 24/25 dry mode (nf == 0 or fluid thermal inactive): solid-only monolithic solve
+    # Slice 24/25/26 dry mode (nf == 0 or fluid thermal inactive): solid-only monolithic solve
     if not solidDry:
       return 0
-  elif not c.cfg.enableSolidThermalCoupling or (dbCount == 0 and not (c.cfg.enableSolidContactConduction or hasFricHeat)):
+  elif not c.cfg.enableSolidThermalCoupling or (dbCount == 0 and not (c.cfg.enableSolidContactConduction or hasFricHeat or hasSolidRad or hasSoftSoften)):
     return applyThermalImplicitPcg(f, subDt, useSlab, pool)
   let nf = if fluidThermal: nfRaw else: 0
   let useContactEdges = c.cfg.enableSolidThermalCoupling and
@@ -3416,7 +3611,10 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
     c.thermSolidZ.setLen(nNodes); c.thermSolidP.setLen(nNodes)
     c.thermSolidAp.setLen(nNodes); c.thermSolidTStar.setLen(nNodes)
     c.thermSolidT0.setLen(nNodes); c.thermSolidC.setLen(nNodes)
+    c.thermSolidSoftW0.setLen(nNodes); c.thermSolidPhi0.setLen(nNodes)
+    c.thermSolidBaseDiag.setLen(nNodes)
 
+  var hasSoftEnthalpy = false
   for idx in 0 ..< nNodes:
     let kind = c.thermSolidKind[idx]
     let own = int(c.thermSolidOwn[idx])
@@ -3428,6 +3626,34 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
     c.thermSolidT0[idx] = st.temp
     c.thermSolidTStar[idx] = st.temp
     c.thermSolidC[idx] = st.heatCapacity
+    if kind == MpKindSoft and st.softeningModel.kind != tsmNone and own < c.softRefStrainEnergy.len and c.softRefStrainEnergy[own] > T(0):
+      c.thermSolidSoftW0[idx] = c.softRefStrainEnergy[own]
+      c.thermSolidPhi0[idx] = evalStiffnessScale(st.softeningModel, st.temp)
+      hasSoftEnthalpy = true
+    else:
+      c.thermSolidSoftW0[idx] = T(0)
+      c.thermSolidPhi0[idx] = T(1)
+
+  # Resolve node indices on solidThermalEdges (handles step 0 cleanly) and solidRadiativeEdges
+  if useContactEdges:
+    for ei in 0 ..< c.solidThermalEdges.len:
+      let e = c.solidThermalEdges[ei]
+      let pA = solidThermalProps(c, e.kindA, e.ownA, e.subA)
+      let pB = solidThermalProps(c, e.kindB, e.ownB, e.subB)
+      c.solidThermalEdges[ei].nodeA = if pA.enabled and pA.cap > T(0): solidThermalNodeOf(c, e.kindA, e.ownA, e.subA) else: -1'i32
+      c.solidThermalEdges[ei].nodeB = if pB.enabled and pB.cap > T(0): solidThermalNodeOf(c, e.kindB, e.ownB, e.subB) else: -1'i32
+  if hasSolidRad:
+    let nRad = c.solidRadiativeEdges.len
+    if c.thermRadEdgeDtG.len < nRad:
+      c.thermRadEdgeDtG.setLen(nRad)
+    for ei in 0 ..< nRad:
+      let e = c.solidRadiativeEdges[ei]
+      let pA = solidThermalProps(c, e.kindA, e.ownA, e.subA)
+      let pB = solidThermalProps(c, e.kindB, e.ownB, e.subB)
+      c.solidRadiativeEdges[ei].nodeA = if pA.enabled and pA.cap > T(0): solidThermalNodeOf(c, e.kindA, e.ownA, e.subA) else: -1'i32
+      c.solidRadiativeEdges[ei].nodeB = if pB.enabled and pB.cap > T(0): solidThermalNodeOf(c, e.kindB, e.ownB, e.subB) else: -1'i32
+      c.solidRadiativeEdges[ei].tA = pA.temp
+      c.solidRadiativeEdges[ei].tB = pB.temp
 
   var hasLatent = false
   if f.isMultiphase and f.phases.len > 0:
@@ -3479,11 +3705,15 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   if hasSurfBc and f.scratch.surfDelta.len < nf:
     f.ensureSurfaceScratch(nf)
   let hasRad = f.hasActiveRadiation()
-  let needsPicard = hasLatent or hasRad
+  let hasSolidNonlinear = hasSolidRad or hasSoftEnthalpy
+  let needsPicard = hasLatent or hasRad or hasSolidNonlinear
   let maxPicard =
-    if hasRad: max(16, f.cfg.thermalPicardIters)
+    if hasSolidNonlinear: max(max(16, c.cfg.solidThermalPicardIters), f.cfg.thermalPicardIters)
+    elif hasRad: max(16, f.cfg.thermalPicardIters)
     elif hasLatent: max(1, f.cfg.thermalPicardIters)
     else: 1
+  let sigmaSB = T(StefanBoltzmannSigma)
+  let tRadAmb = if c.cfg.radAmbientTemp > T(0): c.cfg.radAmbientTemp else: T(300)
   let maxIters = max(1, f.cfg.thermalMaxIters)
   let rTol = if f.cfg.thermalTol > T(0): f.cfg.thermalTol else: (when T is float32: T(1e-6) else: T(1e-12))
 
@@ -3574,13 +3804,69 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
       elif kindQ == MpKindSoft: c.softThermal[ownQ].heatSourceW
       else: c.artLinkThermal[ownQ][subQ].heatSourceW
 
+  template solidRadAmbient(k: int): T =
+    block:
+      let kindR = c.thermSolidKind[k]
+      let ownR = int(c.thermSolidOwn[k])
+      let subR = int(c.thermSolidSub[k])
+      if kindR == MpKindRigid: c.rigidThermal[ownR].radAmbientExchange
+      elif kindR == MpKindSoft: c.softThermal[ownR].radAmbientExchange
+      else: c.artLinkThermal[ownR][subR].radAmbientExchange
+
   var totalIters = 0
   for pic in 0 ..< maxPicard:
     for k in 0 ..< nNodes:
-      c.thermSolidDiag[k] = c.thermSolidC[k]
-      c.thermSolidB[k] = -c.thermSolidC[k] * (c.thermSolidTStar[k] - c.thermSolidT0[k])
+      let cK = c.thermSolidC[k]
+      let tK = c.thermSolidTStar[k]
+      var dBase = cK
+      var bK = -cK * (tK - c.thermSolidT0[k])
+      if hasSoftEnthalpy and c.thermSolidSoftW0[k] > T(0):
+        let ownS = int(c.thermSolidOwn[k])
+        let sm = c.softThermal[ownS].softeningModel
+        let w0 = c.thermSolidSoftW0[k]
+        let phiK = evalStiffnessScale(sm, tK)
+        let dPhiK = evalStiffnessDeriv(sm, tK)
+        dBase = max(cK + dPhiK * w0, T(0.5) * cK)
+        bK -= (phiK - c.thermSolidPhi0[k]) * w0
       let qsK = solidHeatSource(k)
-      if qsK != T(0): c.thermSolidB[k] += subDt * qsK
+      if qsK != T(0): bK += subDt * qsK
+      if hasSolidRad:
+        let wAmbK = solidRadAmbient(k)
+        if wAmbK > T(0):
+          bK -= subDt * sigmaSB * wAmbK * diffT4Factored(tK, tRadAmb)
+          dBase += subDt * T(4) * sigmaSB * wAmbK * tK * tK * tK
+      c.thermSolidBaseDiag[k] = dBase
+      c.thermSolidDiag[k] = dBase
+      c.thermSolidB[k] = bK
+
+    if hasSolidRad:
+      for ei in 0 ..< c.solidRadiativeEdges.len:
+        let e = c.solidRadiativeEdges[ei]
+        if e.wRad <= T(0):
+          c.thermRadEdgeDtG[ei] = T(0)
+          continue
+        let nA = int(e.nodeA); let nB = int(e.nodeB)
+        let tA = if nA >= 0: c.thermSolidTStar[nA] else: e.tA
+        let tB = if nB >= 0: c.thermSolidTStar[nB] else: e.tB
+        let flux = subDt * sigmaSB * e.wRad * diffT4Factored(tA, tB)
+        if nA >= 0 and nB >= 0:
+          let tMax = max(tA, tB)
+          let dtGr = subDt * T(4) * sigmaSB * e.wRad * tMax * tMax * tMax
+          c.thermRadEdgeDtG[ei] = dtGr
+          c.thermSolidDiag[nA] += dtGr; c.thermSolidDiag[nB] += dtGr
+          c.thermSolidB[nA] -= flux; c.thermSolidB[nB] += flux
+        elif nA >= 0:
+          let dtGr = subDt * T(4) * sigmaSB * e.wRad * tA * tA * tA
+          c.thermRadEdgeDtG[ei] = dtGr
+          c.thermSolidDiag[nA] += dtGr
+          c.thermSolidB[nA] -= flux
+        elif nB >= 0:
+          let dtGr = subDt * T(4) * sigmaSB * e.wRad * tB * tB * tB
+          c.thermRadEdgeDtG[ei] = dtGr
+          c.thermSolidDiag[nB] += dtGr
+          c.thermSolidB[nB] += flux
+        else:
+          c.thermRadEdgeDtG[ei] = T(0)
 
     if useContactEdges:
       for ei in 0 ..< c.solidThermalEdges.len:
@@ -3718,6 +4004,18 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
       f.scratch.thermDiag[i] = max(dAcc, T(1e-30))
       f.scratch.thermB[i] = bAcc
 
+    if hasSolidNonlinear:
+      var maxRelRes = T(0)
+      for k in 0 ..< nNodes:
+        let scale = max(c.thermSolidDiag[k] * max(max(abs(c.thermSolidTStar[k]), abs(c.thermSolidT0[k])), T(1)), T(1e-30))
+        let rel = abs(c.thermSolidB[k]) / scale
+        if rel > maxRelRes: maxRelRes = rel
+      for i in 0 ..< nf:
+        let scale = max(f.scratch.thermDiag[i] * max(max(abs(f.scratch.thermTStar[i]), abs(f.temp[i])), T(1)), T(1e-30))
+        let rel = abs(f.scratch.thermB[i]) / scale
+        if rel > maxRelRes: maxRelRes = rel
+      if maxRelRes <= (when T is float32: T(1e-6) else: T(1e-14)):
+        break
     let bNorm = sqrt(coupledThermDot(f.scratch.thermB, f.scratch.thermB, c.thermSolidB, c.thermSolidB))
     if bNorm <= T(1e-30): break
     let tolAbs = rTol * max(bNorm, T(1e-12))
@@ -3740,7 +4038,20 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
     while it < maxIters:
       let rNorm = sqrt(coupledThermDot(f.scratch.thermR, f.scratch.thermR, c.thermSolidR, c.thermSolidR))
       if rNorm <= tolAbs: break
-      for k in 0 ..< nNodes: c.thermSolidAp[k] = c.thermSolidC[k] * c.thermSolidP[k]
+      for k in 0 ..< nNodes: c.thermSolidAp[k] = c.thermSolidBaseDiag[k] * c.thermSolidP[k]
+      if hasSolidRad:
+        for ei in 0 ..< c.solidRadiativeEdges.len:
+          let dtGr = c.thermRadEdgeDtG[ei]
+          if dtGr <= T(0): continue
+          let e = c.solidRadiativeEdges[ei]
+          let nA = int(e.nodeA); let nB = int(e.nodeB)
+          if nA >= 0 and nB >= 0:
+            let fVal = dtGr * (c.thermSolidP[nA] - c.thermSolidP[nB])
+            c.thermSolidAp[nA] += fVal; c.thermSolidAp[nB] -= fVal
+          elif nA >= 0:
+            c.thermSolidAp[nA] += dtGr * c.thermSolidP[nA]
+          elif nB >= 0:
+            c.thermSolidAp[nB] += dtGr * c.thermSolidP[nB]
       if useContactEdges:
         for ei in 0 ..< c.solidThermalEdges.len:
           let e = c.solidThermalEdges[ei]
@@ -3872,15 +4183,24 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
       inc it
     totalIters += it
 
+    var damp = T(1)
+    if hasSolidNonlinear:
+      for k in 0 ..< nNodes:
+        let dtk = c.thermSolidDt[k]
+        if dtk < T(0):
+          let maxDrop = T(0.5) * max(c.thermSolidTStar[k], T(1e-6))
+          if -dtk > maxDrop:
+            damp = min(damp, maxDrop / (-dtk))
+
     var maxRelDt = T(0)
     for i in 0 ..< nf:
-      let dti = f.scratch.thermDt[i]
+      let dti = if damp < T(1): damp * f.scratch.thermDt[i] else: f.scratch.thermDt[i]
       let tNew = f.scratch.thermTStar[i] + dti
       f.scratch.thermTStar[i] = tNew
       let rel = abs(dti) / max(abs(tNew), T(1))
       if rel > maxRelDt: maxRelDt = rel
     for k in 0 ..< nNodes:
-      let dtk = c.thermSolidDt[k]
+      let dtk = if damp < T(1): damp * c.thermSolidDt[k] else: c.thermSolidDt[k]
       let tNew = c.thermSolidTStar[k] + dtk
       c.thermSolidTStar[k] = tNew
       let rel = abs(dtk) / max(abs(tNew), T(1))
@@ -3892,7 +4212,7 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
         let hStar = enthalpyFromTemp(tp, f.scratch.thermTStar[i])
         f.scratch.thermHCur[i] = hStar
         f.scratch.thermCeFF[i] = evalEnthalpyState(tp, hStar).dH_dT
-      if maxRelDt <= (when T is float32: T(1e-5) else: T(1e-10)):
+      if not hasSolidNonlinear and maxRelDt <= (when T is float32: T(1e-5) else: T(1e-10)):
         break
 
   # Conservative pairwise & surface flux enthalpy/energy update at converged T*
@@ -4015,9 +4335,10 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
             c.thermSolidB[nA] += beta * qTot
           if nB >= 0:
             c.thermSolidB[nB] += (T(1) - beta) * qTot
-  for k in 0 ..< nNodes:
-    let qsK = solidHeatSource(k)
-    c.thermSolidTStar[k] = c.thermSolidT0[k] + (c.thermSolidB[k] + subDt * qsK) / max(c.thermSolidC[k], T(1e-30))
+  if not hasSolidNonlinear:
+    for k in 0 ..< nNodes:
+      let qsK = solidHeatSource(k)
+      c.thermSolidTStar[k] = c.thermSolidT0[k] + (c.thermSolidB[k] + subDt * qsK) / max(c.thermSolidC[k], T(1e-30))
 
   # Commit converged fluid & solid thermal states
   for i in 0 ..< nf:
@@ -4736,6 +5057,49 @@ proc applyPorousArtDarcyDrag*[T: SomeFloat](
             arts[a].applyImpulseFullTree(l, impL)
 
 
+
+type
+  SoftRigidFricCtx[T: SomeFloat] = object
+    coupler: ptr MultiPhysicsCoupler[T]
+    softIdx: int32
+
+proc mpRigidPairFrictionCb[T: SomeFloat](
+  ia, ib: int32; muA, muB: T; userPtr: pointer
+): T {.nimcall, gcsafe.} =
+  let c = cast[ptr MultiPhysicsCoupler[T]](userPtr)
+  let rA = if ia >= 0 and int(ia) < c[].denseToRigidBind.len: int(c[].denseToRigidBind[ia]) else: -1
+  let rB = if ib >= 0 and int(ib) < c[].denseToRigidBind.len: int(c[].denseToRigidBind[ib]) else: -1
+  let hasA = rA >= 0 and rA < c[].rigidThermal.len and c[].rigidThermal[rA].enabled
+  let hasB = rB >= 0 and rB < c[].rigidThermal.len and c[].rigidThermal[rB].enabled
+  if (hasA and c[].rigidThermal[rA].frictionModel.kind != tfmNone) or
+     (hasB and c[].rigidThermal[rB].frictionModel.kind != tfmNone):
+    let stA = if hasA: c[].rigidThermal[rA] else: defaultSolidThermal[T]()
+    let stB = if hasB: c[].rigidThermal[rB] else: defaultSolidThermal[T]()
+    return combineThermalFriction(
+      stA.frictionModel, muA, stA.temp, effectiveEffusivity(stA), stA.conductivity,
+      stB.frictionModel, muB, stB.temp, effectiveEffusivity(stB), stB.conductivity,
+    )
+  sqrt(max(T(0), muA * muB))
+
+proc mpSoftRigidPairFrictionCb[T: SomeFloat](
+  rigidDenseIdx: int32; softMu, rigidMu: T; userPtr: pointer
+): T {.nimcall, gcsafe.} =
+  let ctx = cast[ptr SoftRigidFricCtx[T]](userPtr)
+  let c = ctx[].coupler
+  let sIdx = int(ctx[].softIdx)
+  let rIdx = if rigidDenseIdx >= 0 and int(rigidDenseIdx) < c[].denseToRigidBind.len: int(c[].denseToRigidBind[rigidDenseIdx]) else: -1
+  let hasS = sIdx >= 0 and sIdx < c[].softThermal.len and c[].softThermal[sIdx].enabled
+  let hasR = rIdx >= 0 and rIdx < c[].rigidThermal.len and c[].rigidThermal[rIdx].enabled
+  if (hasS and c[].softThermal[sIdx].frictionModel.kind != tfmNone) or
+     (hasR and c[].rigidThermal[rIdx].frictionModel.kind != tfmNone):
+    let stS = if hasS: c[].softThermal[sIdx] else: defaultSolidThermal[T]()
+    let stR = if hasR: c[].rigidThermal[rIdx] else: defaultSolidThermal[T]()
+    return combineThermalFriction(
+      stS.frictionModel, softMu, stS.temp, effectiveEffusivity(stS), stS.conductivity,
+      stR.frictionModel, rigidMu, stR.temp, effectiveEffusivity(stR), stR.conductivity,
+    )
+  min(softMu, rigidMu)
+
 proc stepMultiPhysicsImpl[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
   f: var PbfFluidSystem[T];
@@ -4874,17 +5238,52 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
 
   for sub in 0 ..< nSub:
     # 1. Advance Rigid, Soft, and Articulation by subDt (Arch B lockstep)
-    w.step(subDt)
+    let useThermFric = c.hasAnyThermalFriction()
+    if useThermFric:
+      let nDense = w.arena.len
+      if c.denseToRigidBind.len < nDense: c.denseToRigidBind.setLen(nDense)
+      for d in 0 ..< nDense: c.denseToRigidBind[d] = -1'i32
+      for r in 0 ..< nr:
+        let d = w.arena.denseIndex(c.rigidBinds[r].handle)
+        if d >= 0 and d < nDense: c.denseToRigidBind[d] = int32(r)
+    let savedPairFric = w.pairFrictionOverride
+    let savedPairPtr = w.pairFrictionUserPtr
+    if useThermFric:
+      w.pairFrictionOverride = mpRigidPairFrictionCb[T]
+      w.pairFrictionUserPtr = addr c
+    try:
+      w.step(subDt)
+    finally:
+      w.pairFrictionOverride = savedPairFric
+      w.pairFrictionUserPtr = savedPairPtr
     c.lastSubDt = subDt
     let hasFricHeat = c.cfg.enableSolidThermalCoupling and c.cfg.frictionHeating.kind != fhpNone
-    let drainSr = c.cfg.enableSolidThermalCoupling and (c.cfg.enableSolidContactConduction or hasFricHeat)
+    let hasWear = c.hasAnyArchardWear()
+    let drainSr = (c.cfg.enableSolidThermalCoupling and (c.cfg.enableSolidContactConduction or hasFricHeat)) or hasWear
     if drainSr: c.srContacts.setLen(0)
     for s in 0 ..< ns:
+      var invPhi = T(1)
+      if s < c.softThermal.len and c.softThermal[s].enabled and c.softThermal[s].softeningModel.kind != tsmNone:
+        let phiS = evalStiffnessScale(c.softThermal[s].softeningModel, c.softThermal[s].temp)
+        invPhi = T(1) / max(phiS, T(1e-6))
       if c.cfg.enableRigidSoftContact:
-        stepSoftWithWorldZeroAlloc(softs[s], w, subDt, c.softRigidScratch, gravity)
+        if useThermFric:
+          var srCtx = SoftRigidFricCtx[T](coupler: addr c, softIdx: int32(s))
+          stepSoftWithWorldZeroAlloc(
+            softs[s], w, subDt, c.softRigidScratch, gravity,
+            invStiffScale = invPhi,
+            pairFrictionOverride = mpSoftRigidPairFrictionCb[T],
+            pairFrictionUserPtr = addr srCtx,
+          )
+        else:
+          stepSoftWithWorldZeroAlloc(
+            softs[s], w, subDt, c.softRigidScratch, gravity,
+            invStiffScale = invPhi,
+          )
         if drainSr and c.softRigidScratch.normalImpulse.len >= softs[s].invMass.len:
           # Drain this soft body's per-vertex impulses & frictional heat before shared scratch is overwritten
           let hasFricBuf = c.softRigidScratch.frictionEnergyJ.len >= softs[s].invMass.len
+          let hasMuBuf = c.softRigidScratch.penMu.len >= softs[s].invMass.len
           for vi in 0 ..< softs[s].invMass.len:
             let imp = c.softRigidScratch.normalImpulse[vi]
             let fE = if hasFricBuf: c.softRigidScratch.frictionEnergyJ[vi] else: T(0)
@@ -4895,12 +5294,13 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
               let pw = softs[s].origin + softs[s].localPos[vi]
               let vRigAtP = rSnap.linVel + cross(rSnap.angVel, pw - rSnap.pos)
               let spdB = length(vRigAtP)
+              let muV = if hasMuBuf: c.softRigidScratch.penMu[vi] else: T(0)
               c.srContacts.add(SoftRigidThermalContact[T](
                 softIdx: int32(s), rigidDense: int32(rSnap.denseIdx),
                 impulse: imp, frictionEnergyJ: fE,
-                sweepSpeedA: spdA, sweepSpeedB: spdB))
+                sweepSpeedA: spdA, sweepSpeedB: spdB, muEff: muV))
       else:
-        stepSoftBody(softs[s], subDt, gravity)
+        stepSoftBody(softs[s], subDt, gravity, invStiffScale = invPhi)
     for a in 0 ..< na:
       if c.cfg.useArtRk4:
         stepArticulationRk4ZeroAlloc(arts[a], gravity, subDt, c.artRk4Scratch[a])
@@ -5356,17 +5756,21 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
         dbVel = if dbCount > 0 and c.dbVel.len >= dbCount: cast[ptr UncheckedArray[Vec3[T]]](addr c.dbVel[0]) else: nil,
         computeWallVel = useWet and dbCount > 0 and f.hasActiveDynamicWetting(),
       )
+    let hasSolidRad = c.cfg.enableSolidThermalCoupling and c.hasAnySolidRadiation()
+    let hasSoftSoften = c.cfg.enableSolidThermalCoupling and c.hasAnyThermalSoftening()
     let contactTherm = c.cfg.enableSolidThermalCoupling and (c.cfg.enableSolidContactConduction or hasFricHeat)
-    if contactTherm:
+    if contactTherm or hasWear:
       c.gatherSolidThermalEdges(w, subDt)
+    if hasSoftSoften:
+      c.updateSoftRefStrainEnergies(softs)
     if nf > 0 and f.hasActiveThermal():
-      if c.cfg.enableSolidThermalCoupling and (dbCount > 0 or contactTherm):
+      if c.cfg.enableSolidThermalCoupling and (dbCount > 0 or contactTherm or hasSolidRad or hasSoftSoften):
         c.lastCoupledThermalIters = applyCoupledThermalImplicitPcg(c, f, subDt, dbCount, useSlab, pool)
         f.lastThermalIters = c.lastCoupledThermalIters
       else:
         f.lastThermalIters = applyThermalImplicitPcg(f, subDt, useSlab, pool)
         c.lastCoupledThermalIters = 0
-    elif c.cfg.enableSolidThermalCoupling and (contactTherm or c.hasAnyEnabledSolidThermal()) and c.hasAnyEnabledSolidThermal():
+    elif c.cfg.enableSolidThermalCoupling and (contactTherm or hasSolidRad or hasSoftSoften or c.hasAnyEnabledSolidThermal()) and c.hasAnyEnabledSolidThermal():
       # Slice 24 dry-mode solid thermal solve (nf == 0 or fluid thermal inactive)
       c.lastCoupledThermalIters = applyCoupledThermalImplicitPcg(c, f, subDt, dbCount, useSlab, pool)
       f.lastThermalIters = 0

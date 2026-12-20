@@ -1084,3 +1084,224 @@ proc stepImplicitSolidThermalNetworkWithFriction*[T: SomeFloat](
   stepImplicitSolidThermalNetwork(nodes, edges, dt, maxIters, tol)
   for i in 0 ..< n:
     nodes[i].heatSourceW = savedQ[i]
+
+# ==============================================================================
+# Build Slice 26: Monolithic SPD Gray-Body Radiative + Soft-Body Discrete
+# Enthalpy PCG, mu(T_int) & Passive Archard Wear Helpers
+# ==============================================================================
+
+const FcStefanBoltzmannSigma* = 5.670374419e-8
+
+type
+  FcRadiativeEdge*[T: SomeFloat] = object
+    nodeA*, nodeB*: int32
+    wRad*: T  ## Symmetric Gebhart-Oppenheim exchange area W_ij >= 0 (m^2)
+
+  FcThermalSofteningKind* = enum
+    fcTsmNone, fcTsmGlassLogSigmoid, fcTsmLinearClamped
+
+  FcThermalSofteningModel*[T: SomeFloat] = object
+    kind*: FcThermalSofteningKind
+    phiMin*, phiMax*, tGlass*, tempWidth*, tRef*, alphaE*: T
+
+func fcDiffT4Factored*[T: SomeFloat](ta, tb: T): T {.inline.} =
+  (ta - tb) * (ta + tb) * (ta * ta + tb * tb)
+
+func fcSafeSigmoid[T: SomeFloat](x: T): T {.inline.} =
+  let xc = clamp(x, T(-40), T(40))
+  if xc >= T(0):
+    let e = exp(-xc)
+    e / (T(1) + e)
+  else:
+    let e = exp(xc)
+    T(1) / (T(1) + e)
+
+func evalFcStiffnessScale*[T: SomeFloat](m: FcThermalSofteningModel[T]; temp: T): T =
+  if m.kind == fcTsmNone: return T(1)
+  let lo = max(m.phiMin, T(1e-6))
+  let hi = max(m.phiMax, lo)
+  case m.kind
+  of fcTsmNone: T(1)
+  of fcTsmGlassLogSigmoid:
+    let tw = max(m.tempWidth, T(1e-6))
+    let s = fcSafeSigmoid((temp - m.tGlass) / tw)
+    exp(ln(lo) + (ln(hi) - ln(lo)) * s)
+  of fcTsmLinearClamped:
+    clamp(T(1) - m.alphaE * (temp - m.tRef), lo, hi)
+
+func evalFcStiffnessDeriv*[T: SomeFloat](m: FcThermalSofteningModel[T]; temp: T): T =
+  if m.kind == fcTsmNone: return T(0)
+  let lo = max(m.phiMin, T(1e-6))
+  let hi = max(m.phiMax, lo)
+  case m.kind
+  of fcTsmNone: T(0)
+  of fcTsmGlassLogSigmoid:
+    let tw = max(m.tempWidth, T(1e-6))
+    let s = fcSafeSigmoid((temp - m.tGlass) / tw)
+    let phi = exp(ln(lo) + (ln(hi) - ln(lo)) * s)
+    -phi * (ln(hi) - ln(lo)) * s * (T(1) - s) / tw
+  of fcTsmLinearClamped:
+    let raw = T(1) - m.alphaE * (temp - m.tRef)
+    if raw <= lo or raw >= hi: T(0) else: -m.alphaE
+
+func evalFcArchardWearVolume*[T: SomeFloat](wearCoeff, frictionEnergyJ, muEff, hardness0, phiT: T): T {.inline.} =
+  if wearCoeff <= T(0) or frictionEnergyJ <= T(0) or muEff <= T(1e-12) or hardness0 <= T(0):
+    return T(0)
+  wearCoeff * (frictionEnergyJ / muEff) / max(hardness0 * max(phiT, T(1e-6)), T(1e-30))
+
+proc stepMonolithicRadiativeEnthalpyPcg*[T: SomeFloat](
+  nodes: var seq[FcSolidThermalNode[T]];
+  condEdges: openArray[FcSolidThermalEdge[T]];
+  radEdges: openArray[FcRadiativeEdge[T]];
+  radAmbW: openArray[T];
+  tAmb: T;
+  softModels: openArray[FcThermalSofteningModel[T]];
+  softW0: openArray[T];
+  dt: T;
+  maxPicard: int = 48;
+  maxPcgIters: int = 64;
+): tuple[picardIters: int, maxRelRes: T] =
+  ## Monolithic SPD Picard-PCG solver coupling linear contact conduction,
+  ## gray-body Gebhart-Oppenheim radiation (Symmetric Max-Tangent Majorant),
+  ## and energy-consistent soft-body thermal softening enthalpy (phi(T)-phi(T0))*W0.
+  let n = nodes.len
+  if n == 0 or dt <= T(0):
+    return (0, T(0))
+  let sigma = T(FcStefanBoltzmannSigma)
+  var t0 = newSeq[T](n)
+  var tStar = newSeq[T](n)
+  var phi0 = newSeq[T](n)
+  for i in 0 ..< n:
+    t0[i] = nodes[i].temperature
+    tStar[i] = nodes[i].temperature
+    phi0[i] = if i < softModels.len: evalFcStiffnessScale(softModels[i], t0[i]) else: T(1)
+  var baseDiag = newSeq[T](n)
+  var diag = newSeq[T](n)
+  var rhs = newSeq[T](n)
+  var deltaT = newSeq[T](n)
+  var r = newSeq[T](n)
+  var z = newSeq[T](n)
+  var p = newSeq[T](n)
+  var ap = newSeq[T](n)
+  var radDtG = newSeq[T](radEdges.len)
+  let picTol = when T is float32: T(1e-6) else: T(1e-13)
+  var picUsed = 0
+  var lastRel = T(0)
+
+  for pic in 0 ..< maxPicard:
+    picUsed = pic + 1
+    for i in 0 ..< n:
+      let cI = nodes[i].heatCapacity
+      if cI <= T(0):
+        baseDiag[i] = T(1); diag[i] = T(1); rhs[i] = T(0)
+        continue
+      let ti = tStar[i]
+      var dB = cI
+      var bI = -cI * (ti - t0[i]) + dt * nodes[i].heatSourceW
+      if i < softW0.len and softW0[i] > T(0) and i < softModels.len and softModels[i].kind != fcTsmNone:
+        let phiI = evalFcStiffnessScale(softModels[i], ti)
+        let dPhiI = evalFcStiffnessDeriv(softModels[i], ti)
+        dB = max(cI + dPhiI * softW0[i], T(0.5) * cI)
+        bI -= (phiI - phi0[i]) * softW0[i]
+      if i < radAmbW.len and radAmbW[i] > T(0):
+        bI -= dt * sigma * radAmbW[i] * fcDiffT4Factored(ti, tAmb)
+        dB += dt * T(4) * sigma * radAmbW[i] * ti * ti * ti
+      baseDiag[i] = dB
+      diag[i] = dB
+      rhs[i] = bI
+
+    for e in condEdges:
+      if e.conductance <= T(0): continue
+      let dtG = dt * e.conductance
+      let a = int(e.nodeA); let b = int(e.nodeB)
+      let flux = dtG * (tStar[a] - tStar[b])
+      if nodes[a].heatCapacity > T(0): diag[a] += dtG; rhs[a] -= flux
+      if nodes[b].heatCapacity > T(0): diag[b] += dtG; rhs[b] += flux
+
+    for ei in 0 ..< radEdges.len:
+      let e = radEdges[ei]
+      if e.wRad <= T(0): radDtG[ei] = T(0); continue
+      let a = int(e.nodeA); let b = int(e.nodeB)
+      let flux = dt * sigma * e.wRad * fcDiffT4Factored(tStar[a], tStar[b])
+      let dynA = nodes[a].heatCapacity > T(0)
+      let dynB = nodes[b].heatCapacity > T(0)
+      if dynA and dynB:
+        let tMax = max(tStar[a], tStar[b])
+        let dtGr = dt * T(4) * sigma * e.wRad * tMax * tMax * tMax
+        radDtG[ei] = dtGr
+        diag[a] += dtGr; diag[b] += dtGr
+        rhs[a] -= flux; rhs[b] += flux
+      elif dynA:
+        let dtGr = dt * T(4) * sigma * e.wRad * tStar[a] * tStar[a] * tStar[a]
+        radDtG[ei] = dtGr
+        diag[a] += dtGr; rhs[a] -= flux
+      elif dynB:
+        let dtGr = dt * T(4) * sigma * e.wRad * tStar[b] * tStar[b] * tStar[b]
+        radDtG[ei] = dtGr
+        diag[b] += dtGr; rhs[b] += flux
+      else:
+        radDtG[ei] = T(0)
+
+    lastRel = T(0)
+    for i in 0 ..< n:
+      if nodes[i].heatCapacity > T(0):
+        let rel = abs(rhs[i]) / max(diag[i] * max(max(abs(tStar[i]), abs(t0[i])), T(1)), T(1e-30))
+        if rel > lastRel: lastRel = rel
+    if lastRel <= picTol:
+      break
+
+    var rz = T(0)
+    for i in 0 ..< n:
+      deltaT[i] = T(0)
+      r[i] = rhs[i]
+      z[i] = if nodes[i].heatCapacity > T(0): r[i] / max(diag[i], T(1e-30)) else: T(0)
+      p[i] = z[i]
+      rz += r[i] * z[i]
+    for _ in 0 ..< maxPcgIters:
+      if rz <= T(1e-30): break
+      for i in 0 ..< n:
+        ap[i] = if nodes[i].heatCapacity > T(0): baseDiag[i] * p[i] else: T(0)
+      for e in condEdges:
+        if e.conductance <= T(0): continue
+        let dtG = dt * e.conductance
+        let a = int(e.nodeA); let b = int(e.nodeB)
+        if nodes[a].heatCapacity > T(0) and nodes[b].heatCapacity > T(0):
+          let dP = dtG * (p[a] - p[b]); ap[a] += dP; ap[b] -= dP
+        elif nodes[a].heatCapacity > T(0): ap[a] += dtG * p[a]
+        elif nodes[b].heatCapacity > T(0): ap[b] += dtG * p[b]
+      for ei in 0 ..< radEdges.len:
+        let dtGr = radDtG[ei]
+        if dtGr <= T(0): continue
+        let a = int(radEdges[ei].nodeA); let b = int(radEdges[ei].nodeB)
+        if nodes[a].heatCapacity > T(0) and nodes[b].heatCapacity > T(0):
+          let dP = dtGr * (p[a] - p[b]); ap[a] += dP; ap[b] -= dP
+        elif nodes[a].heatCapacity > T(0): ap[a] += dtGr * p[a]
+        elif nodes[b].heatCapacity > T(0): ap[b] += dtGr * p[b]
+      var pap = T(0)
+      for i in 0 ..< n: pap += p[i] * ap[i]
+      if pap <= T(1e-30): break
+      let alpha = rz / pap
+      var rzNew = T(0)
+      for i in 0 ..< n:
+        deltaT[i] += alpha * p[i]
+        r[i] -= alpha * ap[i]
+        z[i] = if nodes[i].heatCapacity > T(0): r[i] / max(diag[i], T(1e-30)) else: T(0)
+        rzNew += r[i] * z[i]
+      let beta = rzNew / rz
+      for i in 0 ..< n: p[i] = z[i] + beta * p[i]
+      rz = rzNew
+
+    var damp = T(1)
+    for i in 0 ..< n:
+      if nodes[i].heatCapacity > T(0) and deltaT[i] < T(0):
+        let maxDrop = T(0.5) * max(tStar[i], T(1e-6))
+        if -deltaT[i] > maxDrop:
+          damp = min(damp, maxDrop / (-deltaT[i]))
+    for i in 0 ..< n:
+      if nodes[i].heatCapacity > T(0):
+        tStar[i] += damp * deltaT[i]
+
+  for i in 0 ..< n:
+    if nodes[i].heatCapacity > T(0):
+      nodes[i].temperature = tStar[i]
+  (picUsed, lastRel)

@@ -153,11 +153,34 @@ func initTetElement*[T: SomeFloat](
     alphaH: T(1) / (lambdaEff * vol),
   )
 
+func evalSnhRefEnergy*[T: SomeFloat](
+  pos: openArray[Vec3[T]];
+  tets: openArray[TetElement[T]];
+  mu0, lambdaEff0, gamma: T;
+): T =
+  ## Reference Stable Neo-Hookean elastic strain energy W_0(F) at phi = 1, with W_0(I) = 0.
+  if mu0 <= T(0) or lambdaEff0 <= T(0):
+    return T(0)
+  let restShift = mu0 * (T(3) + mu0 / lambdaEff0)
+  var total = T(0)
+  for i in 0 ..< tets.len:
+    let tet = tets[i]
+    let x0 = pos[tet.v[0]]
+    let ds = mat3FromColumns(pos[tet.v[1]] - x0, pos[tet.v[2]] - x0, pos[tet.v[3]] - x0)
+    let f = ds * tet.dmInv
+    let fSq = lengthSq(f.c0) + lengthSq(f.c1) + lengthSq(f.c2)
+    let dH = determinant(f) - gamma
+    let eTet = T(0.5) * tet.restVol * (mu0 * fSq + lambdaEff0 * dH * dH - restShift)
+    if eTet > T(0):
+      total += eTet
+  total
+
 func solveSnhCoupled*[T: SomeFloat](
   pos: var openArray[Vec3[T]];
   invMass: openArray[T];
   tet: TetElement[T];
   gamma, dtSub: T;
+  invStiffScale: T = T(1);
 ) =
   let h2 = dtSub * dtSub
   let x0 = pos[tet.v[0]]
@@ -190,16 +213,35 @@ func solveSnhCoupled*[T: SomeFloat](
   let w2 = invMass[tet.v[2]]
   let w3 = invMass[tet.v[3]]
 
-  let a11 = w0 * lengthSq(gd0) + w1 * lengthSq(gd1) + w2 * lengthSq(gd2) + w3 * lengthSq(gd3) + tet.alphaD / h2
-  let a22 = w0 * lengthSq(gh0) + w1 * lengthSq(gh1) + w2 * lengthSq(gh2) + w3 * lengthSq(gh3) + tet.alphaH / h2
+  let aD = if invStiffScale == T(1): tet.alphaD else: tet.alphaD * invStiffScale
+  let aH = if invStiffScale == T(1): tet.alphaH else: tet.alphaH * invStiffScale
+  let a11 = w0 * lengthSq(gd0) + w1 * lengthSq(gd1) + w2 * lengthSq(gd2) + w3 * lengthSq(gd3) + aD / h2
+  let a22 = w0 * lengthSq(gh0) + w1 * lengthSq(gh1) + w2 * lengthSq(gh2) + w3 * lengthSq(gh3) + aH / h2
   let a12 = w0 * dot(gd0, gh0) + w1 * dot(gd1, gh1) + w2 * dot(gd2, gh2) + w3 * dot(gd3, gh3)
 
-  let det = a11 * a22 - a12 * a12
-  if det <= T(1e-30) or classify(det) in {fcNan, fcInf, fcNegInf}:
+  const ScaleThresh = when T is float32: T(1e15) else: T(1e140)
+  let maxDiag = max(a11, a22)
+  var dlD, dlH: T
+  if maxDiag > ScaleThresh:
+    let invS = T(1) / maxDiag
+    let a11n = a11 * invS
+    let a22n = a22 * invS
+    let a12n = a12 * invS
+    let detN = a11n * a22n - a12n * a12n
+    if detN <= T(1e-30) or classify(detN) in {fcNan, fcInf, fcNegInf}:
+      return
+    let invDetN = invS / detN
+    dlD = (-a22n * cD + a12n * cH) * invDetN
+    dlH = (a12n * cD - a11n * cH) * invDetN
+  else:
+    let det = a11 * a22 - a12 * a12
+    if det <= T(1e-30) or classify(det) in {fcNan, fcInf, fcNegInf}:
+      return
+    let invDet = T(1) / det
+    dlD = (-a22 * cD + a12 * cH) * invDet
+    dlH = (a12 * cD - a11 * cH) * invDet
+  if classify(dlD) in {fcNan, fcInf, fcNegInf} or classify(dlH) in {fcNan, fcInf, fcNegInf}:
     return
-  let invDet = T(1) / det
-  let dlD = (-a22 * cD + a12 * cH) * invDet
-  let dlH = (a12 * cD - a11 * cH) * invDet
 
   pos[tet.v[0]] = pos[tet.v[0]] + (gd0 * dlD + gh0 * dlH) * w0
   pos[tet.v[1]] = pos[tet.v[1]] + (gd1 * dlD + gh1 * dlH) * w1

@@ -266,3 +266,35 @@ suite "v1.6.0 Anisotropic Porous Media, Deformable K(J) & Frictional Heating":
     check sol32.u1.x > sol32.u1.y * 50.0'f32
     let (phiH, kH) = evalDeformablePermeabilityScale[float32](pfkHolmesMow, 0.6'f32, 0.35'f32, 2.0'f32, 1.5'f32)
     check phiH >= 9.9e-5'f32 and kH > 0.0'f32
+
+  test "Slice 26 gray-body radiation, view factors, Sinkhorn-Knopp, mu(T), phi(T) & Archard wear":
+    # Analytical parallel plates & mirror cavity
+    var wMat, wAmb: seq[float64]
+    check buildGrayBodyExchangeMatrix(@[1.0, 1.0], @[0.8, 0.4], @[0.0, 1.0, 1.0, 0.0], 2, wMat, wAmb)
+    check abs(wMat[1] - 1.0 / (1.0 / 0.8 + 1.0 / 0.4 - 1.0)) < 1e-13
+    # Howell C-11 + C-14 unit cube closure
+    let fOpp = viewFactorParallelRectangles(1.0, 1.0, 1.0)
+    let fAdj = viewFactorPerpRectangles(1.0, 1.0, 1.0)
+    check abs(fOpp + 4.0 * fAdj - 1.0) < 1e-13
+    # Howell C-41 reciprocity
+    let f12 = viewFactorCoaxialDisks(0.5, 1.2, 0.8)
+    let f21 = viewFactorCoaxialDisks(1.2, 0.5, 0.8)
+    check abs(0.25 * f12 - 1.44 * f21) < 1e-13
+    # Sinkhorn-Knopp zero preservation
+    var symS: seq[float64]
+    let sk = projectSymmetricViewFactors(@[1.0, 2.0, 1.5], @[0.0, 0.6, 0.45, 0.28, 0.0, 0.75, 0.32, 0.65, 0.0], 3, true, symS)
+    check sk.maxClosureErr <= 1e-13
+    check symS[0] == 0.0 and symS[4] == 0.0 and symS[8] == 0.0
+    check diffT4Factored(300.0, 300.001) == -diffT4Factored(300.001, 300.0)
+    # Note 102 mu(T), phi(T), T_int, Archard wear (f64 & f32)
+    let fm = ThermalFrictionModel[float64](kind: tfmSigmoidFade, muHigh: 0.15, tTrans: 450.0, tempWidth: 30.0, muMax: 2.0)
+    check evalThermalFriction(fm, 0.8, 300.0) > evalThermalFriction(fm, 0.8, 600.0)
+    let tInt = evalInterfaceTemp(300.0, 265.0, 14000.0, 2100.0, 50.0, 2.2)
+    check tInt > 290.0 and tInt < 300.0
+    let sm = ThermalSofteningModel[float64](kind: tsmGlassLogSigmoid, phiMin: 0.01, phiMax: 1.0, tGlass: 350.0, tempWidth: 12.0)
+    check evalStiffnessScale(sm, 300.0) > evalStiffnessScale(sm, 450.0)
+    check evalStiffnessDeriv(sm, 350.0) < 0.0
+    check evalArchardWearVolume(1e-4, 100.0, 1e7, 0.1) > evalArchardWearVolume(1e-4, 100.0, 1e7, 1.0) * 9.0
+    let fOpp32 = viewFactorParallelRectangles(1.0'f32, 1.0'f32, 1.0'f32)
+    let fAdj32 = viewFactorPerpRectangles(1.0'f32, 1.0'f32, 1.0'f32)
+    check abs(fOpp32 + 4.0'f32 * fAdj32 - 1.0'f32) < 1e-6'f32

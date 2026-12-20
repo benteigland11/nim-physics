@@ -96,6 +96,7 @@ proc solveStableNeoHookeanCoupled*[T: SomeFloat](
   invMass: openArray[T];
   tet: TetRest[T];
   gamma, dtSub: T;
+  invStiffScale: T = T(1);
 ) {.inline.} =
   ## Coupled 2x2 Block XPBD for Stable Neo-Hookean elasticity (Macklin & Mueller 2021 §3.2).
   ## Simultaneously solves deviatoric `C_D = ||F||_F` and hydrostatic `C_H = det(F) - gamma`,
@@ -135,16 +136,35 @@ proc solveStableNeoHookeanCoupled*[T: SomeFloat](
   let w2 = invMass[tet.v[2]]
   let w3 = invMass[tet.v[3]]
 
-  let a11 = w0 * lengthSq(gd0) + w1 * lengthSq(gd1) + w2 * lengthSq(gd2) + w3 * lengthSq(gd3) + tet.alphaD / h2
-  let a22 = w0 * lengthSq(gh0) + w1 * lengthSq(gh1) + w2 * lengthSq(gh2) + w3 * lengthSq(gh3) + tet.alphaH / h2
+  let aD = if invStiffScale == T(1): tet.alphaD else: tet.alphaD * invStiffScale
+  let aH = if invStiffScale == T(1): tet.alphaH else: tet.alphaH * invStiffScale
+  let a11 = w0 * lengthSq(gd0) + w1 * lengthSq(gd1) + w2 * lengthSq(gd2) + w3 * lengthSq(gd3) + aD / h2
+  let a22 = w0 * lengthSq(gh0) + w1 * lengthSq(gh1) + w2 * lengthSq(gh2) + w3 * lengthSq(gh3) + aH / h2
   let a12 = w0 * dot(gd0, gh0) + w1 * dot(gd1, gh1) + w2 * dot(gd2, gh2) + w3 * dot(gd3, gh3)
 
-  let det = a11 * a22 - a12 * a12
-  if det <= T(1e-30) or not isFinite(det):
+  const ScaleThresh = when T is float32: T(1e15) else: T(1e140)
+  let maxDiag = max(a11, a22)
+  var dlD, dlH: T
+  if maxDiag > ScaleThresh:
+    let invS = T(1) / maxDiag
+    let a11n = a11 * invS
+    let a22n = a22 * invS
+    let a12n = a12 * invS
+    let detN = a11n * a22n - a12n * a12n
+    if detN <= T(1e-30) or not isFinite(detN):
+      return
+    let invDetN = invS / detN
+    dlD = (-a22n * cD + a12n * cH) * invDetN
+    dlH = (a12n * cD - a11n * cH) * invDetN
+  else:
+    let det = a11 * a22 - a12 * a12
+    if det <= T(1e-30) or not isFinite(det):
+      return
+    let invDet = T(1) / det
+    dlD = (-a22 * cD + a12 * cH) * invDet
+    dlH = (a12 * cD - a11 * cH) * invDet
+  if not (isFinite(dlD) and isFinite(dlH)):
     return
-  let invDet = T(1) / det
-  let dlD = (-a22 * cD + a12 * cH) * invDet
-  let dlH = (a12 * cD - a11 * cH) * invDet
 
   pos[tet.v[0]] = pos[tet.v[0]] + (gd0 * dlD + gh0 * dlH) * w0
   pos[tet.v[1]] = pos[tet.v[1]] + (gd1 * dlD + gh1 * dlH) * w1

@@ -350,3 +350,28 @@ func hashSoftBody*[T: SomeFloat](sb: SoftBody[T]): uint64 =
   for v in sb.vel:
     sh.update(v)
   sh.finish()
+
+func evalSoftBodyRefStrainEnergy*[T: SomeFloat](sb: SoftBody[T]): T =
+  ## Reference Stable Neo-Hookean elastic strain energy W_0(F) at phi = 1, with W_0(I) = 0.
+  let mu0 = sb.snhMu
+  let lam0 = sb.snhLambda
+  let gamma = sb.snhGamma
+  if mu0 <= T(0) or lam0 <= T(0):
+    return T(0)
+  let restShift = mu0 * (T(3) + mu0 / lam0)
+  var total = T(0)
+  for i in 0 ..< sb.tets.len:
+    let tet = sb.tets[i]
+    let x0 = sb.localPos[tet.v[0]]
+    let ds = mat3FromColumns(
+      sb.localPos[tet.v[1]] - x0,
+      sb.localPos[tet.v[2]] - x0,
+      sb.localPos[tet.v[3]] - x0,
+    )
+    let f = ds * tet.dmInv
+    let fSq = lengthSq(f.col(0)) + lengthSq(f.col(1)) + lengthSq(f.col(2))
+    let dH = determinant(f) - gamma
+    let eTet = T(0.5) * tet.restVol * (mu0 * fSq + lam0 * dH * dH - restShift)
+    if eTet > T(0):
+      total += eTet
+  total

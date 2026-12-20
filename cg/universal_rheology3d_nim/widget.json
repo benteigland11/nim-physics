@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-rheology3d-nim",
     "name": "Rheology3D",
-    "version": "1.6.0",
+    "version": "1.7.0",
     "domain": "universal",
     "tags": [
       "rheology",
@@ -13,7 +13,7 @@
       "3d-simulation"
     ]
   },
-  "description": "Pure-Nim, zero-dependency generic 3D viscoplasticity, granular rheology, thermal-phase, interfacial CSS, Darcy-Brinkman, multi-physics CFL, TL-CSS wetting, heterogeneous Robin/Neumann thermal walls, anisotropic SPD Knupp-Lage porous media, deformable K(J) porosity feedback, and Blok/Charron frictional heat partitioning math library over float32/float64.",
+  "description": "Pure-Nim, zero-dependency generic 3D viscoplasticity, granular rheology, thermal-phase, interfacial CSS, Darcy-Brinkman, multi-physics CFL, TL-CSS wetting, heterogeneous Robin/Neumann thermal walls, anisotropic SPD Knupp-Lage porous media, deformable K(J) porosity feedback, and Blok/Charron frictional heat partitioning math library over float32/float64. Includes Gebhart-Oppenheim gray-body radiative exchange, Howell C-41/C-11/C-14 view factors, Sinkhorn-Knopp projection, mu(T_int), phi(T), and Archard wear kernels (Slice 26).",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -21,7 +21,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-20T17:12:31.512181+00:00",
+    "validated_at": "2026-12-20T22:16:36.680515+00:00",
     "runtime": "nim 2.4.4"
   }
 }

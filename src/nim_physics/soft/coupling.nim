@@ -237,6 +237,9 @@ proc stepSoftWithWorldZeroAlloc*[T: SomeFloat](
   gravity: Vec3[T] = defaultEarthGravity[T]();
   cfg: SoftSolverConfig[T] = defaultSoftSolverConfig[T]();
   restitution: T = T(0.1);
+  invStiffScale: T = T(1);
+  pairFrictionOverride: proc(rigidDenseIdx: int32; softMu, rigidMu: T; userPtr: pointer): T {.nimcall, gcsafe.} = nil;
+  pairFrictionUserPtr: pointer = nil;
 ) =
   ## Advances `sb` by `dt` with two-way rigid-soft coupling against `PhysicsWorld[T]`
   ## using pre-allocated `scratch` buffers (0.00 steady-state heap allocations/step).
@@ -323,10 +326,14 @@ proc stepSoftWithWorldZeroAlloc*[T: SomeFloat](
 
     # 2. Interleaved elasticity + rigid contact projection
     for _ in 0 ..< passes:
-      solveConstraintsOnce(sb, h, cfg.useDihedralBend)
+      solveConstraintsOnce(sb, h, cfg.useDihedralBend, invStiffScale)
       for ri in 0 ..< scratch.rigids.len:
         let xf = transform(scratch.rigids[ri].rot, scratch.rigids[ri].pos)
-        let mu = min(cfg.friction, scratch.rigids[ri].friction)
+        let mu =
+          if pairFrictionOverride != nil:
+            pairFrictionOverride(int32(scratch.rigids[ri].denseIdx), cfg.friction, scratch.rigids[ri].friction, pairFrictionUserPtr)
+          else:
+            min(cfg.friction, scratch.rigids[ri].friction)
         for i in 0 ..< n:
           if sb.invMass[i] <= T(0):
             continue
@@ -371,7 +378,11 @@ proc stepSoftWithWorldZeroAlloc*[T: SomeFloat](
       if ri >= 0 and scratch.rigids[ri].isDynamic and sb.invMass[i] > T(0):
         let pw = sb.origin + sb.localPos[i]
         let rest = max(restitution, scratch.rigids[ri].restitution)
-        let mu = min(cfg.friction, scratch.rigids[ri].friction)
+        let mu =
+          if pairFrictionOverride != nil:
+            pairFrictionOverride(int32(scratch.rigids[ri].denseIdx), cfg.friction, scratch.rigids[ri].friction, pairFrictionUserPtr)
+          else:
+            min(cfg.friction, scratch.rigids[ri].friction)
         let oldLin = scratch.rigids[ri].linVel
         let oldAng = scratch.rigids[ri].angVel
         let vSoftPre = sb.vel[i]
@@ -420,8 +431,14 @@ proc stepSoftWithWorld*[T: SomeFloat](
   gravity: Vec3[T] = defaultEarthGravity[T]();
   cfg: SoftSolverConfig[T] = defaultSoftSolverConfig[T]();
   restitution: T = T(0.1);
+  invStiffScale: T = T(1);
+  pairFrictionOverride: proc(rigidDenseIdx: int32; softMu, rigidMu: T; userPtr: pointer): T {.nimcall, gcsafe.} = nil;
+  pairFrictionUserPtr: pointer = nil;
 ) =
   ## Advances `sb` by `dt` with two-way rigid-soft coupling against `PhysicsWorld[T]`.
   ## Backward-compatible wrapper around `stepSoftWithWorldZeroAlloc`.
   var scratch: SoftRigidScratch[T]
-  stepSoftWithWorldZeroAlloc(sb, w, dt, scratch, gravity, cfg, restitution)
+  stepSoftWithWorldZeroAlloc(
+    sb, w, dt, scratch, gravity, cfg, restitution,
+    invStiffScale, pairFrictionOverride, pairFrictionUserPtr,
+  )

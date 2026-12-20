@@ -5,7 +5,7 @@
 ## operations as `solveStableNeoHookeanCoupled` in `constraints.nim` so
 ## Wide-4 SIMD SNH is 100% bitwise-identical to colored scalar SNH.
 
-import ../math/[vec3, mat3, simd4]
+import ../math/[scalar, vec3, mat3, simd4]
 import ../parallel/hypergraph_color
 import ./constraints
 
@@ -71,6 +71,7 @@ proc solveTetChunkWide4*[T: SomeFloat](
   invMass: openArray[T];
   w: TetRestWide4[T];
   gamma, h: T;
+  invStiffScale: T = T(1);
 ) {.inline.} =
   let h2 = splat4(h * h)
   let gammaV = splat4(gamma)
@@ -114,15 +115,55 @@ proc solveTetChunkWide4*[T: SomeFloat](
   let w2 = set4(invMass[w.v2[0]], invMass[w.v2[1]], invMass[w.v2[2]], invMass[w.v2[3]])
   let w3 = set4(invMass[w.v3[0]], invMass[w.v3[1]], invMass[w.v3[2]], invMass[w.v3[3]])
 
-  let a11 = w0 * lengthSq4(gd0) + w1 * lengthSq4(gd1) + w2 * lengthSq4(gd2) + w3 * lengthSq4(gd3) + w.alphaD / h2
-  let a22 = w0 * lengthSq4(gh0) + w1 * lengthSq4(gh1) + w2 * lengthSq4(gh2) + w3 * lengthSq4(gh3) + w.alphaH / h2
+  let aD = if invStiffScale == T(1): w.alphaD else: w.alphaD * splat4(invStiffScale)
+  let aH = if invStiffScale == T(1): w.alphaH else: w.alphaH * splat4(invStiffScale)
+  let a11 = w0 * lengthSq4(gd0) + w1 * lengthSq4(gd1) + w2 * lengthSq4(gd2) + w3 * lengthSq4(gd3) + aD / h2
+  let a22 = w0 * lengthSq4(gh0) + w1 * lengthSq4(gh1) + w2 * lengthSq4(gh2) + w3 * lengthSq4(gh3) + aH / h2
   let a12 = w0 * dot4(gd0, gh0) + w1 * dot4(gd1, gh1) + w2 * dot4(gd2, gh2) + w3 * dot4(gd3, gh3)
 
-  let det = a11 * a22 - a12 * a12
-  let detMask = cmpGt4(det, detEps)
-  let invDet = maskZero4(detMask, oneV / select4(detMask, det, oneV))
-  let dlD = (neg4(a22) * cD + a12 * cH) * invDet
-  let dlH = (a12 * cD - a11 * cH) * invDet
+  const ScaleThresh = when T is float32: T(1e15) else: T(1e140)
+  let maxDiagArr = unpack4(max4(a11, a22))
+  var dlD, dlH: Float4[T]
+  if maxDiagArr[0] > ScaleThresh or maxDiagArr[1] > ScaleThresh or
+     maxDiagArr[2] > ScaleThresh or maxDiagArr[3] > ScaleThresh:
+    let a11Arr = unpack4(a11)
+    let a22Arr = unpack4(a22)
+    let a12Arr = unpack4(a12)
+    let cDArr = unpack4(cD)
+    let cHArr = unpack4(cH)
+    var dlDArr, dlHArr: array[4, T]
+    for lane in 0 ..< 4:
+      let md = maxDiagArr[lane]
+      if md > ScaleThresh:
+        let invS = T(1) / md
+        let a11n = a11Arr[lane] * invS
+        let a22n = a22Arr[lane] * invS
+        let a12n = a12Arr[lane] * invS
+        let detN = a11n * a22n - a12n * a12n
+        if detN > T(1e-30) and isFinite(detN):
+          let invDetN = invS / detN
+          let d0 = (-a22n * cDArr[lane] + a12n * cHArr[lane]) * invDetN
+          let d1 = (a12n * cDArr[lane] - a11n * cHArr[lane]) * invDetN
+          if isFinite(d0) and isFinite(d1):
+            dlDArr[lane] = d0
+            dlHArr[lane] = d1
+      else:
+        let detL = a11Arr[lane] * a22Arr[lane] - a12Arr[lane] * a12Arr[lane]
+        if detL > T(1e-30) and isFinite(detL):
+          let invDetL = T(1) / detL
+          let d0 = (-a22Arr[lane] * cDArr[lane] + a12Arr[lane] * cHArr[lane]) * invDetL
+          let d1 = (a12Arr[lane] * cDArr[lane] - a11Arr[lane] * cHArr[lane]) * invDetL
+          if isFinite(d0) and isFinite(d1):
+            dlDArr[lane] = d0
+            dlHArr[lane] = d1
+    dlD = set4(dlDArr[0], dlDArr[1], dlDArr[2], dlDArr[3])
+    dlH = set4(dlHArr[0], dlHArr[1], dlHArr[2], dlHArr[3])
+  else:
+    let det = a11 * a22 - a12 * a12
+    let detMask = cmpGt4(det, detEps)
+    let invDet = maskZero4(detMask, oneV / select4(detMask, det, oneV))
+    dlD = (neg4(a22) * cD + a12 * cH) * invDet
+    dlH = (a12 * cD - a11 * cH) * invDet
 
   let nx0 = unpackVec3x4(x0 + (gd0 * dlD + gh0 * dlH) * w0)
   let nx1 = unpackVec3x4(x1 + (gd1 * dlD + gh1 * dlH) * w1)

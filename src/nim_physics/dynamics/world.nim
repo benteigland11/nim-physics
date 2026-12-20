@@ -140,6 +140,8 @@ type
     scratch*: WorldScratch[T]
     articulations*: seq[Articulation[T]]
     artGenCounter: uint32
+    pairFrictionOverride*: proc(ia, ib: int32; muA, muB: T; userPtr: pointer): T {.nimcall, gcsafe.}
+    pairFrictionUserPtr*: pointer
 
 func defaultParallelWorldConfig*(): ParallelWorldConfig {.inline.} =
   ParallelWorldConfig(
@@ -2653,7 +2655,12 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         cIdx = w.cache.curr.len
         w.cache.curr.add(CachedContact[T](key: key, normal: ms[c].normal, manifold: ms[c]))
 
-      w.scratch.contacts.add(buildSolverContact(w.arena, ia, ib, ms[c], cIdx, w.cfg))
+      let muOv =
+        if w.pairFrictionOverride != nil:
+          w.pairFrictionOverride(ia, ib, w.arena.sims[ia].friction, w.arena.sims[ib].friction, w.pairFrictionUserPtr)
+        else:
+          T(-1)
+      w.scratch.contacts.add(buildSolverContact(w.arena, ia, ib, ms[c], cIdx, w.cfg, muOv))
 
   prepareJoints(w.arena, w.joints)
   for ji in 0 ..< w.joints.len:
@@ -2892,8 +2899,13 @@ proc narrowTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
           if prevIdx >= 0:
             applyWarmStartFromEntry(w[].cache.prev[prevIdx], ms[ci])
         w[].scratch.narrowManifolds[baseSlot + ci] = ms[ci]
+        let muOv =
+          if w[].pairFrictionOverride != nil:
+            w[].pairFrictionOverride(ia, ib, w[].arena.sims[ia].friction, w[].arena.sims[ib].friction, w[].pairFrictionUserPtr)
+          else:
+            T(-1)
         w[].scratch.narrowContacts[baseSlot + ci] = buildSolverContact(
-          w[].arena, ia, ib, ms[ci], 0, w[].cfg
+          w[].arena, ia, ib, ms[ci], 0, w[].cfg, muOv
         )
 
 proc runSubstepColorPhase[T: SomeFloat](
@@ -3199,7 +3211,12 @@ proc stepParallel*[T: SomeFloat](
           else:
             cIdx = w.cache.curr.len
             w.cache.curr.add(CachedContact[T](key: key, normal: ms[c].normal, manifold: ms[c]))
-          w.scratch.contacts.add(buildSolverContact(w.arena, ia, ib, ms[c], cIdx, w.cfg))
+          let muOv =
+            if w.pairFrictionOverride != nil:
+              w.pairFrictionOverride(ia, ib, w.arena.sims[ia].friction, w.arena.sims[ib].friction, w.pairFrictionUserPtr)
+            else:
+              T(-1)
+          w.scratch.contacts.add(buildSolverContact(w.arena, ia, ib, ms[c], cIdx, w.cfg, muOv))
 
   prepareJoints(w.arena, w.joints)
   for ji in 0 ..< w.joints.len:

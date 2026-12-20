@@ -55,6 +55,7 @@ proc solveConstraintsOnce*[T: SomeFloat](
   sb: var SoftBody[T];
   h: T;
   useDihedralBend: bool = false;
+  invStiffScale: T = T(1);
 ) =
   ## Runs one Gauss-Seidel sweep over distance, bending, LRA, and Coupled 2x2 SNH tet constraints.
   for i in 0 ..< sb.edges.len:
@@ -75,7 +76,7 @@ proc solveConstraintsOnce*[T: SomeFloat](
     solveLra(sb.localPos, sb.invMass, sb.lra[i])
 
   for i in 0 ..< sb.tets.len:
-    solveStableNeoHookeanCoupled(sb.localPos, sb.invMass, sb.tets[i], sb.snhGamma, h)
+    solveStableNeoHookeanCoupled(sb.localPos, sb.invMass, sb.tets[i], sb.snhGamma, h, invStiffScale)
 
 proc applyPositionalFriction*[T: SomeFloat](
   pos: var Vec3[T];
@@ -530,6 +531,7 @@ proc stepSoftBody*[T: SomeFloat](
   gravity: Vec3[T] = defaultEarthGravity[T]();
   planes: openArray[SoftPlane[T]] = [];
   cfg: SoftSolverConfig[T] = defaultSoftSolverConfig[T]();
+  invStiffScale: T = T(1);
 ) =
   ## Advances sb by dt using cfg.substeps Small-Steps XPBD substeps (zero steady-state allocs).
   let n = sb.localPos.len
@@ -580,14 +582,14 @@ proc stepSoftBody*[T: SomeFloat](
           let chStart = int(sb.tetWide4ColorOffsets[c])
           let chEnd = int(sb.tetWide4ColorOffsets[c + 1])
           for ch in chStart ..< chEnd:
-            solveTetChunkWide4(sb.localPos, sb.invMass, sb.tetWide4[ch], sb.snhGamma, h)
+            solveTetChunkWide4(sb.localPos, sb.invMass, sb.tetWide4[ch], sb.snhGamma, h, invStiffScale)
           let tStart = int(sb.tetWide4TailStart[c])
           let bLen = sb.tetColors.buckets[c].len
           for k in tStart ..< bLen:
             let ti = int(sb.tetColors.buckets[c][k])
-            solveStableNeoHookeanCoupled(sb.localPos, sb.invMass, sb.tets[ti], sb.snhGamma, h)
+            solveStableNeoHookeanCoupled(sb.localPos, sb.invMass, sb.tets[ti], sb.snhGamma, h, invStiffScale)
       else:
-        solveConstraintsOnce(sb, h, cfg.useDihedralBend)
+        solveConstraintsOnce(sb, h, cfg.useDihedralBend, invStiffScale)
       if hasPlanes:
         for pi in 0 ..< planes.len:
           let pl = planes[pi]
@@ -658,6 +660,7 @@ type
     sb: ptr SoftBody[T]
     bucket: ptr UncheckedArray[int32]
     h: T
+    invStiffScale: T
     useDihedral: bool
 
 proc edgeBucketWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcall, gcsafe.} =
@@ -688,25 +691,28 @@ proc tetBucketWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcal
   let c = cast[ptr SoftBucketCtx[T]](ctx)
   let sb = c.sb
   let h = c.h
+  let invS = c.invStiffScale
   let gamma = sb[].snhGamma
   for k in startIdx ..< endIdx:
     let ti = int(c.bucket[k])
-    solveStableNeoHookeanCoupled(sb[].localPos, sb[].invMass, sb[].tets[ti], gamma, h)
+    solveStableNeoHookeanCoupled(sb[].localPos, sb[].invMass, sb[].tets[ti], gamma, h, invS)
 
 type
   TetWide4BucketCtx[T: SomeFloat] = object
     sb: ptr SoftBody[T]
     chunkStart: int
     h: T
+    invStiffScale: T
 
 proc tetWide4BucketWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcall, gcsafe.} =
   let c = cast[ptr TetWide4BucketCtx[T]](ctx)
   let sb = c.sb
   let h = c.h
+  let invS = c.invStiffScale
   let gamma = sb[].snhGamma
   let base = c.chunkStart
   for k in startIdx ..< endIdx:
-    solveTetChunkWide4(sb[].localPos, sb[].invMass, sb[].tetWide4[base + k], gamma, h)
+    solveTetChunkWide4(sb[].localPos, sb[].invMass, sb[].tetWide4[base + k], gamma, h, invS)
 
 proc solveConstraintsColoredParallel[T: SomeFloat](
   sb: var SoftBody[T];
@@ -715,6 +721,7 @@ proc solveConstraintsColoredParallel[T: SomeFloat](
   useSimdSnh: bool;
   pool: var ForkJoinPool;
   minParallelBucket: int;
+  invStiffScale: T = T(1);
 ) =
   let sbPtr = addr sb
   let parEnabled = pool.threadCount() > 1
@@ -771,15 +778,15 @@ proc solveConstraintsColoredParallel[T: SomeFloat](
       if chCount > 0:
         if parEnabled and bLen >= minParallelBucket and chCount >= 4:
           let grain = max(1, chCount div (pool.threadCount() * 2))
-          var ctx = TetWide4BucketCtx[T](sb: sbPtr, chunkStart: chStart, h: h)
+          var ctx = TetWide4BucketCtx[T](sb: sbPtr, chunkStart: chStart, h: h, invStiffScale: invStiffScale)
           pool.parallelFor(chCount, grain, tetWide4BucketWorker[T], addr ctx)
         else:
           for ch in chStart ..< chEnd:
-            solveTetChunkWide4(sb.localPos, sb.invMass, sb.tetWide4[ch], sb.snhGamma, h)
+            solveTetChunkWide4(sb.localPos, sb.invMass, sb.tetWide4[ch], sb.snhGamma, h, invStiffScale)
       let tStart = int(sb.tetWide4TailStart[c])
       for k in tStart ..< bLen:
         let ti = int(sb.tetColors.buckets[c][k])
-        solveStableNeoHookeanCoupled(sb.localPos, sb.invMass, sb.tets[ti], sb.snhGamma, h)
+        solveStableNeoHookeanCoupled(sb.localPos, sb.invMass, sb.tets[ti], sb.snhGamma, h, invStiffScale)
   else:
     for c in 0 ..< sb.tetColors.buckets.len:
       let bLen = sb.tetColors.buckets[c].len
@@ -790,12 +797,13 @@ proc solveConstraintsColoredParallel[T: SomeFloat](
           sb: sbPtr,
           bucket: cast[ptr UncheckedArray[int32]](addr sb.tetColors.buckets[c][0]),
           h: h,
+          invStiffScale: invStiffScale,
         )
         pool.parallelFor(bLen, chunk, tetBucketWorker[T], addr ctx)
       else:
         for k in 0 ..< bLen:
           let ti = int(sb.tetColors.buckets[c][k])
-          solveStableNeoHookeanCoupled(sb.localPos, sb.invMass, sb.tets[ti], sb.snhGamma, h)
+          solveStableNeoHookeanCoupled(sb.localPos, sb.invMass, sb.tets[ti], sb.snhGamma, h, invStiffScale)
 
 proc stepSoftBodyParallel*[T: SomeFloat](
   sb: var SoftBody[T];
@@ -805,6 +813,7 @@ proc stepSoftBodyParallel*[T: SomeFloat](
   planes: openArray[SoftPlane[T]] = [];
   cfg: SoftSolverConfig[T] = defaultSoftSolverConfig[T]();
   minParallelBucket: int = 128;
+  invStiffScale: T = T(1);
 ) =
   ## Deterministic multi-threaded XPBD solver using vertex-disjoint hypergraph color buckets.
   ## Produces 100% bitwise-identical hashSoftBody across all thread counts T = 1, 2, 4, 8.
@@ -836,7 +845,7 @@ proc stepSoftBodyParallel*[T: SomeFloat](
         sb.scratch.penAccum[i] = T(0)
 
     for _ in 0 ..< passes:
-      solveConstraintsColoredParallel(sb, h, cfg.useDihedralBend, cfg.useSimdSnh, pool, minParallelBucket)
+      solveConstraintsColoredParallel(sb, h, cfg.useDihedralBend, cfg.useSimdSnh, pool, minParallelBucket, invStiffScale)
       if hasPlanes:
         for pi in 0 ..< planes.len:
           let pl = planes[pi]

@@ -48,6 +48,25 @@ proc runSnhSuite[T: SomeFloat]() =
     let volRatio = tetVolume(pos[0], pos[1], pos[2], pos[3]) / el.restVol
     check volRatio > T(0.99)
 
+  test "Slice 26 invStiffScale=1000 micro-tet f32-safe determinant & evalSnhRefEnergy":
+    let m = buildKuhnBoxTetMesh[T](1, 1, 1, vec3(T(1e-3), T(1e-3), T(1e-3)))
+    let (mu, lam, gamma) = lameParams(T(100), T(0.35))
+    var tets: seq[TetElement[T]]
+    for ti in m.tets:
+      tets.add initTetElement(m.verts, ti, mu, lam)
+    var pos = m.verts
+    check evalSnhRefEnergy(pos, tets, mu, lam, gamma) <= T(1e-12)
+    pos[1].x += T(2e-4)
+    check evalSnhRefEnergy(pos, tets, mu, lam, gamma) > T(0)
+    var invM = newSeq[T](pos.len)
+    for i in 0 ..< invM.len: invM[i] = T(1e3)
+    for tet in tets:
+      solveSnhCoupled(pos, invM, tet, gamma, T(1.0 / 600.0), invStiffScale = T(1000))
+    for p in pos:
+      check classify(p.x) notin {fcNan, fcInf, fcNegInf}
+      check classify(p.y) notin {fcNan, fcInf, fcNegInf}
+      check classify(p.z) notin {fcNan, fcInf, fcNegInf}
+
 suite "SNH XPBD float32":
   runSnhSuite[float32]()
 

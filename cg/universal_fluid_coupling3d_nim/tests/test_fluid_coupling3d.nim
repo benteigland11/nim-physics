@@ -223,3 +223,21 @@ suite "v1.8.0 Frictional Heating Partitioning & Coupled Implicit Thermal Step":
     stepImplicitSolidThermalNetworkWithFriction(nodes32, edges32, fhm32, 0.01'f32)
     let dE32 = 100.0'f32 * (nodes32[0].temperature - 300.0'f32) + 200.0'f32 * (nodes32[1].temperature - 300.0'f32)
     check abs(dE32 - 40.0'f32) / 40.0'f32 < 2e-4'f32
+
+  test "Slice 26 monolithic gray-body radiative + soft-body discrete enthalpy PCG & Archard wear":
+    # 2-body closed hot-foil radiative shock + soft-body discrete enthalpy conservation
+    var nodes = @[
+      FcSolidThermalNode[float64](temperature: 2500.0, heatCapacity: 10.0, conductivity: 50.0, thermalEffusivity: 1000.0, heatSourceW: 0.0),
+      FcSolidThermalNode[float64](temperature: 300.0, heatCapacity: 100.0, conductivity: 50.0, thermalEffusivity: 1000.0, heatSourceW: 0.0),
+    ]
+    let radEdges = @[FcRadiativeEdge[float64](nodeA: 0'i32, nodeB: 1'i32, wRad: 0.8)]
+    let sm = FcThermalSofteningModel[float64](kind: fcTsmGlassLogSigmoid, phiMin: 0.01, phiMax: 1.0, tGlass: 350.0, tempWidth: 12.0)
+    let softModels = @[FcThermalSofteningModel[float64](kind: fcTsmNone), sm]
+    let softW0 = @[0.0, 2000.0]
+    let e0 = 10.0 * nodes[0].temperature + 100.0 * nodes[1].temperature + evalFcStiffnessScale(sm, nodes[1].temperature) * 2000.0
+    for _ in 0 ..< 10:
+      discard stepMonolithicRadiativeEnthalpyPcg(nodes, [], radEdges, @[0.0, 0.0], 300.0, softModels, softW0, 0.05)
+    let e1 = 10.0 * nodes[0].temperature + 100.0 * nodes[1].temperature + evalFcStiffnessScale(sm, nodes[1].temperature) * 2000.0
+    check abs(e1 - e0) / e0 < 1e-12
+    check nodes[0].temperature > 0.0 and nodes[1].temperature > 300.0
+    check evalFcArchardWearVolume(1e-4, 50.0, 0.5, 1e7, 0.1) > evalFcArchardWearVolume(1e-4, 50.0, 0.5, 1e7, 1.0) * 9.0

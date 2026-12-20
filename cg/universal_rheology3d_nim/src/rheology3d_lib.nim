@@ -1094,3 +1094,373 @@ func evalFrictionHeatPartition*[T: SomeFloat](
     let rB = sqrt(kb * kb + c2pi * abs(vB) * a * eb * eb)
     let s = rA + rB
     if s > T(1e-30): rA / s else: T(0.5)
+
+# ==============================================================================
+# Build Slice 26 (Notes 101 & 102): Gray-Body Radiative Enclosure Exchange,
+# Temperature-Dependent Friction mu(T), Thermal Softening E(T) & Archard Wear
+# ==============================================================================
+
+func diffT4Factored*[T: SomeFloat](ta, tb: T): T {.inline.} =
+  ## Cancellation-free factored (ta^4 - tb^4) with exact bitwise antisymmetry.
+  (ta - tb) * (ta + tb) * (ta * ta + tb * tb)
+
+func viewFactorCoaxialDisks*[T: SomeFloat](r1, r2, h: T): T =
+  ## Howell Catalog C-41: coaxial parallel disks of radii r1, r2 separated by h > 0.
+  if r1 <= T(0) or r2 <= T(0) or h <= T(0): return T(0)
+  let R1 = float64(r1) / float64(h)
+  let R2 = float64(r2) / float64(h)
+  let X = 1.0 + (1.0 + R2 * R2) / (R1 * R1)
+  let disc = max(0.0, X * X - 4.0 * (R2 * R2) / (R1 * R1))
+  T(clamp(0.5 * (X - sqrt(disc)), 0.0, 1.0))
+
+func viewFactorParallelRectangles*[T: SomeFloat](a, b, c: T): T =
+  ## Howell Catalog C-11: identical aligned parallel rectangles (a x b) separated by c > 0.
+  if a <= T(0) or b <= T(0) or c <= T(0): return T(0)
+  let X = float64(a) / float64(c)
+  let Y = float64(b) / float64(c)
+  let x2 = X * X
+  let y2 = Y * Y
+  let t1 = ln(sqrt(((1.0 + x2) * (1.0 + y2)) / (1.0 + x2 + y2)))
+  let t2 = X * sqrt(1.0 + y2) * arctan(X / sqrt(1.0 + y2))
+  let t3 = Y * sqrt(1.0 + x2) * arctan(Y / sqrt(1.0 + x2))
+  let t4 = -X * arctan(X) - Y * arctan(Y)
+  T(clamp((2.0 / (PI * X * Y)) * (t1 + t2 + t3 + t4), 0.0, 1.0))
+
+func viewFactorPerpRectangles*[T: SomeFloat](h, w, l: T): T =
+  ## Howell Catalog C-14: perpendicular rectangles sharing common edge l > 0.
+  ## Surface 1 has width w (area w*l), surface 2 has height h (area h*l); returns F_{1->2}.
+  if h <= T(0) or w <= T(0) or l <= T(0): return T(0)
+  let H = float64(h) / float64(l)
+  let W = float64(w) / float64(l)
+  let H2 = H * H
+  let W2 = W * W
+  let s = H2 + W2
+  let t1 = W * arctan(1.0 / W) + H * arctan(1.0 / H) - sqrt(s) * arctan(1.0 / sqrt(s))
+  let termA = ln(((1.0 + W2) * (1.0 + H2)) / (1.0 + s))
+  let termB = W2 * ln((W2 * (1.0 + s)) / ((1.0 + W2) * s))
+  let termC = H2 * ln((H2 * (1.0 + s)) / ((1.0 + H2) * s))
+  T(clamp((1.0 / (PI * W)) * (t1 + 0.25 * (termA + termB + termC)), 0.0, 1.0))
+
+proc projectSymmetricViewFactors*[T: SomeFloat](
+  areas: openArray[T];
+  rawF: openArray[T];
+  n: int;
+  closedEnclosure: bool;
+  outS: var seq[T];
+  maxIters: int = 500;
+  tol: float64 = 1e-13;
+): tuple[iters: int, maxClosureErr: float64] =
+  ## Symmetric Sinkhorn-Knopp reciprocity & closure projection preserving exact zeros.
+  ## Projects S_ij = 0.5*(A_i F_ij + A_j F_ji) onto S = S^T >= 0 with sum_j S_ij = A_i (closed)
+  ## or sum_j S_ij <= A_i (open enclosure).
+  outS.setLen(n * n)
+  if n <= 0:
+    return (0, 0.0)
+  var s64 = newSeq[float64](n * n)
+  var a64 = newSeq[float64](n)
+  for i in 0 ..< n:
+    a64[i] = max(0.0, float64(areas[i]))
+  for i in 0 ..< n:
+    for j in i ..< n:
+      let sij = 0.5 * (a64[i] * max(0.0, float64(rawF[i * n + j])) +
+                       a64[j] * max(0.0, float64(rawF[j * n + i])))
+      s64[i * n + j] = sij
+      s64[j * n + i] = sij
+  var d = newSeq[float64](n)
+  var it = 0
+  var maxErr = 0.0
+  for iter in 0 ..< maxIters:
+    it = iter + 1
+    maxErr = 0.0
+    var anyScale = false
+    for i in 0 ..< n:
+      var rs = 0.0
+      for j in 0 ..< n: rs += s64[i * n + j]
+      if a64[i] <= 0.0 or rs <= 0.0:
+        d[i] = 1.0
+      elif closedEnclosure:
+        let err = abs(rs - a64[i]) / a64[i]
+        if err > maxErr: maxErr = err
+        d[i] = sqrt(a64[i] / rs)
+        anyScale = true
+      else:
+        if rs > a64[i]:
+          let err = (rs - a64[i]) / a64[i]
+          if err > maxErr: maxErr = err
+          d[i] = sqrt(a64[i] / rs)
+          anyScale = true
+        else:
+          d[i] = 1.0
+    if not anyScale or maxErr <= tol:
+      break
+    for i in 0 ..< n:
+      let di = d[i]
+      for j in i ..< n:
+        let v = di * s64[i * n + j] * d[j]
+        s64[i * n + j] = v
+        s64[j * n + i] = v
+  for k in 0 ..< n * n:
+    outS[k] = T(s64[k])
+  (it, maxErr)
+
+proc buildGrayBodyExchangeMatrix*[T: SomeFloat](
+  areas: openArray[T];
+  emissivity: openArray[T];
+  symS: openArray[T];
+  n: int;
+  outW: var seq[T];
+  outWa: var seq[T];
+): bool =
+  ## Exact singularity-free symmetrized Gebhart-Oppenheim exchange matrix W (n x n)
+  ## and ambient exchange vector w_a (n) via float64-promoted dense SPD Cholesky of
+  ## M = A - R^(1/2) S R^(1/2). Handles eps=1 (blackbody) and eps=0 (perfect mirror)
+  ## without division by zero.
+  outW.setLen(n * n)
+  outWa.setLen(n)
+  if n <= 0:
+    return true
+  var a64 = newSeq[float64](n)
+  var e64 = newSeq[float64](n)
+  var rSqrt = newSeq[float64](n)
+  var sa = newSeq[float64](n)
+  var M = newSeq[float64](n * n)
+  for i in 0 ..< n:
+    a64[i] = max(0.0, float64(areas[i]))
+    e64[i] = clamp(float64(emissivity[i]), 0.0, 1.0)
+    rSqrt[i] = sqrt(max(0.0, 1.0 - e64[i]))
+    var rowSum = 0.0
+    for j in 0 ..< n:
+      rowSum += max(0.0, float64(symS[i * n + j]))
+    sa[i] = max(0.0, a64[i] - rowSum)
+  for i in 0 ..< n:
+    for j in 0 ..< n:
+      let sij = max(0.0, float64(symS[i * n + j]))
+      M[i * n + j] = (if i == j: a64[i] else: 0.0) - rSqrt[i] * sij * rSqrt[j]
+  # Unpivoted Cholesky M = L L^T
+  var L = newSeq[float64](n * n)
+  for i in 0 ..< n:
+    for j in 0 .. i:
+      var s = M[i * n + j]
+      for k in 0 ..< j:
+        s -= L[i * n + k] * L[j * n + k]
+      if i == j:
+        if s <= 1e-30: return false
+        L[i * n + j] = sqrt(s)
+      else:
+        L[i * n + j] = s / L[j * n + j]
+  template solveM(rhs: openArray[float64]; dst: var seq[float64]) =
+    for i in 0 ..< n:
+      var s = rhs[i]
+      for k in 0 ..< i: s -= L[i * n + k] * dst[k]
+      dst[i] = s / L[i * n + i]
+    for i in countdown(n - 1, 0):
+      var s = dst[i]
+      for k in (i + 1) ..< n: s -= L[k * n + i] * dst[k]
+      dst[i] = s / L[i * n + i]
+
+  var rhs = newSeq[float64](n)
+  var sol = newSeq[float64](n)
+  var Y = newSeq[float64](n * n) # Y[:, j] = M^-1 R^(1/2) S[:, j]
+  for j in 0 ..< n:
+    for i in 0 ..< n:
+      rhs[i] = rSqrt[i] * max(0.0, float64(symS[i * n + j]))
+    solveM(rhs, sol)
+    for i in 0 ..< n:
+      Y[i * n + j] = sol[i]
+  for i in 0 ..< n:
+    for j in i ..< n:
+      var bounce = 0.0
+      for k in 0 ..< n:
+        bounce += max(0.0, float64(symS[i * n + k])) * rSqrt[k] * Y[k * n + j]
+      let wij = max(0.0, e64[i] * e64[j] * (max(0.0, float64(symS[i * n + j])) + bounce))
+      outW[i * n + j] = T(wij)
+      outW[j * n + i] = T(wij)
+  for i in 0 ..< n:
+    rhs[i] = rSqrt[i] * sa[i]
+  solveM(rhs, sol)
+  for i in 0 ..< n:
+    var bounce = 0.0
+    for k in 0 ..< n:
+      bounce += max(0.0, float64(symS[i * n + k])) * rSqrt[k] * sol[k]
+    outWa[i] = T(max(0.0, e64[i] * (sa[i] + bounce)))
+  true
+
+# --- Note 102: Temperature-Dependent Friction, Thermal Softening & Archard Wear ---
+
+type
+  ThermalFrictionKind* = enum
+    tfmNone,         ## Disabled: constant mu0
+    tfmSigmoidFade,  ## Smooth sigmoid transition mu0 -> muHigh around tTrans (brake fade / warm grip)
+    tfmArrhenius,    ## Arrhenius activated friction muHigh + (mu0 - muHigh)*exp(Ea/R*(1/T - 1/Tref))
+    tfmJohnsonCook   ## Johnson-Cook power softening muHigh + (mu0 - muHigh)*(1 - T*^m)
+
+  ThermalFrictionModel*[T: SomeFloat] = object
+    kind*: ThermalFrictionKind
+    muHigh*: T      ## High-temperature asymptotic friction coefficient
+    tTrans*: T      ## Transition temperature (K) for tfmSigmoidFade
+    tempWidth*: T   ## Transition half-width (K) for tfmSigmoidFade
+    eaOverR*: T     ## Activation temperature E_a / R (K) for tfmArrhenius
+    tRef*: T        ## Reference temperature (K) for tfmArrhenius / tfmJohnsonCook
+    tMelt*: T       ## Melting temperature (K) for tfmJohnsonCook
+    jcM*: T         ## Johnson-Cook exponent m > 0
+    muMax*: T       ## Upper safety clamp (<= 0 defaults to 10)
+
+  ThermalSofteningKind* = enum
+    tsmNone,            ## Disabled: phi(T) = 1
+    tsmGlassLogSigmoid, ## Log-linear glass transition between phiMax and phiMin
+    tsmGlassLinSigmoid, ## Linear sigmoid glass transition between phiMax and phiMin
+    tsmJohnsonCook,     ## Johnson-Cook thermal softening
+    tsmLinearClamped    ## Linear clamped softening 1 - alphaE*(T - tRef)
+
+  ThermalSofteningModel*[T: SomeFloat] = object
+    kind*: ThermalSofteningKind
+    phiMin*: T      ## Minimum stiffness scale (clamped >= 1e-6)
+    phiMax*: T      ## Maximum stiffness scale (clamped >= phiMin)
+    tGlass*: T      ## Glass transition temperature T_g (K)
+    tempWidth*: T   ## Transition width (K)
+    tRef*: T        ## Reference temperature (K)
+    tMelt*: T       ## Melting temperature (K)
+    jcM*: T         ## Johnson-Cook exponent m > 0
+    alphaE*: T      ## Linear softening coefficient (1/K)
+
+func defaultThermalFrictionModel*[T: SomeFloat](): ThermalFrictionModel[T] {.inline.} =
+  ThermalFrictionModel[T](
+    kind: tfmNone,
+    muHigh: T(0),
+    tTrans: T(400),
+    tempWidth: T(25),
+    eaOverR: T(0),
+    tRef: T(300),
+    tMelt: T(1000),
+    jcM: T(1),
+    muMax: T(10),
+  )
+
+func defaultThermalSofteningModel*[T: SomeFloat](): ThermalSofteningModel[T] {.inline.} =
+  ThermalSofteningModel[T](
+    kind: tsmNone,
+    phiMin: T(0.01),
+    phiMax: T(1),
+    tGlass: T(350),
+    tempWidth: T(15),
+    tRef: T(300),
+    tMelt: T(1000),
+    jcM: T(1),
+    alphaE: T(0),
+  )
+
+func safeSigmoidThermal[T: SomeFloat](x: T): T {.inline.} =
+  let xc = clamp(x, T(-40), T(40))
+  if xc >= T(0):
+    let e = exp(-xc)
+    e / (T(1) + e)
+  else:
+    let e = exp(xc)
+    T(1) / (T(1) + e)
+
+func evalInterfaceTemp*[T: SomeFloat](tA, tB, eA, eB, kA, kB: T): T {.inline.} =
+  ## Effusivity-weighted contact interface temperature T_int = (eA*tA + eB*tB)/(eA + eB),
+  ## falling back to conductivity weighting and then arithmetic mean.
+  let eSum = eA + eB
+  if eSum > T(0):
+    return (eA * tA + eB * tB) / eSum
+  let kSum = kA + kB
+  if kSum > T(0):
+    return (kA * tA + kB * tB) / kSum
+  T(0.5) * (tA + tB)
+
+func evalThermalFriction*[T: SomeFloat](m: ThermalFrictionModel[T]; mu0, temp: T): T =
+  ## Evaluates overflow-safe non-negative temperature-dependent friction coefficient mu(T).
+  if m.kind == tfmNone:
+    return max(T(0), mu0)
+  let cap = if m.muMax > T(0): m.muMax else: T(10)
+  case m.kind
+  of tfmNone:
+    max(T(0), mu0)
+  of tfmSigmoidFade:
+    let tw = max(m.tempWidth, T(1e-6))
+    clamp(m.muHigh + (mu0 - m.muHigh) * safeSigmoidThermal((temp - m.tTrans) / tw), T(0), cap)
+  of tfmArrhenius:
+    let tSafe = max(temp, T(1))
+    let tRef = max(m.tRef, T(1))
+    let ex = clamp(m.eaOverR * (T(1) / tSafe - T(1) / tRef), T(-40), T(40))
+    clamp(m.muHigh + (mu0 - m.muHigh) * exp(ex), T(0), cap)
+  of tfmJohnsonCook:
+    let span = max(m.tMelt - m.tRef, T(1e-6))
+    let ts = clamp((temp - m.tRef) / span, T(0), T(1))
+    let pw = if m.jcM > T(0): pow(ts, m.jcM) else: ts
+    clamp(m.muHigh + (mu0 - m.muHigh) * (T(1) - pw), T(0), cap)
+
+func combineThermalFriction*[T: SomeFloat](
+  mA: ThermalFrictionModel[T]; mu0A, tA, eA, kA: T;
+  mB: ThermalFrictionModel[T]; mu0B, tB, eB, kB: T;
+): T {.inline.} =
+  ## Pair-specific geometric-mean friction evaluated at effusivity-weighted interface temp T_int.
+  ## Bit-identical to sqrt(max(0, mu0A * mu0B)) when both models are tfmNone.
+  if mA.kind == tfmNone and mB.kind == tfmNone:
+    return sqrt(max(T(0), mu0A * mu0B))
+  let tInt = evalInterfaceTemp(tA, tB, eA, eB, kA, kB)
+  let muA = evalThermalFriction(mA, mu0A, tInt)
+  let muB = evalThermalFriction(mB, mu0B, tInt)
+  sqrt(max(T(0), muA * muB))
+
+func evalStiffnessScale*[T: SomeFloat](m: ThermalSofteningModel[T]; temp: T): T =
+  ## Dimensionless elastic stiffness multiplier phi(T) in [phiMin, phiMax].
+  if m.kind == tsmNone:
+    return T(1)
+  let lo = max(m.phiMin, T(1e-6))
+  let hi = max(m.phiMax, lo)
+  case m.kind
+  of tsmNone:
+    T(1)
+  of tsmGlassLogSigmoid:
+    let tw = max(m.tempWidth, T(1e-6))
+    let s = safeSigmoidThermal((temp - m.tGlass) / tw)
+    exp(ln(lo) + (ln(hi) - ln(lo)) * s)
+  of tsmGlassLinSigmoid:
+    let tw = max(m.tempWidth, T(1e-6))
+    let s = safeSigmoidThermal((temp - m.tGlass) / tw)
+    lo + (hi - lo) * s
+  of tsmJohnsonCook:
+    let span = max(m.tMelt - m.tRef, T(1e-6))
+    let ts = clamp((temp - m.tRef) / span, T(0), T(1))
+    let pw = if m.jcM > T(0): pow(ts, m.jcM) else: ts
+    lo + (hi - lo) * (T(1) - pw)
+  of tsmLinearClamped:
+    clamp(T(1) - m.alphaE * (temp - m.tRef), lo, hi)
+
+func evalStiffnessDeriv*[T: SomeFloat](m: ThermalSofteningModel[T]; temp: T): T =
+  ## Analytic derivative d(phi)/dT (1/K) for the discrete enthalpy tangent C_eff.
+  if m.kind == tsmNone:
+    return T(0)
+  let lo = max(m.phiMin, T(1e-6))
+  let hi = max(m.phiMax, lo)
+  case m.kind
+  of tsmNone:
+    T(0)
+  of tsmGlassLogSigmoid:
+    let tw = max(m.tempWidth, T(1e-6))
+    let s = safeSigmoidThermal((temp - m.tGlass) / tw)
+    let phi = exp(ln(lo) + (ln(hi) - ln(lo)) * s)
+    -phi * (ln(hi) - ln(lo)) * s * (T(1) - s) / tw
+  of tsmGlassLinSigmoid:
+    let tw = max(m.tempWidth, T(1e-6))
+    let s = safeSigmoidThermal((temp - m.tGlass) / tw)
+    -(hi - lo) * s * (T(1) - s) / tw
+  of tsmJohnsonCook:
+    let span = max(m.tMelt - m.tRef, T(1e-6))
+    let ts = (temp - m.tRef) / span
+    if ts <= T(1e-12) or ts >= T(1):
+      T(0)
+    else:
+      let mm = if m.jcM > T(0): m.jcM else: T(1)
+      -(hi - lo) * mm * pow(ts, mm - T(1)) / span
+  of tsmLinearClamped:
+    let raw = T(1) - m.alphaE * (temp - m.tRef)
+    if raw <= lo or raw >= hi: T(0) else: -m.alphaE
+
+func evalArchardWearVolume*[T: SomeFloat](wearCoeff, normalForceSlip, hardness0, phiT: T): T {.inline.} =
+  ## Passive Archard wear volume increment dV = K * (F_n * ds) / (H_0 * phi(T)) (m^3).
+  if wearCoeff <= T(0) or normalForceSlip <= T(0) or hardness0 <= T(0):
+    return T(0)
+  wearCoeff * normalForceSlip / max(hardness0 * max(phiT, T(1e-6)), T(1e-30))

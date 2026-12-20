@@ -99,12 +99,16 @@ proc buildSolverContact*[T: SomeFloat](
   m: ContactManifold[T];
   cacheIdx: int;
   cfg: SolverConfig[T];
+  frictionOverride: T = T(-1);
 ): SolverContact[T] =
   let (t1, t2) = duffOnb(m.normal)
   let simA = arena.sims[ia]
   let simB = arena.sims[ib]
   let stA = arena.states[ia]
   let stB = arena.states[ib]
+  let effFriction =
+    if frictionOverride >= T(0): frictionOverride
+    else: sqrt(max(T(0), simA.friction * simB.friction))
 
   result = SolverContact[T](
     bodyA: ia,
@@ -112,7 +116,7 @@ proc buildSolverContact*[T: SomeFloat](
     normal: m.normal,
     t1: t1,
     t2: t2,
-    friction: sqrt(max(T(0), simA.friction * simB.friction)),
+    friction: effFriction,
     restitution: max(simA.restitution, simB.restitution),
     count: m.count,
     cacheIdx: cacheIdx,
