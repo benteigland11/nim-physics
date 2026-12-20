@@ -242,3 +242,27 @@ test "v1.5.0: Dynamic wetting (hysteresis, Cox-Voinov, thermocapillary) & solid 
     check abs(expHz - T(1.0 / 3.0)) < T(1e-4)
   verifyV15[float32]()
   verifyV15[float64]()
+
+suite "v1.6.0 Anisotropic Porous Media, Deformable K(J) & Frictional Heating":
+  test "Anisotropic Knupp-Lage Newton-Cholesky, Deformable K(J) & Blok/Charron Partitioning (f64 & f32)":
+    let wI64 = SymMat3[float64](xx: 1.0, yy: 1.0, zz: 1.0)
+    let qI64 = RheoQuat[float64](x: 0.0, y: 0.0, z: 0.0, w: 1.0)
+    let sol64 = solveAnisoDarcyForchheimerPrincipal(
+      RheoVec3[float64](x: 1.0, y: 1.0, z: 0.0), wI64, 1e6, qI64, 1e-3, 1e-5, 1e-4, 1e-6, 0.0
+    )
+    check sol64.u1.x > sol64.u1.y * 50.0
+    let (phiC, kC) = evalDeformablePermeabilityScale[float64](pfkKozenyCarman, 0.6, 0.35, 0.0, 0.0)
+    check phiC >= 9.9e-5 and kC > 0.0
+    var fm = defaultFrictionHeatModel[float64]()
+    fm.kind = fhpBlokPeclet
+    check abs(evalFrictionHeatPartition(fm, 60.0, 20.0, 3000.0, 1000.0, 0.0, 0.0) - 0.75) < 1e-12
+    check evalFrictionHeatPartition(fm, 10.0, 10.0, 1000.0, 1000.0, 1e4, 0.0) > 0.99
+
+    let wI32 = SymMat3[float32](xx: 1.0'f32, yy: 1.0'f32, zz: 1.0'f32)
+    let qI32 = RheoQuat[float32](x: 0.0'f32, y: 0.0'f32, z: 0.0'f32, w: 1.0'f32)
+    let sol32 = solveAnisoDarcyForchheimerPrincipal(
+      RheoVec3[float32](x: 1.0'f32, y: 1.0'f32, z: 0.0'f32), wI32, 1e6'f32, qI32, 1e-3'f32, 1e-5'f32, 1e-4'f32, 1e-6'f32, 0.0'f32
+    )
+    check sol32.u1.x > sol32.u1.y * 50.0'f32
+    let (phiH, kH) = evalDeformablePermeabilityScale[float32](pfkHolmesMow, 0.6'f32, 0.35'f32, 2.0'f32, 1.5'f32)
+    check phiH >= 9.9e-5'f32 and kH > 0.0'f32

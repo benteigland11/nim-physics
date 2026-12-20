@@ -75,6 +75,7 @@ type
     porousUseJacobi*: bool               ## Default: false (Slice 22: false = GS, true = per-body count-scaled Jacobi)
     enableSolidContactConduction*: bool  ## Default: false (Slice 24: conjugate solid-solid thermal contact conduction)
     solidContactThermal*: ThermalContactModel[T] ## Default: tccNone (Slice 24)
+    frictionHeating*: FrictionHeatModel[T]       ## Default: fhpNone (Slice 25: solid-solid frictional heating)
 
   DynThermalSample*[T: SomeFloat] = object
     ## Slice 24: optional per-sample heterogeneous dynamic boundary thermal properties.
@@ -88,9 +89,11 @@ type
   SoftRigidThermalContact*[T: SomeFloat] = object
     softIdx*, rigidDense*: int32
     impulse*: T            ## Accumulated normal impulse (N*s) over the soft substeps
+    frictionEnergyJ*: T    ## Slice 25: accumulated frictional heat (J)
+    sweepSpeedA*, sweepSpeedB*: T ## Tangential sweep speeds (m/s) for soft (A) and rigid (B)
 
   SolidThermalEdge*[T: SomeFloat] = object
-    ## Slice 24: canonical pair-aggregated solid-solid thermal contact edge.
+    ## Slice 24/25: canonical pair-aggregated solid-solid thermal contact edge.
     kindA*, kindB*: uint8
     ownA*, subA*, ownB*, subB*: int32
     nodeA*, nodeB*: int32  ## thermal DOF index, -1 = isothermal (Dirichlet) solid
@@ -98,6 +101,9 @@ type
     forceN*: T
     conductance*: T
     kA*, kB*, tA*, tB*: T
+    eA*, eB*: T            ## Effective thermal effusivities (W*sqrt(s)/(m^2*K))
+    frictionEnergyJ*: T    ## Net pair frictional dissipation (J)
+    sweepSpeedA*, sweepSpeedB*: T ## Energy-weighted tangential sweep speeds (m/s)
 
   RaWarmEntry*[T: SomeFloat] = object
     artIdx*, linkIdx*, rBindIdx*: int32
@@ -111,6 +117,7 @@ type
     localOnRigid, pt, nOnRigid, t1, t2: Vec3[T]
     pen, targetVn, fric: T
     jnAcc, jt1Acc, jt2Acc: T
+    frictionEnergyJ, sweepSpeedA, sweepSpeedB: T
 
   SaWarmEntry*[T: SomeFloat] = object
     key*: uint64        ## Canonical (aIdx<<48)|(lIdx<<36)|(sIdx<<24)|(vIdx&0xFFFFFF)
@@ -123,6 +130,7 @@ type
     pt, nOnSoft, t1, t2: Vec3[T]
     pen, targetVn, fric: T
     jnAcc, jt1Acc, jt2Acc: T
+    frictionEnergyJ, sweepSpeedA, sweepSpeedB: T
 
   MpRigidView[T: SomeFloat] = object
     isDyn: bool
@@ -148,6 +156,8 @@ type
     heatCapacity*: T       ## Total heat capacity C_s = m_s * c_p (J/K); <= 0 = isothermal wall
     conductivity*: T       ## Thermal conductivity k_s (W/(m*K))
     heatSourceW*: T        ## Slice 24: internal heat source Q_s (W) for finite-capacity solids (default 0)
+    volumetricHeatCapacity*: T ## Slice 25: rho*c_p (J/(m^3*K)); derives effusivity if thermalEffusivity <= 0
+    thermalEffusivity*: T      ## Slice 25: e = sqrt(k*rho*c_p) (W*sqrt(s)/(m^2*K))
 
   MultiPhysicsCoupler*[T: SomeFloat] = object
     cfg*: MultiPhysicsConfig[T]
@@ -295,6 +305,7 @@ proc defaultMultiPhysicsConfig*[T: SomeFloat](): MultiPhysicsConfig[T] =
     porousUseJacobi: false,
     enableSolidContactConduction: false,
     solidContactThermal: defaultThermalContactModel[T](),
+    frictionHeating: defaultFrictionHeatModel[T](),
   )
 
 proc initMultiPhysicsCoupler*[T: SomeFloat](
@@ -1347,12 +1358,24 @@ proc resolveRigidArtContacts*[T: SomeFloat](
         let aIdx = int(ct.artIdx)
         let lIdx = int(ct.linkIdx)
         template sim(): untyped = w.arena.sims[dIdx]
+        let xW = arts[aIdx].xWorld[lIdx]
+        let rRigid = ct.pt - sim.pos
+        let vRigB = w.arena.states[dIdx].linVel + cross(w.arena.states[dIdx].angVel, rRigid)
+        let vArtB = linkPointVelocityWorld(xW, arts[aIdx].v[lIdx], ct.pt)
+        let vRelB = vRigB - vArtB
+        let vt1B = dot(vRelB, ct.t1)
+        let vt2B = dot(vRelB, ct.t2)
         if sim.kind == btDynamic and sim.invMass > T(0):
-          let rRigid = ct.pt - sim.pos
           w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + imp * sim.invMass
           w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + sim.invInertiaWorld * cross(rRigid, imp)
           w.wakeBody(c.rigidBinds[ct.rBindIdx].handle)
-        arts[aIdx].applyImpulseFullTree(lIdx, worldPointWrenchInLink(arts[aIdx].xWorld[lIdx], ct.pt, -imp))
+        arts[aIdx].applyImpulseFullTree(lIdx, worldPointWrenchInLink(xW, ct.pt, -imp))
+        let vRigA = w.arena.states[dIdx].linVel + cross(w.arena.states[dIdx].angVel, rRigid)
+        let vArtA = linkPointVelocityWorld(xW, arts[aIdx].v[lIdx], ct.pt)
+        let vRelA = vRigA - vArtA
+        let vt1A = dot(vRelA, ct.t1)
+        let vt2A = dot(vRelA, ct.t2)
+        c.raContacts[ci].frictionEnergyJ -= T(0.5) * ((vt1B + vt1A) * ct.jt1Acc + (vt2B + vt2A) * ct.jt2Acc)
 
   let nIters = max(1, c.cfg.rigidArtPgsIters)
   for _ in 0 ..< nIters:
@@ -1421,10 +1444,21 @@ proc resolveRigidArtContacts*[T: SomeFloat](
         c.raContacts[ci].jt2Acc = newJt2
         let appliedJt = ct.t1 * dJt1 + ct.t2 * dJt2
         if lengthSq(appliedJt) > T(0):
+          let vRigT = vRigid2 - ct.nOnRigid * dot(vRigid2, ct.nOnRigid)
+          let vArtT = vArt2 - ct.nOnRigid * dot(vArt2, ct.nOnRigid)
+          let spdR = length(vRigT); let spdA = length(vArtT)
+          if spdR > c.raContacts[ci].sweepSpeedA: c.raContacts[ci].sweepSpeedA = spdR
+          if spdA > c.raContacts[ci].sweepSpeedB: c.raContacts[ci].sweepSpeedB = spdA
           if isRigidDyn:
             w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + appliedJt * sim.invMass
             w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + sim.invInertiaWorld * cross(rRigid, appliedJt)
           arts[aIdx].applyImpulseFullTree(lIdx, worldPointWrenchInLink(xW, ct.pt, -appliedJt))
+          let vArt3 = linkPointVelocityWorld(xW, arts[aIdx].v[lIdx], ct.pt)
+          let vRigid3 = w.arena.states[dIdx].linVel + cross(w.arena.states[dIdx].angVel, rRigid)
+          let vRel3 = vRigid3 - vArt3
+          let vt1A = dot(vRel3, ct.t1)
+          let vt2A = dot(vRel3, ct.t2)
+          c.raContacts[ci].frictionEnergyJ -= T(0.5) * ((vt1 + vt1A) * dJt1 + (vt2 + vt2A) * dJt2)
 
   for ci in 0 ..< c.raContacts.len:
     let ct = c.raContacts[ci]
@@ -1589,12 +1623,23 @@ proc resolveSoftArtContacts*[T: SomeFloat](
         let sIdx = int(ct.softIdx)
         let vIdx = int(ct.vertIdx)
         let wSoft = softs[sIdx].invMass[vIdx]
-        if wSoft > T(0):
-          softs[sIdx].vel[vIdx] = softs[sIdx].vel[vIdx] + imp * wSoft
         let aIdx = int(ct.artIdx)
         let lIdx = int(ct.linkIdx)
         let xW = arts[aIdx].xWorld[lIdx]
+        let vSoftB = softs[sIdx].vel[vIdx]
+        let vArtB = linkPointVelocityWorld(xW, arts[aIdx].v[lIdx], ct.pt)
+        let vRelB = vSoftB - vArtB
+        let vt1B = dot(vRelB, ct.t1)
+        let vt2B = dot(vRelB, ct.t2)
+        if wSoft > T(0):
+          softs[sIdx].vel[vIdx] = softs[sIdx].vel[vIdx] + imp * wSoft
         arts[aIdx].applyImpulseFullTree(lIdx, worldPointWrenchInLink(xW, ct.pt, -imp))
+        let vSoftA = softs[sIdx].vel[vIdx]
+        let vArtA = linkPointVelocityWorld(xW, arts[aIdx].v[lIdx], ct.pt)
+        let vRelA = vSoftA - vArtA
+        let vt1A = dot(vRelA, ct.t1)
+        let vt2A = dot(vRelA, ct.t2)
+        c.saContacts[ci].frictionEnergyJ -= T(0.5) * ((vt1B + vt1A) * ct.jt1Acc + (vt2B + vt2A) * ct.jt2Acc)
 
   let nIters = max(1, c.cfg.softArtPgsIters)
   for _ in 0 ..< nIters:
@@ -1650,9 +1695,20 @@ proc resolveSoftArtContacts*[T: SomeFloat](
         c.saContacts[ci].jt2Acc = newJt2
         let appliedJt = ct.t1 * dJt1 + ct.t2 * dJt2
         if lengthSq(appliedJt) > T(0):
+          let vSoftT = vSoft2 - ct.nOnSoft * dot(vSoft2, ct.nOnSoft)
+          let vArtT = vArt2 - ct.nOnSoft * dot(vArt2, ct.nOnSoft)
+          let spdS = length(vSoftT); let spdA = length(vArtT)
+          if spdS > c.saContacts[ci].sweepSpeedA: c.saContacts[ci].sweepSpeedA = spdS
+          if spdA > c.saContacts[ci].sweepSpeedB: c.saContacts[ci].sweepSpeedB = spdA
           if wSoft > T(0):
             softs[sIdx].vel[vIdx] = softs[sIdx].vel[vIdx] + appliedJt * wSoft
           arts[aIdx].applyImpulseFullTree(lIdx, worldPointWrenchInLink(xW, ct.pt, -appliedJt))
+          let vArt3 = linkPointVelocityWorld(xW, arts[aIdx].v[lIdx], ct.pt)
+          let vSoft3 = softs[sIdx].vel[vIdx]
+          let vRel3 = vSoft3 - vArt3
+          let vt1A = dot(vRel3, ct.t1)
+          let vt2A = dot(vRel3, ct.t2)
+          c.saContacts[ci].frictionEnergyJ -= T(0.5) * ((vt1 + vt1A) * dJt1 + (vt2 + vt2A) * dJt2)
 
   # Mass-weighted positional pushback (reduces gravity sag without altering velocities)
   let pushFrac = c.cfg.softArtPosPushFrac
@@ -2345,6 +2401,7 @@ proc applyMonolithicViscousPcg*[T: SomeFloat](
   if nf == 0 or subDt <= T(0) or not f.hasActiveImplicitVelocitySolve():
     return 0
   let hasDarcy = f.hasActiveDarcy()
+  let hasAnisoDarcy = f.hasActiveAnisoDarcy()
   if hasDarcy:
     f.updateDarcyAlpha()
   if not f.hasActiveRheology():
@@ -2434,6 +2491,11 @@ proc applyMonolithicViscousPcg*[T: SomeFloat](
     let mDiag = if hasDarcy: mi * (T(1) + subDt * f.scratch.darcyAlpha[i]) else: mi
     var a00 = mDiag; var a01 = T(0); var a02 = T(0)
     var a11 = mDiag; var a12 = T(0); var a22 = mDiag
+    if hasAnisoDarcy:
+      let ad = f.scratch.darcyAlphaTensor[i]
+      let mDt = mi * subDt
+      a00 += mDt * ad.xx; a01 += mDt * ad.xy; a02 += mDt * ad.xz
+      a11 += mDt * ad.yy; a12 += mDt * ad.yz; a22 += mDt * ad.zz
 
     if mui > T(0):
       template accFluidDiag(jIdx: int32) =
@@ -2619,6 +2681,11 @@ proc applyMonolithicViscousPcg*[T: SomeFloat](
       let uxi = inFx[i]; let uyi = inFy[i]; let uzi = inFz[i]
       let mDiag = if hasDarcy: mi * (T(1) + subDt * f.scratch.darcyAlpha[i]) else: mi
       var ax = mDiag * uxi; var ay = mDiag * uyi; var az = mDiag * uzi
+      if hasAnisoDarcy:
+        let ad = f.scratch.darcyAlphaTensor[i]
+        let mDt = mi * subDt
+        let (tx, ty, tz) = mulSymMat3Vec3(ad, uxi, uyi, uzi)
+        ax += mDt * tx; ay += mDt * ty; az += mDt * tz
 
       if mui > T(0):
         template accFluidMv(jIdx: int32) =
@@ -3097,34 +3164,51 @@ func solidThermalSamePair[T: SomeFloat](a, b: SolidThermalEdge[T]): bool {.inlin
   a.kindA == b.kindA and a.ownA == b.ownA and a.subA == b.subA and
     a.kindB == b.kindB and a.ownB == b.ownB and a.subB == b.subB
 
+func effectiveEffusivity[T: SomeFloat](st: SolidThermalState[T]): T {.inline.} =
+  if st.thermalEffusivity > T(0): st.thermalEffusivity
+  elif st.conductivity > T(0) and st.volumetricHeatCapacity > T(0):
+    sqrt(st.conductivity * st.volumetricHeatCapacity)
+  else: T(0)
+
 proc addSolidThermalEdge[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
-  kindA: uint8; ownA, subA: int32; kindB: uint8; ownB, subB: int32; forceN: T
+  kindA: uint8; ownA, subA: int32; kindB: uint8; ownB, subB: int32;
+  forceN: T; frictionEnergyJ: T = T(0); sweepSpeedA: T = T(0); sweepSpeedB: T = T(0)
 ) =
-  var e = SolidThermalEdge[T](kindA: kindA, ownA: ownA, subA: subA, kindB: kindB, ownB: ownB, subB: subB, forceN: forceN)
-  let swap = (kindB < kindA) or (kindB == kindA and (ownB < ownA or (ownB == ownA and subB < subA)))
-  if swap:
-    e = SolidThermalEdge[T](kindA: kindB, ownA: ownB, subA: subB, kindB: kindA, ownB: ownA, subB: subA, forceN: forceN)
+  var e = SolidThermalEdge[T](
+    kindA: kindA, ownA: ownA, subA: subA,
+    kindB: kindB, ownB: ownB, subB: subB,
+    forceN: forceN, frictionEnergyJ: frictionEnergyJ,
+    sweepSpeedA: sweepSpeedA, sweepSpeedB: sweepSpeedB,
+  )
+  let doSwap = (kindB < kindA) or (kindB == kindA and (ownB < ownA or (ownB == ownA and subB < subA)))
+  if doSwap:
+    e = SolidThermalEdge[T](
+      kindA: kindB, ownA: ownB, subA: subB,
+      kindB: kindA, ownB: ownA, subB: subA,
+      forceN: forceN, frictionEnergyJ: frictionEnergyJ,
+      sweepSpeedA: sweepSpeedB, sweepSpeedB: sweepSpeedA,
+    )
   c.solidThermalEdges.add(e)
 
 proc solidThermalProps[T: SomeFloat](
   c: MultiPhysicsCoupler[T]; kind: uint8; own, sub: int32
-): tuple[enabled: bool, k, temp, cap, qs: T] =
+): tuple[enabled: bool, k, temp, cap, qs, eff: T] =
   let o = int(own)
   if kind == MpKindRigid:
     if o < c.rigidThermal.len:
       let st = c.rigidThermal[o]
-      return (st.enabled, st.conductivity, st.temp, st.heatCapacity, st.heatSourceW)
+      return (st.enabled, st.conductivity, st.temp, st.heatCapacity, st.heatSourceW, effectiveEffusivity(st))
   elif kind == MpKindSoft:
     if o < c.softThermal.len:
       let st = c.softThermal[o]
-      return (st.enabled, st.conductivity, st.temp, st.heatCapacity, st.heatSourceW)
+      return (st.enabled, st.conductivity, st.temp, st.heatCapacity, st.heatSourceW, effectiveEffusivity(st))
   else:
     let l = int(sub)
     if o < c.artLinkThermal.len and l < c.artLinkThermal[o].len:
       let st = c.artLinkThermal[o][l]
-      return (st.enabled, st.conductivity, st.temp, st.heatCapacity, st.heatSourceW)
-  (false, T(0), T(0), T(0), T(0))
+      return (st.enabled, st.conductivity, st.temp, st.heatCapacity, st.heatSourceW, effectiveEffusivity(st))
+  (false, T(0), T(0), T(0), T(0), T(0))
 
 proc solidThermalNodeOf[T: SomeFloat](c: MultiPhysicsCoupler[T]; kind: uint8; own, sub: int32): int32 =
   let o = int(own)
@@ -3157,35 +3241,56 @@ proc gatherSolidThermalEdges*[T: SomeFloat](
   template bindOfDense(d: int): int =
     (if d >= 0 and d < c.denseToRigidBind.len: int(c.denseToRigidBind[d]) else: -1)
 
-  # Rigid-Rigid: h_rigid = subDt / max(1, w.cfg.substeps)
+  # Rigid-Rigid: read from w.scratch.contacts (persists across all substeps, Trap 6)
   let hRigid = subDt / T(max(1, w.cfg.substeps))
-  for cc in w.cache.prev:
-    let lo = int(int32(cc.key shr 36))
-    let hi = int(int32((cc.key shr 8) and 0x0FFF_FFFF'u64))
-    let rA = bindOfDense(lo)
-    let rB = bindOfDense(hi)
+  for cc in w.scratch.contacts:
+    let ia = int(cc.bodyA)
+    let ib = int(cc.bodyB)
+    let rA = bindOfDense(ia)
+    let rB = bindOfDense(ib)
     if rA < 0 or rB < 0 or rA == rB: continue
     var jSum = T(0)
-    for pi in 0 ..< cc.manifold.count:
-      jSum += cc.manifold.points[pi].normalImpulse
-    if jSum > T(0):
-      c.addSolidThermalEdge(MpKindRigid, int32(rA), 0'i32, MpKindRigid, int32(rB), 0'i32, jSum / hRigid)
+    var vA = T(0); var vB = T(0)
+    let stA = w.arena.states[ia]
+    let stB = w.arena.states[ib]
+    for pi in 0 ..< cc.count:
+      jSum += cc.points[pi].normalImpulse
+      let vpA = stA.linVel + cross(stA.angVel, cc.points[pi].rA)
+      let vpB = stB.linVel + cross(stB.angVel, cc.points[pi].rB)
+      let sA = length(vpA - cc.normal * dot(vpA, cc.normal))
+      let sB = length(vpB - cc.normal * dot(vpB, cc.normal))
+      if sA > vA: vA = sA
+      if sB > vB: vB = sB
+    if jSum > T(0) or cc.frictionEnergyJ != T(0):
+      c.addSolidThermalEdge(
+        MpKindRigid, int32(rA), 0'i32, MpKindRigid, int32(rB), 0'i32,
+        jSum / hRigid, cc.frictionEnergyJ, vA, vB
+      )
 
   # Rigid-Soft
   for sc in c.srContacts:
     let rB = bindOfDense(int(sc.rigidDense))
-    if rB < 0 or sc.impulse <= T(0): continue
-    c.addSolidThermalEdge(MpKindSoft, sc.softIdx, 0'i32, MpKindRigid, int32(rB), 0'i32, sc.impulse / subDt)
+    if rB < 0 or (sc.impulse <= T(0) and sc.frictionEnergyJ == T(0)): continue
+    c.addSolidThermalEdge(
+      MpKindSoft, sc.softIdx, 0'i32, MpKindRigid, int32(rB), 0'i32,
+      sc.impulse / subDt, sc.frictionEnergyJ, sc.sweepSpeedA, sc.sweepSpeedB
+    )
 
   # Rigid-Art
   for rc in c.raContacts:
-    if rc.jnAcc <= T(0): continue
-    c.addSolidThermalEdge(MpKindRigid, rc.rBindIdx, 0'i32, MpKindArt, rc.artIdx, rc.linkIdx, rc.jnAcc / subDt)
+    if rc.jnAcc <= T(0) and rc.frictionEnergyJ == T(0): continue
+    c.addSolidThermalEdge(
+      MpKindRigid, rc.rBindIdx, 0'i32, MpKindArt, rc.artIdx, rc.linkIdx,
+      rc.jnAcc / subDt, rc.frictionEnergyJ, rc.sweepSpeedA, rc.sweepSpeedB
+    )
 
   # Soft-Art
   for sc in c.saContacts:
-    if sc.jnAcc <= T(0): continue
-    c.addSolidThermalEdge(MpKindSoft, sc.softIdx, 0'i32, MpKindArt, sc.artIdx, sc.linkIdx, sc.jnAcc / subDt)
+    if sc.jnAcc <= T(0) and sc.frictionEnergyJ == T(0): continue
+    c.addSolidThermalEdge(
+      MpKindSoft, sc.softIdx, 0'i32, MpKindArt, sc.artIdx, sc.linkIdx,
+      sc.jnAcc / subDt, sc.frictionEnergyJ, sc.sweepSpeedA, sc.sweepSpeedB
+    )
 
   # Zero-alloc insertion sort by canonical pair key
   for ii in 1 ..< c.solidThermalEdges.len:
@@ -3196,26 +3301,40 @@ proc gatherSolidThermalEdges*[T: SomeFloat](
       dec jj
     c.solidThermalEdges[jj + 1] = key
 
-  # Merge identical pairs by summing forces (in place)
+  # Merge identical pairs: sum forces, signed frictionEnergyJ, energy-weighted sweep speeds
   var wIdx = 0
   for rd in 0 ..< c.solidThermalEdges.len:
     if wIdx > 0 and solidThermalSamePair(c.solidThermalEdges[wIdx - 1], c.solidThermalEdges[rd]):
-      c.solidThermalEdges[wIdx - 1].forceN += c.solidThermalEdges[rd].forceN
+      let prev = c.solidThermalEdges[wIdx - 1]
+      let cur = c.solidThermalEdges[rd]
+      let w0 = max(T(0), prev.frictionEnergyJ)
+      let w1 = max(T(0), cur.frictionEnergyJ)
+      let wSum = w0 + w1
+      c.solidThermalEdges[wIdx - 1].forceN = prev.forceN + cur.forceN
+      c.solidThermalEdges[wIdx - 1].frictionEnergyJ = prev.frictionEnergyJ + cur.frictionEnergyJ
+      if wSum > T(1e-24):
+        c.solidThermalEdges[wIdx - 1].sweepSpeedA = (w0 * prev.sweepSpeedA + w1 * cur.sweepSpeedA) / wSum
+        c.solidThermalEdges[wIdx - 1].sweepSpeedB = (w0 * prev.sweepSpeedB + w1 * cur.sweepSpeedB) / wSum
+      else:
+        c.solidThermalEdges[wIdx - 1].sweepSpeedA = max(prev.sweepSpeedA, cur.sweepSpeedA)
+        c.solidThermalEdges[wIdx - 1].sweepSpeedB = max(prev.sweepSpeedB, cur.sweepSpeedB)
     else:
       if wIdx != rd: c.solidThermalEdges[wIdx] = c.solidThermalEdges[rd]
       inc wIdx
   c.solidThermalEdges.setLen(wIdx)
 
-  # Resolve nodes, conductivities and conductance once per unique pair
+  # Clamp net pair frictionEnergyJ once per unique pair & resolve nodes/props/conductance
   for ei in 0 ..< c.solidThermalEdges.len:
     var e = c.solidThermalEdges[ei]
+    e.frictionEnergyJ = max(T(0), e.frictionEnergyJ)
     let pA = solidThermalProps(c, e.kindA, e.ownA, e.subA)
     let pB = solidThermalProps(c, e.kindB, e.ownB, e.subB)
     e.nodeA = if pA.enabled and pA.cap > T(0): solidThermalNodeOf(c, e.kindA, e.ownA, e.subA) else: -1'i32
     e.nodeB = if pB.enabled and pB.cap > T(0): solidThermalNodeOf(c, e.kindB, e.ownB, e.subB) else: -1'i32
     e.kA = pA.k; e.kB = pB.k
+    e.eA = pA.eff; e.eB = pB.eff
     e.tA = pA.temp; e.tB = pB.temp
-    if pA.enabled and pB.enabled:
+    if c.cfg.enableSolidContactConduction and pA.enabled and pB.enabled:
       e.conductance = evalSolidContactConductance(c.cfg.solidContactThermal, pA.k, pB.k, e.forceN)
     else:
       e.conductance = T(0)
@@ -3236,19 +3355,20 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   ## heatCapacity <= 0 solids act as isothermal Dirichlet boundaries.
   let nfRaw = f.pos.len
   let fluidThermal = nfRaw > 0 and f.hasActiveThermal()
+  let hasFricHeat = c.cfg.enableSolidThermalCoupling and c.cfg.frictionHeating.kind != fhpNone
   let solidDry = c.cfg.enableSolidThermalCoupling and
-    (c.cfg.enableSolidContactConduction or c.hasAnyEnabledSolidThermal())
+    (c.cfg.enableSolidContactConduction or hasFricHeat or c.hasAnyEnabledSolidThermal())
   if subDt <= T(0):
     return 0
   if not fluidThermal:
-    # Slice 24 dry mode (nf == 0 or fluid thermal inactive): solid-only monolithic solve
+    # Slice 24/25 dry mode (nf == 0 or fluid thermal inactive): solid-only monolithic solve
     if not solidDry:
       return 0
-  elif not c.cfg.enableSolidThermalCoupling or (dbCount == 0 and not (c.cfg.enableSolidContactConduction)):
+  elif not c.cfg.enableSolidThermalCoupling or (dbCount == 0 and not (c.cfg.enableSolidContactConduction or hasFricHeat)):
     return applyThermalImplicitPcg(f, subDt, useSlab, pool)
   let nf = if fluidThermal: nfRaw else: 0
-  let useContactEdges = c.cfg.enableSolidThermalCoupling and c.cfg.enableSolidContactConduction and
-    c.cfg.solidContactThermal.kind != tccNone
+  let useContactEdges = c.cfg.enableSolidThermalCoupling and
+    ((c.cfg.enableSolidContactConduction and c.cfg.solidContactThermal.kind != tccNone) or hasFricHeat)
 
   if nf > 0 and (f.temp.len != nf or f.enthalpy.len != nf or f.liquidFrac.len != nf):
     let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
@@ -3428,7 +3548,7 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
     for k in 0 ..< nNodes: tot += sVecA[k] * sVecB[k]
     tot
 
-  # Slice 24: resolve thermal nodes & conductance of pair-aggregated solid-solid contact edges
+  # Slice 24/25: resolve thermal nodes, effusivities & conductance of pair-aggregated solid-solid contact edges
   if useContactEdges:
     for ei in 0 ..< c.solidThermalEdges.len:
       var e = c.solidThermalEdges[ei]
@@ -3436,8 +3556,13 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
       let pB = solidThermalProps(c, e.kindB, e.ownB, e.subB)
       e.nodeA = if pA.enabled and pA.cap > T(0): solidThermalNodeOf(c, e.kindA, e.ownA, e.subA) else: -1'i32
       e.nodeB = if pB.enabled and pB.cap > T(0): solidThermalNodeOf(c, e.kindB, e.ownB, e.subB) else: -1'i32
+      e.kA = pA.k; e.kB = pB.k
+      e.eA = pA.eff; e.eB = pB.eff
       e.tA = pA.temp; e.tB = pB.temp
-      e.conductance = if pA.enabled and pB.enabled: evalSolidContactConductance(c.cfg.solidContactThermal, pA.k, pB.k, e.forceN) else: T(0)
+      e.conductance =
+        if c.cfg.enableSolidContactConduction and pA.enabled and pB.enabled:
+          evalSolidContactConductance(c.cfg.solidContactThermal, pA.k, pB.k, e.forceN)
+        else: T(0)
       c.solidThermalEdges[ei] = e
 
   template solidHeatSource(k: int): T =
@@ -3460,19 +3585,30 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
     if useContactEdges:
       for ei in 0 ..< c.solidThermalEdges.len:
         let e = c.solidThermalEdges[ei]
-        if e.conductance <= T(0): continue
-        let dtG = subDt * e.conductance
         let nA = int(e.nodeA); let nB = int(e.nodeB)
-        if nA >= 0 and nB >= 0:
-          let flux = dtG * (c.thermSolidTStar[nA] - c.thermSolidTStar[nB])
-          c.thermSolidDiag[nA] += dtG; c.thermSolidDiag[nB] += dtG
-          c.thermSolidB[nA] -= flux; c.thermSolidB[nB] += flux
-        elif nA >= 0:
-          c.thermSolidDiag[nA] += dtG
-          c.thermSolidB[nA] -= dtG * (c.thermSolidTStar[nA] - e.tB)
-        elif nB >= 0:
-          c.thermSolidDiag[nB] += dtG
-          c.thermSolidB[nB] -= dtG * (c.thermSolidTStar[nB] - e.tA)
+        if e.conductance > T(0):
+          let dtG = subDt * e.conductance
+          if nA >= 0 and nB >= 0:
+            let flux = dtG * (c.thermSolidTStar[nA] - c.thermSolidTStar[nB])
+            c.thermSolidDiag[nA] += dtG; c.thermSolidDiag[nB] += dtG
+            c.thermSolidB[nA] -= flux; c.thermSolidB[nB] += flux
+          elif nA >= 0:
+            c.thermSolidDiag[nA] += dtG
+            c.thermSolidB[nA] -= dtG * (c.thermSolidTStar[nA] - e.tB)
+          elif nB >= 0:
+            c.thermSolidDiag[nB] += dtG
+            c.thermSolidB[nB] -= dtG * (c.thermSolidTStar[nB] - e.tA)
+        if hasFricHeat and e.frictionEnergyJ > T(0):
+          let eta = clamp(c.cfg.frictionHeating.efficiency, T(0), T(1))
+          let qTot = eta * e.frictionEnergyJ
+          if qTot > T(0):
+            let beta = evalFrictionHeatPartition(
+              c.cfg.frictionHeating, e.kA, e.kB, e.eA, e.eB, e.sweepSpeedA, e.sweepSpeedB
+            )
+            if nA >= 0:
+              c.thermSolidB[nA] += beta * qTot
+            if nB >= 0:
+              c.thermSolidB[nB] += (T(1) - beta) * qTot
 
     for i in 0 ..< nf:
       let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
@@ -3858,16 +3994,27 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   if useContactEdges:
     for ei in 0 ..< c.solidThermalEdges.len:
       let e = c.solidThermalEdges[ei]
-      if e.conductance <= T(0): continue
-      let dtG = subDt * e.conductance
       let nA = int(e.nodeA); let nB = int(e.nodeB)
-      if nA >= 0 and nB >= 0:
-        let flux = dtG * (c.thermSolidTStar[nA] - c.thermSolidTStar[nB])
-        c.thermSolidB[nA] -= flux; c.thermSolidB[nB] += flux
-      elif nA >= 0:
-        c.thermSolidB[nA] -= dtG * (c.thermSolidTStar[nA] - e.tB)
-      elif nB >= 0:
-        c.thermSolidB[nB] -= dtG * (c.thermSolidTStar[nB] - e.tA)
+      if e.conductance > T(0):
+        let dtG = subDt * e.conductance
+        if nA >= 0 and nB >= 0:
+          let flux = dtG * (c.thermSolidTStar[nA] - c.thermSolidTStar[nB])
+          c.thermSolidB[nA] -= flux; c.thermSolidB[nB] += flux
+        elif nA >= 0:
+          c.thermSolidB[nA] -= dtG * (c.thermSolidTStar[nA] - e.tB)
+        elif nB >= 0:
+          c.thermSolidB[nB] -= dtG * (c.thermSolidTStar[nB] - e.tA)
+      if hasFricHeat and e.frictionEnergyJ > T(0):
+        let eta = clamp(c.cfg.frictionHeating.efficiency, T(0), T(1))
+        let qTot = eta * e.frictionEnergyJ
+        if qTot > T(0):
+          let beta = evalFrictionHeatPartition(
+            c.cfg.frictionHeating, e.kA, e.kB, e.eA, e.eB, e.sweepSpeedA, e.sweepSpeedB
+          )
+          if nA >= 0:
+            c.thermSolidB[nA] += beta * qTot
+          if nB >= 0:
+            c.thermSolidB[nB] += (T(1) - beta) * qTot
   for k in 0 ..< nNodes:
     let qsK = solidHeatSource(k)
     c.thermSolidTStar[k] = c.thermSolidT0[k] + (c.thermSolidB[k] + subDt * qsK) / max(c.thermSolidC[k], T(1e-30))
@@ -4106,40 +4253,83 @@ proc applyPorousRigidDarcyDrag*[T: SomeFloat](
           if c.porousTouchStamp[own] != stamp and lengthSq(xi - c.dbPos[b]) < h2:
             c.porousTouchStamp[own] = stamp
             let dDef = c.porousRigid[own]
-            var alphaD = T(0); var betaF = T(0)
-            case dDef.kind
-            of dpkNone: discard
-            of dpkConstantPorous:
-              let (aD, bF) = evalConstantPorousCoeffs(dDef, muF, rho0Rest)
-              alphaD = aD; betaF = bF
-            of dpkMushyCarmanKozeny:
-              let fl = if f.liquidFrac.len == nf: f.liquidFrac[i] else: T(0)
-              alphaD = evalCarmanKozenyAlpha(dDef, fl, rho0Rest)
-            if alphaD > T(0) or betaF > T(0):
-              let rArm = xi - c.rViews[own].pos
-              let vB = c.rVel[own] + cross(c.rOmega[own], rArm)
-              let u0 = f.vel[i] - vB
-              let s0 = length(u0)
-              if s0 > T(1e-20):
-                let uh = u0 * (T(1) / s0)
-                let rxu = cross(rArm, uh)
-                let dIdx = int(c.rDenseIdx[own])
-                let sim = w.arena.sims[dIdx]
-                let wB = sim.invMass + dot(rxu, sim.invInertiaWorld * rxu)
-                let scaleN = if useJacobi: T(max(1'i32, c.porousCount[own])) else: T(1)
-                let wEff = invMi + scaleN * wB
-                let sWeight = mi * wEff
-                let u1 = solveImplicitDarcyForchheimer(u0, subDt, alphaD, betaF, sWeight)
-                let impFluid = (u1 - u0) * (T(1) / wEff)
-                let impSolid = -impFluid
-                f.vel[i] = f.vel[i] + impFluid * invMi
-                c.rLinImp[own] = c.rLinImp[own] + impSolid
-                c.rAngImp[own] = c.rAngImp[own] + cross(rArm, impSolid)
-                c.rTouched[own] = true
-                touchedFluid = true
-                if not useJacobi:
-                  c.rVel[own] = c.rVel[own] + impSolid * sim.invMass
-                  c.rOmega[own] = c.rOmega[own] + sim.invInertiaWorld * cross(rArm, impSolid)
+            if dDef.kind == dpkAnisotropicPorous:
+              let k1 = if dDef.permPrincipal.x > T(0): dDef.permPrincipal.x else: dDef.permeability
+              let k2 = if dDef.permPrincipal.y > T(0): dDef.permPrincipal.y else: dDef.permeability
+              let k3 = if dDef.permPrincipal.z > T(0): dDef.permPrincipal.z else: dDef.permeability
+              if rho0Rest > T(0) and k1 > T(0) and k2 > T(0) and k3 > T(0):
+                let rArm = xi - c.rViews[own].pos
+                let vB = c.rVel[own] + cross(c.rOmega[own], rArm)
+                let u0 = f.vel[i] - vB
+                if lengthSq(u0) > T(1e-40):
+                  let dIdx = int(c.rDenseIdx[own])
+                  let sim = w.arena.sims[dIdx]
+                  let scaleN = if useJacobi: T(max(1'i32, c.porousCount[own])) else: T(1)
+                  let c0 = vec3(T(0), rArm.z, -rArm.y)
+                  let c1 = vec3(-rArm.z, T(0), rArm.x)
+                  let c2 = vec3(rArm.y, -rArm.x, T(0))
+                  let ic0 = sim.invInertiaWorld * c0
+                  let ic1 = sim.invInertiaWorld * c1
+                  let ic2 = sim.invInertiaWorld * c2
+                  let wEff = SymMat3[T](
+                    xx: invMi + scaleN * (sim.invMass + dot(c0, ic0)),
+                    xy: scaleN * dot(c0, ic1),
+                    xz: scaleN * dot(c0, ic2),
+                    yy: invMi + scaleN * (sim.invMass + dot(c1, ic1)),
+                    yz: scaleN * dot(c1, ic2),
+                    zz: invMi + scaleN * (sim.invMass + dot(c2, ic2)),
+                  )
+                  let qK = dDef.permOrientation
+                  let qK2 = qK.x * qK.x + qK.y * qK.y + qK.z * qK.z + qK.w * qK.w
+                  let qWorld = if qK2 <= T(1e-24): sim.rot else: normalize(sim.rot * normalize(qK))
+                  let sol = solveAnisoDarcyForchheimerPrincipal(
+                    u0, wEff, subDt * mi, qWorld, k1, k2, k3, muF / rho0Rest, max(T(0), dDef.forchheimer)
+                  )
+                  let impFluid = sol.jImp
+                  let impSolid = -impFluid
+                  f.vel[i] = f.vel[i] + impFluid * invMi
+                  c.rLinImp[own] = c.rLinImp[own] + impSolid
+                  c.rAngImp[own] = c.rAngImp[own] + cross(rArm, impSolid)
+                  c.rTouched[own] = true
+                  touchedFluid = true
+                  if not useJacobi:
+                    c.rVel[own] = c.rVel[own] + impSolid * sim.invMass
+                    c.rOmega[own] = c.rOmega[own] + sim.invInertiaWorld * cross(rArm, impSolid)
+            else:
+              var alphaD = T(0); var betaF = T(0)
+              case dDef.kind
+              of dpkNone, dpkAnisotropicPorous: discard
+              of dpkConstantPorous:
+                let (aD, bF) = evalConstantPorousCoeffs(dDef, muF, rho0Rest)
+                alphaD = aD; betaF = bF
+              of dpkMushyCarmanKozeny:
+                let fl = if f.liquidFrac.len == nf: f.liquidFrac[i] else: T(0)
+                alphaD = evalCarmanKozenyAlpha(dDef, fl, rho0Rest)
+              if alphaD > T(0) or betaF > T(0):
+                let rArm = xi - c.rViews[own].pos
+                let vB = c.rVel[own] + cross(c.rOmega[own], rArm)
+                let u0 = f.vel[i] - vB
+                let s0 = length(u0)
+                if s0 > T(1e-20):
+                  let uh = u0 * (T(1) / s0)
+                  let rxu = cross(rArm, uh)
+                  let dIdx = int(c.rDenseIdx[own])
+                  let sim = w.arena.sims[dIdx]
+                  let wB = sim.invMass + dot(rxu, sim.invInertiaWorld * rxu)
+                  let scaleN = if useJacobi: T(max(1'i32, c.porousCount[own])) else: T(1)
+                  let wEff = invMi + scaleN * wB
+                  let sWeight = mi * wEff
+                  let u1 = solveImplicitDarcyForchheimer(u0, subDt, alphaD, betaF, sWeight)
+                  let impFluid = (u1 - u0) * (T(1) / wEff)
+                  let impSolid = -impFluid
+                  f.vel[i] = f.vel[i] + impFluid * invMi
+                  c.rLinImp[own] = c.rLinImp[own] + impSolid
+                  c.rAngImp[own] = c.rAngImp[own] + cross(rArm, impSolid)
+                  c.rTouched[own] = true
+                  touchedFluid = true
+                  if not useJacobi:
+                    c.rVel[own] = c.rVel[own] + impSolid * sim.invMass
+                    c.rOmega[own] = c.rOmega[own] + sim.invInertiaWorld * cross(rArm, impSolid)
 
     if useSlab:
       let dCnt = int(c.dbSlab.counts[i])
@@ -4270,17 +4460,6 @@ proc applyPorousSoftDarcyDrag*[T: SomeFloat](
       let bBest = c.porousSoftBestB[s]
       if bBest < 0: continue
       let dDef = c.porousSoft[s]
-      var alphaD = T(0); var betaF = T(0)
-      case dDef.kind
-      of dpkNone: discard
-      of dpkConstantPorous:
-        let (aD, bF) = evalConstantPorousCoeffs(dDef, muF, rho0Rest)
-        alphaD = aD; betaF = bF
-      of dpkMushyCarmanKozeny:
-        let fl = if f.liquidFrac.len == nf: f.liquidFrac[i] else: T(0)
-        alphaD = evalCarmanKozenyAlpha(dDef, fl, rho0Rest)
-      if alphaD <= T(0) and betaF <= T(0): continue
-
       let sub = int(c.dbSubIdx[bBest])
       let tv = c.softBinds[s].triVerts[sub]
       let bw = c.softBinds[s].baryWeights[sub]
@@ -4296,8 +4475,51 @@ proc applyPorousSoftDarcyDrag*[T: SomeFloat](
       let u0 = f.vel[i] - vB
       if lengthSq(u0) <= T(1e-40): continue
       let wEff = invMi + wSoft
-      let u1 = solveImplicitDarcyForchheimer(u0, subDt, alphaD, betaF, mi * wEff)
-      let impFluid = (u1 - u0) * (T(1) / wEff)
+
+      var kScale = T(1)
+      if dDef.porosityFeedback != pfkNone and sub < c.softBinds[s].sampleTetIdx.len:
+        let ti = int(c.softBinds[s].sampleTetIdx[sub])
+        if ti >= 0 and ti < softs[s].tets.len:
+          let tet = softs[s].tets[ti]
+          let p0 = softs[s].localPos[tet.v[0]]
+          let ds = Mat3[T](cols: [
+            softs[s].localPos[tet.v[1]] - p0,
+            softs[s].localPos[tet.v[2]] - p0,
+            softs[s].localPos[tet.v[3]] - p0,
+          ])
+          let jDet = determinant(ds * tet.dmInv)
+          let (_, ks) = evalDeformablePermeabilityScale(
+            dDef.porosityFeedback, dDef.porosity0, jDet,
+            dDef.holmesMowKappa, dDef.holmesMowM, dDef.porosityMin
+          )
+          kScale = ks
+
+      var impFluid = zeroVec3[T]()
+      if dDef.kind == dpkAnisotropicPorous:
+        let k1 = (if dDef.permPrincipal.x > T(0): dDef.permPrincipal.x else: dDef.permeability) * kScale
+        let k2 = (if dDef.permPrincipal.y > T(0): dDef.permPrincipal.y else: dDef.permeability) * kScale
+        let k3 = (if dDef.permPrincipal.z > T(0): dDef.permPrincipal.z else: dDef.permeability) * kScale
+        if rho0Rest <= T(0) or k1 <= T(0) or k2 <= T(0) or k3 <= T(0): continue
+        let wMat = SymMat3[T](xx: wEff, yy: wEff, zz: wEff)
+        let sol = solveAnisoDarcyForchheimerPrincipal(
+          u0, wMat, subDt * mi, dDef.permOrientation, k1, k2, k3, muF / rho0Rest, max(T(0), dDef.forchheimer)
+        )
+        impFluid = sol.jImp
+      else:
+        var alphaD = T(0); var betaF = T(0)
+        case dDef.kind
+        of dpkNone, dpkAnisotropicPorous: discard
+        of dpkConstantPorous:
+          var dEff = dDef
+          dEff.permeability = dDef.permeability * kScale
+          let (aD, bF) = evalConstantPorousCoeffs(dEff, muF, rho0Rest)
+          alphaD = aD; betaF = bF
+        of dpkMushyCarmanKozeny:
+          let fl = if f.liquidFrac.len == nf: f.liquidFrac[i] else: T(0)
+          alphaD = evalCarmanKozenyAlpha(dDef, fl, rho0Rest)
+        if alphaD <= T(0) and betaF <= T(0): continue
+        let u1 = solveImplicitDarcyForchheimer(u0, subDt, alphaD, betaF, mi * wEff)
+        impFluid = (u1 - u0) * (T(1) / wEff)
       let impSolid = -impFluid
       f.vel[i] = f.vel[i] + impFluid * invMi
       touchedFluid = true
@@ -4440,30 +4662,57 @@ proc applyPorousArtDarcyDrag*[T: SomeFloat](
       let bBest = c.porousArtBestB[a]
       if bBest < 0: continue
       let dDef = c.porousArt[a]
-      var alphaD = T(0); var betaF = T(0)
-      case dDef.kind
-      of dpkNone: discard
-      of dpkConstantPorous:
-        let (aD, bF) = evalConstantPorousCoeffs(dDef, muF, rho0Rest)
-        alphaD = aD; betaF = bF
-      of dpkMushyCarmanKozeny:
-        let fl = if f.liquidFrac.len == nf: f.liquidFrac[i] else: T(0)
-        alphaD = evalCarmanKozenyAlpha(dDef, fl, rho0Rest)
-      if alphaD <= T(0) and betaF <= T(0): continue
-
       let l = int(c.dbSubIdx[bBest])
       let xW = arts[a].xWorld[l]
       let vB = linkPointVelocityWorld(xW, arts[a].v[l], xi)
       let u0 = f.vel[i] - vB
       let s0 = length(u0)
       if s0 <= T(1e-20): continue
-      let uh = u0 * (T(1) / s0)
-      let wE = worldPointWrenchInLink(xW, xi, uh)
-      let kArt = quadFormMat6(c.artKDiag[a][l], wE)
       let scaleN = if useJacobi: T(max(1'i32, c.porousArtCount[a])) else: T(1)
-      let wEff = invMi + scaleN * kArt
-      let u1 = solveImplicitDarcyForchheimer(u0, subDt, alphaD, betaF, mi * wEff)
-      let impFluid = (u1 - u0) * (T(1) / wEff)
+
+      var impFluid = zeroVec3[T]()
+      if dDef.kind == dpkAnisotropicPorous:
+        let k1 = if dDef.permPrincipal.x > T(0): dDef.permPrincipal.x else: dDef.permeability
+        let k2 = if dDef.permPrincipal.y > T(0): dDef.permPrincipal.y else: dDef.permeability
+        let k3 = if dDef.permPrincipal.z > T(0): dDef.permPrincipal.z else: dDef.permeability
+        if rho0Rest <= T(0) or k1 <= T(0) or k2 <= T(0) or k3 <= T(0): continue
+        let wEx = worldPointWrenchInLink(xW, xi, vec3(T(1), T(0), T(0)))
+        let wEy = worldPointWrenchInLink(xW, xi, vec3(T(0), T(1), T(0)))
+        let wEz = worldPointWrenchInLink(xW, xi, vec3(T(0), T(0), T(1)))
+        let kDiag = c.artKDiag[a][l]
+        let wEff = SymMat3[T](
+          xx: invMi + scaleN * quadFormMat6(kDiag, wEx),
+          xy: scaleN * crossQuadFormMat6(kDiag, wEx, wEy),
+          xz: scaleN * crossQuadFormMat6(kDiag, wEx, wEz),
+          yy: invMi + scaleN * quadFormMat6(kDiag, wEy),
+          yz: scaleN * crossQuadFormMat6(kDiag, wEy, wEz),
+          zz: invMi + scaleN * quadFormMat6(kDiag, wEz),
+        )
+        let qLink = toQuat(transpose(xW.E))
+        let qK = dDef.permOrientation
+        let qK2 = qK.x * qK.x + qK.y * qK.y + qK.z * qK.z + qK.w * qK.w
+        let qWorld = if qK2 <= T(1e-24): qLink else: normalize(qLink * normalize(qK))
+        let sol = solveAnisoDarcyForchheimerPrincipal(
+          u0, wEff, subDt * mi, qWorld, k1, k2, k3, muF / rho0Rest, max(T(0), dDef.forchheimer)
+        )
+        impFluid = sol.jImp
+      else:
+        var alphaD = T(0); var betaF = T(0)
+        case dDef.kind
+        of dpkNone, dpkAnisotropicPorous: discard
+        of dpkConstantPorous:
+          let (aD, bF) = evalConstantPorousCoeffs(dDef, muF, rho0Rest)
+          alphaD = aD; betaF = bF
+        of dpkMushyCarmanKozeny:
+          let fl = if f.liquidFrac.len == nf: f.liquidFrac[i] else: T(0)
+          alphaD = evalCarmanKozenyAlpha(dDef, fl, rho0Rest)
+        if alphaD <= T(0) and betaF <= T(0): continue
+        let uh = u0 * (T(1) / s0)
+        let wE = worldPointWrenchInLink(xW, xi, uh)
+        let kArt = quadFormMat6(c.artKDiag[a][l], wE)
+        let wEff = invMi + scaleN * kArt
+        let u1 = solveImplicitDarcyForchheimer(u0, subDt, alphaD, betaF, mi * wEff)
+        impFluid = (u1 - u0) * (T(1) / wEff)
       let impSolid = -impFluid
       f.vel[i] = f.vel[i] + impFluid * invMi
       touchedFluid = true
@@ -4627,19 +4876,29 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
     # 1. Advance Rigid, Soft, and Articulation by subDt (Arch B lockstep)
     w.step(subDt)
     c.lastSubDt = subDt
-    let drainSr = c.cfg.enableSolidThermalCoupling and c.cfg.enableSolidContactConduction
+    let hasFricHeat = c.cfg.enableSolidThermalCoupling and c.cfg.frictionHeating.kind != fhpNone
+    let drainSr = c.cfg.enableSolidThermalCoupling and (c.cfg.enableSolidContactConduction or hasFricHeat)
     if drainSr: c.srContacts.setLen(0)
     for s in 0 ..< ns:
       if c.cfg.enableRigidSoftContact:
         stepSoftWithWorldZeroAlloc(softs[s], w, subDt, c.softRigidScratch, gravity)
         if drainSr and c.softRigidScratch.normalImpulse.len >= softs[s].invMass.len:
-          # Drain this soft body's per-vertex impulses before the shared scratch is overwritten by the next soft body
+          # Drain this soft body's per-vertex impulses & frictional heat before shared scratch is overwritten
+          let hasFricBuf = c.softRigidScratch.frictionEnergyJ.len >= softs[s].invMass.len
           for vi in 0 ..< softs[s].invMass.len:
             let imp = c.softRigidScratch.normalImpulse[vi]
+            let fE = if hasFricBuf: c.softRigidScratch.frictionEnergyJ[vi] else: T(0)
             let ri = int(c.softRigidScratch.normalImpulseRigid[vi])
-            if imp > T(0) and ri >= 0 and ri < c.softRigidScratch.rigids.len:
+            if (imp > T(0) or fE != T(0)) and ri >= 0 and ri < c.softRigidScratch.rigids.len:
+              let rSnap = c.softRigidScratch.rigids[ri]
+              let spdA = if hasFricBuf: c.softRigidScratch.frictionSweepSpeed[vi] else: T(0)
+              let pw = softs[s].origin + softs[s].localPos[vi]
+              let vRigAtP = rSnap.linVel + cross(rSnap.angVel, pw - rSnap.pos)
+              let spdB = length(vRigAtP)
               c.srContacts.add(SoftRigidThermalContact[T](
-                softIdx: int32(s), rigidDense: int32(c.softRigidScratch.rigids[ri].denseIdx), impulse: imp))
+                softIdx: int32(s), rigidDense: int32(rSnap.denseIdx),
+                impulse: imp, frictionEnergyJ: fE,
+                sweepSpeedA: spdA, sweepSpeedB: spdB))
       else:
         stepSoftBody(softs[s], subDt, gravity)
     for a in 0 ..< na:
@@ -5097,7 +5356,7 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
         dbVel = if dbCount > 0 and c.dbVel.len >= dbCount: cast[ptr UncheckedArray[Vec3[T]]](addr c.dbVel[0]) else: nil,
         computeWallVel = useWet and dbCount > 0 and f.hasActiveDynamicWetting(),
       )
-    let contactTherm = c.cfg.enableSolidThermalCoupling and c.cfg.enableSolidContactConduction
+    let contactTherm = c.cfg.enableSolidThermalCoupling and (c.cfg.enableSolidContactConduction or hasFricHeat)
     if contactTherm:
       c.gatherSolidThermalEdges(w, subDt)
     if nf > 0 and f.hasActiveThermal():

@@ -712,3 +712,13 @@ Implemented dynamic wetting (Furmidge hysteresis, Cox–Voinov with passive seca
 - Implement frozen Build Slice 25 spec from `vault/099-slice25-preflight.md` across `rheology.nim`, `pbf_solver.nim`, `dynamics/solver.nim`, `dynamics/solver_simd.nim`, `dynamics/world.nim`, `soft/coupling.nim`, and `fluid/multiphysics_world.nim`.
 - Add `tests/test_slice25_aniso_porous_friction_heat.nim` covering `APOR-1..4`, `FHEAT-1..3`, `REG-1`, `ALLOC-1`, `DET-1` in both `float64` and `float32`; run full `nimble test` and verify 100% pass.
 - Upgrade, validate, and check in Cartograph widgets `universal-rheology3d-nim v1.6.0`, `universal-pbf-fluid3d-nim v1.10.0`, and `universal-fluid-coupling3d-nim v1.8.0`; record build results in `vault/100-slice25-build-results.md`.
+
+## Done: Cycle 99 (Slot 3) — Build Slice 25 (Anisotropic SPD Porous Media, Deformable Porosity K(J) & Frictional Heating)
+
+Recorded in `100-slice25-build-results.md`:
+- Implemented frozen Build Slice 25 spec across `src/nim_physics/fluid/{rheology,pbf_solver,fluid_multiphysics,multiphysics_world}.nim`, `src/nim_physics/dynamics/{solver,solver_simd}.nim`, and `src/nim_physics/soft/coupling.nim`, plus `tests/test_slice25_aniso_porous_friction_heat.nim` (722 lines).
+- Verified all gates (`APOR-1..4`, `FHEAT-1..3`, `REG-1`, `ALLOC-1`, `DET-1`) in both `float64` and `float32`: `APOR-1` `maxSO3Err = 3.581e-12` (f64) / `7.980e-08` (f32) up to $k_1/k_2=10^6$; `FHEAT-1` Rigid–Rigid First-Law `<= 4.16e-16` (f64) / `<= 4.13e-07` (f32) across `soCanonical/soColoredScalar/soColoredSimd`; `(0, 0)` steady-state allocs in ARC & ORC; bitwise-exact `S==T1==T4==T8==ARC==ORC==AVX2` (`0x0d9061ce7c57e692` f64, `0xcafbe8747ed0f376` f32); full `nimble test` **26/26 suites, 513 `[OK]`** passing.
+- Upgraded, validated, and checked in Cartograph widgets `universal-rheology3d-nim` v1.6.0, `universal-pbf-fluid3d-nim` v1.10.0, and `universal-fluid-coupling3d-nim` v1.8.0.
+
+### Next: Cycle 100 (Slot 0 — Research)
+- Pick the next focused architectural question for Build Slice 26: (1) Surface-to-surface gray-body radiative view-factor exchange inside monolithic thermal PCG, (2) Temperature-dependent friction $\mu(T)$ & thermal softening thermomechanical feedback, or (3) Two-way porous capillary imbibition / unsaturated Richards-equation saturation.

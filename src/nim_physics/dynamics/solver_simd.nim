@@ -32,6 +32,7 @@ type
     iIA*, iIB*: Mat3x4[T]
     normal*, t1*, t2*: Vec3x4[T]
     friction*: Float4[T]
+    frictionEnergyJ*: Float4[T]
     maxCount*: int
     points*: array[4, SolverPointWide4[T]]
 
@@ -53,7 +54,7 @@ proc packOneWide4*[T: SomeFloat](
   var imA, imB: array[4, T]
   var iIA, iIB: array[4, Mat3[T]]
   var n, t1, t2: array[4, Vec3[T]]
-  var mu: array[4, T]
+  var mu, fEnergy: array[4, T]
   var maxCnt = 0
 
   for k in 0 ..< 4:
@@ -78,6 +79,7 @@ proc packOneWide4*[T: SomeFloat](
     t1[k] = contacts[ci].t1
     t2[k] = contacts[ci].t2
     mu[k] = contacts[ci].friction
+    fEnergy[k] = contacts[ci].frictionEnergyJ
 
   dst.imA = pack4(imA)
   dst.imB = pack4(imB)
@@ -87,6 +89,7 @@ proc packOneWide4*[T: SomeFloat](
   dst.t1 = packVec3x4(t1[0], t1[1], t1[2], t1[3])
   dst.t2 = packVec3x4(t2[0], t2[1], t2[2], t2[3])
   dst.friction = pack4(mu)
+  dst.frictionEnergyJ = pack4(fEnergy)
   dst.maxCount = maxCnt
 
   for pi in 0 ..< maxCnt:
@@ -182,7 +185,7 @@ proc packColorBucketsWide4*[T: SomeFloat](
 
 proc warmStartColorChunkWide4*[T: SomeFloat](
   arena: var BodyArena[T];
-  w: SolverContactWide4[T];
+  w: var SolverContactWide4[T];
 ) {.inline.} =
   let ia0 = w.bodyA[0]; let ia1 = w.bodyA[1]; let ia2 = w.bodyA[2]; let ia3 = w.bodyA[3]
   let ib0 = w.bodyB[0]; let ib1 = w.bodyB[1]; let ib2 = w.bodyB[2]; let ib3 = w.bodyB[3]
@@ -197,6 +200,7 @@ proc warmStartColorChunkWide4*[T: SomeFloat](
   let t1 = w.t1
   let t2 = w.t2
 
+  let halfV = splat4(T(0.5))
   for pi in 0 ..< w.maxCount:
     let act = and4(w.points[pi].activeMask, cmpLe4(w.points[pi].sep0, zeroV))
     let rA = w.points[pi].rA
@@ -204,11 +208,22 @@ proc warmStartColorChunkWide4*[T: SomeFloat](
     let nImp = maskZero4(act, w.points[pi].normalImpulse)
     let tI1 = maskZero4(act, w.points[pi].tImpulse1)
     let tI2 = maskZero4(act, w.points[pi].tImpulse2)
+    let vpAB = vA + cross4(wA, rA)
+    let vpBB = vB + cross4(wB, rB)
+    let vRelB = vpBB - vpAB
+    let vt1B = dot4(vRelB, t1)
+    let vt2B = dot4(vRelB, t2)
     let p = n * nImp + t1 * tI1 + t2 * tI2
     vA = vA - p * w.imA
     wA = wA - mulMatVec4(w.iIA, cross4(rA, p))
     vB = vB + p * w.imB
     wB = wB + mulMatVec4(w.iIB, cross4(rB, p))
+    let vpAA = vA + cross4(wA, rA)
+    let vpBA = vB + cross4(wB, rB)
+    let vRelA = vpBA - vpAA
+    let vt1A = dot4(vRelA, t1)
+    let vt2A = dot4(vRelA, t2)
+    w.frictionEnergyJ = w.frictionEnergyJ - halfV * ((vt1B + vt1A) * tI1 + (vt2B + vt2A) * tI2)
 
   let vAu = unpackVec3x4(vA)
   let wAu = unpackVec3x4(wA)
@@ -333,6 +348,9 @@ proc solveColorChunkWide4*[T: SomeFloat](
     let deltaJ2 = maskZero4(act, newJ2 - oldJ2)
     w.points[pi].tImpulse1 = select4(act, newJ1, oldJ1)
     w.points[pi].tImpulse2 = select4(act, newJ2, oldJ2)
+    let dQ = (vt1 * deltaJ1 + vt2 * deltaJ2) +
+      splat4(T(0.5)) * (k11 * deltaJ1 * deltaJ1 + splat4(T(2)) * k12 * deltaJ1 * deltaJ2 + k22 * deltaJ2 * deltaJ2)
+    w.frictionEnergyJ = w.frictionEnergyJ - dQ
 
     let pT = t1 * deltaJ1 + t2 * deltaJ2
     vA = vA - pT * w.imA
@@ -430,6 +448,9 @@ proc unpackColorBucketsWide4*[T: SomeFloat](
     totalChunks += int(scratch.colorChunkCount[c])
   for ch in 0 ..< totalChunks:
     let w = scratch.chunks[ch]
+    let fE = unpack4(w.frictionEnergyJ)
+    for k in 0 ..< 4:
+      contacts[int(w.contactIdx[k])].frictionEnergyJ = fE[k]
     for pi in 0 ..< w.maxCount:
       let nImp = unpack4(w.points[pi].normalImpulse)
       let tI1 = unpack4(w.points[pi].tImpulse1)

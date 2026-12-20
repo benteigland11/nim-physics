@@ -185,3 +185,41 @@ test "v1.7.0: Pair-aggregated solid-solid thermal contact conduction & heatSourc
     check nodes[0].temperature < T(400.01) and nodes[1].temperature > T(300)
   runV17[float32]()
   runV17[float64]()
+
+suite "v1.8.0 Frictional Heating Partitioning & Coupled Implicit Thermal Step":
+  test "Node-swap invariance, Blok/Charron partitioning & exact energy conservation (f64 & f32)":
+    var nodes64 = @[
+      FcSolidThermalNode[float64](temperature: 300.0, heatCapacity: 100.0, conductivity: 60.0, thermalEffusivity: 3000.0, heatSourceW: 0.0),
+      FcSolidThermalNode[float64](temperature: 300.0, heatCapacity: 200.0, conductivity: 20.0, thermalEffusivity: 1000.0, heatSourceW: 0.0),
+    ]
+    var edges64: seq[FcSolidThermalEdge[float64]]
+    var tcm64 = FcThermalContactModel[float64](kind: fcTccNone)
+    # Intentionally pass swapped node order (1, 0) with sweepSpeedA=0 (for node 1), sweepSpeedB=1000 (for node 0)
+    aggregateSolidThermalEdgesWithFriction(
+      @[(a: 1'i32, b: 0'i32, normalForceN: 10.0, frictionEnergyJ: 40.0, sweepSpeedA: 0.0, sweepSpeedB: 1000.0)],
+      nodes64, tcm64, edges64,
+    )
+    check edges64.len == 1 and edges64[0].nodeA == 0'i32 and edges64[0].nodeB == 1'i32
+    check abs(edges64[0].sweepSpeedA - 1000.0) < 1e-12 and abs(edges64[0].sweepSpeedB) < 1e-12
+    var fhm64 = defaultFcFrictionHeatModel[float64]()
+    fhm64.kind = fcFhpCharron
+    stepImplicitSolidThermalNetworkWithFriction(nodes64, edges64, fhm64, 0.01)
+    let dE = 100.0 * (nodes64[0].temperature - 300.0) + 200.0 * (nodes64[1].temperature - 300.0)
+    check abs(dE - 40.0) / 40.0 < 1e-12
+    check abs(100.0 * (nodes64[0].temperature - 300.0) - 30.0) / 30.0 < 1e-12
+
+    var nodes32 = @[
+      FcSolidThermalNode[float32](temperature: 300.0'f32, heatCapacity: 100.0'f32, conductivity: 60.0'f32, thermalEffusivity: 3000.0'f32, heatSourceW: 0.0'f32),
+      FcSolidThermalNode[float32](temperature: 300.0'f32, heatCapacity: 200.0'f32, conductivity: 20.0'f32, thermalEffusivity: 1000.0'f32, heatSourceW: 0.0'f32),
+    ]
+    var edges32: seq[FcSolidThermalEdge[float32]]
+    var tcm32 = FcThermalContactModel[float32](kind: fcTccNone)
+    aggregateSolidThermalEdgesWithFriction(
+      @[(a: 0'i32, b: 1'i32, normalForceN: 10.0'f32, frictionEnergyJ: 40.0'f32, sweepSpeedA: 0.0'f32, sweepSpeedB: 0.0'f32)],
+      nodes32, tcm32, edges32,
+    )
+    var fhm32 = defaultFcFrictionHeatModel[float32]()
+    fhm32.kind = fcFhpBlokPeclet
+    stepImplicitSolidThermalNetworkWithFriction(nodes32, edges32, fhm32, 0.01'f32)
+    let dE32 = 100.0'f32 * (nodes32[0].temperature - 300.0'f32) + 200.0'f32 * (nodes32[1].temperature - 300.0'f32)
+    check abs(dE32 - 40.0'f32) / 40.0'f32 < 2e-4'f32

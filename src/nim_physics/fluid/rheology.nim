@@ -13,7 +13,7 @@
 ##   with static & kinetic Coulomb friction
 
 import std/math
-import ../math/vec3
+import ../math/[vec3, quat, mat3]
 
 type
   FluidRheologyKind* = enum
@@ -526,6 +526,12 @@ type
     dpkNone                    ## Default: zero overhead
     dpkMushyCarmanKozeny       ## alpha_D = A_mush/rho0 * (1-fl)^2 / (fl^3 + epsMush); requires phase latentHeat > 0
     dpkConstantPorous          ## alpha_D = mu/(rho0*K), beta_F = C_F/sqrt(K)
+    dpkAnisotropicPorous       ## Slice 25: SPD principal permeability tensor K = Q diag(k1,k2,k3) Q^T
+
+  PorosityFeedbackKind* = enum
+    pfkNone                    ## Constant permeability (default, 0 overhead)
+    pfkKozenyCarman            ## K(J) = K0 * (phi/phi0)^3 * ((1-phi0)/(1-phi))^2
+    pfkHolmesMow               ## K(J) = K0 * ((J - 1 + phi0)/phi0)^kappa * exp(0.5*M*(J^2 - 1))
 
   DarcyPorousDef*[T: SomeFloat] = object
     kind*: DarcyKind
@@ -533,6 +539,15 @@ type
     mushyEps*: T         ## eps_mush, default 1e-3
     permeability*: T     ## K (m^2), dpkConstantPorous
     forchheimer*: T      ## C_F, default 0
+    # Slice 25: Anisotropic SPD tensor permeability & deformable porosity feedback K(J)
+    permPrincipal*: Vec3[T]                  ## Principal permeabilities (k1, k2, k3) > 0 (m^2)
+    permOrientation*: Quat[T]                ## Body/material-frame principal orientation q_K
+    porosityFeedback*: PorosityFeedbackKind  ## Default pfkNone
+    porosity0*: T                            ## Initial pore fraction phi_0 in (0, 1)
+    porosityMin*: T                          ## Pore-collapse floor phi_min (default 1e-4)
+    holmesMowKappa*: T                       ## Holmes-Mow exponent kappa >= 0
+    holmesMowM*: T                           ## Holmes-Mow strain-sensitivity M >= 0
+    deformPullback*: bool                    ## Optional F-based pullback/push-forward
 
   MultiPhysicsCflDef*[T: SomeFloat] = object
     enableCapillary*: bool   ## default false
@@ -554,6 +569,14 @@ func defaultDarcyPorous*[T: SomeFloat](): DarcyPorousDef[T] =
     mushyEps: T(1e-3),
     permeability: T(1e-6),
     forchheimer: T(0),
+    permPrincipal: vec3(T(1e-6), T(1e-6), T(1e-6)),
+    permOrientation: identityQuat[T](),
+    porosityFeedback: pfkNone,
+    porosity0: T(0),
+    porosityMin: T(1e-4),
+    holmesMowKappa: T(0),
+    holmesMowM: T(0),
+    deformPullback: false,
   )
 
 func defaultMultiPhysicsCfl*[T: SomeFloat](): MultiPhysicsCflDef[T] =
@@ -926,3 +949,270 @@ func evalSolidContactConductance*[T: SomeFloat](
     T(2) * ks * aH
   else:
     T(0)
+
+# ------------------------------------------------------------------------------
+# Slice 25: Anisotropic SPD Porous Media (Knupp-Lage 1995), Deformable Porosity
+#           K(J) (Kozeny-Carman / Holmes-Mow) & Tribological Frictional Heating
+# ------------------------------------------------------------------------------
+
+func symMat3FromPrincipal*[T: SomeFloat](q: Quat[T]; d1, d2, d3: T): SymMat3[T] {.inline.} =
+  ## Builds guaranteed-symmetric Q * diag(d1, d2, d3) * Q^T from principal orientation q.
+  ## Treats a zero-norm quaternion as identity.
+  let q2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w
+  if q2 <= T(1e-24):
+    return SymMat3[T](xx: d1, yy: d2, zz: d3)
+  let qn = normalize(q)
+  let m = toMat3(qn)
+  let c0 = m.cols[0]; let c1 = m.cols[1]; let c2 = m.cols[2]
+  SymMat3[T](
+    xx: d1 * c0.x * c0.x + d2 * c1.x * c1.x + d3 * c2.x * c2.x,
+    xy: d1 * c0.x * c0.y + d2 * c1.x * c1.y + d3 * c2.x * c2.y,
+    xz: d1 * c0.x * c0.z + d2 * c1.x * c1.z + d3 * c2.x * c2.z,
+    yy: d1 * c0.y * c0.y + d2 * c1.y * c1.y + d3 * c2.y * c2.y,
+    yz: d1 * c0.y * c0.z + d2 * c1.y * c1.z + d3 * c2.y * c2.z,
+    zz: d1 * c0.z * c0.z + d2 * c1.z * c1.z + d3 * c2.z * c2.z,
+  )
+
+func evalDeformablePermeabilityScale*[T: SomeFloat](
+  kind: PorosityFeedbackKind;
+  phi0, jDet, hmKappa, hmM: T;
+  phiMin: T = T(1e-4);
+  phiMax: T = T(0.999);
+): tuple[phi, kScale: T] {.inline.} =
+  ## Evaluates updated pore fraction phi(J) and permeability multiplier K(J)/K0
+  ## under Kozeny-Carman or Holmes-Mow finite-strain compaction, with a smooth
+  ## pore-collapse clamp preventing division by zero when J <= 1 - phi0.
+  if kind == pfkNone or phi0 <= T(0) or phi0 >= T(1):
+    return (phi0, T(1))
+  let pMin = clamp(if phiMin > T(0): phiMin else: T(1e-4), T(1e-6), T(0.5))
+  let pMax = clamp(phiMax, pMin + T(1e-4), T(0.9999))
+  let jSafe = max(jDet, (T(1) - phi0) / (T(1) - pMin))
+  let phi = clamp(T(1) - (T(1) - phi0) / jSafe, pMin, pMax)
+  case kind
+  of pfkNone:
+    (phi0, T(1))
+  of pfkKozenyCarman:
+    let rPhi = phi / phi0
+    let rSol = (T(1) - phi0) / (T(1) - phi)
+    (phi, rPhi * rPhi * rPhi * rSol * rSol)
+  of pfkHolmesMow:
+    let ratio = max(pMin / phi0, (jSafe - T(1) + phi0) / phi0)
+    let expo = clamp(T(0.5) * hmM * (jSafe * jSafe - T(1)), T(-40), T(40))
+    (phi, pow(ratio, hmKappa) * exp(expo))
+
+func cholSolve3x3F64(
+  a00, a01, a02, a11, a12, a22: float64;
+  bx, by, bz: float64
+): tuple[x, y, z: float64] {.inline.} =
+  let l00 = sqrt(max(1e-30, a00))
+  let l10 = a01 / l00
+  let l20 = a02 / l00
+  let l11 = sqrt(max(1e-30, a11 - l10 * l10))
+  let l21 = (a12 - l20 * l10) / l11
+  let l22 = sqrt(max(1e-30, a22 - l20 * l20 - l21 * l21))
+  let y0 = bx / l00
+  let y1 = (by - l10 * y0) / l11
+  let y2 = (bz - l20 * y0 - l21 * y1) / l22
+  let x2 = y2 / l22
+  let x1 = (y1 - l21 * x2) / l11
+  let x0 = (y0 - l10 * x1 - l20 * x2) / l00
+  (x0, x1, x2)
+
+func solveAnisoDarcyForchheimerF64Core(
+  u0x, u0y, u0z: float64;
+  w00, w01, w02, w11, w12, w22: float64;
+  dm: float64;
+  ad00, ad01, ad02, ad11, ad12, ad22: float64;
+  cf: float64;
+  g00, g01, g02, g11, g12, g22: float64;
+  maxIters: int
+): tuple[ux, uy, uz, jx, jy, jz: float64; iters: int] {.inline.} =
+  let u0Norm = sqrt(u0x * u0x + u0y * u0y + u0z * u0z)
+  if u0Norm <= 1e-30 or dm <= 0.0:
+    return (u0x, u0y, u0z, 0.0, 0.0, 0.0, 0)
+
+  let c00 = w11 * w22 - w12 * w12
+  let c01 = w02 * w12 - w01 * w22
+  let c02 = w01 * w12 - w02 * w11
+  let c11 = w00 * w22 - w02 * w02
+  let c12 = w01 * w02 - w00 * w12
+  let c22 = w00 * w11 - w01 * w01
+  let detW = w00 * c00 + w01 * c01 + w02 * c02
+  if detW <= 1e-30:
+    return (u0x, u0y, u0z, 0.0, 0.0, 0.0, 0)
+  let invDet = 1.0 / detW
+  let m00 = c00 * invDet; let m01 = c01 * invDet; let m02 = c02 * invDet
+  let m11 = c11 * invDet; let m12 = c12 * invDet; let m22 = c22 * invDet
+
+  let rhsX = m00 * u0x + m01 * u0y + m02 * u0z
+  let rhsY = m01 * u0x + m11 * u0y + m12 * u0z
+  let rhsZ = m02 * u0x + m12 * u0y + m22 * u0z
+  let rhsNorm = sqrt(rhsX * rhsX + rhsY * rhsY + rhsZ * rhsZ)
+
+  let a00 = m00 + dm * ad00; let a01 = m01 + dm * ad01; let a02 = m02 + dm * ad02
+  let a11 = m11 + dm * ad11; let a12 = m12 + dm * ad12; let a22 = m22 + dm * ad22
+
+  let (lx, ly, lz) = cholSolve3x3F64(a00, a01, a02, a11, a12, a22, rhsX, rhsY, rhsZ)
+  let cfD = dm * max(0.0, cf)
+  if cfD <= 0.0:
+    let dux = lx - u0x; let duy = ly - u0y; let duz = lz - u0z
+    let jx = m00 * dux + m01 * duy + m02 * duz
+    let jy = m01 * dux + m11 * duy + m12 * duz
+    let jz = m02 * dux + m12 * duy + m22 * duz
+    return (lx, ly, lz, jx, jy, jz, 0)
+
+  # Exact 1D directional Rayleigh-Ritz seed along linear Darcy solution u_L
+  let p = lx * rhsX + ly * rhsY + lz * rhsZ
+  let glX = g00 * lx + g01 * ly + g02 * lz
+  let glY = g01 * lx + g11 * ly + g12 * lz
+  let glZ = g02 * lx + g12 * ly + g22 * lz
+  let qG = max(0.0, lx * glX + ly * glY + lz * glZ)
+  let q = cfD * qG * sqrt(qG)
+  let tStar = if p > 1e-30 and q > 0.0: 2.0 / (1.0 + sqrt(1.0 + 4.0 * q / p)) else: 1.0
+
+  var ux = tStar * lx; var uy = tStar * ly; var uz = tStar * lz
+  var iters = 0
+
+  for _ in 0 ..< maxIters:
+    let gux = g00 * ux + g01 * uy + g02 * uz
+    let guy = g01 * ux + g11 * uy + g12 * uz
+    let guz = g02 * ux + g12 * uy + g22 * uz
+    let uGu = max(0.0, ux * gux + uy * guy + uz * guz)
+    let sG = sqrt(uGu)
+    let rx = (a00 * ux + a01 * uy + a02 * uz) + cfD * sG * gux - rhsX
+    let ry = (a01 * ux + a11 * uy + a12 * uz) + cfD * sG * guy - rhsY
+    let rz = (a02 * ux + a12 * uy + a22 * uz) + cfD * sG * guz - rhsZ
+    let rNorm = sqrt(rx * rx + ry * ry + rz * rz)
+    let relRes = if rhsNorm > 1e-30: rNorm / rhsNorm else: rNorm
+    if relRes <= 1e-13:
+      break
+    inc iters
+    var h00 = a00 + cfD * sG * g00; var h01 = a01 + cfD * sG * g01; var h02 = a02 + cfD * sG * g02
+    var h11 = a11 + cfD * sG * g11; var h12 = a12 + cfD * sG * g12; var h22 = a22 + cfD * sG * g22
+    if sG > 1e-30:
+      let invS = cfD / sG
+      h00 += invS * gux * gux; h01 += invS * gux * guy; h02 += invS * gux * guz
+      h11 += invS * guy * guy; h12 += invS * guy * guz; h22 += invS * guz * guz
+    let (dx, dy, dz) = cholSolve3x3F64(h00, h01, h02, h11, h12, h22, -rx, -ry, -rz)
+    ux += dx; uy += dy; uz += dz
+    let dNorm = sqrt(dx * dx + dy * dy + dz * dz)
+    let uNorm = sqrt(ux * ux + uy * uy + uz * uz)
+    if dNorm <= 1e-13 * max(1e-15, uNorm):
+      break
+
+  let dux = ux - u0x; let duy = uy - u0y; let duz = uz - u0z
+  let jx = m00 * dux + m01 * duy + m02 * duz
+  let jy = m01 * dux + m11 * duy + m12 * duz
+  let jz = m02 * dux + m12 * duy + m22 * duz
+  (ux, uy, uz, jx, jy, jz, iters)
+
+func solveAnisoDarcyForchheimerCoupled*[T: SomeFloat](
+  u0: Vec3[T];
+  wEff: SymMat3[T];
+  dtMi: T;
+  aD: SymMat3[T];
+  cf: T;
+  gMat: SymMat3[T];
+  maxIters: int = 16
+): tuple[u1, jImp: Vec3[T]; iters: int] =
+  ## Coupled 3x3 Knupp-Lage (1995) anisotropic Darcy-Forchheimer implicit Newton-Cholesky
+  ## solver promoted internally to float64 for unconditional SPD passivity and high-contrast
+  ## stability. Solves: (M_eff + dt*m_i*A_D + dt*m_i*C_F*sqrt(u^T G u)*G) u1 = M_eff u0.
+  let res = solveAnisoDarcyForchheimerF64Core(
+    float64(u0.x), float64(u0.y), float64(u0.z),
+    float64(wEff.xx), float64(wEff.xy), float64(wEff.xz),
+    float64(wEff.yy), float64(wEff.yz), float64(wEff.zz),
+    float64(dtMi),
+    float64(aD.xx), float64(aD.xy), float64(aD.xz),
+    float64(aD.yy), float64(aD.yz), float64(aD.zz),
+    float64(cf),
+    float64(gMat.xx), float64(gMat.xy), float64(gMat.xz),
+    float64(gMat.yy), float64(gMat.yz), float64(gMat.zz),
+    maxIters,
+  )
+  (vec3(T(res.ux), T(res.uy), T(res.uz)), vec3(T(res.jx), T(res.jy), T(res.jz)), res.iters)
+
+func solveAnisoDarcyForchheimerPrincipal*[T: SomeFloat](
+  u0: Vec3[T];
+  wEff: SymMat3[T];
+  dtMi: T;
+  qWorld: Quat[T];
+  k1, k2, k3, muOverRho0, cf: T;
+  maxIters: int = 16
+): tuple[u1, jImp: Vec3[T]; iters: int] =
+  ## Principal-axis entry point that forms A_D = (mu/rho0)*Q*diag(1/k)*Q^T and
+  ## G = Q*diag(k^(-1/3))*Q^T directly in float64 before solving, avoiding float32
+  ## pre-rounding loss on high-contrast permeability tensors (k1/k2 up to 1e6).
+  let k1d = max(1e-30, float64(k1))
+  let k2d = max(1e-30, float64(k2))
+  let k3d = max(1e-30, float64(k3))
+  let muRd = max(0.0, float64(muOverRho0))
+  let qx = float64(qWorld.x); let qy = float64(qWorld.y)
+  let qz = float64(qWorld.z); let qw = float64(qWorld.w)
+  let qLen2 = qx * qx + qy * qy + qz * qz + qw * qw
+  let qd =
+    if qLen2 <= 1e-24: identityQuat[float64]()
+    else: normalize(quat(qx, qy, qz, qw))
+  let aD = symMat3FromPrincipal[float64](qd, muRd / k1d, muRd / k2d, muRd / k3d)
+  let gM =
+    if float64(cf) > 0.0:
+      symMat3FromPrincipal[float64](qd, pow(k1d, -1.0 / 3.0), pow(k2d, -1.0 / 3.0), pow(k3d, -1.0 / 3.0))
+    else:
+      SymMat3[float64]()
+  let res = solveAnisoDarcyForchheimerF64Core(
+    float64(u0.x), float64(u0.y), float64(u0.z),
+    float64(wEff.xx), float64(wEff.xy), float64(wEff.xz),
+    float64(wEff.yy), float64(wEff.yz), float64(wEff.zz),
+    float64(dtMi),
+    aD.xx, aD.xy, aD.xz, aD.yy, aD.yz, aD.zz,
+    float64(cf),
+    gM.xx, gM.xy, gM.xz, gM.yy, gM.yz, gM.zz,
+    maxIters,
+  )
+  (vec3(T(res.ux), T(res.uy), T(res.uz)), vec3(T(res.jx), T(res.jy), T(res.jz)), res.iters)
+
+type
+  FrictionHeatPartitionKind* = enum
+    fhpNone          ## Disabled (0 overhead, default)
+    fhpEqual         ## Constant 50/50 split (beta = 0.5)
+    fhpConductivity  ## Stationary conductivity ratio: kA / (kA + kB)
+    fhpCharron       ## Charron (1943) effusivity ratio: eA / (eA + eB)
+    fhpBlokPeclet    ## Blok (1937) / Tian-Kennedy (1994) Peclet-aware interpolation
+
+  FrictionHeatModel*[T: SomeFloat] = object
+    kind*: FrictionHeatPartitionKind
+    efficiency*: T      ## Taylor-Quinney fraction eta in [0, 1] (default 1.0)
+    contactRadius*: T   ## Characteristic contact half-width a (m) for Blok Peclet (default 0.01)
+
+func defaultFrictionHeatModel*[T: SomeFloat](): FrictionHeatModel[T] {.inline.} =
+  FrictionHeatModel[T](
+    kind: fhpNone,
+    efficiency: T(1),
+    contactRadius: T(0.01),
+  )
+
+func evalFrictionHeatPartition*[T: SomeFloat](
+  m: FrictionHeatModel[T]; kA, kB, eA, eB, vA, vB: T
+): T {.inline.} =
+  ## Returns the fraction beta in [0, 1] of frictional heat routed into body A
+  ## (with 1 - beta routed into body B).
+  case m.kind
+  of fhpNone, fhpEqual:
+    T(0.5)
+  of fhpConductivity:
+    let ka = max(T(0), kA); let kb = max(T(0), kB)
+    let s = ka + kb
+    if s > T(1e-30): ka / s else: T(0.5)
+  of fhpCharron:
+    let ea = max(T(0), eA); let eb = max(T(0), eB)
+    let s = ea + eb
+    if s > T(1e-30): ea / s else: T(0.5)
+  of fhpBlokPeclet:
+    let a = max(T(0), m.contactRadius)
+    let c2pi = T(2.0 / PI)
+    let ka = max(T(0), kA); let kb = max(T(0), kB)
+    let ea = max(T(0), eA); let eb = max(T(0), eB)
+    let rA = sqrt(ka * ka + c2pi * abs(vA) * a * ea * ea)
+    let rB = sqrt(kb * kb + c2pi * abs(vB) * a * eb * eb)
+    let s = rA + rB
+    if s > T(1e-30): rA / s else: T(0.5)

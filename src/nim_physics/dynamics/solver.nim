@@ -58,6 +58,7 @@ type
     count*: int
     points*: array[4, SolverPoint[T]]
     cacheIdx*: int
+    frictionEnergyJ*: T
 
 func defaultSolverConfig*[T: SomeFloat](): SolverConfig[T] {.inline.} =
   SolverConfig[T](
@@ -168,7 +169,7 @@ proc buildSolverContact*[T: SomeFloat](
 
 proc warmStartOneContact*[T: SomeFloat](
   arena: var BodyArena[T];
-  c: SolverContact[T];
+  c: var SolverContact[T];
 ) {.inline.} =
   let ia = c.bodyA
   let ib = c.bodyB
@@ -187,20 +188,33 @@ proc warmStartOneContact*[T: SomeFloat](
       continue
     let rA = c.points[pi].rA
     let rB = c.points[pi].rB
+    let tI1 = c.points[pi].tImpulse1
+    let tI2 = c.points[pi].tImpulse2
+    let vAB = arena.states[ia].linVel + cross(arena.states[ia].angVel, rA)
+    let vBB = arena.states[ib].linVel + cross(arena.states[ib].angVel, rB)
+    let vRelB = vBB - vAB
+    let vt1B = dot(vRelB, t1)
+    let vt2B = dot(vRelB, t2)
     let p = n * c.points[pi].normalImpulse +
-            t1 * c.points[pi].tImpulse1 +
-            t2 * c.points[pi].tImpulse2
+            t1 * tI1 +
+            t2 * tI2
     if dynA:
       arena.states[ia].linVel = arena.states[ia].linVel - p * imA
       arena.states[ia].angVel = arena.states[ia].angVel - (iIA * cross(rA, p))
     if dynB:
       arena.states[ib].linVel = arena.states[ib].linVel + p * imB
       arena.states[ib].angVel = arena.states[ib].angVel + (iIB * cross(rB, p))
+    let vAA = arena.states[ia].linVel + cross(arena.states[ia].angVel, rA)
+    let vBA = arena.states[ib].linVel + cross(arena.states[ib].angVel, rB)
+    let vRelA = vBA - vAA
+    let vt1A = dot(vRelA, t1)
+    let vt2A = dot(vRelA, t2)
+    c.frictionEnergyJ -= T(0.5) * ((vt1B + vt1A) * tI1 + (vt2B + vt2A) * tI2)
 
 
 proc warmStartContacts*[T: SomeFloat](
   arena: var BodyArena[T];
-  contacts: openArray[SolverContact[T]];
+  contacts: var openArray[SolverContact[T]];
 ) =
   for ci in 0 ..< contacts.len:
     warmStartOneContact(arena, contacts[ci])
@@ -306,6 +320,8 @@ proc solveOneContact*[T: SomeFloat](
     let deltaJ2 = newJ2 - oldJ2
     c.points[pi].tImpulse1 = newJ1
     c.points[pi].tImpulse2 = newJ2
+    c.frictionEnergyJ -= (vt1 * deltaJ1 + vt2 * deltaJ2) +
+      T(0.5) * (k11 * deltaJ1 * deltaJ1 + T(2) * k12 * deltaJ1 * deltaJ2 + k22 * deltaJ2 * deltaJ2)
 
     let pT = t1 * deltaJ1 + t2 * deltaJ2
     if dynA:

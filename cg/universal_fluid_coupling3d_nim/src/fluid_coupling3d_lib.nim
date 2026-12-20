@@ -814,16 +814,32 @@ type
     effectiveRadius*: T
     effectiveModulus*: T
 
+  FcFrictionHeatPartitionKind* = enum
+    fcFhpNone
+    fcFhpEqual
+    fcFhpConductivity
+    fcFhpCharron
+    fcFhpBlokPeclet
+
+  FcFrictionHeatModel*[T: SomeFloat] = object
+    kind*: FcFrictionHeatPartitionKind
+    efficiency*: T
+    contactRadius*: T
+
   FcSolidThermalNode*[T: SomeFloat] = object
     temperature*: T
-    heatCapacity*: T   ## C = m * c_p (J/K); <= 0 => isothermal reservoir
-    conductivity*: T   ## k (W/(m*K))
-    heatSourceW*: T    ## Internal volumetric heat source Q_s (W)
+    heatCapacity*: T       ## C = m * c_p (J/K); <= 0 => isothermal reservoir
+    conductivity*: T       ## k (W/(m*K))
+    thermalEffusivity*: T  ## e = sqrt(k * rho * c_p) (J/(m^2*K*sqrt(s)))
+    heatSourceW*: T        ## Internal volumetric heat source Q_s (W)
 
   FcSolidThermalEdge*[T: SomeFloat] = object
     nodeA*, nodeB*: int32
     normalForceN*: T
     conductance*: T
+    frictionEnergyJ*: T
+    sweepSpeedA*: T
+    sweepSpeedB*: T
 
 func evalFcSolidContactConductance*[T: SomeFloat](
   m: FcThermalContactModel[T]; kA, kB, normalForceN: T
@@ -955,3 +971,116 @@ proc stepImplicitSolidThermalNetwork*[T: SomeFloat](
   for i in 0 ..< n:
     if nodes[i].heatCapacity > T(0):
       nodes[i].temperature = x[i]
+
+# ==============================================================================
+# v1.8.0: Frictional Heating Partitioning (Blok / Charron / Conductivity),
+#         Pair-Aggregated Friction Energy & Coupled Dry/Wet Implicit Thermal Step
+# ==============================================================================
+
+func defaultFcFrictionHeatModel*[T: SomeFloat](): FcFrictionHeatModel[T] {.inline.} =
+  FcFrictionHeatModel[T](kind: fcFhpNone, efficiency: T(1), contactRadius: T(0.01))
+
+func evalFcFrictionHeatPartition*[T: SomeFloat](
+  m: FcFrictionHeatModel[T]; kA, kB, eA, eB, vA, vB: T
+): T {.inline.} =
+  case m.kind
+  of fcFhpNone, fcFhpEqual: T(0.5)
+  of fcFhpConductivity:
+    let ka = max(T(0), kA); let kb = max(T(0), kB)
+    let s = ka + kb
+    if s > T(1e-30): ka / s else: T(0.5)
+  of fcFhpCharron:
+    let ea = max(T(0), eA); let eb = max(T(0), eB)
+    let s = ea + eb
+    if s > T(1e-30): ea / s else: T(0.5)
+  of fcFhpBlokPeclet:
+    let a = max(T(0), m.contactRadius)
+    let c2pi = T(2.0 / PI)
+    let ka = max(T(0), kA); let kb = max(T(0), kB)
+    let ea = max(T(0), eA); let eb = max(T(0), eB)
+    let rA = sqrt(ka * ka + c2pi * abs(vA) * a * ea * ea)
+    let rB = sqrt(kb * kb + c2pi * abs(vB) * a * eb * eb)
+    let s = rA + rB
+    if s > T(1e-30): rA / s else: T(0.5)
+
+proc aggregateSolidThermalEdgesWithFriction*[T: SomeFloat](
+  rawEdges: openArray[tuple[a, b: int32, normalForceN, frictionEnergyJ, sweepSpeedA, sweepSpeedB: T]];
+  nodes: openArray[FcSolidThermalNode[T]];
+  model: FcThermalContactModel[T];
+  outEdges: var seq[FcSolidThermalEdge[T]];
+) =
+  ## Canonical pair-aggregated solid-solid thermal contact edges with exact
+  ## node-swap-invariant sweep speeds and single per-pair non-negative energy clamp.
+  outEdges.setLen(0)
+  for e in rawEdges:
+    if e.a == e.b or (e.normalForceN <= T(0) and e.frictionEnergyJ == T(0)): continue
+    let swapped = e.a > e.b
+    let lo = if swapped: e.b else: e.a
+    let hi = if swapped: e.a else: e.b
+    let sA = if swapped: e.sweepSpeedB else: e.sweepSpeedA
+    let sB = if swapped: e.sweepSpeedA else: e.sweepSpeedB
+    var found = -1
+    for idx in 0 ..< outEdges.len:
+      if outEdges[idx].nodeA == lo and outEdges[idx].nodeB == hi:
+        found = idx; break
+    if found >= 0:
+      let prevE = abs(outEdges[found].frictionEnergyJ)
+      let addE = abs(e.frictionEnergyJ)
+      let wTot = prevE + addE
+      if wTot > T(1e-30):
+        outEdges[found].sweepSpeedA = (prevE * outEdges[found].sweepSpeedA + addE * sA) / wTot
+        outEdges[found].sweepSpeedB = (prevE * outEdges[found].sweepSpeedB + addE * sB) / wTot
+      outEdges[found].normalForceN += max(T(0), e.normalForceN)
+      outEdges[found].frictionEnergyJ += e.frictionEnergyJ
+    else:
+      outEdges.add(FcSolidThermalEdge[T](
+        nodeA: lo, nodeB: hi, normalForceN: max(T(0), e.normalForceN), conductance: T(0),
+        frictionEnergyJ: e.frictionEnergyJ, sweepSpeedA: sA, sweepSpeedB: sB,
+      ))
+  for i in 1 ..< outEdges.len:
+    let cur = outEdges[i]
+    var j = i - 1
+    while j >= 0 and (outEdges[j].nodeA > cur.nodeA or (outEdges[j].nodeA == cur.nodeA and outEdges[j].nodeB > cur.nodeB)):
+      outEdges[j + 1] = outEdges[j]
+      dec j
+    outEdges[j + 1] = cur
+  for i in 0 ..< outEdges.len:
+    let a = outEdges[i].nodeA; let b = outEdges[i].nodeB
+    outEdges[i].frictionEnergyJ = max(T(0), outEdges[i].frictionEnergyJ)
+    outEdges[i].conductance = evalFcSolidContactConductance(
+      model, nodes[a].conductivity, nodes[b].conductivity, outEdges[i].normalForceN)
+
+proc stepImplicitSolidThermalNetworkWithFriction*[T: SomeFloat](
+  nodes: var seq[FcSolidThermalNode[T]];
+  edges: openArray[FcSolidThermalEdge[T]];
+  fhm: FcFrictionHeatModel[T];
+  dt: T;
+  maxIters: int = 128;
+  tol: T = T(0);
+) =
+  ## Monolithic SPD implicit backward-Euler PCG solver injecting partitioned frictional
+  ## heat beta_A * eta * Q_f and (1 - beta_A) * eta * Q_f even when contact conductance is 0.
+  let n = nodes.len
+  if n == 0 or dt <= T(0): return
+  var rhsBoost = newSeq[T](n)
+  let eta = clamp(fhm.efficiency, T(0), T(1))
+  if fhm.kind != fcFhpNone and eta > T(0):
+    for e in edges:
+      let qTot = eta * max(T(0), e.frictionEnergyJ)
+      if qTot <= T(0): continue
+      let betaA = evalFcFrictionHeatPartition(
+        fhm, nodes[e.nodeA].conductivity, nodes[e.nodeB].conductivity,
+        nodes[e.nodeA].thermalEffusivity, nodes[e.nodeB].thermalEffusivity,
+        e.sweepSpeedA, e.sweepSpeedB,
+      )
+      if nodes[e.nodeA].heatCapacity > T(0):
+        rhsBoost[e.nodeA] += betaA * qTot
+      if nodes[e.nodeB].heatCapacity > T(0):
+        rhsBoost[e.nodeB] += (T(1) - betaA) * qTot
+  var savedQ = newSeq[T](n)
+  for i in 0 ..< n:
+    savedQ[i] = nodes[i].heatSourceW
+    nodes[i].heatSourceW += rhsBoost[i] / dt
+  stepImplicitSolidThermalNetwork(nodes, edges, dt, maxIters, tol)
+  for i in 0 ..< n:
+    nodes[i].heatSourceW = savedQ[i]

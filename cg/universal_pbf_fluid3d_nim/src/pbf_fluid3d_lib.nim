@@ -3316,14 +3316,20 @@ type
   PbfInterfacialPairDef*[T: SomeFloat] = object
     sigma0*, sigmaT*, tRef*: T
 
+  PbfQuat*[T: SomeFloat] = object
+    x*, y*, z*, w*: T
+
   PbfDarcyKind* = enum
     pdkNone
     pdkMushyCarmanKozeny
     pdkConstantPorous
+    pdkAnisotropicPorous
 
   PbfDarcyDef*[T: SomeFloat] = object
     kind*: PbfDarcyKind
     mushyCoeff*, mushyEps*, permeability*, forchheimer*: T
+    permPrincipal*: PbfVec3[T]
+    permOrientation*: PbfQuat[T]
 
   PbfMultiPhysicsCflDef*[T: SomeFloat] = object
     enableCapillary*, enableMarangoni*, enableBuoyancy*: bool
@@ -3333,7 +3339,11 @@ func defaultPbfInterfacialPair*[T: SomeFloat](): PbfInterfacialPairDef[T] =
   PbfInterfacialPairDef[T](sigma0: T(0), sigmaT: T(0), tRef: T(293.15))
 
 func defaultPbfDarcy*[T: SomeFloat](): PbfDarcyDef[T] =
-  PbfDarcyDef[T](kind: pdkNone, mushyCoeff: T(1.6e6), mushyEps: T(1e-3), permeability: T(1e-6), forchheimer: T(0))
+  PbfDarcyDef[T](
+    kind: pdkNone, mushyCoeff: T(1.6e6), mushyEps: T(1e-3), permeability: T(1e-6), forchheimer: T(0),
+    permPrincipal: pbfVec3(T(1e-6), T(1e-6), T(1e-6)),
+    permOrientation: PbfQuat[T](x: T(0), y: T(0), z: T(0), w: T(1)),
+  )
 
 func defaultPbfMultiPhysicsCfl*[T: SomeFloat](): PbfMultiPhysicsCflDef[T] =
   PbfMultiPhysicsCflDef[T](enableCapillary: false, enableMarangoni: false, enableBuoyancy: false, cCap: T(0.25))
@@ -3773,3 +3783,113 @@ proc applyPbfDynamicTripleLineWetting*[T: SomeFloat](
         let fTl = evalPbfTripleLineYoungForce(vol0, sa.sigma, cosTh, deltaSurf, w.xiWallTl, nOut, gw)
         outTlForce[i] = fTl
         f.vel[i] = f.vel[i] + fTl * (dt * f.invParticleMass)
+
+# ==============================================================================
+# v1.10.0: Anisotropic SPD Darcy-Forchheimer Arrest (Knupp-Lage 1995) &
+#          Implicit 3x3 SPD Block Darcy-Brinkman Step
+# ==============================================================================
+
+func pbfSymMat3FromPrincipal*[T: SomeFloat](q: PbfQuat[T]; d1, d2, d3: T): PbfSymMat3[T] {.inline.} =
+  let qx = float64(q.x); let qy = float64(q.y); let qz = float64(q.z); let qw = float64(q.w)
+  let n2 = qx * qx + qy * qy + qz * qz + qw * qw
+  var c0x = 1.0; var c0y = 0.0; var c0z = 0.0
+  var c1x = 0.0; var c1y = 1.0; var c1z = 0.0
+  var c2x = 0.0; var c2y = 0.0; var c2z = 1.0
+  if n2 > 1e-24:
+    let invN = 1.0 / sqrt(n2)
+    let x = qx * invN; let y = qy * invN; let z = qz * invN; let w = qw * invN
+    let xx = x * x; let yy = y * y; let zz = z * z
+    let xy = x * y; let xz = x * z; let yz = y * z
+    let wx = w * x; let wy = w * y; let wz = w * z
+    c0x = 1.0 - 2.0 * (yy + zz); c0y = 2.0 * (xy + wz);       c0z = 2.0 * (xz - wy)
+    c1x = 2.0 * (xy - wz);       c1y = 1.0 - 2.0 * (xx + zz); c1z = 2.0 * (yz + wx)
+    c2x = 2.0 * (xz + wy);       c2y = 2.0 * (yz - wx);       c2z = 1.0 - 2.0 * (xx + yy)
+  let a1 = float64(d1); let a2 = float64(d2); let a3 = float64(d3)
+  PbfSymMat3[T](
+    xx: T(a1 * c0x * c0x + a2 * c1x * c1x + a3 * c2x * c2x),
+    xy: T(a1 * c0x * c0y + a2 * c1x * c1y + a3 * c2x * c2y),
+    xz: T(a1 * c0x * c0z + a2 * c1x * c1z + a3 * c2x * c2z),
+    yy: T(a1 * c0y * c0y + a2 * c1y * c1y + a3 * c2y * c2y),
+    yz: T(a1 * c0y * c0z + a2 * c1y * c1z + a3 * c2y * c2z),
+    zz: T(a1 * c0z * c0z + a2 * c1z * c1z + a3 * c2z * c2z),
+  )
+
+func pbfCholSolve3x3F64(a00, a01, a02, a11, a12, a22, bx, by, bz: float64): tuple[x, y, z: float64] {.inline.} =
+  let l00 = sqrt(max(1e-30, a00))
+  let l10 = a01 / l00
+  let l20 = a02 / l00
+  let l11 = sqrt(max(1e-30, a11 - l10 * l10))
+  let l21 = (a12 - l20 * l10) / l11
+  let l22 = sqrt(max(1e-30, a22 - l20 * l20 - l21 * l21))
+  let y0 = bx / l00
+  let y1 = (by - l10 * y0) / l11
+  let y2 = (bz - l20 * y0 - l21 * y1) / l22
+  let x2 = y2 / l22
+  let x1 = (y1 - l21 * x2) / l11
+  let x0 = (y0 - l10 * x1 - l20 * x2) / l00
+  (x0, x1, x2)
+
+proc applyPbfAnisoDarcyArrest*[T: SomeFloat](
+  f: var PbfFluidSystem[T];
+  darcy: PbfDarcyDef[T];
+  rho0Rest, muFluid, dt: T;
+  maxIters: int = 16;
+) =
+  ## Unconditionally stable implicit Newton-Cholesky anisotropic SPD Darcy-Forchheimer arrest.
+  ## Solves (I + dt * alpha_D + dt * C_F * ||u||_G * G) u = u0 in float64 precision.
+  if darcy.kind != pdkAnisotropicPorous or dt <= T(0) or rho0Rest <= T(0):
+    return
+  let k1 = max(1e-30, float64(darcy.permPrincipal.x))
+  let k2 = max(1e-30, float64(darcy.permPrincipal.y))
+  let k3 = max(1e-30, float64(darcy.permPrincipal.z))
+  let muOverRho = max(0.0, float64(muFluid) / float64(rho0Rest))
+  let qd = PbfQuat[float64](
+    x: float64(darcy.permOrientation.x), y: float64(darcy.permOrientation.y),
+    z: float64(darcy.permOrientation.z), w: float64(darcy.permOrientation.w),
+  )
+  let aD = pbfSymMat3FromPrincipal[float64](qd, muOverRho / k1, muOverRho / k2, muOverRho / k3)
+  let dtD = float64(dt)
+  let cfD = dtD * max(0.0, float64(darcy.forchheimer))
+  let gM =
+    if cfD > 0.0:
+      pbfSymMat3FromPrincipal[float64](qd, pow(k1, -1.0 / 3.0), pow(k2, -1.0 / 3.0), pow(k3, -1.0 / 3.0))
+    else:
+      PbfSymMat3[float64]()
+  let a00 = 1.0 + dtD * aD.xx; let a01 = dtD * aD.xy; let a02 = dtD * aD.xz
+  let a11 = 1.0 + dtD * aD.yy; let a12 = dtD * aD.yz; let a22 = 1.0 + dtD * aD.zz
+  for i in 0 ..< f.vel.len:
+    let u0x = float64(f.vel[i].x); let u0y = float64(f.vel[i].y); let u0z = float64(f.vel[i].z)
+    let rhsNorm = sqrt(u0x * u0x + u0y * u0y + u0z * u0z)
+    if rhsNorm <= 1e-30: continue
+    let (lx, ly, lz) = pbfCholSolve3x3F64(a00, a01, a02, a11, a12, a22, u0x, u0y, u0z)
+    if cfD <= 0.0:
+      f.vel[i] = pbfVec3(T(lx), T(ly), T(lz))
+      continue
+    let p = lx * u0x + ly * u0y + lz * u0z
+    let glX = gM.xx * lx + gM.xy * ly + gM.xz * lz
+    let glY = gM.xy * lx + gM.yy * ly + gM.yz * lz
+    let glZ = gM.xz * lx + gM.yz * ly + gM.zz * lz
+    let qG = max(0.0, lx * glX + ly * glY + lz * glZ)
+    let q = cfD * qG * sqrt(qG)
+    let tStar = if p > 1e-30 and q > 0.0: 2.0 / (1.0 + sqrt(1.0 + 4.0 * q / p)) else: 1.0
+    var ux = tStar * lx; var uy = tStar * ly; var uz = tStar * lz
+    for _ in 0 ..< maxIters:
+      let gux = gM.xx * ux + gM.xy * uy + gM.xz * uz
+      let guy = gM.xy * ux + gM.yy * uy + gM.yz * uz
+      let guz = gM.xz * ux + gM.yz * uy + gM.zz * uz
+      let sG = sqrt(max(0.0, ux * gux + uy * guy + uz * guz))
+      let rx = (a00 * ux + a01 * uy + a02 * uz) + cfD * sG * gux - u0x
+      let ry = (a01 * ux + a11 * uy + a12 * uz) + cfD * sG * guy - u0y
+      let rz = (a02 * ux + a12 * uy + a22 * uz) + cfD * sG * guz - u0z
+      if sqrt(rx * rx + ry * ry + rz * rz) <= 1e-13 * rhsNorm: break
+      var h00 = a00 + cfD * sG * gM.xx; var h01 = a01 + cfD * sG * gM.xy; var h02 = a02 + cfD * sG * gM.xz
+      var h11 = a11 + cfD * sG * gM.yy; var h12 = a12 + cfD * sG * gM.yz; var h22 = a22 + cfD * sG * gM.zz
+      if sG > 1e-30:
+        let invS = cfD / sG
+        h00 += invS * gux * gux; h01 += invS * gux * guy; h02 += invS * gux * guz
+        h11 += invS * guy * guy; h12 += invS * guy * guz; h22 += invS * guz * guz
+      let (dx, dy, dz) = pbfCholSolve3x3F64(h00, h01, h02, h11, h12, h22, -rx, -ry, -rz)
+      ux += dx; uy += dy; uz += dz
+      if sqrt(dx * dx + dy * dy + dz * dz) <= 1e-13 * max(1e-15, sqrt(ux * ux + uy * uy + uz * uz)):
+        break
+    f.vel[i] = pbfVec3(T(ux), T(uy), T(uz))

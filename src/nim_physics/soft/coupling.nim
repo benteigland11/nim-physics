@@ -143,11 +143,14 @@ proc applyTwoWayVertexImpulse*[T: SomeFloat](
   normal: Vec3[T];
   restitution: T;
   friction: T;
+  frictionHeatOut: ptr T = nil;
 ): bool =
   ## Applies a single exact generalized-inverse-mass normal + Coulomb friction impulse
   ## between a soft vertex and a rigid body.
   ## Normal points from rigid body OUT toward soft vertex.
   ## Conserves total linear momentum `P` and angular momentum `L` to machine precision.
+  if frictionHeatOut != nil:
+    frictionHeatOut[] = T(0)
   if vInvMass <= T(0) and rInvMass <= T(0):
     return false
   let r = vPosWorld - rPos
@@ -187,6 +190,8 @@ proc applyTwoWayVertexImpulse*[T: SomeFloat](
         if rInvMass > T(0):
           rLinVel = rLinVel - impT * rInvMass
           rAngVel = rAngVel - rInvInertiaWorld * cross(r, impT)
+        if frictionHeatOut != nil:
+          frictionHeatOut[] = -(vTLen * jT + T(0.5) * kT * jT * jT)
 
   true
 
@@ -218,6 +223,9 @@ type
     # Slice 24: per-vertex accumulated normal contact impulse sum_sub m_i * penAccum_i / h_soft (N*s)
     normalImpulse*: seq[T]
     normalImpulseRigid*: seq[int32]  ## scratch.rigids index of the rigid that received the impulse (-1 = none)
+    # Slice 25: per-vertex accumulated frictional dissipation (J) & tangential sweep speed (m/s)
+    frictionEnergyJ*: seq[T]
+    frictionSweepSpeed*: seq[T]
 
 func defaultEarthGravity[T: SomeFloat](): Vec3[T] {.inline.} = vec3(T(0), T(-9.81), T(0))
 
@@ -291,9 +299,14 @@ proc stepSoftWithWorldZeroAlloc*[T: SomeFloat](
   if scratch.normalImpulse.len < n:
     scratch.normalImpulse.setLen(n)
     scratch.normalImpulseRigid.setLen(n)
+  if scratch.frictionEnergyJ.len < n:
+    scratch.frictionEnergyJ.setLen(n)
+    scratch.frictionSweepSpeed.setLen(n)
   for i in 0 ..< n:
     scratch.normalImpulse[i] = T(0)
     scratch.normalImpulseRigid[i] = -1'i32
+    scratch.frictionEnergyJ[i] = T(0)
+    scratch.frictionSweepSpeed[i] = T(0)
 
   for _ in 0 ..< substeps:
     # 1. Predict soft vertices
@@ -331,10 +344,19 @@ proc stepSoftWithWorldZeroAlloc*[T: SomeFloat](
       if sb.invMass[i] > T(0) and scratch.penAccum[i] > T(0):
         let ri = int(scratch.touchedRigid[i])
         if ri >= 0 and not scratch.rigids[ri].isDynamic:
+          let vPre = (sb.localPos[i] - sb.prevLocalPos[i]) * invH
           applyPositionalFriction(
             sb.localPos[i], sb.prevLocalPos[i],
             scratch.penNormal[i], scratch.penAccum[i], scratch.penMu[i],
           )
+          let vPost = (sb.localPos[i] - sb.prevLocalPos[i]) * invH
+          let mi = T(1) / sb.invMass[i]
+          scratch.frictionEnergyJ[i] += T(0.5) * mi * (lengthSq(vPre) - lengthSq(vPost))
+          let nrm = scratch.penNormal[i]
+          let vPreT = vPre - nrm * dot(vPre, nrm)
+          let spd = length(vPreT)
+          if spd > scratch.frictionSweepSpeed[i]:
+            scratch.frictionSweepSpeed[i] = spd
 
     # 4. Derive soft velocity
     for i in 0 ..< n:
@@ -352,14 +374,22 @@ proc stepSoftWithWorldZeroAlloc*[T: SomeFloat](
         let mu = min(cfg.friction, scratch.rigids[ri].friction)
         let oldLin = scratch.rigids[ri].linVel
         let oldAng = scratch.rigids[ri].angVel
+        let vSoftPre = sb.vel[i]
+        var dQ = T(0)
         if applyTwoWayVertexImpulse(
           pw, sb.vel[i], sb.invMass[i],
           scratch.rigids[ri].pos, scratch.rigids[ri].linVel, scratch.rigids[ri].angVel,
           scratch.rigids[ri].invMass, scratch.rigids[ri].invInertiaWorld,
-          scratch.penNormal[i], rest, mu,
+          scratch.penNormal[i], rest, mu, addr dQ,
         ):
           scratch.rigids[ri].dLinVel = scratch.rigids[ri].dLinVel + (scratch.rigids[ri].linVel - oldLin)
           scratch.rigids[ri].dAngVel = scratch.rigids[ri].dAngVel + (scratch.rigids[ri].angVel - oldAng)
+          scratch.frictionEnergyJ[i] += dQ
+          let nrm = scratch.penNormal[i]
+          let vSoftT = vSoftPre - nrm * dot(vSoftPre, nrm)
+          let spd = length(vSoftT)
+          if spd > scratch.frictionSweepSpeed[i]:
+            scratch.frictionSweepSpeed[i] = spd
 
     # 5b. Slice 24: accumulate normal contact impulse (rigid substep length h)
     for i in 0 ..< n:

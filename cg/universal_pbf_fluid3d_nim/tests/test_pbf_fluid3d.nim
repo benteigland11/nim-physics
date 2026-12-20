@@ -404,3 +404,23 @@ test "v1.9.0: Dynamic TL-CSS wetting Galilean invariance & thermocapillary sensi
     check length(outRest[0]) > T(0)
   runV19[float32]()
   runV19[float64]()
+
+suite "v1.10.0 Anisotropic SPD Darcy-Forchheimer Arrest":
+  test "Anisotropic principal permeability tensor refraction & float32/float64 parity":
+    var f64 = initPbfFluid[float64]()
+    addFluidParticle(f64, pbfVec3(0.0, 0.0, 0.0), pbfVec3(1.0, 1.0, 0.0))
+    var d64 = defaultPbfDarcy[float64]()
+    d64.kind = pdkAnisotropicPorous
+    d64.permPrincipal = pbfVec3(1e-3, 1e-5, 1e-4)
+    d64.forchheimer = 0.25
+    applyPbfAnisoDarcyArrest(f64, d64, 1000.0, 1.0, 0.1)
+    check f64.vel[0].x > f64.vel[0].y * 3.0 and f64.vel[0].x < 1.0
+
+    var f32 = initPbfFluid[float32]()
+    addFluidParticle(f32, pbfVec3(0.0'f32, 0.0'f32, 0.0'f32), pbfVec3(1.0'f32, 1.0'f32, 0.0'f32))
+    var d32 = defaultPbfDarcy[float32]()
+    d32.kind = pdkAnisotropicPorous
+    d32.permPrincipal = pbfVec3(1e-3'f32, 1e-5'f32, 1e-4'f32)
+    d32.forchheimer = 0.25'f32
+    applyPbfAnisoDarcyArrest(f32, d32, 1000.0'f32, 1.0'f32, 0.1'f32)
+    check abs(float64(f32.vel[0].x) - f64.vel[0].x) < 1e-5

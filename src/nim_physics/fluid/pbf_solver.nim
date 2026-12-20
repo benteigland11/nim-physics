@@ -143,6 +143,8 @@ type
     # Lazily reserved Slice 22 Interfacial CSS & Darcy-Brinkman scratch
     cssVol*: seq[T]
     darcyAlpha*: seq[T]
+    # Lazily reserved Slice 25 Anisotropic SPD Darcy-Brinkman tensor scratch
+    darcyAlphaTensor*: seq[SymMat3[T]]
     # Lazily reserved Slice 23 TL-CSS Wetting & Static-Boundary Morton scratch
     wallGradX*, wallGradY*, wallGradZ*: seq[T]
     wallWSum*: seq[T]
@@ -943,6 +945,15 @@ proc hasActiveDarcy*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
     return false
   f.cfg.darcy.kind != dpkNone
 
+proc hasActiveAnisoDarcy*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Returns true when any single-phase or multiphase anisotropic SPD porous tensor is active.
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].darcy.kind == dpkAnisotropicPorous:
+        return true
+    return false
+  f.cfg.darcy.kind == dpkAnisotropicPorous
+
 proc hasActiveImplicitVelocitySolve*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
   ## Returns true when either implicit viscosity/rheology or Darcy porous drag is active.
   f.hasActiveRheology() or f.hasActiveDarcy()
@@ -951,6 +962,8 @@ proc ensureDarcyScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; n: int) =
   let c = max(16, n)
   if f.scratch.darcyAlpha.len < c:
     f.scratch.darcyAlpha.setLen(c)
+  if f.hasActiveAnisoDarcy() and f.scratch.darcyAlphaTensor.len < c:
+    f.scratch.darcyAlphaTensor.setLen(c)
 
 proc ensureThermalScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; n: int) =
   ## Lazily reserves Cleary-Monaghan dT-PCG & Voller-Prakash enthalpy scratch buffers.
@@ -2712,9 +2725,10 @@ type
     phaseId: ptr UncheckedArray[uint16]
     phases: ptr UncheckedArray[FluidPhaseDef[T]]
     singleRheo: FluidRheologyDef[T]
-    hasThermal, hasDarcy: bool
+    hasThermal, hasDarcy, hasAnisoDarcy: bool
     singleThermVisc: ThermalViscDef[T]
     temp, liquidFrac, darcyAlpha: ptr UncheckedArray[T]
+    darcyAlphaTensor: ptr UncheckedArray[SymMat3[T]]
     ffCnt, ffSlab, ffOvOff, ffOvIdx: ptr UncheckedArray[int32]
     ffOff, ffIdx: ptr UncheckedArray[int32]
     sbx, sby, sbz, sbPsi: ptr UncheckedArray[T]
@@ -2815,6 +2829,11 @@ proc rheoDiagWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimc
     let mDiag = if ctx.hasDarcy: mi * (T(1) + ctx.dt * ctx.darcyAlpha[i]) else: mi
     var a00 = mDiag; var a01 = T(0); var a02 = T(0)
     var a11 = mDiag; var a12 = T(0); var a22 = mDiag
+    if ctx.hasAnisoDarcy:
+      let ad = ctx.darcyAlphaTensor[i]
+      let mDt = mi * ctx.dt
+      a00 += mDt * ad.xx; a01 += mDt * ad.xy; a02 += mDt * ad.xz
+      a11 += mDt * ad.yy; a12 += mDt * ad.yz; a22 += mDt * ad.zz
 
     if mui > T(0):
       template accPair(xj, yj, zj, vj, muPair: T) =
@@ -2873,6 +2892,11 @@ proc rheoSpmvWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nimc
     let uxi = ctx.inX[i]; let uyi = ctx.inY[i]; let uzi = ctx.inZ[i]
     let mDiag = if ctx.hasDarcy: mi * (T(1) + ctx.dt * ctx.darcyAlpha[i]) else: mi
     var ax = mDiag * uxi; var ay = mDiag * uyi; var az = mDiag * uzi
+    if ctx.hasAnisoDarcy:
+      let ad = ctx.darcyAlphaTensor[i]
+      let mDt = mi * ctx.dt
+      let (tx, ty, tz) = mulSymMat3Vec3(ad, uxi, uyi, uzi)
+      ax += mDt * tx; ay += mDt * ty; az += mDt * tz
 
     if mui > T(0):
       template accPair(xj, yj, zj, uxj, uyj, uzj, vj, muPair: T) =
@@ -2994,12 +3018,13 @@ proc rheoDetDot[T: SomeFloat](
   sum
 
 proc updateDarcyAlpha*[T: SomeFloat](f: var PbfFluidSystem[T]) =
-  ## Updates per-particle Darcy drag coefficient alpha_D (1/s) using physical phase rest
-  ## density rho0Rest (never volume-fraction scratch.rho).
+  ## Updates per-particle Darcy drag coefficient alpha_D (1/s) and optional 3x3 SPD
+  ## anisotropic tensor darcyAlphaTensor using physical phase rest density rho0Rest.
   let nf = f.pos.len
   if nf == 0 or not f.hasActiveDarcy():
     return
-  if f.scratch.darcyAlpha.len < nf:
+  let hasAniso = f.hasActiveAnisoDarcy()
+  if f.scratch.darcyAlpha.len < nf or (hasAniso and f.scratch.darcyAlphaTensor.len < nf):
     f.ensureDarcyScratch(nf)
   let hasFl = f.liquidFrac.len == nf
   for i in 0 ..< nf:
@@ -3008,17 +3033,34 @@ proc updateDarcyAlpha*[T: SomeFloat](f: var PbfFluidSystem[T]) =
     case dDef.kind
     of dpkNone:
       f.scratch.darcyAlpha[i] = T(0)
+      if hasAniso: f.scratch.darcyAlphaTensor[i] = SymMat3[T]()
     of dpkMushyCarmanKozeny:
       let tDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
       if tDef.latentHeat > T(0) and hasFl:
         f.scratch.darcyAlpha[i] = evalCarmanKozenyAlpha(dDef, f.liquidFrac[i], rho0Rest)
       else:
         f.scratch.darcyAlpha[i] = T(0)
+      if hasAniso: f.scratch.darcyAlphaTensor[i] = SymMat3[T]()
     of dpkConstantPorous:
       let rDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].rheology else: f.cfg.rheology
       let muF = if rDef.viscosity > T(0): rDef.viscosity else: rDef.muMin
       let (aD, _) = evalConstantPorousCoeffs(dDef, muF, rho0Rest)
       f.scratch.darcyAlpha[i] = aD
+      if hasAniso: f.scratch.darcyAlphaTensor[i] = SymMat3[T]()
+    of dpkAnisotropicPorous:
+      f.scratch.darcyAlpha[i] = T(0)
+      let rDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].rheology else: f.cfg.rheology
+      let muF = if rDef.viscosity > T(0): rDef.viscosity elif rDef.muMin > T(0): rDef.muMin else: T(1e-3)
+      let k1 = if dDef.permPrincipal.x > T(0): dDef.permPrincipal.x else: dDef.permeability
+      let k2 = if dDef.permPrincipal.y > T(0): dDef.permPrincipal.y else: dDef.permeability
+      let k3 = if dDef.permPrincipal.z > T(0): dDef.permPrincipal.z else: dDef.permeability
+      if muF > T(0) and rho0Rest > T(0) and k1 > T(0) and k2 > T(0) and k3 > T(0):
+        let muOverRho = muF / rho0Rest
+        f.scratch.darcyAlphaTensor[i] = symMat3FromPrincipal(
+          dDef.permOrientation, muOverRho / k1, muOverRho / k2, muOverRho / k3
+        )
+      else:
+        f.scratch.darcyAlphaTensor[i] = SymMat3[T]()
 
 proc applyRheologyImplicitPcg*[T: SomeFloat](
   f: var PbfFluidSystem[T]; subDt: T; useSlab: bool; pool: ptr ForkJoinPool
@@ -3030,22 +3072,42 @@ proc applyRheologyImplicitPcg*[T: SomeFloat](
   if nf == 0 or subDt <= T(0) or not f.hasActiveImplicitVelocitySolve():
     return 0
   let hasDarcy = f.hasActiveDarcy()
+  let hasAnisoDarcy = f.hasActiveAnisoDarcy()
   if hasDarcy:
     f.updateDarcyAlpha()
   if not f.hasActiveRheology():
-    # Darcy-only path: diagonal matrix reduces exactly to Citardauq Darcy-Forchheimer update
+    # Darcy-only path: diagonal / 3x3-block reduces directly to Citardauq or Knupp-Lage update
+    let wEye = SymMat3[T](xx: T(1), yy: T(1), zz: T(1))
     for i in 0 ..< nf:
       let dDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].darcy else: f.cfg.darcy
-      let alphaD = f.scratch.darcyAlpha[i]
-      var betaF = T(0)
-      if dDef.kind == dpkConstantPorous and dDef.permeability > T(0) and dDef.forchheimer > T(0):
-        betaF = dDef.forchheimer / sqrt(dDef.permeability)
-      if alphaD > T(0) or betaF > T(0):
-        f.vel[i] = solveImplicitDarcyForchheimer(f.vel[i], subDt, alphaD, betaF, T(1))
-        if useSlab:
-          f.scratch.velX[i] = f.vel[i].x
-          f.scratch.velY[i] = f.vel[i].y
-          f.scratch.velZ[i] = f.vel[i].z
+      if dDef.kind == dpkAnisotropicPorous:
+        let rho0Rest = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
+        let rDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].rheology else: f.cfg.rheology
+        let muF = if rDef.viscosity > T(0): rDef.viscosity elif rDef.muMin > T(0): rDef.muMin else: T(1e-3)
+        let k1 = if dDef.permPrincipal.x > T(0): dDef.permPrincipal.x else: dDef.permeability
+        let k2 = if dDef.permPrincipal.y > T(0): dDef.permPrincipal.y else: dDef.permeability
+        let k3 = if dDef.permPrincipal.z > T(0): dDef.permPrincipal.z else: dDef.permeability
+        if rho0Rest > T(0) and k1 > T(0) and k2 > T(0) and k3 > T(0):
+          let sol = solveAnisoDarcyForchheimerPrincipal(
+            f.vel[i], wEye, subDt, dDef.permOrientation,
+            k1, k2, k3, muF / rho0Rest, max(T(0), dDef.forchheimer)
+          )
+          f.vel[i] = sol.u1
+          if useSlab:
+            f.scratch.velX[i] = f.vel[i].x
+            f.scratch.velY[i] = f.vel[i].y
+            f.scratch.velZ[i] = f.vel[i].z
+      else:
+        let alphaD = f.scratch.darcyAlpha[i]
+        var betaF = T(0)
+        if dDef.kind == dpkConstantPorous and dDef.permeability > T(0) and dDef.forchheimer > T(0):
+          betaF = dDef.forchheimer / sqrt(dDef.permeability)
+        if alphaD > T(0) or betaF > T(0):
+          f.vel[i] = solveImplicitDarcyForchheimer(f.vel[i], subDt, alphaD, betaF, T(1))
+          if useSlab:
+            f.scratch.velX[i] = f.vel[i].x
+            f.scratch.velY[i] = f.vel[i].y
+            f.scratch.velZ[i] = f.vel[i].z
     return 1
   let nc = (nf + 63) div 64
   if f.scratch.rheoGdot.len < nf or f.scratch.pcgChunkSums.len < nc:
@@ -3098,10 +3160,12 @@ proc applyRheologyImplicitPcg*[T: SomeFloat](
     singleRheo: f.cfg.rheology,
     hasThermal: f.temp.len == nf and f.liquidFrac.len == nf,
     hasDarcy: hasDarcy,
+    hasAnisoDarcy: hasAnisoDarcy,
     singleThermVisc: f.cfg.thermalVisc,
     temp: if f.temp.len == nf: cast[ptr UncheckedArray[T]](addr f.temp[0]) else: nil,
     liquidFrac: if f.liquidFrac.len == nf: cast[ptr UncheckedArray[T]](addr f.liquidFrac[0]) else: nil,
     darcyAlpha: if hasDarcy: cast[ptr UncheckedArray[T]](addr f.scratch.darcyAlpha[0]) else: nil,
+    darcyAlphaTensor: if hasAnisoDarcy: cast[ptr UncheckedArray[SymMat3[T]]](addr f.scratch.darcyAlphaTensor[0]) else: nil,
     ffCnt: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0]) else: nil,
     ffSlab: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0]) else: nil,
     ffOvOff: if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0]) else: nil,

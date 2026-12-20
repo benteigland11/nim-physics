@@ -35,6 +35,7 @@ type
     baryWeights*: seq[array[3, T]]    ## Barycentric weights summing to 1
     restPsi*: seq[T]                  ## Akinci rest boundary mass Psi_b
     insetDistance*: T                 ## Default: 0.5 * particleSpacing (tet) or 0.0 (cloth)
+    sampleTetIdx*: seq[int32]         ## Slice 25: owning tet index in sb.tets (-1 for cloth/shells)
 
   FluidSoftCoupler*[T: SomeFloat] = object
     bindings*: seq[SoftFluidBinding[T]]
@@ -171,6 +172,7 @@ proc buildSoftFluidBinding*[T: SomeFloat](
   result.insetDistance = effInset
   result.triVerts = @[]
   result.baryWeights = @[]
+  result.sampleTetIdx = @[]
 
   let centroid = computeSoftCentroid(sb)
   var restPts: seq[Vec3[T]] = @[]
@@ -193,6 +195,21 @@ proc buildSoftFluidBinding*[T: SomeFloat](
       let mid = (p0 + p1 + p2) * third
       let off = computeTriInsetOffset(p0, p1, p2, centroid, effInset)
       restPts[t] = mid + off
+    result.sampleTetIdx.setLen(surfTris.len)
+    for t in 0 ..< surfTris.len:
+      result.sampleTetIdx[t] = -1'i32
+    if sb.tets.len > 0:
+      for t in 0 ..< surfTris.len:
+        let tr = surfTris[t]
+        let a = tr[0]; let b = tr[1]; let c = tr[2]
+        for ti in 0 ..< sb.tets.len:
+          let tv = sb.tets[ti].v
+          let hasA = tv[0] == a or tv[1] == a or tv[2] == a or tv[3] == a
+          let hasB = tv[0] == b or tv[1] == b or tv[2] == b or tv[3] == b
+          let hasC = tv[0] == c or tv[1] == c or tv[2] == c or tv[3] == c
+          if hasA and hasB and hasC:
+            result.sampleTetIdx[t] = int32(ti)
+            break
   of sskVertex:
     var seen = newSeq[bool](sb.localPos.len)
     var surfVerts: seq[int32] = @[]
@@ -221,6 +238,17 @@ proc buildSoftFluidBinding*[T: SomeFloat](
         if dl > effInset:
           p = p - d * (effInset / dl)
       restPts[i] = p
+    result.sampleTetIdx.setLen(surfVerts.len)
+    for i in 0 ..< surfVerts.len:
+      result.sampleTetIdx[i] = -1'i32
+    if sb.tets.len > 0:
+      for i in 0 ..< surfVerts.len:
+        let vi = surfVerts[i]
+        for ti in 0 ..< sb.tets.len:
+          let tv = sb.tets[ti].v
+          if tv[0] == vi or tv[1] == vi or tv[2] == vi or tv[3] == vi:
+            result.sampleTetIdx[i] = int32(ti)
+            break
 
   result.restPsi = computeAkinciPsi(restPts, fluid.kernel, fluid.cfg.restDensity)
 
