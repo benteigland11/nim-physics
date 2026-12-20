@@ -751,3 +751,13 @@ Recorded in `100-slice25-build-results.md`:
   - **Dynamic BVH-accelerated view factors $F_{ij}(\mathbf{q}(t))$** for moving/occluding rigid & articulated enclosures (hemicube / stratified ray sampling + incremental Sinkhorn–Knopp re-projection).
   - **Thermoelastic thermal expansion $\mathbf{F}_{\text{th}}(T)$ & Gough–Joule coupling** in XPBD SNH soft bodies (energy-consistent rest-volume scaling $V_0(T)$ coupled into monolithic thermal PCG).
   - **Participating-media radiative transfer ($\kappa_a$) or phase-change boiling/evaporation mass transfer** in PBF fluid.
+
+## Done: Cycle 104 (Slot 0 — Build Slice 27 Research Part A) — Dynamic BVH-Accelerated Radiative View Factors $F_{ij}(\mathbf{q}(t))$ (`105-dynamic-bvh-view-factors.md`)
+
+- Audited Cartograph (`universal-dynamic-bvh3d-nim` v1.1.0, `universal-onb3d-nim` v1.0.0, `universal-rheology3d-nim` v1.7.0, `universal-fluid-coupling3d-nim` v1.9.0) and live `collision/queries.nim`; verified no duplicate QMC/view-factor ray engine exists.
+- Built & verified `vault/prototypes/cycle104_dynamic_view_factors_proto.nim` across `f64`/`f32`, `ARC`/`ORC`, and `-march=native` (exact hashes `0x8DA358DFD0E837C2` f64 / `0xEA24BB3B31374413` f32, `2.69–2.72 Mrays/s` single-threaded on 10-body mixed scene):
+  - **4D QMC variance reduction:** `skHalton4D` cuts 6-face cube RMS error **$4.04\times$** (`1.008e-03` vs `4.069e-03` PRNG at $N=4096$); `skRobertsR4` cuts RMS **$3.05\times$** (`1.332e-03`) with zero bit-reversal and hits `0.00e+00` error on concentric spheres ($R_1=0.5, R_2=1.0$).
+  - **4 traps caught & solved:** (1) Single-node reflective baffle ($\varepsilon=0.10$) phantom transmission `W12 = 0.059323 m^2` cured to strict `0.0e+00` via split-face radiosity patches sharing bulk thermal DOF $T_3$; (2) `queries.raycast` per-ray `seq` heap alloc cured via fixed `array[64]` stack (**`1.38x` speedup**, 0 allocs/ray); (3) `queries.raycastSphere` `t=0` self-hit inside hollow shells cured via exit-root $t_+$; (4) coupled 40-step sliding-shutter thermal PCG verified with 29/40 zero-cost pose-dirty cache hits and First-Law `6.199e-15` (f64) / `1.726e-07` (f32).
+
+### Next: Cycle 105 (Slot 1 — Build Slice 27 Research Part B)
+- Research **Active Thermal Expansion $\mathbf{F}_{\text{th}}(T)$ & Gough–Joule Thermoelastic Coupling in XPBD SNH Soft Bodies** (energy-consistent rest-volume / multiplicative deformation scaling $\mathbf{F} = \mathbf{F}_e \mathbf{F}_{\text{th}}(T)$, thermal stress + Gough–Joule latent heating/cooling inside the monolithic SPD thermal PCG, and First/Second-Law passivity & `f32`/`f64` determinism invariants).
