@@ -205,6 +205,17 @@ type
     porousRigid*: seq[DarcyPorousDef[T]]
     porousCount: seq[int32]
     porousTouchStamp: seq[int32]
+    # Slice 23: Two-way porous SoftBody & Articulation Darcy-Forchheimer drag
+    porousSoft*: seq[DarcyPorousDef[T]]
+    porousArt*: seq[DarcyPorousDef[T]]
+    porousSoftBestB: seq[int32]
+    porousSoftBestR2: seq[T]
+    porousSoftVertCount: seq[seq[int32]]
+    porousSoftVertImp: seq[seq[Vec3[T]]]
+    porousArtBestB: seq[int32]
+    porousArtBestR2: seq[T]
+    porousArtCount: seq[int32]
+    porousArtLinkImp: seq[seq[SpatialVec[T]]]
 
 proc defaultMultiPhysicsConfig*[T: SomeFloat](): MultiPhysicsConfig[T] =
   MultiPhysicsConfig[T](
@@ -271,9 +282,48 @@ proc setRigidPorousDarcy*[T: SomeFloat](
       c.porousRigid[r] = defaultDarcyPorous[T]()
   c.porousRigid[rigidBindIdx] = def
 
+type
+  PorousMediumParams*[T: SomeFloat] = DarcyPorousDef[T]
+
 proc hasActivePorousRigid*[T: SomeFloat](c: MultiPhysicsCoupler[T]): bool {.inline.} =
   for r in 0 ..< min(c.porousRigid.len, c.rigidBinds.len):
     if c.porousRigid[r].kind != dpkNone:
+      return true
+  false
+
+proc setSoftPorousDarcy*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T]; softBindIdx: int; def: DarcyPorousDef[T]
+) =
+  ## Configures porous Darcy-Forchheimer drag parameters for a bound soft body.
+  assert softBindIdx >= 0 and softBindIdx < c.softBinds.len, "softBindIdx out of range"
+  if c.porousSoft.len < c.softBinds.len:
+    let oldLen = c.porousSoft.len
+    c.porousSoft.setLen(c.softBinds.len)
+    for s in oldLen ..< c.porousSoft.len:
+      c.porousSoft[s] = defaultDarcyPorous[T]()
+  c.porousSoft[softBindIdx] = def
+
+proc hasActivePorousSoft*[T: SomeFloat](c: MultiPhysicsCoupler[T]): bool {.inline.} =
+  for s in 0 ..< min(c.porousSoft.len, c.softBinds.len):
+    if c.porousSoft[s].kind != dpkNone:
+      return true
+  false
+
+proc setArtPorousDarcy*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T]; artBindIdx: int; def: DarcyPorousDef[T]
+) =
+  ## Configures porous Darcy-Forchheimer drag parameters for a bound articulation.
+  assert artBindIdx >= 0 and artBindIdx < c.artBinds.len, "artBindIdx out of range"
+  if c.porousArt.len < c.artBinds.len:
+    let oldLen = c.porousArt.len
+    c.porousArt.setLen(c.artBinds.len)
+    for a in oldLen ..< c.porousArt.len:
+      c.porousArt[a] = defaultDarcyPorous[T]()
+  c.porousArt[artBindIdx] = def
+
+proc hasActivePorousArt*[T: SomeFloat](c: MultiPhysicsCoupler[T]): bool {.inline.} =
+  for a in 0 ..< min(c.porousArt.len, c.artBinds.len):
+    if c.porousArt[a].kind != dpkNone:
       return true
   false
 
@@ -3032,6 +3082,32 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   let h2 = f.kernel.h2
   let eps2 = T(0.01) * h2
   let invRho0Ref = T(1) / f.cfg.restDensity
+  let nSb = f.staticBoundaryPos.len
+  let hasSbTemp = nSb > 0 and f.staticBoundaryTemp.len == nSb
+  let hasSbCondPer = nSb > 0 and f.staticBoundaryConductivityPerParticle.len == nSb
+  let hasSbRobin = nSb > 0 and f.staticBoundaryRobinH.len == nSb
+  let hasSbFlux = nSb > 0 and f.staticBoundaryImposedFlux.len == nSb
+  let hasSbNorm = nSb > 0 and f.staticBoundaryNormal.len == nSb
+  let hasStaticTherm =
+    nSb > 0 and (
+      (hasSbTemp and (f.staticBoundaryConductivity > T(0) or hasSbCondPer or hasSbRobin)) or
+      hasSbFlux
+    )
+  let invXiWallFlux = T(1) / (if f.xiWallFlux > T(0): f.xiWallFlux else: T(XiWallFluxDirectedWendlandC2))
+  let invXiWallFluxIso = T(1) / (if f.xiWallFluxIso > T(0): f.xiWallFluxIso else: T(XiWallFluxIsotropicWendlandC2))
+  template coupledSbAreaEff(b: int; vi, vb: T; diff: Vec3[T]; r2, negWpor: T): T =
+    block:
+      var res = T(0)
+      if hasSbNorm:
+        let nb = f.staticBoundaryNormal[b]
+        if lengthSq(nb) > T(1e-12):
+          let dotN = dot(diff, nb)
+          res = if dotN > T(0): invXiWallFlux * vi * vb * negWpor * dotN else: T(0)
+        else:
+          res = invXiWallFluxIso * vi * vb * negWpor * sqrt(r2)
+      else:
+        res = invXiWallFluxIso * vi * vb * negWpor * sqrt(r2)
+      res
   let hasSurfBc = f.hasActiveThermalSurfaceBc()
   if hasSurfBc and f.scratch.surfDelta.len < nf:
     f.ensureSurfaceScratch(nf)
@@ -3142,6 +3218,37 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
         else:
           for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): accDb(f.scratch.dbIdx[e])
 
+      if hasStaticTherm and tpI.enabled:
+        template accSb(bIdx: int32) =
+          let b = int(bIdx)
+          let xb = if useSlab: vec3(f.scratch.sbPosX[b], f.scratch.sbPosY[b], f.scratch.sbPosZ[b]) else: f.staticBoundaryPos[b]
+          let diff = xi - xb
+          let r2 = lengthSq(diff)
+          if r2 < h2 and r2 > T(1e-24):
+            let vb = f.staticBoundaryPsi[b] * invRho0Ref
+            let negWpor = -mpWPrimeOverR(f.kernel, r2)
+            let kb = if hasSbCondPer: f.staticBoundaryConductivityPerParticle[b] else: f.staticBoundaryConductivity
+            let hb = if hasSbRobin: f.staticBoundaryRobinH[b] else: T(0)
+            let qb = if hasSbFlux: f.staticBoundaryImposedFlux[b] else: T(0)
+            let aEff = if hb > T(0) or qb != T(0): coupledSbAreaEff(b, vi, vb, diff, r2, negWpor) else: T(0)
+            if hasSbTemp and ki > T(0) and (kb > T(0) or hb > T(0)):
+              let gBase = vi * vb * negWpor * r2 / (r2 + eps2)
+              let gEff = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+              let dtG = subDt * gEff
+              dAcc += dtG
+              bAcc -= dtG * (ti - f.staticBoundaryTemp[b])
+            if qb != T(0) and aEff > T(0):
+              bAcc += subDt * evalWallImposedFluxPower(qb, aEff)
+        if useSlab:
+          let sCnt = int(f.scratch.sbSlab.counts[i])
+          let sBase = i * int(f.scratch.sbSlab.maxSlab)
+          let sLim = min(sCnt, int(f.scratch.sbSlab.maxSlab))
+          for sk in 0 ..< sLim: accSb(f.scratch.sbSlab.slab[sBase + sk])
+          if f.scratch.sbSlab.hasOverflow and sCnt > int(f.scratch.sbSlab.maxSlab):
+            for e in int(f.scratch.sbSlab.ovOff[i]) ..< int(f.scratch.sbSlab.ovOff[i + 1]): accSb(f.scratch.sbSlab.ovIdx[e])
+        else:
+          for e in int(f.scratch.sbOff[i]) ..< int(f.scratch.sbOff[i + 1]): accSb(f.scratch.sbIdx[e])
+
       if hasSurfBc:
         let sbc = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermalSurfaceBc else: f.cfg.thermalSurfaceBc
         if sbc.enabled:
@@ -3236,6 +3343,32 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
               for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): mvDb(c.dbSlab.ovIdx[e])
           else:
             for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): mvDb(f.scratch.dbIdx[e])
+
+          if hasStaticTherm and hasSbTemp:
+            template mvSb(bIdx: int32) =
+              let b = int(bIdx)
+              let kb = if hasSbCondPer: f.staticBoundaryConductivityPerParticle[b] else: f.staticBoundaryConductivity
+              let hb = if hasSbRobin: f.staticBoundaryRobinH[b] else: T(0)
+              if kb > T(0) or hb > T(0):
+                let xb = if useSlab: vec3(f.scratch.sbPosX[b], f.scratch.sbPosY[b], f.scratch.sbPosZ[b]) else: f.staticBoundaryPos[b]
+                let diff = xi - xb
+                let r2 = lengthSq(diff)
+                if r2 < h2 and r2 > T(1e-24):
+                  let vb = f.staticBoundaryPsi[b] * invRho0Ref
+                  let negWpor = -mpWPrimeOverR(f.kernel, r2)
+                  let aEff = if hb > T(0): coupledSbAreaEff(b, vi, vb, diff, r2, negWpor) else: T(0)
+                  let gBase = vi * vb * negWpor * r2 / (r2 + eps2)
+                  let gEff = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+                  ax += subDt * gEff * ui
+            if useSlab:
+              let sCnt = int(f.scratch.sbSlab.counts[i])
+              let sBase = i * int(f.scratch.sbSlab.maxSlab)
+              let sLim = min(sCnt, int(f.scratch.sbSlab.maxSlab))
+              for sk in 0 ..< sLim: mvSb(f.scratch.sbSlab.slab[sBase + sk])
+              if f.scratch.sbSlab.hasOverflow and sCnt > int(f.scratch.sbSlab.maxSlab):
+                for e in int(f.scratch.sbSlab.ovOff[i]) ..< int(f.scratch.sbSlab.ovOff[i + 1]): mvSb(f.scratch.sbSlab.ovIdx[e])
+            else:
+              for e in int(f.scratch.sbOff[i]) ..< int(f.scratch.sbOff[i + 1]): mvSb(f.scratch.sbIdx[e])
         if hasSurfBc:
           let sbc = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermalSurfaceBc else: f.cfg.thermalSurfaceBc
           if sbc.enabled:
@@ -3349,6 +3482,34 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
           for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): cfDb(c.dbSlab.ovIdx[e])
       else:
         for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): cfDb(f.scratch.dbIdx[e])
+    if hasStaticTherm and tpI.enabled:
+      template cfSb(bIdx: int32) =
+        let b = int(bIdx)
+        let xb = if useSlab: vec3(f.scratch.sbPosX[b], f.scratch.sbPosY[b], f.scratch.sbPosZ[b]) else: f.staticBoundaryPos[b]
+        let diff = xi - xb
+        let r2 = lengthSq(diff)
+        if r2 < h2 and r2 > T(1e-24):
+          let vb = f.staticBoundaryPsi[b] * invRho0Ref
+          let negWpor = -mpWPrimeOverR(f.kernel, r2)
+          let kb = if hasSbCondPer: f.staticBoundaryConductivityPerParticle[b] else: f.staticBoundaryConductivity
+          let hb = if hasSbRobin: f.staticBoundaryRobinH[b] else: T(0)
+          let qb = if hasSbFlux: f.staticBoundaryImposedFlux[b] else: T(0)
+          let aEff = if hb > T(0) or qb != T(0): coupledSbAreaEff(b, vi, vb, diff, r2, negWpor) else: T(0)
+          if hasSbTemp and ki > T(0) and (kb > T(0) or hb > T(0)):
+            let gBase = vi * vb * negWpor * r2 / (r2 + eps2)
+            let gEff = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+            qOut += subDt * gEff * (ti - f.staticBoundaryTemp[b])
+          if qb != T(0) and aEff > T(0):
+            qOut -= subDt * evalWallImposedFluxPower(qb, aEff)
+      if useSlab:
+        let sCnt = int(f.scratch.sbSlab.counts[i])
+        let sBase = i * int(f.scratch.sbSlab.maxSlab)
+        let sLim = min(sCnt, int(f.scratch.sbSlab.maxSlab))
+        for sk in 0 ..< sLim: cfSb(f.scratch.sbSlab.slab[sBase + sk])
+        if f.scratch.sbSlab.hasOverflow and sCnt > int(f.scratch.sbSlab.maxSlab):
+          for e in int(f.scratch.sbSlab.ovOff[i]) ..< int(f.scratch.sbSlab.ovOff[i + 1]): cfSb(f.scratch.sbSlab.ovIdx[e])
+      else:
+        for e in int(f.scratch.sbOff[i]) ..< int(f.scratch.sbOff[i + 1]): cfSb(f.scratch.sbIdx[e])
     if hasSurfBc:
       let sbc = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermalSurfaceBc else: f.cfg.thermalSurfaceBc
       if sbc.enabled:
@@ -3455,6 +3616,70 @@ proc applyCoupledMarangoniSolidReaction[T: SomeFloat](
         f.scratch.velX[i] = f.vel[i].x
         f.scratch.velY[i] = f.vel[i].y
         f.scratch.velZ[i] = f.vel[i].z
+
+
+proc applyCoupledTripleLineWallReaction*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  f: PbfFluidSystem[T];
+  softs: var openArray[SoftBody[T]];
+  arts: var openArray[Articulation[T]];
+  subDt: T;
+  dbCount: int;
+  useSlab: bool;
+) =
+  ## Canonical ascending-i equal-and-opposite dynamic boundary reaction impulses for TL-CSS wetting:
+  ## dp_{b <- i} = -(V_b W_ib / W_sum,i) * F_TL,i * dt, with torque lever arm at x_i
+  ## so both linear and angular momentum conserve to machine precision.
+  let nf = f.pos.len
+  if nf == 0 or dbCount == 0 or subDt <= T(0): return
+  if f.scratch.tlForceX.len < nf or f.scratch.wallWSum.len < nf: return
+  let h2 = f.kernel.h2
+  let invRho0Ref = T(1) / f.cfg.restDensity
+  for i in 0 ..< nf:
+    let wsum = f.scratch.wallWSum[i]
+    if wsum <= T(0): continue
+    let fTl = vec3(f.scratch.tlForceX[i], f.scratch.tlForceY[i], f.scratch.tlForceZ[i])
+    if fTl.x == T(0) and fTl.y == T(0) and fTl.z == T(0): continue
+    let xi = f.pos[i]
+    let invWSum = T(1) / wsum
+    let baseImp = fTl * (-subDt * invWSum)
+
+    template accDb(bIdx: int32) =
+      let b = int(bIdx)
+      let diff = xi - c.dbPos[b]
+      let r2 = lengthSq(diff)
+      if r2 < h2 and r2 > T(1e-24):
+        let vb = c.dbPsi[b] * invRho0Ref
+        let impSolid = baseImp * (vb * evalW(f.kernel, sqrt(r2)))
+        let kind = c.dbKind[b]
+        let own = c.dbOwnerIdx[b]
+        let sub = c.dbSubIdx[b]
+        if kind == MpKindRigid:
+          if c.rViews[own].isDyn:
+            c.rLinImp[own] = c.rLinImp[own] + impSolid
+            c.rAngImp[own] = c.rAngImp[own] + cross(xi - c.rViews[own].pos, impSolid)
+            c.rTouched[own] = true
+        elif kind == MpKindSoft:
+          let tv = c.softBinds[own].triVerts[sub]
+          let bw = c.softBinds[own].baryWeights[sub]
+          for k in 0 ..< 3:
+            let vIdx = tv[k]
+            let wv = softs[own].invMass[vIdx]
+            if wv > T(0) and bw[k] > T(0):
+              softs[own].vel[vIdx] = softs[own].vel[vIdx] + impSolid * (bw[k] * wv)
+        else:
+          let xW = arts[own].xWorld[sub]
+          c.artLinkImp[own][sub] = c.artLinkImp[own][sub] + worldPointWrenchInLink(xW, xi, impSolid)
+
+    if useSlab:
+      let dCnt = int(c.dbSlab.counts[i])
+      let dBase = i * int(c.dbSlab.maxSlab)
+      let dLim = min(dCnt, int(c.dbSlab.maxSlab))
+      for dk in 0 ..< dLim: accDb(c.dbSlab.slab[dBase + dk])
+      if c.dbSlab.hasOverflow and dCnt > int(c.dbSlab.maxSlab):
+        for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): accDb(c.dbSlab.ovIdx[e])
+    else:
+      for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): accDb(f.scratch.dbIdx[e])
 
 proc applyPorousRigidDarcyDrag*[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
@@ -3593,6 +3818,325 @@ proc applyPorousRigidDarcyDrag*[T: SomeFloat](
         c.rAngImp[r] = zeroVec3[T]()
         c.rTouched[r] = false
 
+proc applyPorousSoftDarcyDrag*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  f: var PbfFluidSystem[T];
+  softs: var openArray[SoftBody[T]];
+  subDt: T;
+  dbCount: int;
+  useSlab: bool;
+  useJacobi: bool = false;
+) =
+  ## Two-way porous Darcy-Forchheimer drag between fluid particles and porous SoftBody[T] meshes.
+  ## Uses nearest-sample (i, s) deduplication, respects pinned vertices (invMass == 0),
+  ## and supports Gauss-Seidel (useJacobi = false) and per-vertex-N_v Jacobi (useJacobi = true).
+  let nf = f.pos.len
+  let ns = c.softBinds.len
+  if nf == 0 or ns == 0 or dbCount == 0 or subDt <= T(0) or not c.hasActivePorousSoft():
+    return
+  if c.porousSoftBestB.len != ns:
+    c.porousSoftBestB.setLen(ns)
+    c.porousSoftBestR2.setLen(ns)
+    c.porousSoftVertCount.setLen(ns)
+    c.porousSoftVertImp.setLen(ns)
+  for s in 0 ..< ns:
+    let nv = softs[s].vel.len
+    if c.porousSoftVertCount[s].len != nv: c.porousSoftVertCount[s].setLen(nv)
+    if c.porousSoftVertImp[s].len != nv: c.porousSoftVertImp[s].setLen(nv)
+    if useJacobi:
+      for v in 0 ..< nv:
+        c.porousSoftVertCount[s][v] = 0'i32
+        c.porousSoftVertImp[s][v] = zeroVec3[T]()
+
+  let h2 = f.kernel.h2
+  if useJacobi:
+    # Pass 1: count unique nearest-sample (i, s) couplings per vertex v
+    for i in 0 ..< nf:
+      for s in 0 ..< ns:
+        c.porousSoftBestB[s] = -1'i32
+        c.porousSoftBestR2[s] = h2
+      let xi = f.pos[i]
+      template findBest(bIdx: int32) =
+        let b = int(bIdx)
+        if c.dbKind[b] == MpKindSoft:
+          let own = int(c.dbOwnerIdx[b])
+          if own < c.porousSoft.len and c.porousSoft[own].kind != dpkNone:
+            let r2 = lengthSq(xi - c.dbPos[b])
+            if r2 < c.porousSoftBestR2[own]:
+              c.porousSoftBestR2[own] = r2
+              c.porousSoftBestB[own] = bIdx
+      if useSlab:
+        let dCnt = int(c.dbSlab.counts[i])
+        let dBase = i * int(c.dbSlab.maxSlab)
+        let dLim = min(dCnt, int(c.dbSlab.maxSlab))
+        for dk in 0 ..< dLim: findBest(c.dbSlab.slab[dBase + dk])
+        if c.dbSlab.hasOverflow and dCnt > int(c.dbSlab.maxSlab):
+          for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): findBest(c.dbSlab.ovIdx[e])
+      else:
+        for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): findBest(f.scratch.dbIdx[e])
+      for s in 0 ..< ns:
+        let bBest = c.porousSoftBestB[s]
+        if bBest >= 0:
+          let sub = int(c.dbSubIdx[bBest])
+          let tv = c.softBinds[s].triVerts[sub]
+          let bw = c.softBinds[s].baryWeights[sub]
+          for k in 0 ..< 3:
+            if bw[k] > T(0):
+              inc c.porousSoftVertCount[s][tv[k]]
+
+  # Pass 2: canonical ascending-i Citardauq solve per unique (fluid i, porous soft body s)
+  for i in 0 ..< nf:
+    for s in 0 ..< ns:
+      c.porousSoftBestB[s] = -1'i32
+      c.porousSoftBestR2[s] = h2
+    let xi = f.pos[i]
+    template findBest2(bIdx: int32) =
+      let b = int(bIdx)
+      if c.dbKind[b] == MpKindSoft:
+        let own = int(c.dbOwnerIdx[b])
+        if own < c.porousSoft.len and c.porousSoft[own].kind != dpkNone:
+          let r2 = lengthSq(xi - c.dbPos[b])
+          if r2 < c.porousSoftBestR2[own]:
+            c.porousSoftBestR2[own] = r2
+            c.porousSoftBestB[own] = bIdx
+    if useSlab:
+      let dCnt = int(c.dbSlab.counts[i])
+      let dBase = i * int(c.dbSlab.maxSlab)
+      let dLim = min(dCnt, int(c.dbSlab.maxSlab))
+      for dk in 0 ..< dLim: findBest2(c.dbSlab.slab[dBase + dk])
+      if c.dbSlab.hasOverflow and dCnt > int(c.dbSlab.maxSlab):
+        for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): findBest2(c.dbSlab.ovIdx[e])
+    else:
+      for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): findBest2(f.scratch.dbIdx[e])
+
+    let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
+    let invMi = if f.isMultiphase: f.pInvMass[i] else: f.invParticleMass
+    let rho0Rest = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
+    let rDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].rheology else: f.cfg.rheology
+    let muF = if rDef.viscosity > T(0): rDef.viscosity elif rDef.muMin > T(0): rDef.muMin else: T(1e-3)
+    var touchedFluid = false
+
+    for s in 0 ..< ns:
+      let bBest = c.porousSoftBestB[s]
+      if bBest < 0: continue
+      let dDef = c.porousSoft[s]
+      var alphaD = T(0); var betaF = T(0)
+      case dDef.kind
+      of dpkNone: discard
+      of dpkConstantPorous:
+        let (aD, bF) = evalConstantPorousCoeffs(dDef, muF, rho0Rest)
+        alphaD = aD; betaF = bF
+      of dpkMushyCarmanKozeny:
+        let fl = if f.liquidFrac.len == nf: f.liquidFrac[i] else: T(0)
+        alphaD = evalCarmanKozenyAlpha(dDef, fl, rho0Rest)
+      if alphaD <= T(0) and betaF <= T(0): continue
+
+      let sub = int(c.dbSubIdx[bBest])
+      let tv = c.softBinds[s].triVerts[sub]
+      let bw = c.softBinds[s].baryWeights[sub]
+      var vB = zeroVec3[T]()
+      var wSoft = T(0)
+      for k in 0 ..< 3:
+        let vIdx = tv[k]
+        vB = vB + softs[s].vel[vIdx] * bw[k]
+        let wv = softs[s].invMass[vIdx]
+        if wv > T(0) and bw[k] > T(0):
+          let nv = if useJacobi: T(max(1'i32, c.porousSoftVertCount[s][vIdx])) else: T(1)
+          wSoft += nv * wv * bw[k] * bw[k]
+      let u0 = f.vel[i] - vB
+      if lengthSq(u0) <= T(1e-40): continue
+      let wEff = invMi + wSoft
+      let u1 = solveImplicitDarcyForchheimer(u0, subDt, alphaD, betaF, mi * wEff)
+      let impFluid = (u1 - u0) * (T(1) / wEff)
+      let impSolid = -impFluid
+      f.vel[i] = f.vel[i] + impFluid * invMi
+      touchedFluid = true
+      if useJacobi:
+        for k in 0 ..< 3:
+          let vIdx = tv[k]
+          if softs[s].invMass[vIdx] > T(0) and bw[k] > T(0):
+            c.porousSoftVertImp[s][vIdx] = c.porousSoftVertImp[s][vIdx] + impSolid * bw[k]
+      else:
+        for k in 0 ..< 3:
+          let vIdx = tv[k]
+          let wv = softs[s].invMass[vIdx]
+          if wv > T(0) and bw[k] > T(0):
+            softs[s].vel[vIdx] = softs[s].vel[vIdx] + impSolid * (bw[k] * wv)
+
+    if touchedFluid and useSlab:
+      f.scratch.velX[i] = f.vel[i].x
+      f.scratch.velY[i] = f.vel[i].y
+      f.scratch.velZ[i] = f.vel[i].z
+
+  if useJacobi:
+    for s in 0 ..< ns:
+      if s < c.porousSoft.len and c.porousSoft[s].kind != dpkNone:
+        for v in 0 ..< softs[s].vel.len:
+          let wv = softs[s].invMass[v]
+          if wv > T(0):
+            softs[s].vel[v] = softs[s].vel[v] + c.porousSoftVertImp[s][v] * wv
+
+proc applyPorousArtDarcyDrag*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  f: var PbfFluidSystem[T];
+  arts: var openArray[Articulation[T]];
+  subDt: T;
+  dbCount: int;
+  useSlab: bool;
+  useJacobi: bool = false;
+) =
+  ## Two-way porous Darcy-Forchheimer drag between fluid particles and porous Articulation[T] trees.
+  ## Pre-flushes pending c.artLinkImp before reading link velocities (Trap 9),
+  ## uses nearest-sample (i, a) deduplication, and supports per-articulation-N_a Jacobi
+  ## (single O(n_L) ABA flush) as well as exact ABA Gauss-Seidel.
+  let nf = f.pos.len
+  let na = c.artBinds.len
+  if nf == 0 or na == 0 or dbCount == 0 or subDt <= T(0) or not c.hasActivePorousArt():
+    return
+  if c.porousArtBestB.len != na:
+    c.porousArtBestB.setLen(na)
+    c.porousArtBestR2.setLen(na)
+    c.porousArtCount.setLen(na)
+    c.porousArtLinkImp.setLen(na)
+  if c.artKDiag.len != na:
+    c.artKDiag.setLen(na); c.artKFull.setLen(na); c.artDvBuf.setLen(na); c.artKFresh.setLen(na)
+  if c.artLinkImp.len != na:
+    c.artLinkImp.setLen(na)
+
+  for a in 0 ..< na:
+    let nL = arts[a].links.len
+    if c.porousArtLinkImp[a].len != nL: c.porousArtLinkImp[a].setLen(nL)
+    if c.artKDiag[a].len != nL: c.artKDiag[a].setLen(nL)
+    if c.artKFull[a].len != nL * nL: c.artKFull[a].setLen(nL * nL)
+    if c.artDvBuf[a].len != nL: c.artDvBuf[a].setLen(nL)
+    if c.artLinkImp[a].len != nL: c.artLinkImp[a].setLen(nL)
+    c.porousArtCount[a] = 0'i32
+    for l in 0 ..< nL:
+      c.porousArtLinkImp[a][l] = zeroSpatialVec[T]()
+    if a < c.porousArt.len and c.porousArt[a].kind != dpkNone:
+      # Trap 9: Pre-flush any pending c.artLinkImp[a] before reading link velocities
+      for l in 0 ..< nL:
+        let impL = c.artLinkImp[a][l]
+        if lengthSq(impL.ang) > T(0) or lengthSq(impL.lin) > T(0):
+          arts[a].applyImpulseFullTree(l, impL)
+          c.artLinkImp[a][l] = zeroSpatialVec[T]()
+      if not c.artKFresh[a]:
+        arts[a].precomputeSpatialInvInertia(c.artKDiag[a], c.artKFull[a], c.artDvBuf[a], computeCrossLinks = false)
+        c.artKFresh[a] = true
+
+  let h2 = f.kernel.h2
+  if useJacobi:
+    # Pass 1: count unique coupled fluid particles N_a per porous articulation a
+    for i in 0 ..< nf:
+      for a in 0 ..< na:
+        c.porousArtBestB[a] = -1'i32
+        c.porousArtBestR2[a] = h2
+      let xi = f.pos[i]
+      template findBestA(bIdx: int32) =
+        let b = int(bIdx)
+        if c.dbKind[b] == MpKindArt:
+          let own = int(c.dbOwnerIdx[b])
+          if own < c.porousArt.len and c.porousArt[own].kind != dpkNone:
+            let r2 = lengthSq(xi - c.dbPos[b])
+            if r2 < c.porousArtBestR2[own]:
+              c.porousArtBestR2[own] = r2
+              c.porousArtBestB[own] = bIdx
+      if useSlab:
+        let dCnt = int(c.dbSlab.counts[i])
+        let dBase = i * int(c.dbSlab.maxSlab)
+        let dLim = min(dCnt, int(c.dbSlab.maxSlab))
+        for dk in 0 ..< dLim: findBestA(c.dbSlab.slab[dBase + dk])
+        if c.dbSlab.hasOverflow and dCnt > int(c.dbSlab.maxSlab):
+          for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): findBestA(c.dbSlab.ovIdx[e])
+      else:
+        for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): findBestA(f.scratch.dbIdx[e])
+      for a in 0 ..< na:
+        if c.porousArtBestB[a] >= 0:
+          inc c.porousArtCount[a]
+
+  # Pass 2: canonical ascending-i Citardauq solve per unique (fluid i, porous articulation a)
+  for i in 0 ..< nf:
+    for a in 0 ..< na:
+      c.porousArtBestB[a] = -1'i32
+      c.porousArtBestR2[a] = h2
+    let xi = f.pos[i]
+    template findBestA2(bIdx: int32) =
+      let b = int(bIdx)
+      if c.dbKind[b] == MpKindArt:
+        let own = int(c.dbOwnerIdx[b])
+        if own < c.porousArt.len and c.porousArt[own].kind != dpkNone:
+          let r2 = lengthSq(xi - c.dbPos[b])
+          if r2 < c.porousArtBestR2[own]:
+            c.porousArtBestR2[own] = r2
+            c.porousArtBestB[own] = bIdx
+    if useSlab:
+      let dCnt = int(c.dbSlab.counts[i])
+      let dBase = i * int(c.dbSlab.maxSlab)
+      let dLim = min(dCnt, int(c.dbSlab.maxSlab))
+      for dk in 0 ..< dLim: findBestA2(c.dbSlab.slab[dBase + dk])
+      if c.dbSlab.hasOverflow and dCnt > int(c.dbSlab.maxSlab):
+        for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): findBestA2(c.dbSlab.ovIdx[e])
+    else:
+      for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): findBestA2(f.scratch.dbIdx[e])
+
+    let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
+    let invMi = if f.isMultiphase: f.pInvMass[i] else: f.invParticleMass
+    let rho0Rest = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
+    let rDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].rheology else: f.cfg.rheology
+    let muF = if rDef.viscosity > T(0): rDef.viscosity elif rDef.muMin > T(0): rDef.muMin else: T(1e-3)
+    var touchedFluid = false
+
+    for a in 0 ..< na:
+      let bBest = c.porousArtBestB[a]
+      if bBest < 0: continue
+      let dDef = c.porousArt[a]
+      var alphaD = T(0); var betaF = T(0)
+      case dDef.kind
+      of dpkNone: discard
+      of dpkConstantPorous:
+        let (aD, bF) = evalConstantPorousCoeffs(dDef, muF, rho0Rest)
+        alphaD = aD; betaF = bF
+      of dpkMushyCarmanKozeny:
+        let fl = if f.liquidFrac.len == nf: f.liquidFrac[i] else: T(0)
+        alphaD = evalCarmanKozenyAlpha(dDef, fl, rho0Rest)
+      if alphaD <= T(0) and betaF <= T(0): continue
+
+      let l = int(c.dbSubIdx[bBest])
+      let xW = arts[a].xWorld[l]
+      let vB = linkPointVelocityWorld(xW, arts[a].v[l], xi)
+      let u0 = f.vel[i] - vB
+      let s0 = length(u0)
+      if s0 <= T(1e-20): continue
+      let uh = u0 * (T(1) / s0)
+      let wE = worldPointWrenchInLink(xW, xi, uh)
+      let kArt = quadFormMat6(c.artKDiag[a][l], wE)
+      let scaleN = if useJacobi: T(max(1'i32, c.porousArtCount[a])) else: T(1)
+      let wEff = invMi + scaleN * kArt
+      let u1 = solveImplicitDarcyForchheimer(u0, subDt, alphaD, betaF, mi * wEff)
+      let impFluid = (u1 - u0) * (T(1) / wEff)
+      let impSolid = -impFluid
+      f.vel[i] = f.vel[i] + impFluid * invMi
+      touchedFluid = true
+      let wrench = worldPointWrenchInLink(xW, xi, impSolid)
+      if useJacobi:
+        c.porousArtLinkImp[a][l] = c.porousArtLinkImp[a][l] + wrench
+      else:
+        arts[a].applyImpulseFullTree(l, wrench)
+
+    if touchedFluid and useSlab:
+      f.scratch.velX[i] = f.vel[i].x
+      f.scratch.velY[i] = f.vel[i].y
+      f.scratch.velZ[i] = f.vel[i].z
+
+  if useJacobi:
+    for a in 0 ..< na:
+      if a < c.porousArt.len and c.porousArt[a].kind != dpkNone:
+        for l in 0 ..< arts[a].links.len:
+          let impL = c.porousArtLinkImp[a][l]
+          if lengthSq(impL.ang) > T(0) or lengthSq(impL.lin) > T(0):
+            arts[a].applyImpulseFullTree(l, impL)
+
+
 proc stepMultiPhysicsImpl[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
   f: var PbfFluidSystem[T];
@@ -3672,10 +4216,20 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
     c.rLinImp.setLen(nr); c.rAngImp.setLen(nr); c.rTouched.setLen(nr)
   if c.sViews.len != ns: c.sViews.setLen(ns)
   if c.softAabbs.len != ns: c.softAabbs.setLen(ns)
+  if c.porousSoftBestB.len != ns:
+    c.porousSoftBestB.setLen(ns); c.porousSoftBestR2.setLen(ns)
+    c.porousSoftVertCount.setLen(ns); c.porousSoftVertImp.setLen(ns)
+  for s in 0 ..< ns:
+    let nv = softs[s].vel.len
+    if c.porousSoftVertCount[s].len != nv: c.porousSoftVertCount[s].setLen(nv)
+    if c.porousSoftVertImp[s].len != nv: c.porousSoftVertImp[s].setLen(nv)
   if c.aViews.len != na or c.artKDiag.len != na:
     c.aViews.setLen(na); c.artKDiag.setLen(na); c.artKFull.setLen(na)
     c.artDvBuf.setLen(na); c.artDdqBuf.setLen(na); c.artLinkImp.setLen(na)
     c.artRk4Scratch.setLen(na); c.artKFresh.setLen(na)
+  if c.porousArtBestB.len != na:
+    c.porousArtBestB.setLen(na); c.porousArtBestR2.setLen(na)
+    c.porousArtCount.setLen(na); c.porousArtLinkImp.setLen(na)
   for a in 0 ..< na:
     let nL = arts[a].links.len
     if c.artKDiag[a].len != nL: c.artKDiag[a].setLen(nL)
@@ -3683,6 +4237,7 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
     if c.artDvBuf[a].len != nL: c.artDvBuf[a].setLen(nL)
     if c.artDdqBuf[a].len != arts[a].nV: c.artDdqBuf[a].setLen(arts[a].nV)
     if c.artLinkImp[a].len != nL: c.artLinkImp[a].setLen(nL)
+    if c.porousArtLinkImp[a].len != nL: c.porousArtLinkImp[a].setLen(nL)
     c.artRk4Scratch[a].ensureRk4Scratch(arts[a].nQ, arts[a].nV)
   if f.scratch.pred.len < nf:
     f.reserveFluidScratch(nf, f.staticBoundaryPos.len, 64)
@@ -3828,6 +4383,7 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
     let useMar = f.hasActiveMarangoni()
     let useInt = f.hasActiveInterfacialTension()
     let useSurfBc = f.hasActiveThermalSurfaceBc()
+    let useWet = f.hasActiveWetting()
     if nf > 0 and (useBouss or useThermExp or useMar or useInt or f.hasActiveThermal()) and f.temp.len != nf:
       let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
       f.initThermalState(tDef)
@@ -4126,7 +4682,7 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
         f.pos[i] = f.scratch.pred[i]
 
     # 6c. Shared boundary-masked surface unity gradient, Thermal/Surface-BC PCG, Darcy & Conservative CSS
-    if nf > 0 and (useMar or useInt or useSurfBc):
+    if nf > 0 and (useMar or useInt or useSurfBc or useWet):
       computeSurfaceUnityGrad(
         f, useSlab, pool,
         hasDyn = dbCount > 0,
@@ -4143,6 +4699,7 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
         dbOvIdx = if useSlab and dbCount > 0 and c.dbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.ovIdx[0]) else: nil,
         dbOff = if (not useSlab) and dbCount > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.dbOff[0]) else: nil,
         dbIdx = if (not useSlab) and dbCount > 0 and f.scratch.dbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.dbIdx[0]) else: nil,
+        computeWallGrad = useWet,
       )
     if nf > 0 and f.hasActiveThermal():
       if c.cfg.enableSolidThermalCoupling and dbCount > 0:
@@ -4160,6 +4717,10 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
       applyMarangoniCss(f, subDt, useSlab, pool)
       if dbCount > 0:
         applyCoupledMarangoniSolidReaction(c, f, softs, arts, subDt, dbCount, useSlab)
+    if nf > 0 and useWet:
+      applyTripleLineWetting(f, subDt, pool, useSlabOverride = (if useSlab: 1 else: 0))
+      if dbCount > 0:
+        applyCoupledTripleLineWallReaction(c, f, softs, arts, subDt, dbCount, useSlab)
 
     let useMonolithicVisc = nf > 0 and c.cfg.enableMonolithicViscosity and dbCount > 0 and f.hasActiveImplicitVelocitySolve()
     if useMonolithicVisc:
@@ -4190,6 +4751,10 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
       c.lastMonolithicViscIters = 0
     if nf > 0 and dbCount > 0 and c.hasActivePorousRigid():
       applyPorousRigidDarcyDrag(c, f, w, subDt, dbCount, useSlab, c.cfg.porousUseJacobi)
+    if nf > 0 and dbCount > 0 and c.hasActivePorousSoft():
+      applyPorousSoftDarcyDrag(c, f, softs, subDt, dbCount, useSlab, c.cfg.porousUseJacobi)
+    if nf > 0 and dbCount > 0 and c.hasActivePorousArt():
+      applyPorousArtDarcyDrag(c, f, arts, subDt, dbCount, useSlab, c.cfg.porousUseJacobi)
     if nf > 0 and c.cfg.enableFluidXsphCohesion:
       applyUnifiedFluidXsphCohesion(f, subDt, useSlab, pool)
 

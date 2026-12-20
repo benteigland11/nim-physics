@@ -643,5 +643,12 @@ Verified in `084-slice21-build-results.md`:
 - Verified combined prototype (`vault/prototypes/cycle90_slice23_preflight_proto.nim`) across `f64`/`f32` × ARC/ORC: T1 `0.877%` Jurin & `4.34e-19` Slab==CSR, T2 `0.877%` 1:1 & 5:1 multiphase (`bal=2.60e-18`), T3 `|dE|/E=6.56e-16` coupled fluid+solid+het-wall, T4/T5 monotonic `dE<0` soft/articulation porous drag (`|dP|<=3.67e-15`), T6 bitwise `S==T1==T4==T8` & `(0, 0)` allocs.
 - Froze Slice 23 public APIs, `WET-1..4 / HTW-1..3 / DPD-1..2 / REG-1 / DET-1` gates, and Cartograph upgrade plan (`rheology3d` v1.4.0, `pbf-fluid3d` v1.8.0, `fluid-coupling3d` v1.6.0) in `vault/091-slice23-preflight.md`.
 
-### Next: Cycle 91 (Slot 3 — Build Slice 23 Implementation)
-- Implement Slice 23 vertical slice (`rheology.nim`, `pbf_solver.nim`, `multiphysics_world.nim`, `src/nim_physics.nim`, `tests/test_slice23.nim`), verify all 24 `nimble test` suites across `f64`/`f32` & ARC/ORC, and upgrade/validate/check in Cartograph widgets `v1.4.0`/`v1.8.0`/`v1.6.0`.
+### Done: Cycle 91 (Slot 3 — Build Slice 23 Implementation)
+- Shipped Build Slice 23 across `rheology.nim`, `pbf_solver.nim`, `multiphysics_world.nim`, `src/nim_physics.nim`, and `tests/test_slice23.nim`; recorded full measurements in `vault/092-slice23-build-results.md`.
+- All 24/24 `nimble test` suites (459 `[OK]`, 0 failures) and all 11 Slice 23 gates (`WET-1..4`, `HTW-1..3`, `DPD-1..2`, `REG-1`, `DET-1`) pass across `f64`/`f32` × Debug/Release × ARC/ORC with `(0, 0)` steady-state allocations and bitwise-exact `S==T1==T4==T8` hashes (`0x4fe538fcf9016f0e` f64 / `0x47b8eb50eeff5309` f32).
+- Upgraded, validated, and checked in Cartograph widgets `universal-rheology3d-nim` `v1.4.0`, `universal-pbf-fluid3d-nim` `v1.8.0`, and `universal-fluid-coupling3d-nim` `v1.6.0`.
+
+### Next: Cycle 92+ (Slot 0 — Build Slice 24 Research Candidates)
+1. **Dynamic Contact-Angle Hysteresis & Thermocapillary Wetting:** Advancing/receding contact-angle hysteresis (`thetaAdv > thetaRec`), Cox–Voinov velocity-dependent contact angle, and temperature-dependent `sigma0(T)` / `thetaEq(T)` coupling.
+2. **Heterogeneous Dynamic Thermal Boundaries & Conjugate Solid–Solid Conduction:** Extending per-sample `k_b, h_b, q''_b` to dynamic rigid/soft/articulation boundary surfaces and direct solid–solid contact thermal conductance.
+3. **Anisotropic Porous Media & Deformable Porosity Feedback:** Permeability tensor `K(J)` coupled to local soft-body volumetric strain `J = det(F)` (poroelastic consolidation / sponge squeezing).

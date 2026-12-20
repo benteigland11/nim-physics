@@ -353,3 +353,23 @@ suite "universal-pbf-fluid3d-nim":
       check nSub == 4
     verifyV17[float32]()
     verifyV17[float64]()
+
+  test "v1.8.0: TL-CSS wetting, Robin-Cleary wall conductance & lockstep static-boundary Morton sort (f32 & f64)":
+    proc verifyV18[T: SomeFloat]() =
+      let w60 = initPbfWettingModel[T](T(0.0728), T(60.0) * T(PI) / T(180.0))
+      let fTl = evalPbfTripleLineYoungForce(T(1e-6), w60.sigma0, cos(w60.contactAngleRad), T(100.0), w60.xiWallTl, pbfVec3(T(0), T(0), T(1)), pbfVec3(T(-10), T(0), T(0)))
+      check fTl.z > T(0) and abs(fTl.x) <= T(1e-12)
+      check evalPbfRobinWallConductance(T(10), T(0), T(0), T(0.01), T(0.5)) == T(0)
+      check evalPbfRobinWallConductance(T(10), T(400), T(50), T(0.01), T(0.5)) > T(0)
+      # Lockstep Morton sort bijection
+      var pos = @[pbfVec3(T(0.2), T(0), T(0)), pbfVec3(T(0.0), T(0), T(0)), pbfVec3(T(0.1), T(0), T(0))]
+      var psi = @[T(1), T(2), T(3)]
+      var tmp = @[T(400), T(300), T(350)]
+      var cnd = @[T(400), T(0), T(1.5)]
+      var rob = @[T(10), T(20), T(30)]
+      var flx = @[T(100), T(200), T(300)]
+      var nrm = @[pbfVec3(T(1), T(0), T(0)), pbfVec3(T(0), T(1), T(0)), pbfVec3(T(0), T(0), T(1))]
+      sortPbfStaticBoundariesMortonLockstep(pos, psi, tmp, cnd, rob, flx, nrm, T(0.05))
+      check pos[0].x == T(0.0) and psi[0] == T(2) and tmp[0] == T(300) and cnd[0] == T(0) and rob[0] == T(20) and flx[0] == T(200) and nrm[0].y == T(1)
+    verifyV18[float32]()
+    verifyV18[float64]()

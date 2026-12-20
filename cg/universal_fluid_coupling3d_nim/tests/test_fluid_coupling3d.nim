@@ -131,3 +131,32 @@ suite "universal-fluid-coupling3d-nim":
         check ke1 < ke0
     runV15[float32]()
     runV15[float64]()
+
+  test "v1.6.0: Coupled TL-CSS wall reaction & porous SoftBody / Articulation Darcy-Forchheimer (f32 & f64)":
+    proc runV16[T: SomeFloat]() =
+      let tol = when T is float32: T(1e-5) else: T(1e-13)
+      # TL-CSS reaction conservation
+      let fTl = fcVec3(T(0), T(0), T(0.25))
+      let xF = fcVec3(T(0.01), T(0.02), T(0.03))
+      let xCom = fcVec3(T(-0.02), T(0.0), T(0.0))
+      let (impS, angS) = evalCoupledTripleLineWallReaction(fTl, xF, xCom, T(1e-6), T(100.0), T(1e-4), T(0.01))
+      let impF = fTl * T(0.01)
+      check length(impF + impS) <= tol
+      check length(cross(xF - xCom, impF) + angS) <= tol
+
+      # Porous SoftBody impulse with pinned vertex 0
+      let vF = fcVec3(T(2.0), T(-0.5), T(0.3))
+      let vV = [zeroFcVec3[T](), zeroFcVec3[T](), zeroFcVec3[T]()]
+      let bw = [T(0.5), T(0.3), T(0.2)]
+      let invM = [T(0), T(10.0), T(10.0)]
+      let cnts = [4'i32, 4'i32, 4'i32]
+      let (pF, vImp) = evalPorousSoftDarcyImpulse(vF, vV, bw, invM, cnts, T(0.05), T(0.01), T(5000), T(50), true)
+      check length(vImp[0]) == T(0)
+      check length(vImp[1]) > T(0) and length(pF) > T(0)
+
+      # Porous Articulation link impulse
+      let (aF, artS) = evalPorousArtLinkDarcyImpulse(vF, zeroFcVec3[T](), T(0.5), T(25.0), T(0.01), T(2000), T(20), 16'i32)
+      check length(aF + artS) <= tol
+      check length(aF) > T(0)
+    runV16[float32]()
+    runV16[float64]()

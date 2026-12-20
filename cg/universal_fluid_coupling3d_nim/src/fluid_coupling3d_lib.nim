@@ -714,3 +714,80 @@ func evalPorousRigidDarcyImpulse*[T: SomeFloat](
   let impF = uh * ((s1 - s0) / wEff)
   let impS = -impF
   (impF, impS, cross(rArm, impS))
+
+# ============================================================================
+# v1.6.0: Coupled TL-CSS Wall Reaction, Heterogeneous Static Thermal Walls,
+#         and Two-Way Porous SoftBody & Articulation Darcy-Forchheimer Drag
+# ============================================================================
+
+func evalCoupledTripleLineWallReaction*[T: SomeFloat](
+  fTlFluid, xFluid, xBodyCom: FcVec3[T];
+  vb, wIb, wSum, dt: T;
+): tuple[impSolid, angImpSolid: FcVec3[T]] {.inline.} =
+  ## Equal-and-opposite dynamic wall reaction impulse for TL-CSS wetting with lever arm at xFluid
+  ## so both linear and angular momentum conserve to machine precision.
+  if wSum <= T(0) or dt <= T(0) or vb <= T(0) or wIb <= T(0):
+    return (zeroFcVec3[T](), zeroFcVec3[T]())
+  let wFrac = (vb * wIb) / wSum
+  let impS = fTlFluid * (-dt * wFrac)
+  (impS, cross(xFluid - xBodyCom, impS))
+
+func evalPorousSoftDarcyImpulse*[T: SomeFloat](
+  vFluid: FcVec3[T];
+  vVerts: array[3, FcVec3[T]];
+  bary: array[3, T];
+  invMassVerts: array[3, T];
+  vertCounts: array[3, int32];
+  massFluid, dt, alphaD, betaF: T;
+  useJacobi: bool = false;
+): tuple[impFluid: FcVec3[T], vertImp: array[3, FcVec3[T]]] {.inline.} =
+  ## Two-way porous Darcy-Forchheimer impulse between fluid particle i and a soft-body triangle.
+  ## Respects pinned vertices (invMassVerts[k] == 0) and supports GS (useJacobi = false) and
+  ## per-vertex-N_v Jacobi (useJacobi = true) with strict kinetic energy dissipation.
+  var zArr = [zeroFcVec3[T](), zeroFcVec3[T](), zeroFcVec3[T]()]
+  if dt <= T(0) or (alphaD <= T(0) and betaF <= T(0)) or massFluid <= T(0):
+    return (zeroFcVec3[T](), zArr)
+  var vB = zeroFcVec3[T]()
+  var wSoft = T(0)
+  for k in 0 ..< 3:
+    vB = vB + vVerts[k] * bary[k]
+    if invMassVerts[k] > T(0) and bary[k] > T(0):
+      let nv = if useJacobi: T(max(1'i32, vertCounts[k])) else: T(1)
+      wSoft += nv * invMassVerts[k] * bary[k] * bary[k]
+  let u0 = vFluid - vB
+  let s0 = length(u0)
+  if s0 <= T(1e-20):
+    return (zeroFcVec3[T](), zArr)
+  let invMf = T(1) / massFluid
+  let wEff = invMf + wSoft
+  let sw = massFluid * wEff
+  let a = T(1) + dt * max(T(0), alphaD) * sw
+  let b = dt * max(T(0), betaF) * sw
+  let s1 = if b <= T(0): s0 / a else: (T(2) * s0) / (a + sqrt(a * a + T(4) * b * s0))
+  let impF = u0 * ((s1 - s0) / (s0 * wEff))
+  let impS = -impF
+  for k in 0 ..< 3:
+    if invMassVerts[k] > T(0) and bary[k] > T(0):
+      zArr[k] = impS * bary[k]
+  (impF, zArr)
+
+func evalPorousArtLinkDarcyImpulse*[T: SomeFloat](
+  vFluid, vLinkPoint: FcVec3[T];
+  massFluid, kArtScalar, dt, alphaD, betaF: T;
+  perArtCount: int32 = 1'i32;
+): tuple[impFluid, impSolid: FcVec3[T]] {.inline.} =
+  ## Exact Citardauq two-way porous Darcy-Forchheimer impulse between fluid particle i and
+  ## an articulation link with directional ABA inverse inertia kArtScalar = w_e^T K_ll w_e.
+  let u0 = vFluid - vLinkPoint
+  let s0 = length(u0)
+  if s0 <= T(1e-20) or dt <= T(0) or (alphaD <= T(0) and betaF <= T(0)) or massFluid <= T(0):
+    return (zeroFcVec3[T](), zeroFcVec3[T]())
+  let invMf = T(1) / massFluid
+  let scaleN = T(max(1'i32, perArtCount))
+  let wEff = invMf + scaleN * max(T(0), kArtScalar)
+  let sw = massFluid * wEff
+  let a = T(1) + dt * max(T(0), alphaD) * sw
+  let b = dt * max(T(0), betaF) * sw
+  let s1 = if b <= T(0): s0 / a else: (T(2) * s0) / (a + sqrt(a * a + T(4) * b * s0))
+  let impF = u0 * ((s1 - s0) / (s0 * wEff))
+  (impF, -impF)

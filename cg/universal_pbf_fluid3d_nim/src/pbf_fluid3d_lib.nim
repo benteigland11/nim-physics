@@ -3451,3 +3451,170 @@ proc computePbfMultiPhysicsCflSubsteps*[T: SomeFloat](
   if mp.enableMarangoni and sigmaTMax > T(0) and dTMax > T(0) and rhoMin > T(0) and h > T(0):
     dtLim = min(dtLim, cCap * sqrt((rhoMin * h * h * h) / (sigmaTMax * dTMax)))
   clamp(int(ceil(dt / max(dtLim, T(1e-18)))), loS, hiS)
+
+# ==============================================================================
+# v1.8.0: Triple-Line Wetting (TL-CSS), Heterogeneous Thermal Walls &
+#         Lockstep Static-Boundary Morton Sorting
+# ==============================================================================
+
+const
+  PbfXiWallTripleLineWendlandC2* = 0.848080
+  PbfXiWallFluxDirectedWendlandC2* = 0.491153
+  PbfXiWallFluxIsotropicWendlandC2* = 0.592824
+
+type
+  PbfWettingModel*[T: SomeFloat] = object
+    enabled*: bool
+    sigma0*: T
+    contactAngleRad*: T
+    xiWallTl*: T
+    xi1*: T
+    gradEps*: T
+
+func initPbfWettingModel*[T: SomeFloat](
+  sigma0, contactAngleRad: T;
+  xiWallTl: T = T(PbfXiWallTripleLineWendlandC2);
+  xi1: T = T(1.0017);
+  gradEps: T = T(1e-6);
+): PbfWettingModel[T] {.inline.} =
+  PbfWettingModel[T](
+    enabled: sigma0 > T(0),
+    sigma0: sigma0,
+    contactAngleRad: contactAngleRad,
+    xiWallTl: if xiWallTl > T(0): xiWallTl else: T(PbfXiWallTripleLineWendlandC2),
+    xi1: if xi1 > T(0): xi1 else: T(1.0017),
+    gradEps: if gradEps > T(0): gradEps else: T(1e-6),
+  )
+
+func evalPbfTripleLineYoungForce*[T: SomeFloat](
+  vol, sigma, cosTheta, deltaSurf, xiWallTl: T;
+  nOut, gWall: PbfVec3[T];
+): PbfVec3[T] {.inline.} =
+  if abs(cosTheta) <= T(1e-12) or sigma <= T(0) or deltaSurf <= T(0) or vol <= T(0):
+    return zeroPbfVec3[T]()
+  let gwLen = length(gWall)
+  if gwLen <= T(1e-12):
+    return zeroPbfVec3[T]()
+  let nw = gWall * (T(1) / gwLen)
+  let tRaw = nOut - nw * (nOut.x * nw.x + nOut.y * nw.y + nOut.z * nw.z)
+  let xiW = if xiWallTl > T(0): xiWallTl else: T(PbfXiWallTripleLineWendlandC2)
+  tRaw * (vol * sigma * cosTheta * deltaSurf * ((T(2) * gwLen) / xiW))
+
+func evalPbfRobinWallConductance*[T: SomeFloat](
+  kFluid, kWall, hRobin, areaEff, gBase: T
+): T {.inline.} =
+  if kFluid <= T(0) or gBase <= T(0): return T(0)
+  let gCond =
+    if kWall > T(0): gBase * ((T(4) * kFluid * kWall) / max(kFluid + kWall, T(1e-30)))
+    elif hRobin > T(0): gBase * (T(4) * kFluid)
+    else: T(0)
+  if hRobin <= T(0): return gCond
+  let gRob = areaEff * hRobin
+  if gCond <= T(0) or gRob <= T(0): return T(0)
+  (gCond * gRob) / (gCond + gRob)
+
+proc applyPbfTripleLineWetting*[T: SomeFloat](
+  f: var PbfFluidSystem[T];
+  w: PbfWettingModel[T];
+  dt: T;
+  outTlForce: var seq[PbfVec3[T]];
+) =
+  ## Computes free-surface TL-CSS Young's wetting forces and applies velocity impulses.
+  let nf = f.pos.len
+  outTlForce.setLen(nf)
+  for i in 0 ..< nf: outTlForce[i] = zeroPbfVec3[T]()
+  if nf == 0 or dt <= T(0) or not w.enabled or w.sigma0 <= T(0) or f.staticBoundaryPos.len == 0:
+    return
+  let h = f.kernel.h; let h2 = f.kernel.h2
+  let sp = f.cfg.particleSpacing; let vol0 = sp * sp * sp
+  let invRho0 = T(1) / f.cfg.restDensity
+  let cosTh = cos(w.contactAngleRad)
+  let xi1 = if w.xi1 > T(0): w.xi1 else: T(1.0017)
+  let gEps = if w.gradEps > T(0): w.gradEps else: T(1e-6)
+  for i in 0 ..< nf:
+    let pi = f.pos[i]
+    var g1 = zeroPbfVec3[T]()
+    var gw = zeroPbfVec3[T]()
+    var wsum = T(0)
+    for j in 0 ..< nf:
+      if j != i:
+        let rv = pi - f.pos[j]; let r2 = rv.x * rv.x + rv.y * rv.y + rv.z * rv.z
+        if r2 < h2 and r2 > T(1e-24):
+          g1 = g1 + evalGradW(f.kernel, rv, sqrt(r2)) * vol0
+    for b in 0 ..< f.staticBoundaryPos.len:
+      let rv = pi - f.staticBoundaryPos[b]; let r2 = rv.x * rv.x + rv.y * rv.y + rv.z * rv.z
+      if r2 < h2 and r2 > T(1e-24):
+        let r = sqrt(r2); let vb = f.staticBoundaryPsi[b] * invRho0
+        let g = evalGradW(f.kernel, rv, r) * vb
+        g1 = g1 + g; gw = gw - g; wsum += vb * evalW(f.kernel, r)
+    let gLen = length(g1)
+    if wsum > T(0) and gLen * h >= T(0.05) and gLen > gEps:
+      let nOut = g1 * (T(-1) / gLen)
+      let fTl = evalPbfTripleLineYoungForce(vol0, w.sigma0, cosTh, (T(2) * gLen) / xi1, w.xiWallTl, nOut, gw)
+      outTlForce[i] = fTl
+      f.vel[i] = f.vel[i] + fTl * (dt * f.invParticleMass)
+
+proc sortPbfStaticBoundariesMortonLockstep*[T: SomeFloat](
+  pos: var seq[PbfVec3[T]];
+  psi: var seq[T];
+  temp: var seq[T];
+  cond: var seq[T];
+  robinH: var seq[T];
+  imposedFlux: var seq[T];
+  normal: var seq[PbfVec3[T]];
+  cellSize: T;
+) =
+  ## Lockstep-permutes static boundary positions, psi, and all optional per-particle thermal arrays
+  ## along a 3D Morton Z-order curve (preserving index bijection).
+  let n = pos.len
+  if n <= 1 or cellSize <= T(0): return
+  let invH = T(1) / cellSize
+  var minX = int32(floor(pos[0].x * invH))
+  var minY = int32(floor(pos[0].y * invH))
+  var minZ = int32(floor(pos[0].z * invH))
+  for i in 1 ..< n:
+    let ix = int32(floor(pos[i].x * invH)); let iy = int32(floor(pos[i].y * invH)); let iz = int32(floor(pos[i].z * invH))
+    if ix < minX: minX = ix
+    if iy < minY: minY = iy
+    if iz < minZ: minZ = iz
+  var order = newSeq[tuple[key: uint64, idx: int]](n)
+  for i in 0 ..< n:
+    let ix = uint64(int32(floor(pos[i].x * invH)) - minX)
+    let iy = uint64(int32(floor(pos[i].y * invH)) - minY)
+    let iz = uint64(int32(floor(pos[i].z * invH)) - minZ)
+    var code = 0'u64
+    for bit in 0 ..< 21:
+      code = code or (((ix shr bit) and 1'u64) shl (3 * bit))
+      code = code or (((iy shr bit) and 1'u64) shl (3 * bit + 1))
+      code = code or (((iz shr bit) and 1'u64) shl (3 * bit + 2))
+    order[i] = (code, i)
+  # Simple insertion/merge sort for zero-dependency widget
+  for i in 1 ..< n:
+    let cur = order[i]
+    var j = i - 1
+    while j >= 0 and order[j].key > cur.key:
+      order[j + 1] = order[j]
+      dec j
+    order[j + 1] = cur
+  let hasT = temp.len == n; let hasK = cond.len == n; let hasH = robinH.len == n
+  let hasQ = imposedFlux.len == n; let hasN = normal.len == n
+  var nPos = newSeq[PbfVec3[T]](n); var nPsi = newSeq[T](n)
+  var nT = if hasT: newSeq[T](n) else: @[]
+  var nK = if hasK: newSeq[T](n) else: @[]
+  var nH = if hasH: newSeq[T](n) else: @[]
+  var nQ = if hasQ: newSeq[T](n) else: @[]
+  var nN = if hasN: newSeq[PbfVec3[T]](n) else: @[]
+  for i in 0 ..< n:
+    let s = order[i].idx
+    nPos[i] = pos[s]; nPsi[i] = psi[s]
+    if hasT: nT[i] = temp[s]
+    if hasK: nK[i] = cond[s]
+    if hasH: nH[i] = robinH[s]
+    if hasQ: nQ[i] = imposedFlux[s]
+    if hasN: nN[i] = normal[s]
+  pos = nPos; psi = nPsi
+  if hasT: temp = nT
+  if hasK: cond = nK
+  if hasH: robinH = nH
+  if hasQ: imposedFlux = nQ
+  if hasN: normal = nN

@@ -180,3 +180,23 @@ test "v1.3.0 interfacial CSS tensor, Carman-Kozeny Citardauq & multi-physics CFL
     check nCap == 4
   verifyV13[float32]()
   verifyV13[float64]()
+
+test "v1.4.0: TL-CSS wetting force, series Robin-Cleary wall conductance & imposed wall flux (f32 & f64)":
+  proc verifyV14[T: SomeFloat]() =
+    let wm = initWettingModel[T](T(0.0728), T(60.0) * T(PI) / T(180.0))
+    check wm.enabled
+    let f60 = evalTripleLineYoungForce(T(1e-6), wm.sigma0, cos(wm.contactAngleRad), T(100.0), wm.xiWallTl, T(0), T(0), T(1), T(-10), T(0), T(0))
+    check f60.z > T(0) and abs(f60.x) <= T(1e-12)
+    let f90 = evalTripleLineYoungForce(T(1e-6), wm.sigma0, T(0), T(100.0), wm.xiWallTl, T(0), T(0), T(1), T(-10), T(0), T(0))
+    check f90.x == T(0) and f90.y == T(0) and f90.z == T(0)
+    # Adiabatic wall (k_b = 0, h_b = 0) -> 0
+    check evalRobinWallConductance(T(10), T(0), T(0), T(0.01), T(0.5)) == T(0)
+    # Pure Robin (k_b = 0, h_b > 0) -> strictly positive & bounded above by 4*k_f*gBase
+    let gRobLo = evalRobinWallConductance(T(10), T(0), T(1.0), T(0.01), T(0.5))
+    let gRobHi = evalRobinWallConductance(T(10), T(0), T(1e8), T(0.01), T(0.5))
+    check gRobLo > T(0) and gRobLo < gRobHi
+    check abs(gRobHi - T(20.0)) < T(1e-3)
+    # Imposed flux power
+    check abs(evalWallImposedFluxPower(T(1000.0), T(0.04)) - T(40.0)) < T(1e-5)
+  verifyV14[float32]()
+  verifyV14[float64]()

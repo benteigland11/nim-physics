@@ -19,3 +19,9 @@ echo fmt"CSS Marangoni pair impulse |jF+jS|={length(jF + jS):.3e} N*s"
 
 let (pF, pS, pAng) = evalPorousRigidDarcyImpulse(fcVec3(1.0, 0.0, 0.0), fcVec3(0.0, 0.0, 0.0), fcVec3(0.05, 0.0, 0.0), 0.125, 2.0, 50.0, 0.01, 1e4, 5.0, 1'i32)
 echo fmt"Two-way porous rigid drag |pF+pS|={length(pF + pS):.3e} N*s, |angImp|={length(pAng):.3e} N*m*s"
+
+# v1.6.0: Coupled TL-CSS wall reaction & porous SoftBody / Articulation drag
+let (tlS, tlAng) = evalCoupledTripleLineWallReaction(fcVec3(0.0, 0.0, 0.25), fcVec3(0.01, 0.02, 0.03), fcVec3(-0.02, 0.0, 0.0), 1e-6, 100.0, 1e-4, 0.01)
+let (psF, _) = evalPorousSoftDarcyImpulse(fcVec3(2.0, -0.5, 0.3), [zeroFcVec3[float64](), zeroFcVec3[float64](), zeroFcVec3[float64]()], [0.5, 0.3, 0.2], [0.0, 10.0, 10.0], [4'i32, 4'i32, 4'i32], 0.05, 0.01, 5000.0, 50.0, true)
+let (paF, paS) = evalPorousArtLinkDarcyImpulse(fcVec3(1.5, -0.4, 0.2), zeroFcVec3[float64](), 0.5, 25.0, 0.01, 2000.0, 20.0, 16'i32)
+echo fmt"v1.6.0 TL reaction |tlS|={length(tlS):.3e}, |tlAng|={length(tlAng):.3e}, Soft |psF|={length(psF):.3e}, Art |paF+paS|={length(paF + paS):.3e}"

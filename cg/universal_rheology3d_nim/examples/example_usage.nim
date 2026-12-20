@@ -1,4 +1,4 @@
-import std/strformat
+import std/[strformat, math]
 import ../src/rheology3d_lib
 
 var bingham = defaultRheology[float64]()
@@ -49,3 +49,10 @@ var mpCfl = defaultMultiPhysicsCfl[float64]()
 mpCfl.enableCapillary = true
 let nCap = computeMultiPhysicsCflSubsteps(1.0 / 60.0, 0.01, 0.021, 0.0, 9.81, 0.0, 0.0, 100.0, 0.5, 0.0, 0.45, 0.25, 1, 64, mpCfl)
 echo &"Carman-Kozeny arrest |v1|={vx1:.3e} m/s, capillary CFL nSub={nCap}"
+
+# v1.4.0: TL-CSS wetting & heterogeneous Robin/Neumann thermal wall kernels
+let wet = initWettingModel[float64](0.0728, 45.0 * PI / 180.0)
+let fTl = evalTripleLineYoungForce(1e-6, wet.sigma0, cos(wet.contactAngleRad), 100.0, wet.xiWallTl, 0.0, 0.0, 1.0, -10.0, 0.0, 0.0)
+let gEff = evalRobinWallConductance(10.0, 400.0, 50.0, 0.01, 0.5)
+let pWall = evalWallImposedFluxPower(1000.0, 0.01)
+echo &"TL-CSS Fz={fTl.z:.4e} N, Robin-Cleary G_eff={gEff:.4f} W/K, Imposed flux P={pWall:.2f} W"

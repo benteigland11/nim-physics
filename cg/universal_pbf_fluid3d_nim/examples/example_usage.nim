@@ -1,3 +1,4 @@
+import std/math
 import std/[strformat, strutils]
 import ../src/pbf_fluid3d_lib
 
@@ -36,3 +37,9 @@ proc main() =
   echo fmt"Simulated {fluid.pos.len} multiphase particles for 20 steps (CFL lastSubsteps={fluid.lastSubsteps}): surge front x={maxX:.3f} m, hash=0x{toHex(h, 16)}"
 
 main()
+
+# v1.8.0: TL-CSS wetting & Robin-Cleary wall conductance
+let wet = initPbfWettingModel[float64](0.0728, 45.0 * PI / 180.0)
+let fTl = evalPbfTripleLineYoungForce(1e-6, wet.sigma0, cos(wet.contactAngleRad), 100.0, wet.xiWallTl, pbfVec3(0.0, 0.0, 1.0), pbfVec3(-10.0, 0.0, 0.0))
+let gRob = evalPbfRobinWallConductance(10.0, 400.0, 50.0, 0.01, 0.5)
+echo "v1.8.0 TL-CSS Fz=", fTl.z, " Robin-Cleary G_eff=", gRob

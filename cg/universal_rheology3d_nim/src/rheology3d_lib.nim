@@ -626,3 +626,90 @@ func computeMultiPhysicsCflSubsteps*[T: SomeFloat](
   if dtLim <= T(1e-18):
     return hiSub
   clamp(int(ceil(dt / dtLim)), loSub, hiSub)
+
+# ==============================================================================
+# v1.4.0: Triple-Line Wetting (TL-CSS) & Heterogeneous Thermal Wall Kernels
+# ==============================================================================
+
+const
+  XiWallTripleLineWendlandC2* = 0.848080
+  XiWallFluxDirectedWendlandC2* = 0.491153
+  XiWallFluxIsotropicWendlandC2* = 0.592824
+
+type
+  WettingModel*[T: SomeFloat] = object
+    enabled*: bool
+    sigma0*: T
+    contactAngleRad*: T
+    xiWallTl*: T
+    xi1*: T
+    gradEps*: T
+
+func defaultWettingModel*[T: SomeFloat](): WettingModel[T] {.inline.} =
+  WettingModel[T](
+    enabled: false,
+    sigma0: T(0),
+    contactAngleRad: T(PI * 0.5),
+    xiWallTl: T(XiWallTripleLineWendlandC2),
+    xi1: T(1.0017),
+    gradEps: T(1e-6),
+  )
+
+func initWettingModel*[T: SomeFloat](
+  sigma0, contactAngleRad: T;
+  xiWallTl: T = T(XiWallTripleLineWendlandC2);
+  xi1: T = T(1.0017);
+  gradEps: T = T(1e-6);
+): WettingModel[T] {.inline.} =
+  WettingModel[T](
+    enabled: sigma0 > T(0),
+    sigma0: sigma0,
+    contactAngleRad: contactAngleRad,
+    xiWallTl: if xiWallTl > T(0): xiWallTl else: T(XiWallTripleLineWendlandC2),
+    xi1: if xi1 > T(0): xi1 else: T(1.0017),
+    gradEps: if gradEps > T(0): gradEps else: T(1e-6),
+  )
+
+func evalTripleLineYoungForce*[T: SomeFloat](
+  vol, sigma, cosTheta, deltaSurf, xiWallTl: T;
+  nOutX, nOutY, nOutZ, gWallX, gWallY, gWallZ: T;
+): tuple[x, y, z: T] {.inline.} =
+  ## Jacobian-exact TL-CSS Young's wetting force projected onto the solid wall tangent plane.
+  if abs(cosTheta) <= T(1e-12) or sigma <= T(0) or deltaSurf <= T(0) or vol <= T(0):
+    return (T(0), T(0), T(0))
+  let gwLen = sqrt(gWallX * gWallX + gWallY * gWallY + gWallZ * gWallZ)
+  if gwLen <= T(1e-12):
+    return (T(0), T(0), T(0))
+  let invGw = T(1) / gwLen
+  let nwx = gWallX * invGw; let nwy = gWallY * invGw; let nwz = gWallZ * invGw
+  let dn = nOutX * nwx + nOutY * nwy + nOutZ * nwz
+  let tx = nOutX - nwx * dn
+  let ty = nOutY - nwy * dn
+  let tz = nOutZ - nwz * dn
+  let xiW = if xiWallTl > T(0): xiWallTl else: T(XiWallTripleLineWendlandC2)
+  let scale = vol * sigma * cosTheta * deltaSurf * ((T(2) * gwLen) / xiW)
+  (tx * scale, ty * scale, tz * scale)
+
+func evalRobinWallConductance*[T: SomeFloat](
+  kFluid, kWall, hRobin, areaEff, gBase: T
+): T {.inline.} =
+  ## Pairwise harmonic-series Cleary-Monaghan + Robin convective wall conductance.
+  if kFluid <= T(0) or gBase <= T(0):
+    return T(0)
+  let gCond =
+    if kWall > T(0): gBase * clearyConductance(kFluid, kWall)
+    elif hRobin > T(0): gBase * (T(4) * kFluid)
+    else: T(0)
+  if hRobin <= T(0):
+    return gCond
+  let gRob = areaEff * hRobin
+  if gCond <= T(0) or gRob <= T(0):
+    return T(0)
+  (gCond * gRob) / (gCond + gRob)
+
+func evalWallImposedFluxPower*[T: SomeFloat](
+  qFluxWall, areaEff: T
+): T {.inline.} =
+  if areaEff <= T(0) or qFluxWall == T(0):
+    return T(0)
+  qFluxWall * areaEff

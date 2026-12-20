@@ -684,3 +684,95 @@ func computeMultiPhysicsCflSubsteps*[T: SomeFloat](
   if dtLim <= T(1e-18):
     return hiSub
   clamp(int(ceil(dt / dtLim)), loSub, hiSub)
+
+# ------------------------------------------------------------------------------
+# Slice 23: Triple-Line Wetting (TL-CSS) & Heterogeneous Thermal Wall Kernels
+# ------------------------------------------------------------------------------
+
+const
+  XiWallTripleLineWendlandC2* = 0.848080
+  XiWallFluxDirectedWendlandC2* = 0.491153
+  XiWallFluxIsotropicWendlandC2* = 0.592824
+
+type
+  WettingModel*[T: SomeFloat] = object
+    enabled*: bool
+    sigma0*: T           ## Surface tension sigma_0 (N/m)
+    contactAngleRad*: T  ## Equilibrium Young contact angle theta_eq (rad)
+    xiWallTl*: T         ## Calibrated wall-delta quadrature factor (default 0.848080)
+    xi1*: T              ## Surface unity-gradient quadrature factor (default 1.0017)
+    gradEps*: T          ## Minimum gradient threshold (default 1e-6)
+
+func defaultWettingModel*[T: SomeFloat](): WettingModel[T] {.inline.} =
+  WettingModel[T](
+    enabled: false,
+    sigma0: T(0),
+    contactAngleRad: T(PI * 0.5),
+    xiWallTl: T(XiWallTripleLineWendlandC2),
+    xi1: T(1.0017),
+    gradEps: T(1e-6),
+  )
+
+func initWettingModel*[T: SomeFloat](
+  sigma0, contactAngleRad: T;
+  xiWallTl: T = T(XiWallTripleLineWendlandC2);
+  xi1: T = T(1.0017);
+  gradEps: T = T(1e-6);
+): WettingModel[T] {.inline.} =
+  WettingModel[T](
+    enabled: sigma0 > T(0),
+    sigma0: sigma0,
+    contactAngleRad: contactAngleRad,
+    xiWallTl: if xiWallTl > T(0): xiWallTl else: T(XiWallTripleLineWendlandC2),
+    xi1: if xi1 > T(0): xi1 else: T(1.0017),
+    gradEps: if gradEps > T(0): gradEps else: T(1e-6),
+  )
+
+func evalTripleLineYoungForce*[T: SomeFloat](
+  vol, sigma, cosTheta, deltaSurf, xiWallTl: T;
+  nOut, gWall: Vec3[T];
+): Vec3[T] {.inline.} =
+  ## Jacobian-exact Triple-Line Continuum Surface Stress (TL-CSS) Young's force:
+  ## F_TL,i = V_i * sigma * cos(theta_eq) * delta_surf * delta_w * (n_out - (n_out . n_w) n_w),
+  ## where n_w = gWall / |gWall| and delta_w = 2 * |gWall| / xiWallTl.
+  if abs(cosTheta) <= T(1e-12) or sigma <= T(0) or deltaSurf <= T(0) or vol <= T(0):
+    return zeroVec3[T]()
+  let gwLen = length(gWall)
+  if gwLen <= T(1e-12):
+    return zeroVec3[T]()
+  let nw = gWall * (T(1) / gwLen)
+  let tRaw = nOut - nw * dot(nOut, nw)
+  let xiW = if xiWallTl > T(0): xiWallTl else: T(XiWallTripleLineWendlandC2)
+  let deltaW = (T(2) * gwLen) / xiW
+  tRaw * (vol * sigma * cosTheta * deltaSurf * deltaW)
+
+func evalRobinWallConductance*[T: SomeFloat](
+  kFluid, kWall, hRobin, areaEff, gBase: T
+): T {.inline.} =
+  ## Pairwise harmonic-series Cleary-Monaghan + Robin convective wall conductance:
+  ## G_eff = (G_cond * G_rob) / (G_cond + G_rob) with G_rob = areaEff * hRobin.
+  ## - kWall > 0, hRobin <= 0: pure Dirichlet wall (G_cond = gBase * clearyConductance(kFluid, kWall))
+  ## - kWall <= 0, hRobin > 0: pure Robin wall (G_cond = gBase * 4 * kFluid in series with G_rob)
+  ## - kWall > 0, hRobin > 0: composite wall conduction + external Robin convection in series
+  ## - kWall <= 0, hRobin <= 0: adiabatic wall (returns 0)
+  if kFluid <= T(0) or gBase <= T(0):
+    return T(0)
+  let gCond =
+    if kWall > T(0): gBase * clearyConductance(kFluid, kWall)
+    elif hRobin > T(0): gBase * (T(4) * kFluid)
+    else: T(0)
+  if hRobin <= T(0):
+    return gCond
+  let gRob = areaEff * hRobin
+  if gCond <= T(0) or gRob <= T(0):
+    return T(0)
+  (gCond * gRob) / (gCond + gRob)
+
+func evalWallImposedFluxPower*[T: SomeFloat](
+  qFluxWall, areaEff: T
+): T {.inline.} =
+  ## Calibrated imposed wall heat flux power (W) injected into a fluid particle:
+  ## P_ib = q''_imp,b * A_eff (positive heats fluid, negative cools fluid).
+  if areaEff <= T(0) or qFluxWall == T(0):
+    return T(0)
+  qFluxWall * areaEff

@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-pbf-fluid3d-nim",
     "name": "Pbf Fluid3D",
-    "version": "1.7.0",
+    "version": "1.8.0",
     "domain": "universal",
     "tags": [
       "fluid",
@@ -12,7 +12,7 @@
       "3d-simulation"
     ]
   },
-  "description": "Pure-Nim, zero-dependency generic 3D XPBD Position-Based Fluids (PBF) solver over float32/float64: Wendland C2/Cubic Spline/Poly6-Spiky kernels, Morton Z-order sort, ContigSlab+SIMD4 neighbor search, Akinci boundaries, multiphase volume fractions, Boussinesq/non-Boussinesq thermal buoyancy, Conservative CSS Marangoni & liquid-liquid Hu-Adams interfacial CSS, free-surface thermal BCs, Darcy-Brinkman arrest, and multi-physics CFL.",
+  "description": "Pure-Nim, zero-dependency generic 3D XPBD Position-Based Fluids (PBF) solver over float32/float64: Wendland C2/Cubic Spline/Poly6-Spiky kernels, Morton Z-order sort, ContigSlab+SIMD4 neighbor search, Akinci boundaries, multiphase volume fractions, Boussinesq/non-Boussinesq thermal buoyancy, Conservative CSS Marangoni & liquid-liquid Hu-Adams interfacial CSS, free-surface thermal BCs, Darcy-Brinkman arrest, multi-physics CFL, TL-CSS wetting, heterogeneous Robin/Neumann thermal walls, and lockstep static-boundary Morton sorting.",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -20,7 +20,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-20T04:16:04.353666+00:00",
+    "validated_at": "2026-12-20T08:12:07.567274+00:00",
     "runtime": "nim 2.4.4"
   }
 }
