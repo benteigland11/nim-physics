@@ -697,3 +697,12 @@ Implemented dynamic wetting (Furmidge hysteresis, Cox–Voinov with passive seca
 
 ### Next: Cycle 97 (Slot 1 — Build Slice 25 Research)
 - Research **Frictional Heating at Solid–Solid Contacts (Blok/Charron heat partitioning)** coupled into `applyCoupledThermalImplicitPcg` (companion slice for Build Slice 25), verifying mechanical-to-thermal energy conservation ($\Delta E_{\text{mech}} + \Delta E_{\text{therm}} = 0$) across Rigid–Rigid, Rigid–Soft, Rigid–Articulation, and Soft–Articulation contacts.
+
+## Done: Cycle 97 (Slot 1) — Frictional Heating at Solid–Solid Contacts & Heat Partitioning (`098-frictional-heating-and-heat-partitioning.md`)
+
+- Proved and verified **Exact Signed Midpoint Telescoping** ($\Delta Q_t = -\frac{1}{2}(\mathbf{v}_t^- + \mathbf{v}_t^+)\cdot \Delta\mathbf{J}_t$) across warm-start, Gauss–Seidel iterations, and multi-substep solves: `0.000e+00` 1-step/10-step/warm-start error (vs `100%` naive post-solve loss, `2x` naive pre-solve overheat, and `44.0%` per-iteration clamp error), `1.669e-16` 3D spin+slide Rigid–Rigid error, `2.91e-16` / `1.53e-16` Rigid–Soft positional/impulse error, and caught an **8.30%** off-diagonal $k_{12}$ articulation error solved by post-impulse midpoint evaluation.
+- Derived and verified cancellation-free **Blok (1937) / Tian–Kennedy (1994)** Peclet partitioning $R_i = \sqrt{k_i^2 + \frac{2}{\pi}|v_i|a e_i^2}$ alongside `fhpEqual`, `fhpConductivity`, and **Charron (1943)** effusivity `fhpCharron` (exact $Pe\to 0$ and $Pe\to\infty$ limits, adiabatic insulator $\beta=1$, pin-on-disk `0.008795`, and coupled $G_c\in[0,10^6]$ BE solve `dT_err <= 9.24e-14`, `E_cons <= 3.46e-13` f64) via `vault/prototypes/cycle97_frictional_heating_proto.nim`.
+- Audited Cartograph: no duplicate widgets exist; Build Slice 25 will extend `universal-rheology3d-nim` (v1.6.0), `universal-pbf-fluid3d-nim` (v1.10.0), and `universal-fluid-coupling3d-nim` (v1.8.0).
+
+### Next: Cycle 98 (Slot 2 — Build Slice 25 Pre-Flight Spec Freeze)
+- Audit live `rheology.nim`, `pbf_solver.nim`, `dynamics/solver.nim`, `dynamics/world.nim`, `soft/coupling.nim`, and `multiphysics_world.nim` for integration traps across both **Anisotropic SPD Porous Media & Deformable Porosity $K(J)$** (Note 097) and **Frictional Heating & Blok/Charron Partitioning** (Note 098); build and verify a combined Slice 25 pre-flight prototype against live `src/nim_physics`, and freeze exact APIs, `APOR-1..4 / FHEAT-1..3 / REG-1 / ALLOC-1 / DET-1` gates, and Cartograph upgrade plan in `vault/099-slice25-preflight.md`.
