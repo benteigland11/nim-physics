@@ -626,3 +626,11 @@ Verified in `084-slice21-build-results.md`:
 - Per-wall / per-particle `staticBoundaryConductivity` for heterogeneous crucible/furnace walls.
 - Explicit Young–Laplace contact-angle normal rotation at fluid–fluid–solid triple lines.
 - Extension of two-way porous Darcy–Forchheimer drag from rigid bodies to deformable soft bodies and articulations.
+## Done: Cycle 88 (Slot 0) — Wetting, Young–Laplace Contact-Angle Triple-Line Dynamics & Conservative CSS Wall Adhesion (`089-wetting-contact-angle-triple-line-css.md`)
+
+- Empirically disproved naive Brackbill/Breinlinger normal-rotation inside Conservative CSS at $h=2\Delta x$ (`90.80%–94.69%` vertical capillary lift error, non-monotonic $\sin 2\theta$, and wrong-direction drift in dynamic PBF sessile droplet) and wall-interfacial CSS with $\mathbf{\Pi}_b=\mathbf{0}$ (`79%` cut-plane stress loss).
+- Derived and verified **Jacobian-Exact Triple-Line Young–Laplace Force (`TL-CSS`)** using un-normalized wall tangent $\mathbf{t}_{\text{raw}} = \hat{\mathbf{n}}_{\text{out}} - (\hat{\mathbf{n}}_{\text{out}}\cdot\hat{\mathbf{n}}_w)\hat{\mathbf{n}}_w$ and discrete Wendland C2 ($h=2\Delta x$) constant $\Xi_{w,\text{TL}} = 0.212020$: `0.88%` capillary lift error across $30^\circ..150^\circ$ (`0.00%` at $90^\circ$) in `f64` & `f32`, `0.88%` multi-phase liquid–liquid–solid error invariant across `1:1` & `5:1` density ratios, monotonic dynamic PBF sessile droplet spreading/beading, and exact dynamic-wall momentum conservation (`|dP|=2.876e-22 N*s`, `|dL|=2.932e-23 N*m*s` in `f64`; `1.970e-13` / `2.887e-15` in `f32`).
+- Audited Cartograph: planned Build Slice 23 upgrades for `universal-rheology3d-nim` (`v1.3.0 -> v1.4.0`), `universal-pbf-fluid3d-nim` (`v1.7.0 -> v1.8.0`), and `universal-fluid-coupling3d-nim` (`v1.5.0 -> v1.6.0`).
+
+### Next: Cycle 89 (Slot 1 — Build Slice 23 Research Part B)
+- Research & prototype **Heterogeneous Thermal Wall Properties** (per-wall / per-boundary-particle thermal conductivity $k_b$, temperature $T_b$, and Robin/insulated patches for multi-material crucibles/furnaces) and **Two-Way Porous Darcy–Forchheimer Drag for Deformable Soft Bodies & Featherstone Articulations** (extending Slice 22's porous rigid drag via per-node / per-link count-scaled Jacobi with exact momentum conservation and monotonic energy dissipation).
