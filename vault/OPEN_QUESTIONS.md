@@ -731,3 +731,12 @@ Recorded in `100-slice25-build-results.md`:
 
 ### Next: Cycle 101 (Slot 1 — Build Slice 26 Research Part B)
 - Research **Temperature-Dependent Friction $\mu(T)$ & Thermal Softening / Wear Feedback** (closing the thermomechanical loop from Slice 25 frictional heating: brake fade / ice-melting lubrication $\mu(T)$, soft-body elastic modulus softening $E(T)$, and passivity/determinism invariants across Rigid, Soft, and Articulation contacts).
+
+## Done: Cycle 101 (Slot 1) — Temperature-Dependent Friction $\mu(T)$ & Soft-Body Thermal Softening $E(T)$ (`102-temperature-dependent-friction-and-thermal-softening.md`)
+
+- Verified effusivity-weighted interface temperature $T_{\text{int}}$ (steel-on-ice `291.6250 K` $\to \mu=0.015001$ vs $9.7\times$-too-high bulk ice `0.145779`), overflow-safe `tfmSigmoidFade`/`tfmArrhenius`/`tfmJohnsonCook` models, and exact First-Law conservation under Slice 25 midpoint telescoping (`maxRelDE = 8.89e-15..1.02e-14` f64 / `1.33e-05..1.34e-05` f32) with $72.4\times$ stopping-distance improvement via midpoint $\mu(T^{n+1/2})$.
+- Caught and solved the naive soft-body $E(T)$ cooling energy-creation trap (`+42.0401 J` spurious work on a 30%-stretched SNH tet across a $100\times$ glass transition) via exact discrete enthalpy coupling inside monolithic SPD PCG (`4` iters, `relDE = 1.264e-16` f64 / `3` iters, `0.000e+00` f32; full Helmholtz $\Psi$ also verified to `9.52e-15` / `dS=-1.24e-14`) and cured `f32` micro-tet SNH $2\times 2$ determinant overflow under $1000\times$ softening via scale normalization (`s = max(a11, a22)`).
+- Audited Cartograph: no duplicate friction/wear/softening widgets exist; Build Slice 26 will upgrade `universal-rheology3d-nim` (v1.7.0), `universal-fluid-coupling3d-nim` (v1.9.0), and `universal-snh-xpbd-nim` (v1.1.0).
+
+### Next: Cycle 102 (Slot 2 — Build Slice 26 Pre-Flight Spec Freeze)
+- Audit live `rheology.nim`, `soft/{constraints,xpbd,xpbd_simd,coupling}.nim`, `dynamics/{solver,solver_simd}.nim`, and `fluid/multiphysics_world.nim` to freeze the combined Build Slice 26 spec integrating Note 101 (Surface-to-Surface Gray-Body Radiative Enclosure Exchange inside Monolithic Thermal PCG) and Note 102 (Temperature-Dependent Friction $\mu(T)$, Energy-Consistent Soft-Body Thermal Softening $E(T)$, and Passive Archard Wear Telemetry), verified by a combined live prototype and unified `RAD / TF / TS / TW / REG / ALLOC / DET` test gates.
