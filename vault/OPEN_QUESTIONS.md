@@ -662,3 +662,15 @@ Verified in `084-slice21-build-results.md`:
 
 ### Next: Cycle 93 (Slot 1 — Build Slice 24 Research)
 - Research **Heterogeneous Dynamic Thermal Boundaries & Conjugate Solid–Solid Contact Conduction** (extending per-sample `k_b, h_b, q''_b` to dynamic rigid/soft/articulation boundary samples and direct solid–solid thermal contact conductance) and/or **Anisotropic Porous Media & Deformable Porosity Feedback `K(J)`**.
+
+## Done: Cycle 93 (Slot 1) — Heterogeneous Dynamic Thermal Boundaries & Conjugate Solid–Solid Contact Conduction (`094-heterogeneous-dynamic-thermal-and-solid-contact-conduction.md`)
+
+- Designed per-sample heterogeneous dynamic thermal boundaries (`k_b`, adiabatic `k_b=0`, harmonic Robin `h_b`, imposed flux `q''_b`, rotated outward normal `n_b`) + solid internal heat source `Q_s` (W) across `Rigid`, `SoftBody`, and `Articulation` links, verified rotationally invariant (`0.0001%` interior `A_eff` error at `rotQ = 1.13 rad`, exact `0.000e+00` adiabatic conductance).
+- Derived and verified three solid–solid thermal contact conductance kernels (`tccConstant`, Cooper–Mikic–Yovanovich 1969 plastic `F_n^0.95`, Holm/Batchelor–O'Brien Hertzian `F_n^(1/3)`) inside monolithic SPD `applyCoupledThermalImplicitPcg` supporting both dry mode (`nf = 0`) and 4-domain wet mode (`Fluid + Rigid + Soft + Articulation`).
+- Caught and solved the subadditive contact-point aggregation trap (`4x–20x` constant and `2.52x–7.37x` Hertzian inflation for `Nc = 4, 20`) via canonical pair-aggregated `solidThermalEdges` summing `F_n = sum(J_n)/dt` per unique solid pair before conductance evaluation.
+- Verified empirically (`vault/prototypes/cycle93_dynamic_thermal_and_contact_proto.nim`) across `f64` & `f32`: exact BE 2-body equilibration, 10-body stiff chain (`dt*G/C~1000`, `|dE|/E0 = 0.000e+00` f64 / `5.05e-07` f32), exact dynamic-to-isothermal contact, and 4-domain monolithic conservation (`|dE - dt*Qs|/E0 <= 3.75e-16` f64 / `1.01e-07` f32).
+- Audited Cartograph: confirmed no duplicate widgets; Build Slice 24 upgrades `universal-rheology3d-nim` (`v1.4.0 -> v1.5.0`), `universal-pbf-fluid3d-nim` (`v1.8.0 -> v1.9.0`), and `universal-fluid-coupling3d-nim` (`v1.6.0 -> v1.7.0`).
+
+### Next: Cycle 94 (Slot 2 — Build Slice 24 Pre-Flight Spec Freeze)
+- Audit live `rheology.nim`, `pbf_solver.nim`, `soft/coupling.nim`, and `multiphysics_world.nim` for integration traps, build and verify a combined Slice 24 pre-flight prototype (Dynamic Wetting Hysteresis/Cox–Voinov/Thermocapillary + Heterogeneous Dynamic Thermal Walls & Solid–Solid Contact Conduction), and freeze exact public APIs, `DWET-1..4 / DTW-1..2 / SCC-1..3 / REG-1 / DET-1` test gates, and Cartograph upgrade plan in `vault/095-slice24-preflight.md`.
+- Deferred to Slice 25+: **Anisotropic Porous Media & Deformable Porosity Feedback `K(J)`**.
