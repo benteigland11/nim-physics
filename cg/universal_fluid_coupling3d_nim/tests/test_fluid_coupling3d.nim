@@ -241,3 +241,20 @@ suite "v1.8.0 Frictional Heating Partitioning & Coupled Implicit Thermal Step":
     check abs(e1 - e0) / e0 < 1e-12
     check nodes[0].temperature > 0.0 and nodes[1].temperature > 300.0
     check evalFcArchardWearVolume(1e-4, 50.0, 0.5, 1e7, 0.1) > evalFcArchardWearVolume(1e-4, 50.0, 0.5, 1e7, 1.0) * 9.0
+
+  test "Slice 27: split-face aggregateRadiativePatches & Helmholtz evalFcSnhThermoO1":
+    let patchSolids = @[0'i32, 1'i32, 1'i32, 2'i32]
+    var wMat = newSeq[float64](16)
+    wMat[0 * 4 + 1] = 0.2; wMat[1 * 4 + 0] = 0.2
+    wMat[2 * 4 + 3] = 0.3; wMat[3 * 4 + 2] = 0.3
+    wMat[1 * 4 + 2] = 0.5; wMat[2 * 4 + 1] = 0.5 # same-solid self-pair -> must skip
+    let wAmb = @[0.1, 0.15, 0.25, 0.1]
+    var edges: seq[FcRadiativeEdge[float64]]
+    var solidAmb: seq[float64]
+    aggregateRadiativePatches(patchSolids, wMat, wAmb, 3, edges, solidAmb)
+    check edges.len == 2
+    check abs(solidAmb[1] - 0.40) < 1e-14
+    let em = FcThermalExpansionModel[float64](kind: fcTexIsotropicExp, alphaL: 5e-4, tRef: 300.0, minStretch: 0.25, maxStretch: 4.0)
+    let sum = FcSnhStrainSummary(sumVolDF: 0.0, sumVolDJ1: 0.0, sumVolDJ2: 0.0, totalVol: 1.0)
+    let ev = evalFcSnhThermoO1(sum, 7.4e5, 1.7e6, 320.0, 1.0, 0.0, 0.0, em, true)
+    check ev.eEl > 0.0 and ev.uComp > 0.0

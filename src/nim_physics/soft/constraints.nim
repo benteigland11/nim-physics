@@ -97,16 +97,18 @@ proc solveStableNeoHookeanCoupled*[T: SomeFloat](
   tet: TetRest[T];
   gamma, dtSub: T;
   invStiffScale: T = T(1);
+  invThermalStretch: T = T(1);
 ) {.inline.} =
   ## Coupled 2x2 Block XPBD for Stable Neo-Hookean elasticity (Macklin & Mueller 2021 §3.2).
-  ## Simultaneously solves deviatoric `C_D = ||F||_F` and hydrostatic `C_H = det(F) - gamma`,
-  ## eliminating sequential Gauss-Seidel operator-splitting drift at rest (F = I).
+  ## Simultaneously solves deviatoric `C_D = ||F_e||_F` and hydrostatic `C_H = det(F_e) - gamma`,
+  ## where `F_e = F * invThermalStretch` for active isotropic thermal expansion F_th(T) = theta(T)*I.
   let h2 = dtSub * dtSub
   let x0 = pos[tet.v[0]]
   let ds = mat3FromColumns(pos[tet.v[1]] - x0, pos[tet.v[2]] - x0, pos[tet.v[3]] - x0)
-  let f = ds * tet.dmInv
+  let fRaw = ds * tet.dmInv
+  let f = if invThermalStretch == T(1): fRaw else: fRaw * invThermalStretch
   let rs = sqrt(lengthSq(f.col(0)) + lengthSq(f.col(1)) + lengthSq(f.col(2)))
-  let qT = transpose(tet.dmInv)
+  let qT = if invThermalStretch == T(1): transpose(tet.dmInv) else: transpose(tet.dmInv) * invThermalStretch
 
   var gd0, gd1, gd2, gd3: Vec3[T]
   var cD = T(0)

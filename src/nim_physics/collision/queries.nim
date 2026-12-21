@@ -94,9 +94,23 @@ proc raycast*[T: SomeFloat](
   if not rootTest.hit:
     return
 
-  var stack: seq[tuple[idx: int32, dist: T]] = @[(tree.rootNode, rootTest.fraction)]
-  while stack.len > 0:
-    let top = stack.pop()
+  var stack: array[64, tuple[idx: int32, dist: T]]
+  var sp = 1
+  stack[0] = (tree.rootNode, rootTest.fraction)
+  var overflow: seq[tuple[idx: int32, dist: T]]
+  template pushNode(nodeIdx: int32; distVal: T) =
+    if sp < 64:
+      stack[sp] = (nodeIdx, distVal)
+      inc sp
+    else:
+      overflow.add((nodeIdx, distVal))
+  while sp > 0 or overflow.len > 0:
+    let top =
+      if overflow.len > 0:
+        overflow.pop()
+      else:
+        dec sp
+        stack[sp]
     if top.dist > curMax:
       continue
     if tree.nodeIsLeaf(top.idx):
@@ -113,15 +127,74 @@ proc raycast*[T: SomeFloat](
       if hl.hit and hr.hit:
         # Push farther child first so closer child pops first
         if hl.fraction <= hr.fraction:
-          stack.add((r, hr.fraction))
-          stack.add((l, hl.fraction))
+          pushNode(r, hr.fraction)
+          pushNode(l, hl.fraction)
         else:
-          stack.add((l, hl.fraction))
-          stack.add((r, hr.fraction))
+          pushNode(l, hl.fraction)
+          pushNode(r, hr.fraction)
       elif hl.hit:
-        stack.add((l, hl.fraction))
+        pushNode(l, hl.fraction)
       elif hr.hit:
-        stack.add((r, hr.fraction))
+        pushNode(r, hr.fraction)
+
+proc raycastNoAlloc*[T: SomeFloat](
+  tree: DynamicBvh[T];
+  origin, dir: Vec3[T];
+  maxFraction: T;
+  cb: proc(userId: int32; curMaxFrac: T; ctx: pointer): T {.nimcall, gcsafe.};
+  ctx: pointer;
+) =
+  ## Zero-allocation ordered closest-first BVH raycast using a {.nimcall.} callback + ctx pointer.
+  ## Uses a stack-resident 64-entry traversal stack with heap overflow only if depth > 64.
+  if tree.rootNode == NullNode or maxFraction < T(0):
+    return
+
+  var curMax = maxFraction
+  let rootTest = rayAabb(origin, dir, tree.nodeBounds(tree.rootNode), curMax)
+  if not rootTest.hit:
+    return
+
+  var stack: array[64, tuple[idx: int32, dist: T]]
+  var sp = 1
+  stack[0] = (tree.rootNode, rootTest.fraction)
+  var overflow: seq[tuple[idx: int32, dist: T]]
+  template pushNode(nodeIdx: int32; distVal: T) =
+    if sp < 64:
+      stack[sp] = (nodeIdx, distVal)
+      inc sp
+    else:
+      overflow.add((nodeIdx, distVal))
+  while sp > 0 or overflow.len > 0:
+    let top =
+      if overflow.len > 0:
+        overflow.pop()
+      else:
+        dec sp
+        stack[sp]
+    if top.dist > curMax:
+      continue
+    if tree.nodeIsLeaf(top.idx):
+      let nextMax = cb(tree.nodeUserId(top.idx), curMax, ctx)
+      if nextMax < curMax:
+        curMax = nextMax
+      if curMax <= T(0):
+        break
+    else:
+      let l = tree.nodeLeft(top.idx)
+      let r = tree.nodeRight(top.idx)
+      let hl = rayAabb(origin, dir, tree.nodeBounds(l), curMax)
+      let hr = rayAabb(origin, dir, tree.nodeBounds(r), curMax)
+      if hl.hit and hr.hit:
+        if hl.fraction <= hr.fraction:
+          pushNode(r, hr.fraction)
+          pushNode(l, hl.fraction)
+        else:
+          pushNode(l, hl.fraction)
+          pushNode(r, hr.fraction)
+      elif hl.hit:
+        pushNode(l, hl.fraction)
+      elif hr.hit:
+        pushNode(r, hr.fraction)
 
 proc sweepAabb*[T: SomeFloat](
   tree: DynamicBvh[T];
@@ -146,9 +219,23 @@ proc sweepAabb*[T: SomeFloat](
   if not rootTest.hit:
     return
 
-  var stack: seq[tuple[idx: int32, dist: T]] = @[(tree.rootNode, rootTest.fraction)]
-  while stack.len > 0:
-    let top = stack.pop()
+  var stack: array[64, tuple[idx: int32, dist: T]]
+  var sp = 1
+  stack[0] = (tree.rootNode, rootTest.fraction)
+  var overflow: seq[tuple[idx: int32, dist: T]]
+  template pushNode(nodeIdx: int32; distVal: T) =
+    if sp < 64:
+      stack[sp] = (nodeIdx, distVal)
+      inc sp
+    else:
+      overflow.add((nodeIdx, distVal))
+  while sp > 0 or overflow.len > 0:
+    let top =
+      if overflow.len > 0:
+        overflow.pop()
+      else:
+        dec sp
+        stack[sp]
     if top.dist > curMax:
       continue
     if tree.nodeIsLeaf(top.idx):
@@ -164,15 +251,15 @@ proc sweepAabb*[T: SomeFloat](
       let hr = rayAabb(center, disp, inflate(tree.nodeBounds(r)), curMax)
       if hl.hit and hr.hit:
         if hl.fraction <= hr.fraction:
-          stack.add((r, hr.fraction))
-          stack.add((l, hl.fraction))
+          pushNode(r, hr.fraction)
+          pushNode(l, hl.fraction)
         else:
-          stack.add((l, hl.fraction))
-          stack.add((r, hr.fraction))
+          pushNode(l, hl.fraction)
+          pushNode(r, hr.fraction)
       elif hl.hit:
-        stack.add((l, hl.fraction))
+        pushNode(l, hl.fraction)
       elif hr.hit:
-        stack.add((r, hr.fraction))
+        pushNode(r, hr.fraction)
 
 func raycastSphere*[T: SomeFloat](
   origin, dir: Vec3[T];
@@ -206,6 +293,33 @@ func raycastSphere*[T: SomeFloat](
 
   let pt = origin + dir * t
   let (n, ok) = tryNormalize(pt - center)
+  RayHit[T](hit: true, fraction: t, point: pt, normal: if ok: n else: vec3(T(0), T(1), T(0)))
+
+func raycastSphereSurface*[T: SomeFloat](
+  origin, dir: Vec3[T];
+  center: Vec3[T];
+  radius: T;
+  maxFraction: T = T(1);
+  inwardFacing: bool = false;
+): RayHit[T] =
+  ## Analytic ray-sphere surface intersection supporting both exterior (inwardFacing = false)
+  ## and concave inner enclosure walls (inwardFacing = true, using exit root t_+).
+  if not inwardFacing:
+    return raycastSphere(origin, dir, center, radius, maxFraction)
+  let a = dot(dir, dir)
+  if a <= eps[T]() * eps[T]():
+    return RayHit[T](hit: false)
+  let m = origin - center
+  let b = dot(m, dir)
+  let c = dot(m, m) - radius * radius
+  let disc = b * b - a * c
+  if disc < T(0):
+    return RayHit[T](hit: false)
+  let t = (-b + sqrt(disc)) / a
+  if t <= T(0) or t > maxFraction:
+    return RayHit[T](hit: false)
+  let pt = origin + dir * t
+  let (n, ok) = tryNormalize(center - pt)
   RayHit[T](hit: true, fraction: t, point: pt, normal: if ok: n else: vec3(T(0), T(1), T(0)))
 
 func raycastBox*[T: SomeFloat](

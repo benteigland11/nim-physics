@@ -8,6 +8,7 @@ import ../math/[vec3, mat3, aabb]
 import ../determinism
 import ../collision/broadphase
 import ../parallel/hypergraph_color
+import ../fluid/rheology
 import ./mesh
 import ./spatial_hash
 import ./constraints
@@ -375,3 +376,31 @@ func evalSoftBodyRefStrainEnergy*[T: SomeFloat](sb: SoftBody[T]): T =
     if eTet > T(0):
       total += eTet
   total
+
+func computeSnhStrainSummary*[T: SomeFloat](sb: SoftBody[T]): SnhStrainSummary =
+  ## Centered float64-accumulated volume-weighted SNH deformation invariants for O(1)
+  ## Helmholtz thermoelastic evaluation inside the monolithic thermal PCG.
+  for i in 0 ..< sb.tets.len:
+    let tet = sb.tets[i]
+    let x0 = sb.localPos[tet.v[0]]
+    let ds = mat3FromColumns(
+      sb.localPos[tet.v[1]] - x0,
+      sb.localPos[tet.v[2]] - x0,
+      sb.localPos[tet.v[3]] - x0,
+    )
+    let f = ds * tet.dmInv
+    let f0 = f.col(0); let f1 = f.col(1); let f2 = f.col(2)
+    let c0x = float64(f0.x); let c0y = float64(f0.y); let c0z = float64(f0.z)
+    let c1x = float64(f1.x); let c1y = float64(f1.y); let c1z = float64(f1.z)
+    let c2x = float64(f2.x); let c2y = float64(f2.y); let c2z = float64(f2.z)
+    let fSq = (c0x*c0x + c0y*c0y + c0z*c0z) + (c1x*c1x + c1y*c1y + c1z*c1z) + (c2x*c2x + c2y*c2y + c2z*c2z)
+    let detF =
+      c0x * (c1y * c2z - c1z * c2y) -
+      c1x * (c0y * c2z - c0z * c2y) +
+      c2x * (c0y * c1z - c0z * c1y)
+    let v0 = float64(tet.restVol)
+    let dJ = detF - 1.0
+    result.sumVolDF += v0 * (fSq - 3.0)
+    result.sumVolDJ1 += v0 * dJ
+    result.sumVolDJ2 += v0 * dJ * dJ
+    result.totalVol += v0

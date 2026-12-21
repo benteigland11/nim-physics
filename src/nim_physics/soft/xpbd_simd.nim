@@ -72,6 +72,7 @@ proc solveTetChunkWide4*[T: SomeFloat](
   w: TetRestWide4[T];
   gamma, h: T;
   invStiffScale: T = T(1);
+  invThermalStretch: T = T(1);
 ) {.inline.} =
   let h2 = splat4(h * h)
   let gammaV = splat4(gamma)
@@ -85,13 +86,25 @@ proc solveTetChunkWide4*[T: SomeFloat](
   let x3 = packVec3x4(localPos[w.v3[0]], localPos[w.v3[1]], localPos[w.v3[2]], localPos[w.v3[3]])
 
   let ds = Mat3x4[T](c0: x1 - x0, c1: x2 - x0, c2: x3 - x0)
-  let f = mulMatMat4(ds, w.dmInv)
+  let fRaw = mulMatMat4(ds, w.dmInv)
+  let f =
+    if invThermalStretch == T(1):
+      fRaw
+    else:
+      let sV = splat4(invThermalStretch)
+      Mat3x4[T](c0: fRaw.c0 * sV, c1: fRaw.c1 * sV, c2: fRaw.c2 * sV)
+  let qT =
+    if invThermalStretch == T(1):
+      w.qT
+    else:
+      let sV = splat4(invThermalStretch)
+      Mat3x4[T](c0: w.qT.c0 * sV, c1: w.qT.c1 * sV, c2: w.qT.c2 * sV)
 
   let rs = sqrt4(lengthSq4(f.c0) + lengthSq4(f.c1) + lengthSq4(f.c2))
   let rsMask = cmpGt4(rs, rsEps)
   let invR = maskZero4(rsMask, oneV / select4(rsMask, rs, oneV))
 
-  let mD = mulMatMat4(f, w.qT)
+  let mD = mulMatMat4(f, qT)
   let gd1 = mD.c0 * invR
   let gd2 = mD.c1 * invR
   let gd3 = mD.c2 * invR
@@ -104,7 +117,7 @@ proc solveTetChunkWide4*[T: SomeFloat](
     c1: cross4(f.c2, f.c0),
     c2: cross4(f.c0, f.c1),
   )
-  let mH = mulMatMat4(cof, w.qT)
+  let mH = mulMatMat4(cof, qT)
   let gh1 = mH.c0
   let gh2 = mH.c1
   let gh3 = mH.c2

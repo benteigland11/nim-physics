@@ -1305,3 +1305,121 @@ proc stepMonolithicRadiativeEnthalpyPcg*[T: SomeFloat](
     if nodes[i].heatCapacity > T(0):
       nodes[i].temperature = tStar[i]
   (picUsed, lastRel)
+
+
+# --- Slice 27 (Notes 105-107): Split-Face Radiative Aggregation & Unified Helmholtz SNH Thermoelastic PCG ---
+
+type
+  FcThermoelasticMode* = enum
+    fcThmDiscreteEnthalpy,
+    fcThmHelmholtzThermoelastic
+
+  FcThermalExpansionKind* = enum
+    fcTexNone, fcTexIsotropicExp, fcTexIsotropicLinear
+
+  FcThermalExpansionModel*[T: SomeFloat] = object
+    kind*: FcThermalExpansionKind
+    alphaL*, tRef*, minStretch*, maxStretch*: T
+
+  FcSnhStrainSummary* = object
+    sumVolDF*, sumVolDJ1*, sumVolDJ2*, totalVol*: float64
+
+  FcSnhThermoEval* = object
+    eEl*, dEdT*, d2EdT2*, uEl*, uComp*, dUCompdT*: float64
+
+func evalFcThermalStretch*[T: SomeFloat](m: FcThermalExpansionModel[T]; temp: T): T {.inline.} =
+  if m.kind == fcTexNone or m.alphaL == T(0): return T(1)
+  let dT = temp - m.tRef
+  let raw =
+    if m.kind == fcTexIsotropicExp: T(exp(clamp(float64(m.alphaL) * float64(dT), -10.0, 10.0)))
+    else: T(1) + m.alphaL * dT
+  let lo = if m.minStretch > T(0): m.minStretch else: T(0.25)
+  let hi = if m.maxStretch > lo: m.maxStretch else: T(4.0)
+  clamp(raw, lo, hi)
+
+func evalFcThermalStretchRate*[T: SomeFloat](m: FcThermalExpansionModel[T]; temp: float64): float64 {.inline.} =
+  if m.kind == fcTexNone or m.alphaL == T(0): return 0.0
+  let a = float64(m.alphaL)
+  let dT = temp - float64(m.tRef)
+  let lo = if m.minStretch > T(0): float64(m.minStretch) else: 0.25
+  let hi = if m.maxStretch > T(lo): float64(m.maxStretch) else: 4.0
+  if m.kind == fcTexIsotropicExp:
+    let raw = exp(clamp(a * dT, -10.0, 10.0))
+    if raw <= lo or raw >= hi: return 0.0
+    a
+  else:
+    let raw = 1.0 + a * dT
+    if raw <= lo or raw >= hi: return 0.0
+    a / raw
+
+func evalFcSnhThermoO1*[T: SomeFloat](
+  sum: FcSnhStrainSummary;
+  mu0, lam0, temp, phi, dPhi, d2Phi: float64;
+  expModel: FcThermalExpansionModel[T];
+  useMayerComp: bool = true;
+): FcSnhThermoEval =
+  if sum.totalVol <= 0.0 or mu0 <= 0.0 or lam0 <= 0.0: return FcSnhThermoEval()
+  let gamma = 1.0 + mu0 / lam0
+  let vTot = sum.totalVol
+  let alphaEff = evalFcThermalStretchRate(expModel, temp)
+  let theta = float64(evalFcThermalStretch(expModel, T(temp)))
+  let s = 1.0 / theta; let r = s - 1.0; let u = s * s * s - 1.0
+  let s2 = s * s; let s3 = s2 * s; let s6 = s3 * s3
+  let w0 = 0.5 * mu0 * s2 * sum.sumVolDF + 0.5 * lam0 * s6 * sum.sumVolDJ2 +
+           (lam0 * u - mu0) * s3 * sum.sumVolDJ1 + 0.5 * (lam0 * u * u - mu0 * r * r * (3.0 + 2.0 * r)) * vTot
+  let virial0 = mu0 * s2 * sum.sumVolDF + 3.0 * lam0 * s6 * sum.sumVolDJ2 +
+                3.0 * (lam0 * (2.0 * s3 - 1.0) - mu0) * s3 * sum.sumVolDJ1 + 3.0 * (lam0 * s3 * u - mu0 * s2 * r) * vTot
+  let dW0dT = -alphaEff * virial0
+  let sumF2 = sum.sumVolDF + 3.0 * vTot
+  let sumJ2 = sum.sumVolDJ2 + 2.0 * sum.sumVolDJ1 + vTot
+  let sumJ1 = sum.sumVolDJ1 + vTot
+  let d2W0dT2 =
+    if alphaEff != 0.0: alphaEff * alphaEff * (2.0 * mu0 * s2 * sumF2 + 9.0 * lam0 * (2.0 * s6 * sumJ2 - gamma * s3 * sumJ1))
+    else: 0.0
+  let eEl = phi * w0
+  let dEdT = dPhi * w0 + phi * dW0dT
+  let d2EdT2 = d2Phi * w0 + 2.0 * dPhi * dW0dT + phi * d2W0dT2
+  var uComp = 0.0; var dUCompdT = 0.0
+  if useMayerComp and expModel.kind != fcTexNone and expModel.alphaL != T(0):
+    let kSnh = max(0.0, lam0 - mu0 / 3.0)
+    let a = float64(expModel.alphaL)
+    let cMayer = 9.0 * kSnh * vTot * a * a
+    let tR = float64(expModel.tRef)
+    uComp = 0.5 * cMayer * (temp * temp - tR * tR)
+    dUCompdT = cMayer * temp
+  FcSnhThermoEval(eEl: eEl, dEdT: dEdT, d2EdT2: d2EdT2, uEl: eEl - temp * dEdT, uComp: uComp, dUCompdT: dUCompdT)
+
+proc aggregateRadiativePatches*[T: SomeFloat](
+  patchSolidIds: openArray[int32];
+  wMat, wAmb: openArray[T];
+  nSolids: int;
+  outEdges: var seq[FcRadiativeEdge[T]];
+  outSolidAmbW: var seq[T];
+) =
+  ## Split-face-safe zero-alloc aggregation of patch-level W and w_a onto bulk solid thermal nodes.
+  ## Accumulates += wAmb[i], skips same-solid self-pairs, and merges multi-patch pairs into canonical edges.
+  let n = patchSolidIds.len
+  outEdges.setLen(0)
+  if outSolidAmbW.len < nSolids: outSolidAmbW.setLen(nSolids)
+  for k in 0 ..< nSolids: outSolidAmbW[k] = T(0)
+  for i in 0 ..< n:
+    let sA = int(patchSolidIds[i])
+    if sA >= 0 and sA < nSolids:
+      outSolidAmbW[sA] += wAmb[i]
+  for i in 0 ..< n:
+    let sA = int(patchSolidIds[i])
+    if sA < 0 or sA >= nSolids: continue
+    for j in (i + 1) ..< n:
+      let wij = wMat[i * n + j]
+      if wij <= T(0): continue
+      let sB = int(patchSolidIds[j])
+      if sB < 0 or sB >= nSolids or sA == sB: continue
+      let lo = int32(min(sA, sB)); let hi = int32(max(sA, sB))
+      var found = false
+      for ei in 0 ..< outEdges.len:
+        if outEdges[ei].nodeA == lo and outEdges[ei].nodeB == hi:
+          outEdges[ei].wRad += wij
+          found = true
+          break
+      if not found:
+        outEdges.add(FcRadiativeEdge[T](nodeA: lo, nodeB: hi, wRad: wij))

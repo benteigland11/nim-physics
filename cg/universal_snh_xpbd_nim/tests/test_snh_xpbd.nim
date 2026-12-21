@@ -72,3 +72,30 @@ suite "SNH XPBD float32":
 
 suite "SNH XPBD float64":
   runSnhSuite[float64]()
+
+  test "Slice 27: active invThermalStretch free expansion & computeSnhStrainSummary":
+    let m = buildKuhnBoxTetMesh[float64](1, 1, 1, vec3(1.0, 1.0, 1.0))
+    let (mu0, lam0, gamma) = lameParams(2e5, 0.3)
+    var pos = m.verts
+    var invM = newSeq[float64](pos.len)
+    for i in 0 ..< invM.len: invM[i] = 1.0
+    var tets: seq[TetElement[float64]]
+    for ti in m.tets: tets.add initTetElement(pos, ti, mu0, lam0)
+    let sum0 = computeSnhStrainSummary(pos, tets)
+    check abs(sum0.totalVol - 1.0) < 1e-12
+    check abs(sum0.sumVolDF) < 1e-12 and abs(sum0.sumVolDJ1) < 1e-12
+    let theta = 1.1
+    var vel = newSeq[Vec3[float64]](pos.len)
+    var prev = pos
+    let h = 0.002
+    for _ in 0 ..< 250:
+      for i in 0 ..< pos.len:
+        prev[i] = pos[i]
+        pos[i] = pos[i] + vel[i] * h
+      for _ in 0 ..< 4:
+        for t in 0 ..< tets.len:
+          solveSnhCoupled(pos, invM, tets[t], gamma, h, 1.0, 1.0 / theta)
+      for i in 0 ..< pos.len:
+        vel[i] = (pos[i] - prev[i]) * (1.0 / h) * 0.85
+    let sum1 = computeSnhStrainSummary(pos, tets)
+    check abs((sum1.sumVolDJ1 + sum1.totalVol) - theta * theta * theta) < 1e-4

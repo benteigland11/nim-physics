@@ -240,6 +240,7 @@ proc stepSoftWithWorldZeroAlloc*[T: SomeFloat](
   invStiffScale: T = T(1);
   pairFrictionOverride: proc(rigidDenseIdx: int32; softMu, rigidMu: T; userPtr: pointer): T {.nimcall, gcsafe.} = nil;
   pairFrictionUserPtr: pointer = nil;
+  invThermalStretch: T = T(1);
 ) =
   ## Advances `sb` by `dt` with two-way rigid-soft coupling against `PhysicsWorld[T]`
   ## using pre-allocated `scratch` buffers (0.00 steady-state heap allocations/step).
@@ -326,7 +327,7 @@ proc stepSoftWithWorldZeroAlloc*[T: SomeFloat](
 
     # 2. Interleaved elasticity + rigid contact projection
     for _ in 0 ..< passes:
-      solveConstraintsOnce(sb, h, cfg.useDihedralBend, invStiffScale)
+      solveConstraintsOnce(sb, h, cfg.useDihedralBend, invStiffScale, invThermalStretch)
       for ri in 0 ..< scratch.rigids.len:
         let xf = transform(scratch.rigids[ri].rot, scratch.rigids[ri].pos)
         let mu =
@@ -434,11 +435,12 @@ proc stepSoftWithWorld*[T: SomeFloat](
   invStiffScale: T = T(1);
   pairFrictionOverride: proc(rigidDenseIdx: int32; softMu, rigidMu: T; userPtr: pointer): T {.nimcall, gcsafe.} = nil;
   pairFrictionUserPtr: pointer = nil;
+  invThermalStretch: T = T(1);
 ) =
   ## Advances `sb` by `dt` with two-way rigid-soft coupling against `PhysicsWorld[T]`.
   ## Backward-compatible wrapper around `stepSoftWithWorldZeroAlloc`.
   var scratch: SoftRigidScratch[T]
   stepSoftWithWorldZeroAlloc(
     sb, w, dt, scratch, gravity, cfg, restitution,
-    invStiffScale, pairFrictionOverride, pairFrictionUserPtr,
+    invStiffScale, pairFrictionOverride, pairFrictionUserPtr, invThermalStretch,
   )

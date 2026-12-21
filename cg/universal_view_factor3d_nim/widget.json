@@ -1,0 +1,22 @@
+{
+  "meta": {
+    "id": "universal-view-factor3d-nim",
+    "name": "View Factor3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "[TODO: add 3-5 tags]"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency 4D QMC (Halton4D, Roberts R4, PRNG) + fixed-stack BVH dynamic radiative view-factor engine over float32/float64 with quad, disc, exterior/inward sphere patches, pose-dirty caching, Sinkhorn-Knopp projection, and Gebhart-Oppenheim gray-body exchange matrices.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-21T03:10:11.117349+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

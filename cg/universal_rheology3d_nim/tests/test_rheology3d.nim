@@ -298,3 +298,31 @@ suite "v1.6.0 Anisotropic Porous Media, Deformable K(J) & Frictional Heating":
     let fOpp32 = viewFactorParallelRectangles(1.0'f32, 1.0'f32, 1.0'f32)
     let fAdj32 = viewFactorPerpRectangles(1.0'f32, 1.0'f32, 1.0'f32)
     check abs(fOpp32 + 4.0'f32 * fAdj32 - 1.0'f32) < 1e-6'f32
+
+  test "Slice 27: zero-alloc radiative scratch, tsmEntropicRubber, evalStiffnessDeriv2, ThermalExpansion & evalSnhThermoO1":
+    var sc: RadiativeEnclosureScratch
+    var symS, wMat, wAmb: seq[float64]
+    let areas = @[1.0, 1.0]
+    let eps = @[0.8, 0.4]
+    let rawF = @[0.0, 1.0, 1.0, 0.0]
+    discard projectSymmetricViewFactorsZeroAlloc(areas, rawF, 2, true, symS, sc)
+    check buildGrayBodyExchangeMatrixZeroAlloc(areas, eps, symS, 2, wMat, wAmb, sc)
+    let expected = 1.0 / (1.0 / 0.8 + 1.0 / 0.4 - 1.0)
+    check abs(wMat[1] - expected) / expected < 1e-13
+
+    let smRub = ThermalSofteningModel[float64](kind: tsmEntropicRubber, phiMin: 0.1, phiMax: 5.0, tRef: 300.0)
+    check abs(evalStiffnessScale(smRub, 450.0) - 1.5) < 1e-13
+    check abs(evalStiffnessDeriv(smRub, 450.0) - 1.0 / 300.0) < 1e-13
+    check evalStiffnessDeriv2(smRub, 450.0) == 0.0
+
+    let smLog = ThermalSofteningModel[float64](kind: tsmGlassLogSigmoid, phiMin: 0.01, phiMax: 1.0, tGlass: 350.0, tempWidth: 15.0)
+    let d1p = evalStiffnessDeriv(smLog, 355.0 + 1e-5)
+    let d1m = evalStiffnessDeriv(smLog, 355.0 - 1e-5)
+    let d2fd = (d1p - d1m) / 2e-5
+    check abs(evalStiffnessDeriv2(smLog, 355.0) - d2fd) / max(abs(d2fd), 1e-9) < 1e-6
+
+    let em = initIsoExpExpansion[float64](1e-3, 300.0)
+    check abs(evalThermalStretch(em, 400.0) - exp(0.1)) < 1e-14
+    let sum = SnhStrainSummary(sumVolDF: 0.0, sumVolDJ1: 0.0, sumVolDJ2: 0.0, totalVol: 1.0)
+    let ev = evalSnhThermoO1(sum, 3.8e6, 5.7e6, 310.0, 1.0, 0.0, 0.0, em, true)
+    check ev.eEl > 0.0 and ev.uComp > 0.0

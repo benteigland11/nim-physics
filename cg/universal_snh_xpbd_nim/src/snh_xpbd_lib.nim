@@ -175,19 +175,52 @@ func evalSnhRefEnergy*[T: SomeFloat](
       total += eTet
   total
 
+type
+  SnhStrainSummary* = object
+    sumVolDF*: float64
+    sumVolDJ1*: float64
+    sumVolDJ2*: float64
+    totalVol*: float64
+
+func computeSnhStrainSummary*[T: SomeFloat](
+  pos: openArray[Vec3[T]];
+  tets: openArray[TetElement[T]];
+): SnhStrainSummary =
+  for i in 0 ..< tets.len:
+    let tet = tets[i]
+    let x0 = pos[tet.v[0]]
+    let ds = mat3FromColumns(pos[tet.v[1]] - x0, pos[tet.v[2]] - x0, pos[tet.v[3]] - x0)
+    let f = ds * tet.dmInv
+    let c0x = float64(f.c0.x); let c0y = float64(f.c0.y); let c0z = float64(f.c0.z)
+    let c1x = float64(f.c1.x); let c1y = float64(f.c1.y); let c1z = float64(f.c1.z)
+    let c2x = float64(f.c2.x); let c2y = float64(f.c2.y); let c2z = float64(f.c2.z)
+    let fSq = (c0x*c0x + c0y*c0y + c0z*c0z) + (c1x*c1x + c1y*c1y + c1z*c1z) + (c2x*c2x + c2y*c2y + c2z*c2z)
+    let detF = c0x*(c1y*c2z - c1z*c2y) - c1x*(c0y*c2z - c0z*c2y) + c2x*(c0y*c1z - c0z*c1y)
+    let v0 = float64(tet.restVol)
+    let dJ = detF - 1.0
+    result.sumVolDF += v0 * (fSq - 3.0)
+    result.sumVolDJ1 += v0 * dJ
+    result.sumVolDJ2 += v0 * dJ * dJ
+    result.totalVol += v0
+
+func scaleMat3[T: SomeFloat](m: Mat3[T]; s: T): Mat3[T] {.inline.} =
+  Mat3[T](c0: m.c0 * s, c1: m.c1 * s, c2: m.c2 * s)
+
 func solveSnhCoupled*[T: SomeFloat](
   pos: var openArray[Vec3[T]];
   invMass: openArray[T];
   tet: TetElement[T];
   gamma, dtSub: T;
   invStiffScale: T = T(1);
+  invThermalStretch: T = T(1);
 ) =
   let h2 = dtSub * dtSub
   let x0 = pos[tet.v[0]]
   let ds = mat3FromColumns(pos[tet.v[1]] - x0, pos[tet.v[2]] - x0, pos[tet.v[3]] - x0)
-  let f = ds * tet.dmInv
+  let fRaw = ds * tet.dmInv
+  let f = if invThermalStretch == T(1): fRaw else: scaleMat3(fRaw, invThermalStretch)
   let rs = sqrt(lengthSq(f.c0) + lengthSq(f.c1) + lengthSq(f.c2))
-  let qT = transpose(tet.dmInv)
+  let qT = if invThermalStretch == T(1): transpose(tet.dmInv) else: scaleMat3(transpose(tet.dmInv), invThermalStretch)
 
   var gd0, gd1, gd2, gd3: Vec3[T]
   var cD = T(0)

@@ -1407,6 +1407,158 @@ proc buildGrayBodyExchangeMatrix*[T: SomeFloat](
     outWa[i] = T(max(0.0, e64[i] * (sa[i] + bounce)))
   true
 
+type
+  RadiativeEnclosureScratch* = object
+    s64*, a64*, d*, e64*, rSqrt*, sa*: seq[float64]
+    mMat*, lMat*, rhs*, sol*: seq[float64]
+
+proc ensureEnclosureScratch*(sc: var RadiativeEnclosureScratch; n: int) =
+  ## Pre-allocates float64 scratch buffers for zero-alloc Sinkhorn-Knopp & Gebhart-Oppenheim solves.
+  let n2 = n * n
+  if sc.s64.len < n2: sc.s64.setLen(n2)
+  if sc.a64.len < n: sc.a64.setLen(n)
+  if sc.d.len < n: sc.d.setLen(n)
+  if sc.e64.len < n: sc.e64.setLen(n)
+  if sc.rSqrt.len < n: sc.rSqrt.setLen(n)
+  if sc.sa.len < n: sc.sa.setLen(n)
+  if sc.mMat.len < n2: sc.mMat.setLen(n2)
+  if sc.lMat.len < n2: sc.lMat.setLen(n2)
+  if sc.rhs.len < n: sc.rhs.setLen(n)
+  if sc.sol.len < n: sc.sol.setLen(n)
+
+proc projectSymmetricViewFactorsZeroAlloc*[T: SomeFloat](
+  areas: openArray[T];
+  rawF: openArray[T];
+  n: int;
+  closedEnclosure: bool;
+  outS: var seq[T];
+  sc: var RadiativeEnclosureScratch;
+  maxIters: int = 500;
+  tol: float64 = 1e-13;
+): tuple[iters: int, maxClosureErr: float64] =
+  ## Zero-allocation symmetric Sinkhorn-Knopp reciprocity & closure projection using pre-sized scratch.
+  if outS.len < n * n: outS.setLen(n * n)
+  if n <= 0:
+    return (0, 0.0)
+  ensureEnclosureScratch(sc, n)
+  for i in 0 ..< n:
+    sc.a64[i] = max(0.0, float64(areas[i]))
+  for i in 0 ..< n:
+    for j in i ..< n:
+      let sij = 0.5 * (sc.a64[i] * max(0.0, float64(rawF[i * n + j])) +
+                       sc.a64[j] * max(0.0, float64(rawF[j * n + i])))
+      sc.s64[i * n + j] = sij
+      sc.s64[j * n + i] = sij
+  var it = 0
+  var maxErr = 0.0
+  for iter in 0 ..< maxIters:
+    it = iter + 1
+    maxErr = 0.0
+    var anyScale = false
+    for i in 0 ..< n:
+      var rs = 0.0
+      for j in 0 ..< n: rs += sc.s64[i * n + j]
+      if sc.a64[i] <= 0.0 or rs <= 0.0:
+        sc.d[i] = 1.0
+      elif closedEnclosure:
+        let err = abs(rs - sc.a64[i]) / sc.a64[i]
+        if err > maxErr: maxErr = err
+        sc.d[i] = sqrt(sc.a64[i] / rs)
+        anyScale = true
+      else:
+        if rs > sc.a64[i]:
+          let err = (rs - sc.a64[i]) / sc.a64[i]
+          if err > maxErr: maxErr = err
+          sc.d[i] = sqrt(sc.a64[i] / rs)
+          anyScale = true
+        else:
+          sc.d[i] = 1.0
+    if not anyScale or maxErr <= tol:
+      break
+    for i in 0 ..< n:
+      let di = sc.d[i]
+      for j in i ..< n:
+        let v = di * sc.s64[i * n + j] * sc.d[j]
+        sc.s64[i * n + j] = v
+        sc.s64[j * n + i] = v
+  for k in 0 ..< n * n:
+    outS[k] = T(sc.s64[k])
+  (it, maxErr)
+
+proc buildGrayBodyExchangeMatrixZeroAlloc*[T: SomeFloat](
+  areas: openArray[T];
+  emissivity: openArray[T];
+  symS: openArray[T];
+  n: int;
+  outW: var seq[T];
+  outWa: var seq[T];
+  sc: var RadiativeEnclosureScratch;
+): bool =
+  ## Zero-allocation singularity-free symmetrized Gebhart-Oppenheim gray-body exchange matrix W
+  ## and ambient exchange vector w_a via float64-promoted dense SPD Cholesky using pre-sized scratch.
+  if outW.len < n * n: outW.setLen(n * n)
+  if outWa.len < n: outWa.setLen(n)
+  if n <= 0:
+    return true
+  ensureEnclosureScratch(sc, n)
+  for i in 0 ..< n:
+    sc.a64[i] = max(0.0, float64(areas[i]))
+    sc.e64[i] = clamp(float64(emissivity[i]), 0.0, 1.0)
+    sc.rSqrt[i] = sqrt(max(0.0, 1.0 - sc.e64[i]))
+    var rs = 0.0
+    for j in 0 ..< n: rs += max(0.0, float64(symS[i * n + j]))
+    sc.sa[i] = max(0.0, sc.a64[i] - rs)
+  for i in 0 ..< n:
+    for j in 0 ..< n:
+      let sij = max(0.0, float64(symS[i * n + j]))
+      sc.mMat[i * n + j] = (if i == j: sc.a64[i] else: 0.0) - sc.rSqrt[i] * sij * sc.rSqrt[j]
+      sc.lMat[i * n + j] = 0.0
+  for i in 0 ..< n:
+    for j in 0 .. i:
+      var s = sc.mMat[i * n + j]
+      for k in 0 ..< j: s -= sc.lMat[i * n + k] * sc.lMat[j * n + k]
+      if i == j:
+        if s <= 1e-30: return false
+        sc.lMat[i * n + j] = sqrt(s)
+      else:
+        sc.lMat[i * n + j] = s / sc.lMat[j * n + j]
+
+  template solveCholesky() =
+    for i in 0 ..< n:
+      var s = sc.rhs[i]
+      for k in 0 ..< i: s -= sc.lMat[i * n + k] * sc.sol[k]
+      sc.sol[i] = s / sc.lMat[i * n + i]
+    for i in countdown(n - 1, 0):
+      var s = sc.sol[i]
+      for k in (i + 1) ..< n: s -= sc.lMat[k * n + i] * sc.sol[k]
+      sc.sol[i] = s / sc.lMat[i * n + i]
+
+  for j in 0 ..< n:
+    for i in 0 ..< n:
+      sc.rhs[i] = sc.rSqrt[i] * max(0.0, float64(symS[i * n + j]))
+    solveCholesky()
+    for i in 0 ..< n:
+      var corr = 0.0
+      for k in 0 ..< n:
+        corr += max(0.0, float64(symS[i * n + k])) * sc.rSqrt[k] * sc.sol[k]
+      let wij = sc.e64[i] * (max(0.0, float64(symS[i * n + j])) + corr) * sc.e64[j]
+      outW[i * n + j] = T(max(0.0, wij))
+  for i in 0 ..< n:
+    outW[i * n + i] = T(0)
+    for j in (i + 1) ..< n:
+      let avg = T(0.5) * (outW[i * n + j] + outW[j * n + i])
+      outW[i * n + j] = avg
+      outW[j * n + i] = avg
+  for i in 0 ..< n:
+    sc.rhs[i] = sc.rSqrt[i] * sc.sa[i]
+  solveCholesky()
+  for i in 0 ..< n:
+    var corr = 0.0
+    for k in 0 ..< n:
+      corr += max(0.0, float64(symS[i * n + k])) * sc.rSqrt[k] * sc.sol[k]
+    outWa[i] = T(max(0.0, sc.e64[i] * (sc.sa[i] + corr)))
+  true
+
 # --- Note 102: Temperature-Dependent Friction, Thermal Softening & Archard Wear ---
 
 type
@@ -1432,7 +1584,8 @@ type
     tsmGlassLogSigmoid, ## Log-linear glass transition between phiMax and phiMin
     tsmGlassLinSigmoid, ## Linear sigmoid glass transition between phiMax and phiMin
     tsmJohnsonCook,     ## Johnson-Cook thermal softening
-    tsmLinearClamped    ## Linear clamped softening 1 - alphaE*(T - tRef)
+    tsmLinearClamped,   ## Linear clamped softening 1 - alphaE*(T - tRef)
+    tsmEntropicRubber   ## Gough-Joule entropic elastomer: phi(T) = clamp(T / tRef, phiMin, phiMax)
 
   ThermalSofteningModel*[T: SomeFloat] = object
     kind*: ThermalSofteningKind
@@ -1550,6 +1703,9 @@ func evalStiffnessScale*[T: SomeFloat](m: ThermalSofteningModel[T]; temp: T): T 
     lo + (hi - lo) * (T(1) - pw)
   of tsmLinearClamped:
     clamp(T(1) - m.alphaE * (temp - m.tRef), lo, hi)
+  of tsmEntropicRubber:
+    let tRef = max(m.tRef, T(1e-6))
+    clamp(temp / tRef, lo, hi)
 
 func evalStiffnessDeriv*[T: SomeFloat](m: ThermalSofteningModel[T]; temp: T): T =
   ## Analytic derivative d(phi)/dT (1/K) for the discrete enthalpy tangent C_eff.
@@ -1580,9 +1736,220 @@ func evalStiffnessDeriv*[T: SomeFloat](m: ThermalSofteningModel[T]; temp: T): T 
   of tsmLinearClamped:
     let raw = T(1) - m.alphaE * (temp - m.tRef)
     if raw <= lo or raw >= hi: T(0) else: -m.alphaE
+  of tsmEntropicRubber:
+    let tRef = max(m.tRef, T(1e-6))
+    let raw = temp / tRef
+    if raw <= lo or raw >= hi: T(0) else: T(1) / tRef
+
+func evalStiffnessDeriv2*[T: SomeFloat](m: ThermalSofteningModel[T]; temp: T): T =
+  ## Analytic second derivative d^2(phi)/dT^2 (1/K^2) for Helmholtz thermoelastic heat capacity C_F.
+  if m.kind == tsmNone:
+    return T(0)
+  let lo = max(m.phiMin, T(1e-6))
+  let hi = max(m.phiMax, lo)
+  case m.kind
+  of tsmNone, tsmLinearClamped, tsmEntropicRubber:
+    T(0)
+  of tsmGlassLogSigmoid:
+    let tw = max(m.tempWidth, T(1e-6))
+    let s = safeSigmoidThermal((temp - m.tGlass) / tw)
+    let logSpan = ln(hi) - ln(lo)
+    let phi = exp(ln(lo) + logSpan * s)
+    let s1ms = s * (T(1) - s)
+    phi * logSpan * s1ms * (logSpan * s1ms + (T(1) - T(2) * s)) / (tw * tw)
+  of tsmGlassLinSigmoid:
+    let tw = max(m.tempWidth, T(1e-6))
+    let s = safeSigmoidThermal((temp - m.tGlass) / tw)
+    (hi - lo) * s * (T(1) - s) * (T(1) - T(2) * s) / (tw * tw)
+  of tsmJohnsonCook:
+    let span = max(m.tMelt - m.tRef, T(1e-6))
+    let ts = (temp - m.tRef) / span
+    if ts <= T(1e-12) or ts >= T(1):
+      T(0)
+    else:
+      let mm = if m.jcM > T(0): m.jcM else: T(1)
+      if mm <= T(1):
+        T(0)
+      else:
+        -(hi - lo) * mm * (mm - T(1)) * pow(ts, mm - T(2)) / (span * span)
 
 func evalArchardWearVolume*[T: SomeFloat](wearCoeff, normalForceSlip, hardness0, phiT: T): T {.inline.} =
   ## Passive Archard wear volume increment dV = K * (F_n * ds) / (H_0 * phi(T)) (m^3).
   if wearCoeff <= T(0) or normalForceSlip <= T(0) or hardness0 <= T(0):
     return T(0)
   wearCoeff * normalForceSlip / max(hardness0 * max(phiT, T(1e-6)), T(1e-30))
+
+
+# --- Note 106/107: Active Thermal Expansion F_th(T) & Unified Helmholtz SNH Thermoelasticity ---
+
+type
+  ThermalExpansionKind* = enum
+    texNone,            ## Disabled: theta(T) = 1
+    texIsotropicExp,    ## Finite-strain exponential: theta(T) = clamp(exp(alphaL*(T - tRef)), minStretch, maxStretch)
+    texIsotropicLinear  ## Linearized isotropic: theta(T) = clamp(1 + alphaL*(T - tRef), minStretch, maxStretch)
+
+  ThermalExpansionModel*[T: SomeFloat] = object
+    kind*: ThermalExpansionKind
+    alphaL*: T      ## Linear thermal expansion coefficient alpha_L (1/K)
+    tRef*: T        ## Reference stress-free temperature T_ref (K)
+    minStretch*: T  ## Lower safety clamp (<= 0 defaults to 0.25)
+    maxStretch*: T  ## Upper safety clamp (<= minStretch defaults to 4.0)
+
+  SnhStrainSummary* = object
+    ## Centered float64-accumulated volume-weighted SNH deformation invariants for O(1) thermal PCG evaluation.
+    sumVolDF*: float64   ## sum_e V_{0,e} * (||F_e||_F^2 - 3)
+    sumVolDJ1*: float64  ## sum_e V_{0,e} * (det(F_e) - 1)
+    sumVolDJ2*: float64  ## sum_e V_{0,e} * (det(F_e) - 1)^2
+    totalVol*: float64   ## sum_e V_{0,e}
+
+  SnhThermoEval* = object
+    ## Helmholtz free energy E_el, derivatives, internal energy U_el = E_el - T*dE_el/dT,
+    ## and Mayer compensation U_comp(T), dU_comp/dT.
+    eEl*, dEdT*, d2EdT2*, uEl*, uComp*, dUCompdT*: float64
+
+func defaultThermalExpansionModel*[T: SomeFloat](): ThermalExpansionModel[T] {.inline.} =
+  ThermalExpansionModel[T](
+    kind: texNone,
+    alphaL: T(0),
+    tRef: T(300),
+    minStretch: T(0.25),
+    maxStretch: T(4.0),
+  )
+
+func initIsoExpExpansion*[T: SomeFloat](
+  alphaL: T;
+  tRef: T = T(300);
+  minStretch: T = T(0.25);
+  maxStretch: T = T(4.0);
+): ThermalExpansionModel[T] {.inline.} =
+  ThermalExpansionModel[T](
+    kind: texIsotropicExp,
+    alphaL: alphaL,
+    tRef: tRef,
+    minStretch: minStretch,
+    maxStretch: maxStretch,
+  )
+
+func initIsoLinearExpansion*[T: SomeFloat](
+  alphaL: T;
+  tRef: T = T(300);
+  minStretch: T = T(0.25);
+  maxStretch: T = T(4.0);
+): ThermalExpansionModel[T] {.inline.} =
+  ThermalExpansionModel[T](
+    kind: texIsotropicLinear,
+    alphaL: alphaL,
+    tRef: tRef,
+    minStretch: minStretch,
+    maxStretch: maxStretch,
+  )
+
+func evalThermalStretch*[T: SomeFloat](m: ThermalExpansionModel[T]; temp: T): T {.inline.} =
+  ## Evaluates isotropic thermal stretch theta(T) > 0. Returns exact T(1) when disabled.
+  if m.kind == texNone or m.alphaL == T(0):
+    return T(1)
+  let dT = temp - m.tRef
+  let raw =
+    if m.kind == texIsotropicExp:
+      T(exp(clamp(float64(m.alphaL) * float64(dT), -10.0, 10.0)))
+    else:
+      T(1) + m.alphaL * dT
+  let lo = if m.minStretch > T(0): m.minStretch else: T(0.25)
+  let hi = if m.maxStretch > lo: m.maxStretch else: T(4.0)
+  clamp(raw, lo, hi)
+
+func evalThermalStretchRate*[T: SomeFloat](m: ThermalExpansionModel[T]; temp: float64): float64 {.inline.} =
+  ## Evaluates logarithmic stretch rate alpha_eff(T) = (1 / theta) * d(theta)/dT (1/K).
+  if m.kind == texNone or m.alphaL == T(0):
+    return 0.0
+  let a = float64(m.alphaL)
+  let dT = temp - float64(m.tRef)
+  let lo = if m.minStretch > T(0): float64(m.minStretch) else: 0.25
+  let hi = if m.maxStretch > T(lo): float64(m.maxStretch) else: 4.0
+  if m.kind == texIsotropicExp:
+    let raw = exp(clamp(a * dT, -10.0, 10.0))
+    if raw <= lo or raw >= hi: return 0.0
+    a
+  else:
+    let raw = 1.0 + a * dT
+    if raw <= lo or raw >= hi: return 0.0
+    a / raw
+
+func evalSnhThermoO1*[T: SomeFloat](
+  sum: SnhStrainSummary;
+  mu0, lam0, temp, phi, dPhi, d2Phi: float64;
+  expModel: ThermalExpansionModel[T];
+  useMayerComp: bool = true;
+): SnhThermoEval =
+  ## O(1) float64-promoted evaluation of SNH Helmholtz elastic free energy E_el(F, T),
+  ## entropy derivative dE_el/dT, heat-capacity curvature d^2E_el/dT^2, internal energy U_el,
+  ## and Mayer compensation U_comp(T) from pre-reduced centered strain summary invariants.
+  if sum.totalVol <= 0.0 or mu0 <= 0.0 or lam0 <= 0.0:
+    return SnhThermoEval()
+  let gamma = 1.0 + mu0 / lam0
+  let vTot = sum.totalVol
+  let alphaEff = evalThermalStretchRate(expModel, temp)
+  var r, u, s: float64
+  if expModel.kind == texIsotropicExp and expModel.alphaL != T(0):
+    let x = clamp(-float64(expModel.alphaL) * (temp - float64(expModel.tRef)), -10.0, 10.0)
+    let lo = if expModel.minStretch > T(0): float64(expModel.minStretch) else: 0.25
+    let hi = if expModel.maxStretch > T(lo): float64(expModel.maxStretch) else: 4.0
+    let thetaRaw = exp(-x)
+    if thetaRaw <= lo or thetaRaw >= hi:
+      let theta = clamp(thetaRaw, lo, hi)
+      s = 1.0 / theta; r = s - 1.0; u = s * s * s - 1.0
+    else:
+      if abs(x) < 1e-4:
+        r = x * (1.0 + x * (0.5 + x * (1.0 / 6.0 + x / 24.0)))
+        let x3 = 3.0 * x
+        u = x3 * (1.0 + x3 * (0.5 + x3 * (1.0 / 6.0 + x3 / 24.0)))
+      else:
+        r = exp(x) - 1.0
+        u = exp(3.0 * x) - 1.0
+      s = 1.0 + r
+  else:
+    let theta = float64(evalThermalStretch(expModel, T(temp)))
+    s = 1.0 / theta; r = s - 1.0; u = s * s * s - 1.0
+  let s2 = s * s; let s3 = s2 * s; let s6 = s3 * s3
+
+  let w0 =
+    0.5 * mu0 * s2 * sum.sumVolDF +
+    0.5 * lam0 * s6 * sum.sumVolDJ2 +
+    (lam0 * u - mu0) * s3 * sum.sumVolDJ1 +
+    0.5 * (lam0 * u * u - mu0 * r * r * (3.0 + 2.0 * r)) * vTot
+
+  let virial0 =
+    mu0 * s2 * sum.sumVolDF +
+    3.0 * lam0 * s6 * sum.sumVolDJ2 +
+    3.0 * (lam0 * (2.0 * s3 - 1.0) - mu0) * s3 * sum.sumVolDJ1 +
+    3.0 * (lam0 * s3 * u - mu0 * s2 * r) * vTot
+
+  let dW0dT = -alphaEff * virial0
+  let sumF2 = sum.sumVolDF + 3.0 * vTot
+  let sumJ2 = sum.sumVolDJ2 + 2.0 * sum.sumVolDJ1 + vTot
+  let sumJ1 = sum.sumVolDJ1 + vTot
+  let d2W0dT2 =
+    if alphaEff != 0.0:
+      alphaEff * alphaEff * (2.0 * mu0 * s2 * sumF2 + 9.0 * lam0 * (2.0 * s6 * sumJ2 - gamma * s3 * sumJ1))
+    else:
+      0.0
+
+  let eEl = phi * w0
+  let dEdT = dPhi * w0 + phi * dW0dT
+  let d2EdT2 = d2Phi * w0 + 2.0 * dPhi * dW0dT + phi * d2W0dT2
+
+  var uComp = 0.0
+  var dUCompdT = 0.0
+  if useMayerComp and expModel.kind != texNone and expModel.alphaL != T(0):
+    let kSnh = max(0.0, lam0 - mu0 / 3.0)
+    let a = float64(expModel.alphaL)
+    let cMayer = 9.0 * kSnh * vTot * a * a
+    let tR = float64(expModel.tRef)
+    uComp = 0.5 * cMayer * (temp * temp - tR * tR)
+    dUCompdT = cMayer * temp
+
+  SnhThermoEval(
+    eEl: eEl, dEdT: dEdT, d2EdT2: d2EdT2,
+    uEl: eEl - temp * dEdT,
+    uComp: uComp, dUCompdT: dUCompdT,
+  )
