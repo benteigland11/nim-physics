@@ -788,3 +788,15 @@ Recorded in `100-slice25-build-results.md`:
 1. **Participating-Media Fluid Radiation (Optically-Thin / P1 + Beer–Lambert BVH Attenuation):** Couple fluid absorption/emission $\kappa_a$ into monolithic thermal PCG and dynamic radiative view factors with exact First-Law conservation.
 2. **Deformable Soft-Body Radiative Patch Tracking:** Update soft-body radiative patch normals/areas dynamically as $\mathbf{F}_{\text{th}}(T)$ expands or bends the mesh with zero steady-state allocations.
 3. **Conjugate Boiling / Evaporation Mass Transfer & Vapor-Plume Buoyancy:** Evaluate phase-change vaporization latent heat sinks and interface mass transfer coupled with heated walls.
+
+## Done: Cycle 108 (Slot 0 — Build Slice 28 Research Part A) — Participating-Media Fluid Radiation (`109-participating-media-fluid-radiation.md`)
+
+- Audited Cartograph (`.cartograph/departments/` & `.cartograph/library/universal/`): confirmed no existing participating-media/Beer–Lambert/P1 widget; planned Slice 28 upgrades for `universal-view-factor3d-nim` v1.1.0, `universal-rheology3d-nim` v1.9.0, `universal-pbf-fluid3d-nim` v1.11.0, and `universal-fluid-coupling3d-nim` v1.11.0.
+- Built & verified `vault/prototypes/cycle108_participating_media_radiation_proto.nim` across `f64`/`f32`, ARC/ORC, SSE2/AVX2, and `-d:nimAllocStats`:
+  - **Parallel plates & P1 ($\tau_L \in [0, 10]$):** 20-zone P1 network matches analytical $\Psi_{\text{P1}}$ to `2.273e-08` (f64) / `8.176e-07` (f32); asymmetric optically-thin ($arepsilon_1=0.9,\varepsilon_2=0.3$) matches exact gray inter-reflection equilibrium $T_g=955.539\text{ K}$ to `2.632e-06` (catching `2.15%` error in reflection-free textbook formula).
+  - **3D 4D-QMC BVH + 3D DDA:** Pure-Nim 12-term Horner `absorptanceSafe` cures `100%` f32 cancellation at $\tau=10^{-8}$ to `1.08e-09` (`0.00e+00` f64); 6-face cube + reflective baffle + $4^3$ heterogeneous 2-zone DDA runs at `2.95–3.23 Mrays/s` with `teleErr=3.33e-16` (f64) / `1.64e-07` (f32), `recip=0.0`, `close=2.22e-16` (f64).
+  - **Monolithic SPD PCG ($C_g/C_w=10^{-4}$):** `relFirstLaw=4.109e-16` (f64) / `2.996e-08` (f32), `minSGen=4.168 J/K > 0`, `(0, 0)` steady-state allocs (ARC & ORC), `12.18–16.27 us/step` (f64) / `5.54–5.60 us/step` (f32), exact `ARC==ORC==AVX2` hashes `0x10dae9c1a71a7f9e` (f64) / `0xb5a1a9d292b2a8d0` (f32).
+  - Defined Slice 28 test gates `PMR-1..PMR-6`.
+
+### Next: Cycle 109 (Slot 1 — Build Slice 28 Research Part B)
+- Research **Deformable Mesh Radiative Patch Tracking & Thermal Expansion Area Coupling**: extend `syncRadiativeEnclosurePoses` from centroid rigid-offset patches to live deformed soft-body triangular/quad surface patches (updating patch normals, centroids, and areas as $\mathbf{F}_{\text{th}}(T)$ expands or bends the soft body), with zero-allocation BVH refit, exact reciprocity/closure under deforming areas, and combined thermoelastic + radiative energy conservation.
