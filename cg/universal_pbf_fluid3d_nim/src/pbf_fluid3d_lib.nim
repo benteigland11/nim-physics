@@ -4020,3 +4020,76 @@ func evalPbfFluxLimitedP1Weight*[T: SomeFloat](
 ): T {.inline.} =
   if not enableFluxLimiter: return wDiff
   T(min(float64(wDiff), pow(float64(min(volI, volJ)), 2.0 / 3.0)))
+
+# --- v1.13.0: Multi-Species NCG Diffusion & Pressure-Driven Cavitation PBF Helpers ---
+
+func evalPbfSpeciesWendlandGradOverR*[T: SomeFloat](r2, h: T): T {.inline.} =
+  ## Negative Wendland C2 radial kernel derivative (-W'(r)/r) for conservative M-matrix SPD species PCG.
+  let h64 = float64(h)
+  if h64 <= 0.0: return T(0)
+  let r = sqrt(max(float64(r2), 0.0))
+  let q = r / h64
+  if q >= 1.0: return T(0)
+  let oneMinusQ = 1.0 - q
+  let c = 210.0 / (2.0 * PI * h64 * h64 * h64 * h64 * h64)
+  T(c * oneMinusQ * oneMinusQ * oneMinusQ)
+
+func evalPbfSpeciesPairConductance*[T: SomeFloat](
+  r2, h, volI, volJ, dEff: T; epsFrac: T = T(0.01)
+): T {.inline.} =
+  ## Symmetric non-negative SPH species diffusion conductance g_ij >= 0 (guarantees M-matrix SPD).
+  if dEff <= T(0): return T(0)
+  let gOverR = evalPbfSpeciesWendlandGradOverR(r2, h)
+  if gOverR <= T(0): return T(0)
+  let eps2 = (epsFrac * h) * (epsFrac * h)
+  T(float64(volI) * float64(volJ) * float64(dEff) * float64(gOverR) * float64(r2) / (float64(r2) + float64(eps2)))
+
+func evalPbfLocalCavPressure*[T: SomeFloat](
+  lamI, vol0, subDt, pRef, pMin, rhoL, uRef, betaDyn: T;
+  velI, uFrame: PbfVec3[T];
+): T {.inline.} =
+  ## Suction-clamped PBF + Bernoulli pressure reconstruction (zero stagnation double-counting).
+  let pPbf = if subDt > T(0) and vol0 > T(0): max(T(0), -lamI / (vol0 * subDt * subDt)) else: T(0)
+  let dvx = velI.x - uFrame.x
+  let dvy = velI.y - uFrame.y
+  let dvz = velI.z - uFrame.z
+  let vRelSq = dvx * dvx + dvy * dvy + dvz * dvz
+  let suction = betaDyn * min(T(0), T(0.5) * rhoL * (uRef * uRef - vRelSq))
+  max(pMin, pRef + pPbf + suction)
+
+func evalPbfSchnerrSauerLogistic*[T: SomeFloat](
+  fvIn, pLocal, pV, alphaNucSeed, rhoL, rhoV, cVap, cCond, nBubbles, dt: T
+): tuple[fv, alphaV: T] {.inline.} =
+  ## Exact 4-substep logistic Schnerr-Sauer (2001) cavitation mass transfer (no alpha_v=1 lockup).
+  let rL = max(float64(rhoL), 1e-6)
+  let rV = max(float64(rhoV), 1e-9)
+  let dt64 = max(float64(dt), 0.0)
+  let dp = float64(pV) - float64(pLocal)
+  var fv = clamp(float64(fvIn), 0.0, 1.0)
+  var av = (fv * rL) / max(fv * rL + (1.0 - fv) * rV, 1e-30)
+  if dt64 <= 0.0 or abs(dp) <= 1e-12:
+    return (T(fv), T(av))
+  let subDt = dt64 * 0.25
+  let nB = max(float64(nBubbles), 1.0)
+  let seed = clamp(float64(alphaNucSeed), 1e-9, 1e-2)
+  let speed = sqrt((2.0 / 3.0) * abs(dp) / rL)
+  let cRate = if dp > 0.0: max(float64(cVap), 0.0) else: max(float64(cCond), 0.0)
+  for _ in 0 ..< 4:
+    let avEff = if dp > 0.0: max(av, seed) else: av
+    if dp < 0.0 and avEff <= 1e-12:
+      av = 0.0
+      break
+    let denom = max(1.0 - avEff, 1e-9)
+    let rB = max(cbrt((3.0 * avEff) / (4.0 * PI * nB * denom)), 1e-9)
+    let rhoM = avEff * rV + (1.0 - avEff) * rL
+    let kRate = cRate * (rL * rV / max(rhoM, 1e-12)) * (3.0 / rB) * speed / rV
+    let z = clamp(kRate * subDt, 0.0, 50.0)
+    if dp > 0.0:
+      let eNeg = exp(-z)
+      av = clamp(avEff / max(avEff + (1.0 - avEff) * eNeg, 1e-30), 0.0, 1.0 - 1e-6)
+    else:
+      let eNeg = exp(-z)
+      let avNew = (avEff * eNeg) / max(1.0 - avEff + avEff * eNeg, 1e-30)
+      av = if avNew < 1e-12: 0.0 else: clamp(avNew, 0.0, 1.0)
+  fv = clamp((av * rV) / max(av * rV + (1.0 - av) * rL, 1e-30), 0.0, 1.0)
+  (T(fv), T(av))

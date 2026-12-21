@@ -46,6 +46,8 @@ type
     boiling*: NukiyamaBoilingDef[T]               ## Slice 29: default disabled
     vaporPlume*: VaporPlumeDef[T]                 ## Slice 29: default disabled
     vaporOptical*: VaporOpticalDef[T]             ## Slice 29: default disabled
+    ncg*: NcgMixtureDef[T]                        ## Slice 31: default disabled (multi-species NCG)
+    cavitation*: CavitationDef[T]                 ## Slice 31: default disabled (pressure-driven cavitation)
 
   PbfConfig*[T: SomeFloat] = object
     restDensity*: T           ## Default: 1000.0 kg/m^3
@@ -89,6 +91,8 @@ type
     boiling*: NukiyamaBoilingDef[T]               ## Slice 29: default disabled
     vaporPlume*: VaporPlumeDef[T]                 ## Slice 29: default disabled
     vaporOptical*: VaporOpticalDef[T]             ## Slice 29: default disabled
+    ncg*: NcgMixtureDef[T]                        ## Slice 31: default disabled (multi-species NCG)
+    cavitation*: CavitationDef[T]                 ## Slice 31: default disabled (pressure-driven cavitation)
 
   FluidHashGrid*[T: SomeFloat] = object
     invH*: T
@@ -168,6 +172,10 @@ type
     sbMortonTmpNormal*: seq[Vec3[T]]
     # Lazily reserved Slice 24 kernel-weighted dynamic wall velocity (dynamic wetting)
     wallVelX*, wallVelY*, wallVelZ*: seq[T]
+    # Lazily reserved Slice 31 species-diffusion PCG & cavitation / NCG Morton scratch
+    specB*, specDiag*, specX*, specR*, specZ*, specP*, specAp*: seq[T]
+    mortonTmpGasFrac*, mortonTmpBubbleR*, mortonTmpBubbleRDot*: seq[T]
+    mortonTmpBubbleR0*, mortonTmpBubblePGas0*, mortonTmpCavAcImpulse*, mortonTmpCavEAvail*: seq[T]
 
   PbfFluidSystem*[T: SomeFloat] = object
     cfg*: PbfConfig[T]
@@ -208,6 +216,11 @@ type
     staticBoundaryNormal*: seq[Vec3[T]]
     xiWallFlux*: T
     xiWallFluxIso*: T
+    # Slice 31: lazily allocated NCG species & cavitation bubble state (len == 0 when disabled)
+    gasFrac*: seq[T]
+    bubbleR*, bubbleRDot*, bubbleR0*, bubblePGas0*: seq[T]
+    cavAcImpulse*, cavEAvail*: seq[T]
+    lastSpeciesIters*: int
 
 func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T] =
   let eps = when T is float32: T(1e-6) else: T(1e-12)
@@ -254,6 +267,8 @@ func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T]
     boiling: defaultNukiyamaBoiling[T](),
     vaporPlume: defaultVaporPlume[T](),
     vaporOptical: defaultVaporOptical[T](),
+    ncg: defaultNcgWaterAir[T](),
+    cavitation: defaultCavitationWater[T](),
   )
 
 func nextPow2Fluid(x: int): int {.inline.} =
@@ -1437,6 +1452,15 @@ proc addFluidParticle*[T: SomeFloat](
       if f.vaporFrac.len > 0 or f.hasAnyVaporState(): f.vaporFrac.add(T(0))
   elif f.vaporFrac.len > 0 or f.hasAnyVaporState():
     f.vaporFrac.add(T(0))
+  # Slice 31: keep lazily allocated NCG / cavitation arrays synchronized with pos
+  if f.gasFrac.len > 0:
+    while f.gasFrac.len < f.pos.len: f.gasFrac.add(T(0))
+  if f.bubbleR.len > 0:
+    while f.bubbleR.len < f.pos.len:
+      f.bubbleR.add(T(1e-5)); f.bubbleRDot.add(T(0)); f.bubbleR0.add(T(1e-5))
+      f.bubblePGas0.add(T(0)); f.cavAcImpulse.add(T(0)); f.cavEAvail.add(T(0))
+  if f.hasActiveCavitation():
+    while f.vaporFrac.len < f.pos.len: f.vaporFrac.add(T(0))
 
 proc addFluidParticle*[T: SomeFloat](
   f: var PbfFluidSystem[T];
@@ -1472,6 +1496,15 @@ proc addFluidParticle*[T: SomeFloat](
       if f.vaporFrac.len > 0 or f.hasAnyVaporState(): f.vaporFrac.add(T(0))
   elif f.vaporFrac.len > 0 or f.hasAnyVaporState():
     f.vaporFrac.add(T(0))
+  # Slice 31: keep lazily allocated NCG / cavitation arrays synchronized with pos
+  if f.gasFrac.len > 0:
+    while f.gasFrac.len < f.pos.len: f.gasFrac.add(T(0))
+  if f.bubbleR.len > 0:
+    while f.bubbleR.len < f.pos.len:
+      f.bubbleR.add(T(1e-5)); f.bubbleRDot.add(T(0)); f.bubbleR0.add(T(1e-5))
+      f.bubblePGas0.add(T(0)); f.cavAcImpulse.add(T(0)); f.cavEAvail.add(T(0))
+  if f.hasActiveCavitation():
+    while f.vaporFrac.len < f.pos.len: f.vaporFrac.add(T(0))
 
 proc addFluidBox*[T: SomeFloat](
   f: var PbfFluidSystem[T];
@@ -1740,6 +1773,23 @@ proc sortParticlesMorton*[T: SomeFloat](f: var PbfFluidSystem[T]) =
       f.scratch.mortonTmpVaporFrac[i] = f.vaporFrac[src]
     for i in 0 ..< n:
       f.vaporFrac[i] = f.scratch.mortonTmpVaporFrac[i]
+
+  # Slice 31: permute lazily allocated NCG / cavitation arrays (Trap 3)
+  template permuteSlice31(field, tmp: untyped) =
+    if f.field.len == n:
+      if f.scratch.tmp.len < n:
+        f.scratch.tmp.setLen(n)
+      for i in 0 ..< n:
+        f.scratch.tmp[i] = f.field[int(f.scratch.mortonEntries[i].idx)]
+      for i in 0 ..< n:
+        f.field[i] = f.scratch.tmp[i]
+  permuteSlice31(gasFrac, mortonTmpGasFrac)
+  permuteSlice31(bubbleR, mortonTmpBubbleR)
+  permuteSlice31(bubbleRDot, mortonTmpBubbleRDot)
+  permuteSlice31(bubbleR0, mortonTmpBubbleR0)
+  permuteSlice31(bubblePGas0, mortonTmpBubblePGas0)
+  permuteSlice31(cavAcImpulse, mortonTmpCavAcImpulse)
+  permuteSlice31(cavEAvail, mortonTmpCavEAvail)
 
 proc sortStaticBoundariesMortonInternal[T: SomeFloat](f: var PbfFluidSystem[T]) =
   let n = f.staticBoundaryPos.len
@@ -4463,6 +4513,9 @@ type
     singleVO: VaporOpticalDef[T]
     vel: ptr UncheckedArray[Vec3[T]]
     vaporFrac: ptr UncheckedArray[T]
+    # Slice 31: NCG condensation suppression (gasFrac nil when inactive)
+    gasFrac: ptr UncheckedArray[T]
+    singleNcg: NcgMixtureDef[T]
 
   ThermDotCtx[T: SomeFloat] = object
     a, b: ptr UncheckedArray[T]
@@ -4587,7 +4640,12 @@ proc thermBuildRhsDiagWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointe
                 gij += vi * vj * clearyConductance(ki, kj) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
               if ctx.hasCond and vpI.enableCondensation:
                 let uRel = if ctx.vel != nil: length(ctx.vel[i] - ctx.vel[j]) else: T(0)
-                gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
+                if ctx.gasFrac != nil:
+                  let ncgI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].ncg else: ctx.singleNcg
+                  gij += evalPairCondConductance(vpI, ncgI, fvI, fvJ, ctx.gasFrac[i], ctx.gasFrac[j],
+                    ctx.tStar[i], ctx.tStar[j], vi, vj, uRel)
+                else:
+                  gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
               let dtG = dt * gij
               dAcc += dtG
               bAcc -= dtG * (ti - ctx.tStar[j])
@@ -4717,7 +4775,12 @@ proc thermSpmvWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nim
                 gij += vi * vj * clearyConductance(ki, kj) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
               if ctx.hasCond and vpI.enableCondensation:
                 let uRel = if ctx.vel != nil: length(ctx.vel[i] - ctx.vel[j]) else: T(0)
-                gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
+                if ctx.gasFrac != nil:
+                  let ncgI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].ncg else: ctx.singleNcg
+                  gij += evalPairCondConductance(vpI, ncgI, fvI, fvJ, ctx.gasFrac[i], ctx.gasFrac[j],
+                    ctx.tStar[i], ctx.tStar[j], vi, vj, uRel)
+                else:
+                  gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
               ax += dt * gij * (ui - ctx.inX[j])
 
       if ctx.useSlab:
@@ -4839,7 +4902,12 @@ proc thermConservFluxWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer
                 gij += vi * vj * clearyConductance(ki, kj) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
               if ctx.hasCond and vpI.enableCondensation:
                 let uRel = if ctx.vel != nil: length(ctx.vel[i] - ctx.vel[j]) else: T(0)
-                gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
+                if ctx.gasFrac != nil:
+                  let ncgI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].ncg else: ctx.singleNcg
+                  gij += evalPairCondConductance(vpI, ncgI, fvI, fvJ, ctx.gasFrac[i], ctx.gasFrac[j],
+                    ctx.tStar[i], ctx.tStar[j], vi, vj, uRel)
+                else:
+                  gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
               qOut += dt * gij * (ti - ctx.tStar[j])
 
       if ctx.useSlab:
@@ -5079,6 +5147,8 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
     singleVO: f.cfg.vaporOptical,
     vel: if f.vel.len == nf: cast[ptr UncheckedArray[Vec3[T]]](addr f.vel[0]) else: nil,
     vaporFrac: if f.vaporFrac.len == nf: cast[ptr UncheckedArray[T]](addr f.vaporFrac[0]) else: nil,
+    gasFrac: if f.hasActiveNcg() and f.gasFrac.len == nf: cast[ptr UncheckedArray[T]](addr f.gasFrac[0]) else: nil,
+    singleNcg: f.cfg.ncg,
   )
 
   var totalIters = 0
@@ -5345,6 +5415,331 @@ proc applyMacklinGranularFriction*[T: SomeFloat](
       for i in 0 ..< nf:
         f.scratch.pred[i] = f.scratch.pred[i] + f.scratch.dp[i]
 
+# ==============================================================================
+# Slice 31: Multi-Species NCG (Henry partition + M-matrix SPD species diffusion PCG)
+# & Pressure-Driven Cavitation (RP / Keller-Miksis bubbles + logistic Schnerr-Sauer)
+# ==============================================================================
+
+proc hasActiveNcg*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Slice 31: true when multi-species non-condensable gas transport is enabled.
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].ncg.enabled:
+        return true
+    return false
+  f.cfg.ncg.enabled
+
+proc hasActiveCavitation*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Slice 31: true when pressure-driven cavitation (bubble dynamics / Schnerr-Sauer) is enabled.
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].cavitation.enabled:
+        return true
+    return false
+  f.cfg.cavitation.enabled
+
+func ncgDefOf[T: SomeFloat](f: PbfFluidSystem[T]; i: int): NcgMixtureDef[T] {.inline.} =
+  if f.isMultiphase and f.phases.len > 0 and f.phaseId.len == f.pos.len:
+    f.phases[int(f.phaseId[i])].ncg
+  else:
+    f.cfg.ncg
+
+func cavDefOf[T: SomeFloat](f: PbfFluidSystem[T]; i: int): CavitationDef[T] {.inline.} =
+  if f.isMultiphase and f.phases.len > 0 and f.phaseId.len == f.pos.len:
+    f.phases[int(f.phaseId[i])].cavitation
+  else:
+    f.cfg.cavitation
+
+proc ensureSlice31NcgState[T: SomeFloat](f: var PbfFluidSystem[T]) =
+  let n = f.pos.len
+  if f.gasFrac.len != n:
+    let old = f.gasFrac.len
+    f.gasFrac.setLen(n)
+    for i in old ..< n: f.gasFrac[i] = T(0)
+
+proc ensureSlice31CavState[T: SomeFloat](f: var PbfFluidSystem[T]) =
+  let n = f.pos.len
+  if f.bubbleR.len != n:
+    let old = f.bubbleR.len
+    f.bubbleR.setLen(n); f.bubbleRDot.setLen(n); f.bubbleR0.setLen(n)
+    f.bubblePGas0.setLen(n); f.cavAcImpulse.setLen(n); f.cavEAvail.setLen(n)
+    let rNuc = T(1e-5)
+    for i in old ..< n:
+      f.bubbleR[i] = rNuc; f.bubbleRDot[i] = T(0); f.bubbleR0[i] = rNuc
+      f.bubblePGas0[i] = T(0); f.cavAcImpulse[i] = T(0); f.cavEAvail[i] = T(0)
+  if f.vaporFrac.len != n:
+    let old = f.vaporFrac.len
+    f.vaporFrac.setLen(n)
+    for i in old ..< n: f.vaporFrac[i] = T(0)
+
+proc setParticleGasFrac*[T: SomeFloat](f: var PbfFluidSystem[T]; idx: int; fg: T) =
+  ## Slice 31: sets particle `idx` total non-condensable gas mass fraction (allocates lazily).
+  let n = f.pos.len
+  if idx < 0 or idx >= n: return
+  if f.gasFrac.len != n:
+    let old = f.gasFrac.len
+    f.gasFrac.setLen(n)
+    for i in old ..< n: f.gasFrac[i] = T(0)
+  f.gasFrac[idx] = clamp(fg, T(0), T(1))
+
+proc setParticleBubbleState*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; idx: int; r, rDot, r0, pGas0: T
+) =
+  ## Slice 31: sets particle `idx` cavitation bubble state (allocates lazily).
+  let n = f.pos.len
+  if idx < 0 or idx >= n: return
+  f.ensureSlice31CavState()
+  f.bubbleR[idx] = max(r, T(1e-9))
+  f.bubbleRDot[idx] = rDot
+  f.bubbleR0[idx] = max(r0, T(1e-9))
+  f.bubblePGas0[idx] = max(pGas0, T(0))
+
+type
+  SpeciesWorkerCtx[T: SomeFloat] = object
+    nf: int
+    dt, diffD, h2, eps2, mSingle, rho0Single, h: T
+    isMultiphase, useSlab, ffHasOv: bool
+    px, py, pz, rho, fg, inX, outY, diag, rhs, pMass: ptr UncheckedArray[T]
+    phaseId: ptr UncheckedArray[uint16]
+    phases: ptr UncheckedArray[FluidPhaseDef[T]]
+    ffCnt, ffSlab, ffOvOff, ffOvIdx, ffOff, ffIdx: ptr UncheckedArray[int32]
+    ffMax: int32
+
+func speciesWendlandGradOverR[T: SomeFloat](r2, h: T): T {.inline.} =
+  let r = sqrt(r2)
+  let q = r / h
+  if q >= T(1) or r <= T(1e-12): return T(0)
+  let omq = T(1) - q
+  let sigma = T(21.0 / (2.0 * PI)) / (h * h * h)
+  -T(20) * sigma * omq * omq * omq / (h * h)
+
+proc speciesDiagRhsWorker[T: SomeFloat](startIdx, endIdx: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr SpeciesWorkerCtx[T]](user)
+  for i in startIdx ..< endIdx:
+    let xi = c.px[i]; let yi = c.py[i]; let zi = c.pz[i]
+    let mi = if c.isMultiphase: c.pMass[i] else: c.mSingle
+    let rho0i = if c.isMultiphase: c.phases[int(c.phaseId[i])].restDensity else: c.rho0Single
+    let vi = mi / max(c.rho[i], T(0.25) * rho0i)
+    var dAcc = mi
+    template acc(jIdx: int32) =
+      let j = int(jIdx)
+      if j != i:
+        let dx = xi - c.px[j]; let dy = yi - c.py[j]; let dz = zi - c.pz[j]
+        let r2 = dx*dx + dy*dy + dz*dz
+        if r2 < c.h2 and r2 > T(1e-24):
+          let mj = if c.isMultiphase: c.pMass[j] else: c.mSingle
+          let rho0j = if c.isMultiphase: c.phases[int(c.phaseId[j])].restDensity else: c.rho0Single
+          let vj = mj / max(c.rho[j], T(0.25) * rho0j)
+          let gij = c.rho0Single * vi * vj * c.diffD * (-speciesWendlandGradOverR(r2, c.h)) * r2 / (r2 + c.eps2)
+          dAcc += c.dt * gij
+    if c.useSlab:
+      let cnt = int(c.ffCnt[i])
+      let base = i * int(c.ffMax)
+      let lim = min(cnt, int(c.ffMax))
+      for k in 0 ..< lim: acc(c.ffSlab[base + k])
+      if c.ffHasOv and cnt > int(c.ffMax):
+        for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): acc(c.ffOvIdx[e])
+    else:
+      for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): acc(c.ffIdx[e])
+    c.diag[i] = dAcc
+    c.rhs[i] = mi * c.fg[i]
+
+proc speciesMatvecWorker[T: SomeFloat](startIdx, endIdx: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr SpeciesWorkerCtx[T]](user)
+  for i in startIdx ..< endIdx:
+    let xi = c.px[i]; let yi = c.py[i]; let zi = c.pz[i]
+    let mi = if c.isMultiphase: c.pMass[i] else: c.mSingle
+    let rho0i = if c.isMultiphase: c.phases[int(c.phaseId[i])].restDensity else: c.rho0Single
+    let vi = mi / max(c.rho[i], T(0.25) * rho0i)
+    let ui = c.inX[i]
+    var ax = mi * ui
+    template acc(jIdx: int32) =
+      let j = int(jIdx)
+      if j != i:
+        let dx = xi - c.px[j]; let dy = yi - c.py[j]; let dz = zi - c.pz[j]
+        let r2 = dx*dx + dy*dy + dz*dz
+        if r2 < c.h2 and r2 > T(1e-24):
+          let mj = if c.isMultiphase: c.pMass[j] else: c.mSingle
+          let rho0j = if c.isMultiphase: c.phases[int(c.phaseId[j])].restDensity else: c.rho0Single
+          let vj = mj / max(c.rho[j], T(0.25) * rho0j)
+          let gij = c.rho0Single * vi * vj * c.diffD * (-speciesWendlandGradOverR(r2, c.h)) * r2 / (r2 + c.eps2)
+          ax += c.dt * gij * (ui - c.inX[j])
+    if c.useSlab:
+      let cnt = int(c.ffCnt[i])
+      let base = i * int(c.ffMax)
+      let lim = min(cnt, int(c.ffMax))
+      for k in 0 ..< lim: acc(c.ffSlab[base + k])
+      if c.ffHasOv and cnt > int(c.ffMax):
+        for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): acc(c.ffOvIdx[e])
+    else:
+      for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): acc(c.ffIdx[e])
+    c.outY[i] = ax
+
+proc applySpeciesDiffusionImplicitPcg*[T: SomeFloat](
+  f: var PbfFluidSystem[T];
+  dt: T;
+  useSlab: bool;
+  poolPtr: ptr ForkJoinPool = nil;
+): int =
+  ## Slice 31: conservative implicit M-matrix SPD PCG diffusion of the non-condensable gas
+  ## mass fraction `gasFrac` over the live fluid-fluid neighbor lists (slab or CSR), followed by
+  ## the Sander (2023) Henry's-law dissolved/free equilibrium split at the suction-clamped local
+  ## pressure reconstructed from `f.scratch.lam` (Trap 2). Zero steady-state allocations.
+  let nf = f.pos.len
+  if nf == 0 or dt <= T(0) or not f.hasActiveNcg():
+    return 0
+  f.ensureSlice31NcgState()
+  var diffD = f.cfg.ncg.speciesDiffusivity
+  if f.isMultiphase and f.phases.len > 0:
+    diffD = T(0)
+    for p in 0 ..< f.phases.len:
+      if f.phases[p].ncg.enabled:
+        diffD = max(diffD, f.phases[p].ncg.speciesDiffusivity)
+  let slabOk = useSlab and f.scratch.ffSlab.active and f.scratch.ffSlab.counts.len >= nf
+  let csrOk = (not slabOk) and f.scratch.ffOff.len == nf + 1
+  if diffD > T(0) and (slabOk or csrOk) and f.scratch.rho.len >= nf:
+    if f.scratch.specB.len != nf:
+      f.scratch.specB.setLen(nf); f.scratch.specDiag.setLen(nf); f.scratch.specX.setLen(nf)
+      f.scratch.specR.setLen(nf); f.scratch.specZ.setLen(nf); f.scratch.specP.setLen(nf)
+      f.scratch.specAp.setLen(nf)
+    let usePred = f.scratch.predX.len >= nf and f.scratch.predY.len >= nf and f.scratch.predZ.len >= nf
+    var ctx = SpeciesWorkerCtx[T](
+      nf: nf, dt: dt, diffD: diffD,
+      h: f.kernel.h, h2: f.kernel.h * f.kernel.h,
+      eps2: T(0.01) * f.kernel.h * f.kernel.h,
+      mSingle: f.particleMass, rho0Single: f.cfg.restDensity,
+      isMultiphase: f.isMultiphase and f.pMass.len == nf and f.phaseId.len == nf and f.phases.len > 0,
+      useSlab: slabOk,
+      rho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]),
+      fg: cast[ptr UncheckedArray[T]](addr f.gasFrac[0]),
+      inX: cast[ptr UncheckedArray[T]](addr f.scratch.specX[0]),
+      outY: cast[ptr UncheckedArray[T]](addr f.scratch.specAp[0]),
+      diag: cast[ptr UncheckedArray[T]](addr f.scratch.specDiag[0]),
+      rhs: cast[ptr UncheckedArray[T]](addr f.scratch.specB[0]),
+      pMass: if f.isMultiphase and f.pMass.len == nf: cast[ptr UncheckedArray[T]](addr f.pMass[0]) else: nil,
+      phaseId: if f.isMultiphase and f.phaseId.len == nf: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
+      phases: if f.isMultiphase and f.phases.len > 0: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
+    )
+    if usePred:
+      ctx.px = cast[ptr UncheckedArray[T]](addr f.scratch.predX[0])
+      ctx.py = cast[ptr UncheckedArray[T]](addr f.scratch.predY[0])
+      ctx.pz = cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0])
+    else:
+      # fall back to committed positions packed into SoA scratch is not possible without allocs;
+      # predX is always sized to nf by reserveScratch, so this branch is unreachable in practice.
+      ctx.px = cast[ptr UncheckedArray[T]](addr f.scratch.predX[0])
+      ctx.py = cast[ptr UncheckedArray[T]](addr f.scratch.predY[0])
+      ctx.pz = cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0])
+    if slabOk:
+      ctx.ffHasOv = f.scratch.ffSlab.hasOverflow
+      ctx.ffMax = f.scratch.ffSlab.maxSlab
+      ctx.ffCnt = cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0])
+      ctx.ffSlab = cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0])
+      ctx.ffOvOff = cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0])
+      ctx.ffOvIdx = if f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil
+    else:
+      ctx.ffOff = cast[ptr UncheckedArray[int32]](addr f.scratch.ffOff[0])
+      ctx.ffIdx = if f.scratch.ffIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffIdx[0]) else: nil
+
+    if poolPtr != nil:
+      poolPtr[].parallelFor(nf, 64, speciesDiagRhsWorker[T], addr ctx)
+    else:
+      speciesDiagRhsWorker[T](0, nf, addr ctx)
+
+    for i in 0 ..< nf: f.scratch.specX[i] = f.gasFrac[i]
+    if poolPtr != nil:
+      poolPtr[].parallelFor(nf, 64, speciesMatvecWorker[T], addr ctx)
+    else:
+      speciesMatvecWorker[T](0, nf, addr ctx)
+
+    var rz = T(0)
+    var bNorm2 = T(0)
+    for i in 0 ..< nf:
+      f.scratch.specR[i] = f.scratch.specB[i] - f.scratch.specAp[i]
+      f.scratch.specZ[i] = f.scratch.specR[i] / max(f.scratch.specDiag[i], T(1e-30))
+      f.scratch.specP[i] = f.scratch.specZ[i]
+      rz += f.scratch.specR[i] * f.scratch.specZ[i]
+      bNorm2 += f.scratch.specB[i] * f.scratch.specB[i]
+    let tol = when T is float32: T(1e-6) else: T(1e-13)
+    let tol2 = tol * tol * max(bNorm2, T(1e-30))
+    var iters = 0
+    for it in 1 .. 60:
+      if rz <= tol2: break
+      iters = it
+      ctx.inX = cast[ptr UncheckedArray[T]](addr f.scratch.specP[0])
+      if poolPtr != nil:
+        poolPtr[].parallelFor(nf, 64, speciesMatvecWorker[T], addr ctx)
+      else:
+        speciesMatvecWorker[T](0, nf, addr ctx)
+      var pAp = T(0)
+      for i in 0 ..< nf: pAp += f.scratch.specP[i] * f.scratch.specAp[i]
+      if pAp <= T(1e-30): break
+      let alpha = rz / pAp
+      var rzNew = T(0)
+      for i in 0 ..< nf:
+        f.scratch.specX[i] += alpha * f.scratch.specP[i]
+        f.scratch.specR[i] -= alpha * f.scratch.specAp[i]
+        f.scratch.specZ[i] = f.scratch.specR[i] / max(f.scratch.specDiag[i], T(1e-30))
+        rzNew += f.scratch.specR[i] * f.scratch.specZ[i]
+      if rzNew <= tol2:
+        result = iters
+        break
+      let beta = rzNew / max(rz, T(1e-30))
+      for i in 0 ..< nf: f.scratch.specP[i] = f.scratch.specZ[i] + beta * f.scratch.specP[i]
+      rz = rzNew
+    if result == 0: result = iters
+    for i in 0 ..< nf: f.gasFrac[i] = clamp(f.scratch.specX[i], T(0), T(1))
+
+proc applyCavitationSubstep*[T: SomeFloat](
+  f: var PbfFluidSystem[T];
+  subDt: T;
+  uFrame: Vec3[T] = zeroVec3[T]();
+  poolPtr: ptr ForkJoinPool = nil;
+) =
+  ## Slice 31: per-substep pressure-driven cavitation. Reconstructs the suction-clamped local
+  ## pressure from `f.scratch.lam` (Trap 2), advances each particle's Rayleigh-Plesset /
+  ## Keller-Miksis bubble with adaptive float64 RK4 (accumulating the telescoping acoustic
+  ## collapse impulse `cavAcImpulse` and available collapse work `cavEAvail`), and applies the
+  ## exact 4-substep logistic Schnerr-Sauer vapor mass transfer to `vaporFrac` (with enthalpy
+  ## synchronization when 3-phase boiling is active, Trap 5). Zero steady-state allocations.
+  let nf = f.pos.len
+  if nf == 0 or subDt <= T(0) or not f.hasActiveCavitation():
+    return
+  f.ensureSlice31CavState()
+  let sp = f.cfg.particleSpacing
+  let vol0 = sp * sp * sp
+  let hasLam = f.scratch.lam.len >= nf
+  let syncEnthalpy = f.hasActiveThermal() and f.hasActiveBoiling() and
+    f.enthalpy.len == nf and f.temp.len == nf
+  for i in 0 ..< nf:
+    let cav = f.cavDefOf(i)
+    if not cav.enabled:
+      f.cavAcImpulse[i] = T(0)
+      f.cavEAvail[i] = T(0)
+      continue
+    let lamI = if hasLam: f.scratch.lam[i] else: T(0)
+    let pLoc = evalLocalFluidPressure(cav, lamI, vol0, subDt, f.vel[i], uFrame)
+    let ncg = f.ncgDefOf(i)
+    let tLoc = if f.temp.len == nf: f.temp[i] else: T(293.15)
+    let pV = if ncg.enabled: evalPSat(ncg, tLoc) else: T(2338.0)
+    # Bubble dynamics
+    let st = BubbleState[T](r: f.bubbleR[i], rDot: f.bubbleRDot[i], r0: f.bubbleR0[i], pGas0: f.bubblePGas0[i])
+    let res = stepBubbleAdaptiveRk4(cav, st, pLoc, pV, subDt)
+    f.bubbleR[i] = res.state.r
+    f.bubbleRDot[i] = res.state.rDot
+    f.cavAcImpulse[i] = res.acImpulse
+    f.cavEAvail[i] = res.eAvail
+    # Logistic Schnerr-Sauer mass transfer
+    let fvOld = f.vaporFrac[i]
+    let (fvNew, _) = stepSchnerrSauerLogistic(cav, fvOld, pLoc, pV, cav.alphaNucMin, subDt)
+    if fvNew != fvOld:
+      f.vaporFrac[i] = fvNew
+      if syncEnthalpy:
+        let tp = if f.isMultiphase and f.phases.len > 0: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
+        if hasBoilingPhase(tp):
+          f.enthalpy[i] = f.enthalpy[i] + tp.latentHeatVap * (fvNew - fvOld)
+  discard poolPtr
+
 proc stepSubstepSlab[T: SomeFloat](
   f: var PbfFluidSystem[T];
   subDt: T;
@@ -5562,6 +5957,11 @@ proc stepSubstepSlab[T: SomeFloat](
       f.lastThermalIters = applyThermalImplicitPcg(f, subDt, true, poolPtr)
     else:
       f.lastThermalIters = 0
+      # Slice 31: multi-species NCG diffusion & pressure-driven cavitation (no-op when disabled)
+      if f.hasActiveNcg():
+        f.lastSpeciesIters = applySpeciesDiffusionImplicitPcg(f, subDt, true, poolPtr)
+      if f.hasActiveCavitation():
+        applyCavitationSubstep(f, subDt, zeroVec3[T](), poolPtr)
     if f.hasActiveDarcy():
       f.updateDarcyAlpha()
     if useMar or useInt:
@@ -5730,6 +6130,11 @@ proc stepSubstepSlab[T: SomeFloat](
       f.lastThermalIters = applyThermalImplicitPcg(f, subDt, true, poolPtr)
     else:
       f.lastThermalIters = 0
+      # Slice 31: multi-species NCG diffusion & pressure-driven cavitation (no-op when disabled)
+      if f.hasActiveNcg():
+        f.lastSpeciesIters = applySpeciesDiffusionImplicitPcg(f, subDt, true, poolPtr)
+      if f.hasActiveCavitation():
+        applyCavitationSubstep(f, subDt, zeroVec3[T](), poolPtr)
     if f.hasActiveDarcy():
       f.updateDarcyAlpha()
     if useMar or useInt:
@@ -5966,6 +6371,11 @@ proc stepSubstepCsr[T: SomeFloat](
     f.lastThermalIters = applyThermalImplicitPcg(f, subDt, false, poolPtr)
   else:
     f.lastThermalIters = 0
+    # Slice 31: multi-species NCG diffusion & pressure-driven cavitation (no-op when disabled)
+    if f.hasActiveNcg():
+      f.lastSpeciesIters = applySpeciesDiffusionImplicitPcg(f, subDt, false, poolPtr)
+    if f.hasActiveCavitation():
+      applyCavitationSubstep(f, subDt, zeroVec3[T](), poolPtr)
   if f.hasActiveDarcy():
     f.updateDarcyAlpha()
   if useMar or useInt:

@@ -450,3 +450,15 @@ suite "v1.10.0 Anisotropic SPD Darcy-Forchheimer Arrest":
     check evalPbfRanzMarshallCondConductance(vp, 0.02, 0.0, 8e-6, 8e-6, 0.1) > 0.0
     check evalPbfFluxLimitedP1Weight(0.05, 8e-6, 8e-6, true) <= pow(8e-6, 2.0 / 3.0) + 1e-12
     check evalPbfFluxLimitedP1Weight(0.05, 8e-6, 8e-6, false) == 0.05
+
+  test "v1.13.0: Conservative M-matrix species conductance, suction-clamped pressure & logistic Schnerr-Sauer":
+    let g = evalPbfSpeciesPairConductance(0.0004, 0.04, 8e-6, 8e-6, 2e-5)
+    check g > 0.0
+    check evalPbfSpeciesPairConductance(0.0020, 0.04, 8e-6, 8e-6, 2e-5) == 0.0
+    let pStag = evalPbfLocalCavPressure(0.0, 8e-6, 1e-3, 101325.0, 100.0, 998.0, 10.0, 1.0, pbfVec3(0.0, 0.0, 0.0), pbfVec3(0.0, 0.0, 0.0))
+    let pSuc = evalPbfLocalCavPressure(0.0, 8e-6, 1e-3, 101325.0, 100.0, 998.0, 10.0, 1.0, pbfVec3(16.0, 0.0, 0.0), pbfVec3(0.0, 0.0, 0.0))
+    check abs(pStag - 101325.0) < 1e-9 and pSuc < 101325.0
+    let ssGrow = evalPbfSchnerrSauerLogistic(0.0, 500.0, 2338.0, 1e-4, 998.0, 0.02, 1.0, 0.2, 1e11, 1e-3)
+    check ssGrow.fv > 0.0 and ssGrow.alphaV > 0.0 and ssGrow.alphaV < 1.0
+    let ssCond = evalPbfSchnerrSauerLogistic(ssGrow.fv, 101325.0, 2338.0, 1e-4, 998.0, 0.02, 1.0, 0.2, 1e11, 1e-2)
+    check ssCond.alphaV < ssGrow.alphaV

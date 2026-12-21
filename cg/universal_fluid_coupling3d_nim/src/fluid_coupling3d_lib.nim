@@ -1702,3 +1702,67 @@ proc assembleFcMultiBandRadEdgePcg*[T: SomeFloat](
     diag[nodeA] += dtG; rhs[nodeA] -= dtF
   elif nodeB >= 0:
     diag[nodeB] += dtG; rhs[nodeB] += dtF
+
+# --- v1.14.0: Resolution-Independent, Energy-Budgeted Central Cavitation Collapse Impulse ---
+
+func evalFcCavitationImpulseBudget*[T: SomeFloat](
+  iAc, rMinEff, aEff, invMFluid, invMSolidMax, etaAcoustic, eAvail: T
+): T {.inline.} =
+  ## Energy-budgeted total collapse impulse J_tot = min((I_ac / r_min_eff) * A_eff, sqrt(2 * eta * E_avail / invM_sys)).
+  if iAc <= T(0) or rMinEff <= T(0) or aEff <= T(0): return T(0)
+  var jTot = (float64(iAc) / max(float64(rMinEff), 1e-12)) * float64(aEff)
+  let invMSys = max(float64(invMFluid), 0.0) + max(float64(invMSolidMax), 0.0)
+  let eAv = max(float64(eAvail), 0.0)
+  if invMSys > 0.0:
+    let jCap = sqrt(max(0.0, 2.0 * max(float64(etaAcoustic), 0.0) * eAv / invMSys))
+    if jTot > jCap: jTot = jCap
+  T(max(0.0, jTot))
+
+proc distributeFcCentralCavitationImpulse*[T: SomeFloat](
+  fluidPos: FcVec3[T];
+  iAc, aEff, rFloor, h2, invMFluid, etaAcoustic, eAvail: T;
+  bPos: openArray[FcVec3[T]];
+  bPsi, bInvMass: openArray[T];
+  outFluidImp: var FcVec3[T];
+  outBoundaryImps: var openArray[FcVec3[T]];
+): T =
+  ## Two-pass resolution-independent central collapse impulse distribution.
+  ## Exact linear & angular momentum conservation: outFluidImp + sum(outBoundaryImps) == 0.
+  outFluidImp = zeroFcVec3[T]()
+  let nb = min(bPos.len, min(bPsi.len, outBoundaryImps.len))
+  for k in 0 ..< nb: outBoundaryImps[k] = zeroFcVec3[T]()
+  if iAc <= T(0) or nb == 0: return T(0)
+  var wSum = 0.0
+  var rMinEff = 1e30
+  var invMSolidMax = 0.0
+  for k in 0 ..< nb:
+    let dx = float64(bPos[k].x) - float64(fluidPos.x)
+    let dy = float64(bPos[k].y) - float64(fluidPos.y)
+    let dz = float64(bPos[k].z) - float64(fluidPos.z)
+    let r2 = dx * dx + dy * dy + dz * dz
+    if r2 < float64(h2) and r2 > 1e-24:
+      let rEff = max(sqrt(r2), float64(rFloor))
+      let wb = max(float64(bPsi[k]), 0.0) / rEff
+      if wb > 0.0:
+        wSum += wb
+        if rEff < rMinEff: rMinEff = rEff
+        if k < bInvMass.len and float64(bInvMass[k]) > invMSolidMax:
+          invMSolidMax = float64(bInvMass[k])
+  if wSum <= 0.0: return T(0)
+  let jTot = evalFcCavitationImpulseBudget(iAc, T(rMinEff), aEff, invMFluid, T(invMSolidMax), etaAcoustic, eAvail)
+  if jTot <= T(0): return T(0)
+  for k in 0 ..< nb:
+    let dx = float64(bPos[k].x) - float64(fluidPos.x)
+    let dy = float64(bPos[k].y) - float64(fluidPos.y)
+    let dz = float64(bPos[k].z) - float64(fluidPos.z)
+    let r2 = dx * dx + dy * dy + dz * dz
+    if r2 < float64(h2) and r2 > 1e-24:
+      let dLen = sqrt(r2)
+      let rEff = max(dLen, float64(rFloor))
+      let wb = max(float64(bPsi[k]), 0.0) / rEff
+      if wb > 0.0:
+        let scale = float64(jTot) * (wb / wSum) / dLen
+        let jv = FcVec3[T](x: T(dx * scale), y: T(dy * scale), z: T(dz * scale))
+        outBoundaryImps[k] = jv
+        outFluidImp = FcVec3[T](x: outFluidImp.x - jv.x, y: outFluidImp.y - jv.y, z: outFluidImp.z - jv.z)
+  jTot

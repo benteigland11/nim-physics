@@ -422,3 +422,34 @@ suite "v1.6.0 Anisotropic Porous Media, Deformable K(J) & Frictional Heating":
     check buildSpecularHottelExchangeZeroAlloc(areas, eps, rhoS, symSs, [0.1, 0.1, 0.0], [0.0, 0.0, 0.0], 3, 1,
       outW, outWa, outSG, outGG, outGA, outSelf, sc)
     check outW[2] == 0.0 and outSelf[2] == 0.0
+
+  test "Slice 31: Multi-species NCG Colburn-Hougen, Henry partition, RP/KM cavitation & Schnerr-Sauer":
+    var ncg = defaultNcgWaterAir[float64]()
+    ncg.enabled = true
+    let pSat100 = evalPSat(ncg, 373.15)
+    check abs(evalTSat(ncg, pSat100) - 373.15) < 1e-12
+    let tDew0 = evalDewPoint(ncg, 101325.0, 0.0)
+    let tDew10 = evalDewPoint(ncg, 101325.0, 0.10)
+    check tDew10 < tDew0
+    let ch = evalColburnHougenExact(ncg, 101325.0, 353.15, 0.05, 5000.0, 10.0)
+    check ch.iters <= 5 and ch.hEff > 0.0 and ch.hEff < 5000.0 and ch.tInt > 353.15 and ch.tInt < ch.tDew
+    let hp = evalHenryPartition(ncg, 101325.0, 298.15, 5e-5, 0.0)
+    check abs(hp.fDiss + hp.fFree - 5e-5) < 1e-15 and hp.wEq > 1e-5 and hp.wEq < 4e-5
+    var vp = defaultVaporPlume[float64]()
+    vp.enableCondensation = true
+    let gPure = evalRanzMarshallCondConductance(vp, 0.05, 0.0, 8e-6, 8e-6, 0.1)
+    var ncgOff = defaultNcgWaterAir[float64]()
+    check evalPairCondConductance(vp, ncgOff, 0.05, 0.0, 0.05, 0.0, 373.15, 353.15, 8e-6, 8e-6, 0.1) == gPure
+    let gSup = evalPairCondConductance(vp, ncg, 0.05, 0.0, 0.05, 0.0, 373.15, 353.15, 8e-6, 8e-6, 0.1)
+    check gSup > 0.0 and gSup < gPure
+    var cav = defaultCavitationWater[float64]()
+    cav.enabled = true
+    cav.uRef = 10.0
+    let pStag = evalLocalFluidPressure(cav, 0.0, 8e-6, 1e-3, RheoVec3[float64](x: 0.0, y: 0.0, z: 0.0), RheoVec3[float64](x: 0.0, y: 0.0, z: 0.0))
+    let pSuc = evalLocalFluidPressure(cav, 0.0, 8e-6, 1e-3, RheoVec3[float64](x: 15.0, y: 0.0, z: 0.0), RheoVec3[float64](x: 0.0, y: 0.0, z: 0.0))
+    check abs(pStag - cav.pRef) < 1e-9 and pSuc < cav.pRef
+    let st0 = BubbleState[float64](r: 1e-3, rDot: 0.0, r0: 1e-3, pGas0: 100.0)
+    let res = stepBubbleAdaptiveRk4(cav, st0, 101325.0, 2338.0, 1e-4)
+    check res.state.r < 1e-3 and res.substeps > 0
+    let ss = stepSchnerrSauerLogistic(cav, 0.0, 500.0, 2338.0, 1e-4, 1e-3)
+    check ss.fv > 0.0 and ss.fv <= 1.0 and ss.alphaV > 0.0 and ss.alphaV <= 1.0

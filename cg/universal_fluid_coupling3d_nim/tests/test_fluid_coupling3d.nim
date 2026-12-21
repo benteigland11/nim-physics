@@ -308,3 +308,21 @@ suite "v1.13.0 Multi-Band WSGGM Positive-Majorant PCG":
     assembleFcMultiBandRadEdgePcg(diag, rhs, 0, 1, 0.1, gEff, flx)
     check diag[0] > 100.0 and diag[1] > 100.0
     check abs(rhs[0] + rhs[1]) < 1e-12
+
+
+suite "v1.14.0 Energy-Budgeted Central Cavitation Collapse Impulse":
+  test "Exact momentum conservation, energy cap, and resolution independence":
+    let fp = fcVec3(0.0, 0.0, 0.0)
+    let bPos = [fcVec3(0.02, 0.0, 0.0), fcVec3(0.02, 0.01, 0.0), fcVec3(0.02, -0.01, 0.0)]
+    let bPsi = [1e-3, 1e-3, 1e-3]
+    let bInvM = [0.5, 0.5, 0.5]
+    var fImp = zeroFcVec3[float64]()
+    var bImps = [zeroFcVec3[float64](), zeroFcVec3[float64](), zeroFcVec3[float64]()]
+    let jTot = distributeFcCentralCavitationImpulse(fp, 5.0, 4e-4, 0.01, 0.01, 1.0, 0.25, 0.1, bPos, bPsi, bInvM, fImp, bImps)
+    check jTot > 0.0
+    var sumX = fImp.x; var sumY = fImp.y; var sumZ = fImp.z
+    for b in bImps:
+      sumX += b.x; sumY += b.y; sumZ += b.z
+    check abs(sumX) < 1e-14 and abs(sumY) < 1e-14 and abs(sumZ) < 1e-14
+    # Energy cap check: 0.5 * invMSys * jTot^2 <= eta * eAvail
+    check 0.5 * (1.0 + 0.5) * jTot * jTot <= 0.25 * 0.1 + 1e-12

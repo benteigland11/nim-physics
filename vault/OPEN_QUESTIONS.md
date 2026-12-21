@@ -917,3 +917,12 @@ Recorded in `100-slice25-build-results.md`:
 
 ### Next: Cycle 123 (Slot 3 — Build Slice 31)
 - Implement frozen Slice 31 spec (`123-slice31-preflight.md`) across `rheology.nim`, `pbf_solver.nim`, `multiphysics_world.nim`, and `tests/test_slice31_ncg_cavitation.nim`, verify full `nimble test` (32/32 suites, ARC & ORC, SSE2 & AVX2, `S==T1==T4==T8`), and upgrade/validate/check in Cartograph widgets `universal-rheology3d-nim` v1.12.0, `universal-pbf-fluid3d-nim` v1.13.0, and `universal-fluid-coupling3d-nim` v1.14.0.
+
+## Done: Cycle 123 (Slot 3 — Build Slice 31) — Unified Multi-Species NCG + Pressure-Driven Cavitation (`124-slice31-build-results.md`)
+
+- Implemented frozen Build Slice 31 spec across `src/nim_physics/fluid/{rheology,pbf_solver,multiphysics_world}.nim` and `tests/test_slice31_ncg_cavitation.nim`.
+- Verified **32/32 test suites passing (`576 [OK]`, `0 [FAILED]`)**, plus all 12 Slice 31 gates (`NCG-1..4`, `CAV-1..5`, `REG-1`, `ALLOC-1`, `DET-1`) across `f64` & `f32`, `ARC SSE2`, `ARC AVX2`, and `ORC SSE2` with `(allocCount: 0, deallocCount: 0)` steady-state allocations and bitwise-exact `S==T1==T4==T8` hashes (`0x121832AFF85D49F5` f64 / `0xBCEEF4688CCB164E` f32).
+- Upgraded, validated, and checked in Cartograph widgets `universal-rheology3d-nim` (v1.12.0), `universal-pbf-fluid3d-nim` (v1.13.0), and `universal-fluid-coupling3d-nim` (v1.14.0).
+
+### Next: Cycle 124 (Slot 0 — Build Slice 32 Research Part A)
+- Pick next research track from open questions: Soot & Particle-Cloud Spectral Coupling (WSGGM + gray soot volume fraction), Rough-Specular (GGX / Beckmann) Radiative Reflection, or Cavitation Erosion & Acoustic Far-Field Probes.

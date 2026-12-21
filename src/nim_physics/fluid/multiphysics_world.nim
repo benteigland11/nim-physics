@@ -4270,6 +4270,11 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   let hasFluidRad = c.cfg.enableSolidThermalCoupling and c.fluidRadActive
   let hasBoiling = nfRaw > 0 and f.hasActiveBoiling()
   let hasCond = nfRaw > 0 and f.hasActiveCondensation()
+  let ncgActive = nfRaw > 0 and f.hasActiveNcg()
+  if ncgActive and f.gasFrac.len != nfRaw:
+    let oldN = f.gasFrac.len
+    f.gasFrac.setLen(nfRaw)
+    for i in oldN ..< nfRaw: f.gasFrac[i] = T(0)
   let hasVaporOpt = nfRaw > 0 and f.hasActiveVaporOptical()
   let hasP1Coupled = nfRaw > 0 and (f.hasActiveP1Diffusion() or hasVaporOpt)
   let hasSolidRad = (c.cfg.enableSolidThermalCoupling and c.hasAnySolidRadiation()) or hasFluidRad
@@ -4757,7 +4762,12 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
                   gij += vi * vj * clearyConductance(ki, kj) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
                 if hasCond and vpI.enableCondensation:
                   let uRel = if i < f.vel.len and j < f.vel.len: length(f.vel[i] - f.vel[j]) else: T(0)
-                  gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
+                  if ncgActive and i < f.gasFrac.len and j < f.gasFrac.len:
+                    let ncgI = if f.isMultiphase: f.phases[int(f.phaseId[i])].ncg else: f.cfg.ncg
+                    gij += evalPairCondConductance(vpI, ncgI, fvI, fvJ, f.gasFrac[i], f.gasFrac[j],
+                      f.scratch.thermTStar[i], f.scratch.thermTStar[j], vi, vj, uRel)
+                  else:
+                    gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
                 let dtG = subDt * gij
                 dAcc += dtG
                 bAcc -= dtG * (ti - f.scratch.thermTStar[j])
@@ -5075,7 +5085,12 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
                     gij += vi * vj * clearyConductance(ki, kj) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
                   if hasCond and vpI.enableCondensation:
                     let uRel = if i < f.vel.len and j < f.vel.len: length(f.vel[i] - f.vel[j]) else: T(0)
-                    gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
+                    if ncgActive and i < f.gasFrac.len and j < f.gasFrac.len:
+                      let ncgI = if f.isMultiphase: f.phases[int(f.phaseId[i])].ncg else: f.cfg.ncg
+                      gij += evalPairCondConductance(vpI, ncgI, fvI, fvJ, f.gasFrac[i], f.gasFrac[j],
+                        f.scratch.thermTStar[i], f.scratch.thermTStar[j], vi, vj, uRel)
+                    else:
+                      gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
                   ax += subDt * gij * (ui - f.scratch.thermP[j])
           if useSlab:
             let cnt = int(f.scratch.ffSlab.counts[i])
@@ -5396,7 +5411,12 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
                 gij += vi * vj * clearyConductance(ki, kj) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
               if hasCond and vpI.enableCondensation:
                 let uRel = if i < f.vel.len and j < f.vel.len: length(f.vel[i] - f.vel[j]) else: T(0)
-                gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
+                if ncgActive and i < f.gasFrac.len and j < f.gasFrac.len:
+                  let ncgI = if f.isMultiphase: f.phases[int(f.phaseId[i])].ncg else: f.cfg.ncg
+                  gij += evalPairCondConductance(vpI, ncgI, fvI, fvJ, f.gasFrac[i], f.gasFrac[j],
+                    f.scratch.thermTStar[i], f.scratch.thermTStar[j], vi, vj, uRel)
+                else:
+                  gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
               qOut += subDt * gij * (ti - f.scratch.thermTStar[j])
       if useSlab:
         let cnt = int(f.scratch.ffSlab.counts[i])
@@ -6388,6 +6408,145 @@ proc mpSoftRigidPairFrictionCb[T: SomeFloat](
     )
   min(softMu, rigidMu)
 
+proc applyCoupledCavitationImpulse*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  f: var PbfFluidSystem[T];
+  w: var PhysicsWorld[T];
+  softs: var openArray[SoftBody[T]];
+  arts: var openArray[Articulation[T]];
+  dbCount: int;
+  useSlab: bool;
+) =
+  ## Slice 31: resolution-independent, energy-budgeted central cavitation collapse impulse
+  ## coupling (Trap 6). For each cavitating fluid particle i with telescoping acoustic impulse
+  ## `cavAcImpulse[i] > 0`, Pass 1 sums weights w_b = psi_b / r_eff over nearby dynamic boundary
+  ## samples b and finds r_min_eff; the total impulse J_tot = (I_ac / r_min_eff) * A_eff is capped
+  ## by J_cap = sqrt(2 * eta_ac * E_avail / invM_sys). Pass 2 distributes (w_b / W_sum) * J_tot
+  ## equally and oppositely (central) to fluid particle i and boundary sample b, accumulating
+  ## rigid/articulated reactions into c.rLinImp / c.rAngImp / c.artLinkImp for the canonical
+  ## end-of-substep flush (after pre-flushing nothing: pending impulses are preserved).
+  ## Canonical ascending-i / neighbor order keeps S == T1 == T4 == T8 bitwise determinism.
+  let nf = f.pos.len
+  if nf == 0 or dbCount <= 0 or not f.hasActiveCavitation():
+    return
+  if f.cavAcImpulse.len != nf or f.cavEAvail.len != nf:
+    return
+  let h2 = f.kernel.h2
+  let sp = f.cfg.particleSpacing
+  let aEff = sp * sp
+  let slabOk = useSlab and c.dbSlab.active and c.dbSlab.counts.len >= nf
+  let csrOk = (not slabOk) and f.scratch.dbOff.len == nf + 1
+  if not (slabOk or csrOk):
+    return
+
+  for i in 0 ..< nf:
+    let iAc = f.cavAcImpulse[i]
+    if iAc <= T(0):
+      continue
+    let cav = if f.isMultiphase and f.phases.len > 0 and f.phaseId.len == nf:
+        f.phases[int(f.phaseId[i])].cavitation
+      else:
+        f.cfg.cavitation
+    if not cav.enabled:
+      continue
+    let xi = f.pos[i]
+    let rI = if f.bubbleR.len == nf: f.bubbleR[i] else: T(0)
+    let rFloor = max(rI, cav.rStandoffMin)
+
+    # Pass 1: weights
+    var wSum = T(0)
+    var rMinEff = T(1e30)
+    var invMSolid = T(0)
+    template pass1(bIdx: int32) =
+      let b = int(bIdx)
+      let d = c.dbPos[b] - xi
+      let r2 = lengthSq(d)
+      if r2 < h2 and r2 > T(1e-24):
+        let kind = c.dbKind[b]
+        let own = int(c.dbOwnerIdx[b])
+        var dyn = true
+        if kind == MpKindRigid:
+          dyn = c.rViews[own].isDyn
+        if dyn:
+          let rEff = max(sqrt(r2), rFloor)
+          let wb = max(c.dbPsi[b], T(0)) / rEff
+          if wb > T(0):
+            wSum += wb
+            if rEff < rMinEff: rMinEff = rEff
+            if kind == MpKindRigid:
+              invMSolid = max(invMSolid, c.rViews[own].invMass)
+    if slabOk:
+      let dCnt = int(c.dbSlab.counts[i])
+      let dBase = i * int(c.dbSlab.maxSlab)
+      let dLim = min(dCnt, int(c.dbSlab.maxSlab))
+      for dk in 0 ..< dLim: pass1(c.dbSlab.slab[dBase + dk])
+      if c.dbSlab.hasOverflow and dCnt > int(c.dbSlab.maxSlab):
+        for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): pass1(c.dbSlab.ovIdx[e])
+    else:
+      for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): pass1(f.scratch.dbIdx[e])
+    if wSum <= T(0):
+      continue
+
+    let invMi = if f.isMultiphase and f.pInvMass.len == nf: f.pInvMass[i] else: f.invParticleMass
+    var jTot = (iAc / max(rMinEff, T(1e-12))) * aEff
+    let invMSys = invMi + invMSolid
+    let eAv = max(f.cavEAvail[i], T(0))
+    if invMSys > T(0):
+      let jCap = sqrt(max(T(0), T(2) * cav.etaAcoustic * eAv / invMSys))
+      if jTot > jCap: jTot = jCap
+    if jTot <= T(0):
+      continue
+
+    # Pass 2: distribute
+    template pass2(bIdx: int32) =
+      let b = int(bIdx)
+      let xb = c.dbPos[b]
+      let d = xb - xi
+      let r2 = lengthSq(d)
+      if r2 < h2 and r2 > T(1e-24):
+        let kind = c.dbKind[b]
+        let own = int(c.dbOwnerIdx[b])
+        let sub = int(c.dbSubIdx[b])
+        var dyn = true
+        if kind == MpKindRigid:
+          dyn = c.rViews[own].isDyn
+        if dyn:
+          let dLen = sqrt(r2)
+          let rEff = max(dLen, rFloor)
+          let wb = max(c.dbPsi[b], T(0)) / rEff
+          if wb > T(0):
+            let frac = wb / wSum
+            let jVec = d * (jTot * frac / dLen)   # directed fluid -> boundary
+            # solid receives +jVec (pushed away), fluid receives -jVec
+            f.vel[i] = f.vel[i] - jVec * invMi
+            if kind == MpKindRigid:
+              let dIdx = int(c.rDenseIdx[own])
+              w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + jVec * w.arena.sims[dIdx].invMass
+              w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel +
+                w.arena.sims[dIdx].invInertiaWorld * cross(xb - w.arena.sims[dIdx].pos, jVec)
+              w.wakeBody(c.rigidBinds[own].handle)
+            elif kind == MpKindSoft:
+              let tv = c.softBinds[own].triVerts[sub]
+              let bw = c.softBinds[own].baryWeights[sub]
+              for k in 0 ..< 3:
+                let vIdx = tv[k]
+                let wv = softs[own].invMass[vIdx]
+                if wv > T(0) and bw[k] > T(0):
+                  softs[own].vel[vIdx] = softs[own].vel[vIdx] + jVec * (bw[k] * wv)
+            else:
+              let xW = arts[own].xWorld[sub]
+              arts[own].applyImpulseFullTree(sub, worldPointWrenchInLink(xW, xb, jVec))
+    if slabOk:
+      let dCnt = int(c.dbSlab.counts[i])
+      let dBase = i * int(c.dbSlab.maxSlab)
+      let dLim = min(dCnt, int(c.dbSlab.maxSlab))
+      for dk in 0 ..< dLim: pass2(c.dbSlab.slab[dBase + dk])
+      if c.dbSlab.hasOverflow and dCnt > int(c.dbSlab.maxSlab):
+        for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): pass2(c.dbSlab.ovIdx[e])
+    else:
+      for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): pass2(f.scratch.dbIdx[e])
+    f.cavAcImpulse[i] = T(0)
+
 proc stepMultiPhysicsImpl[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
   f: var PbfFluidSystem[T];
@@ -7071,6 +7230,14 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
     else:
       f.lastThermalIters = 0
       c.lastCoupledThermalIters = 0
+    # Slice 31: multi-species NCG diffusion & pressure-driven cavitation (no-op when disabled)
+    if nf > 0 and f.hasActiveNcg():
+      f.lastSpeciesIters = applySpeciesDiffusionImplicitPcg(f, subDt, useSlab, pool)
+    if nf > 0 and f.hasActiveCavitation():
+      applyCavitationSubstep(f, subDt, zeroVec3[T](), pool)
+    else:
+      f.lastThermalIters = 0
+      c.lastCoupledThermalIters = 0
     if nf > 0 and f.hasActiveDarcy():
       f.updateDarcyAlpha()
     if nf > 0 and (useMar or useInt):
@@ -7263,6 +7430,10 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
           let ds = f.scratch.dbOff[i]; let de = f.scratch.dbOff[i + 1]
           for e in ds ..< de: processDbBoundary(f.scratch.dbIdx[e])
         f.vel[i] = f.vel[i] + dvi
+
+    # 8b. Slice 31: central energy-budgeted cavitation collapse impulse onto dynamic boundaries
+    if nf > 0 and dbCount > 0 and f.hasActiveCavitation():
+      applyCoupledCavitationImpulse(c, f, w, softs, arts, dbCount, useSlab)
 
     # 9. Apply accumulated rigid & articulation impulses
     for r in 0 ..< nr:

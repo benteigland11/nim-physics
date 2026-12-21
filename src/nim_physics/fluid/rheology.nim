@@ -3256,3 +3256,441 @@ proc buildSpecularHottelExchangeZeroAlloc*[T: SomeFloat](
         s += sgVal * sc.rSqrt[k] * sc.sol[k]
     outGA[z] = T(max(0.0, s))
   true
+
+# ==============================================================================
+# Slice 31: Multi-Species NCG Condensation Suppression (Clausius-Clapeyron / NIST
+# Antoine, Dalton dew point, Colburn-Hougen, Sander Henry partition) & Pressure-
+# Driven Cavitation (Rayleigh-Plesset / Keller-Miksis RK4, Schnerr-Sauer logistic)
+# ==============================================================================
+
+const
+  RuGas* = 8.31446261815324'f64  ## Universal gas constant J/(mol*K)
+  TStdHenry* = 298.15'f64        ## Standard Henry's law reference temperature (K)
+  TorrToPa* = 133.322387415'f64  ## Exact mmHg/Torr -> Pa
+  RayleighCoeff* = 0.9146813946'f64 ## Gamma(5/6)*Gamma(1/2)/(sqrt(6)*Gamma(4/3))
+
+type
+  SatCurveKind* = enum
+    sckClausiusClapeyron
+    sckAntoineWater
+
+  NcgMixtureDef*[T: SomeFloat] = object
+    enabled*: bool
+    satKind*: SatCurveKind
+    pRef*: T            ## Reference pressure (Pa), default 101325
+    tRef*: T            ## Reference boiling temp at pRef (K), default 373.15
+    hFg*: T             ## Latent heat of vaporization (J/kg), default 2.257e6
+    molarMassVapor*: T  ## M_v (kg/mol), default 0.01801528 (H2O)
+    molarMassGas*: T    ## M_g (kg/mol), default 0.02897 (dry air)
+    diffusivityRef*: T  ## Binary D_vg at (pRef, tRef) (m^2/s), default 2.6e-5
+    gasCondK*: T        ## NCG thermal conductivity k_g (W/(m*K)), default 0.028
+    prandtlGas*: T      ## Gas Prandtl number, default 0.71
+    schmidtGas*: T      ## Gas Schmidt number, default 0.60
+    henryH0*: T         ## Sander (2023) H^ominus at 298.15 K (mol/(m^3*Pa)), default 7.60e-6 (air)
+    henryDsolHR*: T     ## -Delta_sol H / R (K), default 1400 (air)
+    speciesDiffusivity*: T ## PBF species diffusion D (m^2/s), default 1e-4
+    liquidDensity*: T   ## Reference liquid density rho_l (kg/m^3), default 998.2
+
+  BubbleModelKind* = enum
+    bmkRayleighPlesset
+    bmkKellerMiksis
+
+  CavitationDef*[T: SomeFloat] = object
+    enabled*: bool
+    bubbleModel*: BubbleModelKind
+    pRef*: T            ## Ambient/reference pressure P_ref (Pa), default 101325
+    pMin*: T            ## Lower pressure clamp P_min (Pa), default 100
+    uRef*: T            ## Freestream reference speed U_ref (m/s) for suction Bernoulli
+    betaDyn*: T         ## Suction Bernoulli scaling (default 1.0; 0 disables Bernoulli branch)
+    rhoL*: T            ## Liquid density (kg/m^3), default 998.2
+    rhoV*: T            ## Vapor density (kg/m^3), default 0.023
+    muL*: T             ## Liquid dynamic viscosity (Pa*s), default 1.002e-3
+    sigmaSurf*: T       ## Surface tension (N/m), default 0.0728
+    soundSpeedL*: T     ## Liquid speed of sound c_l (m/s), default 1482.0
+    gammaGas*: T        ## Polytropic gas exponent gamma, default 1.4
+    nBubblesPerM3*: T   ## Schnerr-Sauer bubble number density n0 (1/m^3), default 1e11
+    alphaNucMin*: T     ## Minimum nucleation void fraction, default 5e-4
+    rMinRatio*: T       ## Minimum R/R0 clamp, default 1e-3
+    cflBubble*: T       ## Adaptive RK4 CFL factor, default 0.05
+    maxSubsteps*: int   ## Max RK4 internal substeps per outer dt, default 2048
+    etaAcoustic*: T     ## Max fraction of collapse PV work converted to solid KE, default 0.25
+    rStandoffMin*: T    ## Minimum acoustic standoff distance r_min (m), default 0.005
+
+  BubbleState*[T: SomeFloat] = object
+    r*: T
+    rDot*: T
+    r0*: T
+    pGas0*: T
+
+  BubbleStepResult*[T: SomeFloat] = object
+    state*: BubbleState[T]
+    rMin*: T
+    pMax*: T
+    acImpulse*: T       ## Telescoping sum max(0, rho_l * Delta(R^2 * Rdot)) [Pa*m*s]
+    eAvail*: T          ## Available collapse PV work [J]
+    substeps*: int
+
+func defaultNcgWaterAir*[T: SomeFloat](): NcgMixtureDef[T] =
+  NcgMixtureDef[T](
+    enabled: false,
+    satKind: sckAntoineWater,
+    pRef: T(101325.0),
+    tRef: T(373.15),
+    hFg: T(2.257e6),
+    molarMassVapor: T(0.01801528),
+    molarMassGas: T(0.02897),
+    diffusivityRef: T(2.6e-5),
+    gasCondK: T(0.028),
+    prandtlGas: T(0.71),
+    schmidtGas: T(0.60),
+    henryH0: T(7.60e-6),
+    henryDsolHR: T(1400.0),
+    speciesDiffusivity: T(1e-4),
+    liquidDensity: T(998.2),
+  )
+
+func defaultCavitationWater*[T: SomeFloat](): CavitationDef[T] =
+  CavitationDef[T](
+    enabled: false,
+    bubbleModel: bmkKellerMiksis,
+    pRef: T(101325.0),
+    pMin: T(100.0),
+    uRef: T(0.0),
+    betaDyn: T(1.0),
+    rhoL: T(998.2),
+    rhoV: T(0.023),
+    muL: T(1.002e-3),
+    sigmaSurf: T(0.0728),
+    soundSpeedL: T(1482.0),
+    gammaGas: T(1.4),
+    nBubblesPerM3: T(1e11),
+    alphaNucMin: T(5e-4),
+    rMinRatio: T(1e-3),
+    cflBubble: T(0.02),
+    maxSubsteps: 2048,
+    etaAcoustic: T(0.25),
+    rStandoffMin: T(0.005),
+  )
+
+# ---------------------------------------------------------------------------
+# 1. NCG Saturation, Dalton Dew Point, Colburn-Hougen & Henry's Law (f64 core)
+# ---------------------------------------------------------------------------
+
+func evalPSatF64(kind: SatCurveKind; pRef, tRef, hFg, mv, tempK: float64): tuple[pSat, dpDt: float64] {.inline.} =
+  let tc = max(tempK, 200.0)
+  if kind == sckAntoineWater:
+    # NIST Antoine for water (1-100 C, Bridgeman & Aldrich 1964):
+    # log10(P_mmHg) = 8.07131 - 1730.63 / (T_C + 233.426) = 8.07131 - 1730.63 / (T_K - 39.724)
+    let denom = max(tc - 39.724, 1.0)
+    let log10P = 8.07131 - 1730.63 / denom
+    let pSat = pow(10.0, log10P) * TorrToPa
+    let dpDt = pSat * ln(10.0) * 1730.63 / (denom * denom)
+    (pSat, dpDt)
+  else:
+    let coeff = (hFg * mv) / RuGas
+    let pSat = pRef * exp(coeff * (1.0 / tRef - 1.0 / tc))
+    let dpDt = pSat * coeff / (tc * tc)
+    (pSat, dpDt)
+
+func evalTSatF64(kind: SatCurveKind; pRef, tRef, hFg, mv, pPa: float64): float64 {.inline.} =
+  let p = max(pPa, 1.0)
+  if kind == sckAntoineWater:
+    let log10P = log10(p / TorrToPa)
+    39.724 + 1730.63 / max(8.07131 - log10P, 1e-6)
+  else:
+    let coeff = (hFg * mv) / RuGas
+    1.0 / max(1.0 / tRef - ln(p / pRef) / coeff, 1e-9)
+
+func evalPSat*[T: SomeFloat](m: NcgMixtureDef[T]; tempK: T): T {.inline.} =
+  T(evalPSatF64(m.satKind, float64(m.pRef), float64(m.tRef), float64(m.hFg), float64(m.molarMassVapor), float64(tempK)).pSat)
+
+func evalTSat*[T: SomeFloat](m: NcgMixtureDef[T]; pPa: T): T {.inline.} =
+  T(evalTSatF64(m.satKind, float64(m.pRef), float64(m.tRef), float64(m.hFg), float64(m.molarMassVapor), float64(pPa)))
+
+func evalNcgMoleFrac*[T: SomeFloat](m: NcgMixtureDef[T]; wGas: T): T {.inline.} =
+  let wg = clamp(float64(wGas), 0.0, 1.0)
+  let ng = wg / float64(m.molarMassGas)
+  let nv = (1.0 - wg) / float64(m.molarMassVapor)
+  T(ng / max(ng + nv, 1e-30))
+
+func evalDewPoint*[T: SomeFloat](m: NcgMixtureDef[T]; pTot, wGas: T): T {.inline.} =
+  let yg = float64(evalNcgMoleFrac(m, wGas))
+  let pv = max(1.0, (1.0 - yg) * float64(pTot))
+  T(evalTSatF64(m.satKind, float64(m.pRef), float64(m.tRef), float64(m.hFg), float64(m.molarMassVapor), pv))
+
+func evalColburnHougenExact*[T: SomeFloat](
+  m: NcgMixtureDef[T];
+  pTot, tWall, wGas, hPure, shOverL: T;
+): tuple[hEff, tInt, tDew: T, iters: int] =
+  ## Analytical-Newton bracketed Colburn-Hougen (1934) interfacial balance in f64.
+  let p = max(float64(pTot), 1.0)
+  let tw = float64(tWall)
+  let hp = max(float64(hPure), 0.0)
+  let sh = max(float64(shOverL), 0.0)
+  let wg = clamp(float64(wGas), 0.0, 1.0)
+  let ygB = float64(evalNcgMoleFrac(m, T(wg)))
+  let yvB = max(0.0, 1.0 - ygB)
+  let tDew =
+    if yvB <= 1e-12: 200.0
+    else: evalTSatF64(m.satKind, float64(m.pRef), float64(m.tRef), float64(m.hFg), float64(m.molarMassVapor), yvB * p)
+
+  if wg <= 1e-12:
+    if tw >= tDew: return (T(0), T(tw), T(tDew), 0)
+    return (T(hp), T(tDew), T(tDew), 0)
+  if tw >= tDew or hp <= 0.0 or sh <= 0.0:
+    return (T(0), T(tw), T(tDew), 0)
+
+  let hConv = sh * float64(m.gasCondK) * pow(float64(m.prandtlGas) / max(float64(m.schmidtGas), 1e-6), 1.0 / 3.0)
+  let mv = float64(m.molarMassVapor)
+  let hfg = float64(m.hFg)
+  let pRef = float64(m.pRef)
+  let tRef = float64(m.tRef)
+  let dRef = float64(m.diffusivityRef)
+
+  var lo = tw
+  var hi = tDew
+  var ti = 0.5 * (lo + hi)
+  var iters = 0
+  for it in 1 .. 16:
+    iters = it
+    let tAvg = 0.5 * (ti + tDew)
+    let dvg = dRef * (pRef / p) * pow(tAvg / tRef, 1.75)
+    let (ps, dps) = evalPSatF64(m.satKind, pRef, tRef, hfg, mv, ti)
+    let yvi = min(ps / p, 1.0 - 1e-12)
+    let ygi = max(1.0 - yvi, 1e-12)
+    let ratio = max(ygi / max(ygB, 1e-12), 1.0)
+    let pref = (p / (RuGas * tAvg)) * sh * dvg * mv * hfg
+    let qCond = pref * ln(ratio)
+    let qGas = hConv * (tDew - ti) + qCond
+    let r = hp * (ti - tw) - qGas
+    let scale = max(1.0, abs(hp * (tDew - tw)))
+    if abs(r) <= 1e-10 * scale:
+      break
+    if r < 0.0: lo = ti else: hi = ti
+    let dYgiDt = -dps / p
+    let dQcondDt = pref * (dYgiDt / ygi)
+    let dr = hp + hConv - dQcondDt
+    var nextT = if dr > 1e-12: ti - r / dr else: 0.5 * (lo + hi)
+    if nextT <= lo or nextT >= hi:
+      nextT = 0.5 * (lo + hi)
+    ti = nextT
+    if (hi - lo) <= 1e-11 * max(1.0, abs(ti)):
+      break
+
+  let hEff = hp * (ti - tw) / max(tDew - tw, 1e-12)
+  (T(max(0.0, hEff)), T(ti), T(tDew), iters)
+
+func evalHenryPartition*[T: SomeFloat](
+  m: NcgMixtureDef[T];
+  pTot, tempK, fGasTot, fVapor: T;
+): tuple[wEq, fDiss, fFree: T] =
+  ## Sander (2023) van 't Hoff Henry's law equilibrium & two-phase dissolved/free split.
+  let p = max(float64(pTot), 1.0)
+  let tc = max(float64(tempK), 200.0)
+  let fg = clamp(float64(fGasTot), 0.0, 1.0)
+  let fv = clamp(float64(fVapor), 0.0, 1.0)
+  let hT = float64(m.henryH0) * exp(float64(m.henryDsolHR) * (1.0 / tc - 1.0 / TStdHenry))
+  let wEqFull = hT * p * float64(m.molarMassGas) / max(float64(m.liquidDensity), 1.0)
+  if fv <= 1e-12:
+    let fDiss = min(fg, wEqFull)
+    return (T(wEqFull), T(fDiss), T(max(0.0, fg - fDiss)))
+  if fg <= 1e-15 or fv >= 1.0 - 1e-12:
+    return (T(wEqFull), T(0.0), T(fg))
+  # Monotone root: fFree + (1 - fv) * wEqFull * yg(fFree) = fg
+  let mv = float64(m.molarMassVapor)
+  let mg = float64(m.molarMassGas)
+  let liqW = (1.0 - fv) * wEqFull
+  var lo = 0.0
+  var hi = fg
+  for _ in 0 ..< 50:
+    let mid = 0.5 * (lo + hi)
+    let ng = mid / mg
+    let nv = fv / mv
+    let yg = ng / max(ng + nv, 1e-30)
+    let val = mid + liqW * yg
+    if val < fg: lo = mid else: hi = mid
+    if hi - lo <= 1e-15 * max(1.0, fg): break
+  let fFree = 0.5 * (lo + hi)
+  let fDiss = max(0.0, fg - fFree)
+  (T(wEqFull), T(fDiss), T(fFree))
+
+func evalPairCondConductance*[T: SomeFloat](
+  vp: VaporPlumeDef[T];
+  ncg: NcgMixtureDef[T];
+  fvI, fvJ, fgI, fgJ, tI, tJ, volI, volJ, uRelMag: T;
+): T {.inline.} =
+  ## Unified condensation conductance for all 5 PBF/multiphysics call sites (Trap 1).
+  let gPure = evalRanzMarshallCondConductance(vp, fvI, fvJ, volI, volJ, uRelMag)
+  if (not ncg.enabled) or gPure <= T(0):
+    return gPure
+  let fvMax = max(fvI, fvJ)
+  if fvMax <= T(1e-8): return T(0)
+  let wgPair =
+    if fvI > fvJ: fgI / max(fvI + fgI, T(1e-12))
+    elif fvJ > fvI: fgJ / max(fvJ + fgJ, T(1e-12))
+    else: max(fgI / max(fvI + fgI, T(1e-12)), fgJ / max(fvJ + fgJ, T(1e-12)))
+  if wgPair <= T(1e-12):
+    return gPure
+  let tCold = min(tI, tJ)
+  let tHot = max(tI, tJ)
+  let db = max(vp.bubbleDiameter, T(1e-5))
+  let reL = vp.rhoL * uRelMag * db / max(vp.muL, T(1e-9))
+  let muG = T(1.8e-5)  ## Gas-side dynamic viscosity (Pa*s); Trap 9: gas-side Re_g, never liquid Re_l
+  let reG = vp.rhoV * uRelMag * db / muG
+  let shOverL = (T(2) + T(0.6) * sqrt(max(reG, T(0))) * pow(max(ncg.schmidtGas, T(1e-6)), T(1.0 / 3.0))) / db
+  let prL = vp.muL * vp.cpL / max(vp.kL, T(1e-12))
+  let hPure = (T(2) + T(0.6) * sqrt(max(reL, T(0))) * pow(max(prL, T(1e-6)), T(1.0 / 3.0))) * vp.kL / db
+  let (hEff, _, tDew, _) = evalColburnHougenExact(ncg, ncg.pRef, tCold, wgPair, hPure, shOverL)
+  if hEff <= T(0) or tCold >= tDew:
+    return T(0)
+  let ratio = min(T(1), (tDew - tCold) / max(tHot - tCold, T(1e-6)))
+  gPure * (hEff / max(hPure, T(1e-12))) * ratio
+
+# ---------------------------------------------------------------------------
+# 2. Cavitation: Pressure Reconstruction, Rayleigh-Plesset/Keller-Miksis, Schnerr-Sauer
+# ---------------------------------------------------------------------------
+
+func evalLocalFluidPressure*[T: SomeFloat](
+  cav: CavitationDef[T];
+  lamI, vol0, subDt: T;
+  velI, uFrame: Vec3[T];
+): T {.inline.} =
+  ## Suction-clamped PBF + Bernoulli pressure reconstruction (zero stagnation double-counting).
+  let pPbf = if subDt > T(0) and vol0 > T(0): max(T(0), -lamI / (vol0 * subDt * subDt)) else: T(0)
+  let vRelSq = lengthSq(velI - uFrame)
+  let suction = cav.betaDyn * min(T(0), T(0.5) * cav.rhoL * (cav.uRef * cav.uRef - vRelSq))
+  max(cav.pMin, cav.pRef + pPbf + suction)
+
+func bubbleAccelF64(
+  model: BubbleModelKind;
+  r, rDot, r0, pGas0, pInf, pV, rhoL, muL, sigma, cL, gamma: float64;
+): tuple[rDDot, pInterior: float64] {.inline.} =
+  let rSafe = max(r, 1e-9)
+  let pGas = pGas0 * pow(r0 / rSafe, 3.0 * gamma)
+  let pB = pV + pGas - 2.0 * sigma / rSafe - 4.0 * muL * rDot / rSafe
+  if model == bmkRayleighPlesset:
+    let rDDot = ((pB - pInf) / rhoL - 1.5 * rDot * rDot) / rSafe
+    return (rDDot, pV + pGas)
+  # Keller-Miksis (1980) with implicit viscous dP_B/dt move to LHS
+  let ma = clamp(rDot / max(cL, 1.0), -0.85, 0.85)
+  let dPbNoAcc = (-3.0 * gamma * pGas + 2.0 * sigma / rSafe + 4.0 * muL * rDot / rSafe) * (rDot / rSafe)
+  let rhs = ((1.0 + ma) * (pB - pInf) + (rSafe / cL) * dPbNoAcc) / rhoL - 1.5 * (1.0 - ma / 3.0) * rDot * rDot
+  let denom = max((1.0 - ma) * rSafe + 4.0 * muL / (rhoL * cL), 1e-12)
+  (rhs / denom, pV + pGas)
+
+func stepBubbleAdaptiveRk4*[T: SomeFloat](
+  cav: CavitationDef[T];
+  st: BubbleState[T];
+  pInf, pV, dt: T;
+): BubbleStepResult[T] =
+  ## Adaptive-substep RK4 in float64 with exact telescoping acoustic collapse impulse.
+  var r = max(float64(st.r), 1e-9)
+  var rd = float64(st.rDot)
+  let r0 = max(float64(st.r0), 1e-9)
+  let pGas0 = max(float64(st.pGas0), 0.0)
+  let pInf64 = float64(pInf)
+  let pV64 = float64(pV)
+  let rhoL = max(float64(cav.rhoL), 1.0)
+  let muL = max(float64(cav.muL), 0.0)
+  let sigma = max(float64(cav.sigmaSurf), 0.0)
+  let cL = max(float64(cav.soundSpeedL), 10.0)
+  let gamma = float64(cav.gammaGas)
+  let rFloor = max(r0 * float64(cav.rMinRatio), 1e-9)
+  let cfl = clamp(float64(cav.cflBubble), 0.005, 0.25)
+
+  var rMin = r
+  var pMax = pV64 + pGas0 * pow(r0 / r, 3.0 * gamma)
+  var acImp = 0.0
+  var tRem = max(float64(dt), 0.0)
+  var sub = 0
+  let rStart = r
+
+  while tRem > 1e-15 and sub < cav.maxSubsteps:
+    inc sub
+    let (a1, pInt1) = bubbleAccelF64(cav.bubbleModel, r, rd, r0, pGas0, pInf64, pV64, rhoL, muL, sigma, cL, gamma)
+    if pInt1 > pMax: pMax = pInt1
+    let pGasCur = pGas0 * pow(r0 / r, 3.0 * gamma)
+    let pDiff = abs(pV64 + pGasCur - 2.0 * sigma / r - pInf64)
+    let vScale = max(abs(rd), sqrt(pDiff / rhoL) + 1e-6)
+    var h = min(tRem, cfl * r / vScale)
+    if abs(a1) > 1e-9:
+      h = min(h, cfl * sqrt(r / abs(a1)))
+    h = max(h, min(tRem, 1e-11))
+
+    # RK4
+    let r2 = max(rFloor, r + 0.5 * h * rd)
+    let rd2 = rd + 0.5 * h * a1
+    let (a2, _) = bubbleAccelF64(cav.bubbleModel, r2, rd2, r0, pGas0, pInf64, pV64, rhoL, muL, sigma, cL, gamma)
+
+    let r3 = max(rFloor, r + 0.5 * h * rd2)
+    let rd3 = rd + 0.5 * h * a2
+    let (a3, _) = bubbleAccelF64(cav.bubbleModel, r3, rd3, r0, pGas0, pInf64, pV64, rhoL, muL, sigma, cL, gamma)
+
+    let r4 = max(rFloor, r + h * rd3)
+    let rd4 = rd + h * a3
+    let (a4, _) = bubbleAccelF64(cav.bubbleModel, r4, rd4, r0, pGas0, pInf64, pV64, rhoL, muL, sigma, cL, gamma)
+
+    let qPrev = r * r * rd
+    var rNext = r + (h / 6.0) * (rd + 2.0 * rd2 + 2.0 * rd3 + rd4)
+    var rdNext = rd + (h / 6.0) * (a1 + 2.0 * a2 + 2.0 * a3 + a4)
+    if rNext <= rFloor:
+      rNext = rFloor
+      if rdNext < 0.0: rdNext = 0.0
+    let qNext = rNext * rNext * rdNext
+    let dq = rhoL * (qNext - qPrev)
+    if dq > 0.0: acImp += dq
+
+    r = rNext
+    rd = rdNext
+    if r < rMin: rMin = r
+    let pInt = pV64 + pGas0 * pow(r0 / r, 3.0 * gamma)
+    if pInt > pMax: pMax = pInt
+    tRem -= h
+
+  let eAvail = (4.0 * PI / 3.0) * max(0.0, pInf64 - pV64) * max(0.0, rStart*rStart*rStart - rMin*rMin*rMin)
+  BubbleStepResult[T](
+    state: BubbleState[T](r: T(r), rDot: T(rd), r0: T(r0), pGas0: T(pGas0)),
+    rMin: T(rMin),
+    pMax: T(pMax),
+    acImpulse: T(acImp),
+    eAvail: T(eAvail),
+    substeps: sub,
+  )
+
+func stepSchnerrSauerLogistic*[T: SomeFloat](
+  cav: CavitationDef[T];
+  fvIn, pLocal, pV, alphaNucSeed, dt: T;
+): tuple[fv, alphaV: T] =
+  ## Exact 4-substep logistic Schnerr-Sauer (2001) propagator (no alpha_v=1 absorbing lockup).
+  let rhoL = float64(cav.rhoL)
+  let rhoV = float64(cav.rhoV)
+  let n0 = max(float64(cav.nBubblesPerM3), 1.0)
+  let pDiff = float64(pV) - float64(pLocal)
+  let aNuc = clamp(max(float64(cav.alphaNucMin), float64(alphaNucSeed)), 1e-9, 0.2)
+  let fNuc = (aNuc * rhoV) / (aNuc * rhoV + (1.0 - aNuc) * rhoL)
+  var fv = clamp(float64(fvIn), 0.0, 1.0)
+  if pDiff == 0.0 or dt <= T(0):
+    let av = (fv / rhoV) / max(fv / rhoV + (1.0 - fv) / rhoL, 1e-30)
+    return (T(fv), T(av))
+
+  let sgn = if pDiff > 0.0: 1.0 else: -1.0
+  let rDotAsymp = sgn * sqrt((2.0 / 3.0) * abs(pDiff) / rhoL)
+  let hSub = float64(dt) * 0.25
+  for _ in 0 ..< 4:
+    let fWork =
+      if pDiff > 0.0: max(fv, fNuc)
+      else: min(fv, 1.0 - 1e-9)
+    if pDiff < 0.0 and fWork <= fNuc:
+      fv = 0.0
+      break
+    let av = clamp((fWork / rhoV) / max(fWork / rhoV + (1.0 - fWork) / rhoL, 1e-30), aNuc, 1.0 - 1e-9)
+    let rB = pow((av / (1.0 - av)) * (3.0 / (4.0 * PI * n0)), 1.0 / 3.0)
+    let kRate = (3.0 / max(rB, 1e-8)) * rDotAsymp
+    let eTerm = exp(clamp(-kRate * hSub, -60.0, 60.0))
+    fv = clamp(fWork / (fWork + (1.0 - fWork) * eTerm), 0.0, 1.0)
+    if pDiff < 0.0 and fv <= fNuc * 1.01:
+      fv = 0.0
+      break
+  let avOut = (fv / rhoV) / max(fv / rhoV + (1.0 - fv) / rhoL, 1e-30)
+  (T(fv), T(avOut))
+
