@@ -882,3 +882,12 @@ Recorded in `100-slice25-build-results.md`:
 
 ### Next: Cycle 118 (Slot 2 — Build Slice 30 Pre-Flight Spec Freeze)
 - **Build Slice 30 Pre-Flight Spec Freeze combining Note 117 (WSGGM non-gray radiation) + Note 118 (anisotropic scattering & specular–diffuse reflection):** freeze APIs, resolve the open items above, and define the combined `WSGG-*` / `SPEC-*` / `SCAT-*` gates before the Cycle 119 build.
+
+## Done: Cycle 118 (Slot 2 — Build Slice 30 Pre-Flight Spec Freeze) — Unified WSGGM + Specular–Diffuse + Anisotropic Scattering (`119-slice30-preflight.md`)
+
+- Froze unified Build Slice 30 APIs across `rheology.nim`, `view_factors.nim`, `fluid_coupling.nim`, and `multiphysics_world.nim` with full backward compatibility (gray/diffuse fast path bit-identical to Slices 1–29).
+- Resolved all open pre-flight items from Note 118: derived **Weighted Symmetric Sinkhorn–Knopp** ($\tilde{S}_{ij} = c_i c_j S^s_{ij}$, $c_i = 1 - \rho_{s,i}$, perfect mirrors $c_i \le 10^{-12}$ masked out of both projection and Cholesky $M$), cutting specular isothermal Hottel–Gebhart balance residual from `1.543e-03` to `3.822e-14` (f64) / `4.298e-14` (f32), and unified single-pass multi-band 3D DDA with exact absorption/out-scattering split (`tele=1.110e-15`, zero gas heating for pure scattering).
+- Verified combined live prototype (`vault/prototypes/cycle118_slice30_preflight.nim`) against live `src/nim_physics` across `f64`/`f32`, `S==T1==T4==T8`, and `ARC/ORC × SSE2/AVX2` (`nonMono=1319`, `spd=true`, `fl=3.756e-16`, `isoDrift=0.000e+00`, `(0, 0)` steady-state allocs, identical MD5 `e5174a694983064f0a8b3f78460647b9`, hashes `0x3a5b2d568739d7ef` f64 / `0xdcd5d38d0a32701e` f32).
+
+### Next: Cycle 119 (Slot 3 — Build Slice 30)
+- Implement frozen Slice 30 spec (`119-slice30-preflight.md`) across `rheology.nim`, `view_factors.nim`, `fluid_coupling.nim`, `multiphysics_world.nim`, and `tests/test_slice30.nim`, verify full `nimble test` + ARC/ORC + `-d:nimAllocStats` + `-march=native` + parallel `S==T1==T4==T8`, and upgrade/validate/check in Cartograph widgets `universal-rheology3d-nim` v1.11.0, `universal-view-factor3d-nim` v1.2.0, and `universal-fluid-coupling3d-nim` v1.13.0.
