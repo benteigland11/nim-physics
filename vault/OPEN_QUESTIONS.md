@@ -4,9 +4,16 @@
 
 Implemented and verified in `120-slice30-build-results.md` (`tests/test_slice30.nim`, 31/31 `nimble test` suites passing, `(0, 0)` steady-state allocs, bitwise-exact `S==T1==T4==T8==ARC==ORC==SSE2==AVX2`, Cartograph widgets `universal-rheology3d-nim` v1.11.0, `universal-view-factor3d-nim` v1.2.0, `universal-fluid-coupling3d-nim` v1.13.0 checked in).
 
-## Open: Cycles 120–123 (Build Slice 31 Candidates)
+## In Progress: Cycles 120–123 (Build Slice 31 — Multi-Species NCG & Rayleigh–Plesset Cavitation)
 
-1. **Multi-Species Gas–Vapor Mixture & Pressure-Driven Cavitation (Rayleigh–Plesset):** Non-condensable gas partial-pressure condensation suppression + cavitation bubble growth/collapse around rigid/articulated hydrofoils.
+- **Done: Cycle 120 (Slot 0) — Multi-Species Gas–Vapor Mixtures & NCG Condensation Suppression:** Answered in `121-multispecies-ncg-condensation-suppression.md` (Antoine/Clausius–Clapeyron saturation, 3–4 iter analytical-Newton Colburn–Hougen vs Peterson 1993, Sander 2023 Henry's law exsolution, SPD-preserving condensation edges & M-matrix species diffusion PCG; Cartograph audit confirms extending `universal-rheology3d-nim`, `universal-pbf-fluid3d-nim`, `universal-fluid-coupling3d-nim`).
+- **Next: Cycle 121 (Slot 1) — Pressure-Driven Cavitation (Rayleigh–Plesset / Schnerr–Sauer) & Hydrofoil Fluid–Rigid–Articulated Coupling:** PBF pressure reconstruction, bubble radius/void-fraction dynamics with NCG polytropic cushion, and collapse impulse coupling on rigid/articulated hydrofoils.
+- **Cycle 122 (Slot 2) — Build Slice 31 Pre-Flight Spec Freeze & Live Prototype.**
+- **Cycle 123 (Slot 3) — Build Slice 31 Implementation & Verification.**
+
+## Open: Cycles 124+ (Future Slice Candidates)
+
+1. *(In progress for Slice 31 above)* **Multi-Species Gas–Vapor Mixture & Pressure-Driven Cavitation (Rayleigh–Plesset).**
 2. **Soot & Particle-Cloud Spectral Coupling (WSGGM + Soot $f_v$):** Luminous flame absorption $\kappa_{\text{soot}} = C_0 f_v T$ coupled with Smith (1982) WSGGM bands.
 3. **Rough-Specular (Microfacet) Radiative Enclosures:** Generalizing mirror+Lambertian split to lobe-weighted rough metallic reflectors with reciprocity-preserving Weighted Sinkhorn–Knopp.
 
