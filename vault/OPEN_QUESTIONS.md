@@ -800,3 +800,15 @@ Recorded in `100-slice25-build-results.md`:
 
 ### Next: Cycle 109 (Slot 1 — Build Slice 28 Research Part B)
 - Research **Deformable Mesh Radiative Patch Tracking & Thermal Expansion Area Coupling**: extend `syncRadiativeEnclosurePoses` from centroid rigid-offset patches to live deformed soft-body triangular/quad surface patches (updating patch normals, centroids, and areas as $\mathbf{F}_{\text{th}}(T)$ expands or bends the soft body), with zero-allocation BVH refit, exact reciprocity/closure under deforming areas, and combined thermoelastic + radiative energy conservation.
+
+## Done: Cycle 109 (Slot 1 — Build Slice 28 Research Part B) — Deformable Mesh Radiative Patch Tracking & Thermal Expansion Area Coupling (`110-deformable-mesh-radiative-patches.md`)
+
+- Audited Cartograph (`.cartograph/departments/` & `.cartograph/library/universal/`): confirmed no existing watertight triangle-patch view-factor widget; extended Slice 28 Cartograph upgrade plan for `universal-view-factor3d-nim` v1.1.0, `universal-rheology3d-nim` v1.9.0, `universal-pbf-fluid3d-nim` v1.11.0, and `universal-fluid-coupling3d-nim` v1.11.0.
+- Built & verified `vault/prototypes/cycle109_deformable_radiative_patches_proto.nim` across `f64`/`f32`, ARC/ORC, SSE2/AVX2, and `-d:nimAllocStats`:
+  - **Watertightness & QMC:** Woop–Benthin–Wald (2013) cuts shared-edge leakage on 80-tri icosphere from `608` (f64) / `741` (f32) under Möller–Trumbore to **`0/10,000`**; `Halton4D + Heitz` achieves `1.0641e-03` RMS on 12-tri cube while `RobertsR4 + Turk` achieves `1.3795e-03` (f64) / `1.3820e-03` (f32).
+  - **Degenerate Safety & Cavity Physics:** Active-patch masking ($A_i > A_{\min}$) cures Cholesky failure on zero-area triangles (`0` NaNs, `maxRecip=0.0`); V-groove $\varepsilon_{\text{eff}}$ rises `0.300 -> 0.655` ($180^\circ \to 30^\circ$); double-sided reflective cloth baffle achieves strict `W01=0.0` when closed.
+  - **Thermal Expansion Area Coupling:** Live `rpkTriangle` tracking cuts mid-transient ODE error **$5.8\times$** (`119.01 K -> 20.41 K`) over frozen-area patches; 30-step coupled 6-wall + expanding 12-tri soft cube runs with **`(0, 0)` steady-state allocs** (ARC & ORC), `relFirstLaw=2.464e-16` (f64) / `4.928e-16` (f32), and exact `ARC==ORC==AVX2` hashes `0x487ab809d3c4ee79` (f64) / `0x17e25e81a05449dd` (f32).
+  - Defined Slice 28 Part B test gates `DMR-1..DMR-5`.
+
+### Next: Cycle 110 (Slot 2 — Build Slice 28 Pre-Flight Spec Freeze)
+- Audit live `fluid/{rheology,view_factors,pbf_solver,multiphysics_world}.nim` and `soft/soft_body.nim` to freeze the combined Build Slice 28 spec integrating **Part A (Note 109: Participating-Media Fluid Radiation — `absorptanceSafe`, Beer–Lambert BVH + 3D DDA, Symmetrized Hottel–Gebhart Cholesky, Optically-Thick P1/Rosseland PCG)** and **Part B (Note 110: Deformable Mesh Radiative Patch Tracking — `rpkTriangle`, Woop–Benthin–Wald watertight intersection, active-patch zero-area masking, direct `SoftBody` vertex sync & thermal-expansion area coupling)**, verified by a combined live prototype and unified `PMR-1..6 / DMR-1..5 / REG-1 / ALLOC-1 / DET-1` test gates.
