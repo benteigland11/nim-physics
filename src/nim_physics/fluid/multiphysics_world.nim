@@ -849,6 +849,64 @@ proc populateVoxelMediaGridFromPbf*[T: SomeFloat](
         else:
           g.kappa[c] = T(0)
 
+proc rasterizeFluidVaporToVoxelGrid*[T: SomeFloat](
+  g: var VoxelMediaGrid[T];
+  enc: var DynamicRadiativeEnclosure[T];
+  f: PbfFluidSystem[T];
+  vo: VaporOpticalDef[T];
+  vp: VaporPlumeDef[T];
+  zoneAxis: int = 2;
+  zoneSplit: T = T(0);
+): bool =
+  ## Slice 29: zero-alloc rasterization of PBF vapor void fraction alpha_v into
+  ## VoxelMediaGrid.kappa via evalVaporOpticalKappa(vo, alphaBar_c). Flips
+  ## enc.mediaDirty = true and returns true only on first call or when
+  ## max_c |dKappa_c| > vo.kappaDirtyEps.
+  let nc = g.nx * g.ny * g.nz
+  if g.countBuf.len < nc: g.countBuf.setLen(nc)
+  if g.alphaSumBuf.len < nc: g.alphaSumBuf.setLen(nc)
+  if g.prevKappaBuf.len < nc: g.prevKappaBuf.setLen(nc)
+  for c in 0 ..< nc:
+    g.countBuf[c] = 0'i32
+    g.alphaSumBuf[c] = T(0)
+  let hasVf = f.vaporFrac.len == f.pos.len
+  for i in 0 ..< f.pos.len:
+    let p = f.pos[i]
+    if p.x < g.bMin.x or p.y < g.bMin.y or p.z < g.bMin.z or
+       p.x > g.bMax.x or p.y > g.bMax.y or p.z > g.bMax.z:
+      continue
+    let cIdx = voxelCellIndex(g, p)
+    inc g.countBuf[cIdx]
+    let fv = if hasVf: f.vaporFrac[i] else: T(0)
+    g.alphaSumBuf[cIdx] += evalVoidFraction(fv, vp.rhoL, vp.rhoV, vp.slipRatio)
+  var maxDk = T(0)
+  for iz in 0 ..< g.nz:
+    for iy in 0 ..< g.ny:
+      for ix in 0 ..< g.nx:
+        let c = (iz * g.ny + iy) * g.nx + ix
+        var zone = 0'i32
+        if zoneAxis >= 0 and g.mZones > 1:
+          let cc = case zoneAxis
+            of 0: g.bMin.x + (T(ix) + T(0.5)) / g.invCell.x
+            of 1: g.bMin.y + (T(iy) + T(0.5)) / g.invCell.y
+            else: g.bMin.z + (T(iz) + T(0.5)) / g.invCell.z
+          if cc >= zoneSplit: zone = 1'i32
+        g.zoneId[c] = zone
+        let kNew = if g.countBuf[c] > 0'i32:
+          max(T(0), evalVaporOpticalKappa(vo, g.alphaSumBuf[c] / T(g.countBuf[c])))
+        else:
+          T(0)
+        let dk = abs(kNew - g.prevKappaBuf[c])
+        if dk > maxDk: maxDk = dk
+        g.kappa[c] = kNew
+  if not g.prevKappaValid or maxDk > vo.kappaDirtyEps:
+    for c in 0 ..< nc:
+      g.prevKappaBuf[c] = g.kappa[c]
+    g.prevKappaValid = true
+    enc.mediaDirty = true
+    return true
+  false
+
 proc fluidParticleVolume[T: SomeFloat](f: PbfFluidSystem[T]; i: int): T {.inline.} =
   let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
   let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
@@ -954,10 +1012,33 @@ proc buildFluidRadiativeCoupling[T: SomeFloat](
       c.fluidRadAmbW[i] += c.fluidRadPatchGA[z] * c.fluidRadOmega[i]
   c.fluidRadActive = true
 
+func coupledVaporFracOf[T: SomeFloat](f: PbfFluidSystem[T]; i: int): T {.inline.} =
+  if i < f.vaporFrac.len:
+    f.vaporFrac[i]
+  else:
+    let tp = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
+    if hasBoilingPhase(tp) and i < f.scratch.thermH0.len:
+      evalEnthalpyState3Phase(tp, f.scratch.thermH0[i]).vaporFrac
+    else:
+      T(0)
+
 func p1BetaOf[T: SomeFloat](f: PbfFluidSystem[T]; i: int): T {.inline.} =
-  ## Slice 28: Rosseland extinction of fluid particle i (0 when P1 disabled).
+  ## Slice 28/29: Rosseland extinction of fluid particle i (supports vapor-optical beta(alpha_v)).
+  let vo = if f.isMultiphase: f.phases[int(f.phaseId[i])].vaporOptical else: f.cfg.vaporOptical
+  if vo.enabled:
+    let vp = if f.isMultiphase: f.phases[int(f.phaseId[i])].vaporPlume else: f.cfg.vaporPlume
+    let fv = coupledVaporFracOf(f, i)
+    let aV = evalVoidFraction(fv, vp.rhoL, vp.rhoV, vp.slipRatio)
+    return evalVaporOpticalBeta(vo, aV)
   let pm = if f.isMultiphase: f.phases[int(f.phaseId[i])].participatingMedia else: f.cfg.participatingMedia
   if hasParticipatingP1(pm): pm.extinctionBeta else: T(0)
+
+func coupledFluxLimOf[T: SomeFloat](f: PbfFluidSystem[T]; i, j: int): bool {.inline.} =
+  let pmI = if f.isMultiphase: f.phases[int(f.phaseId[i])].participatingMedia else: f.cfg.participatingMedia
+  let pmJ = if f.isMultiphase: f.phases[int(f.phaseId[j])].participatingMedia else: f.cfg.participatingMedia
+  let voI = if f.isMultiphase: f.phases[int(f.phaseId[i])].vaporOptical else: f.cfg.vaporOptical
+  let voJ = if f.isMultiphase: f.phases[int(f.phaseId[j])].vaporOptical else: f.cfg.vaporOptical
+  pmI.enableFluxLimiter or pmJ.enableFluxLimiter or voI.enableFluxLimiter or voJ.enableFluxLimiter
 
 proc rebuildFluidRadiativeCouplingFromSnapshot[T: SomeFloat](
   c: var MultiPhysicsCoupler[T]; f: PbfFluidSystem[T]
@@ -3999,7 +4080,10 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   let fluidThermal = nfRaw > 0 and f.hasActiveThermal()
   let hasFricHeat = c.cfg.enableSolidThermalCoupling and c.cfg.frictionHeating.kind != fhpNone
   let hasFluidRad = c.cfg.enableSolidThermalCoupling and c.fluidRadActive
-  let hasP1Coupled = nfRaw > 0 and f.hasActiveP1Diffusion()
+  let hasBoiling = nfRaw > 0 and f.hasActiveBoiling()
+  let hasCond = nfRaw > 0 and f.hasActiveCondensation()
+  let hasVaporOpt = nfRaw > 0 and f.hasActiveVaporOptical()
+  let hasP1Coupled = nfRaw > 0 and (f.hasActiveP1Diffusion() or hasVaporOpt)
   let hasSolidRad = (c.cfg.enableSolidThermalCoupling and c.hasAnySolidRadiation()) or hasFluidRad
   let hasSoftSoften = c.cfg.enableSolidThermalCoupling and c.hasAnySoftThermoelastic()
   let solidDry = c.cfg.enableSolidThermalCoupling and
@@ -4145,12 +4229,19 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   else:
     hasLatent = f.cfg.thermal.latentHeat > T(0) and f.cfg.thermal.tLiquidus > f.cfg.thermal.tSolidus
 
+  if (hasBoiling or hasCond or hasVaporOpt) and f.vaporFrac.len != nf:
+    f.vaporFrac.setLen(nf)
   for i in 0 ..< nf:
     f.scratch.thermH0[i] = f.enthalpy[i]
     f.scratch.thermHCur[i] = f.enthalpy[i]
     f.scratch.thermTStar[i] = f.temp[i]
     let tp = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
-    f.scratch.thermCeFF[i] = evalEnthalpyState(tp, f.enthalpy[i]).dH_dT
+    if hasBoilingPhase(tp):
+      let st3 = evalEnthalpyState3Phase(tp, f.enthalpy[i])
+      f.scratch.thermCeFF[i] = st3.dH_dT
+      f.scratch.thermTStar[i] = st3.temp
+    else:
+      f.scratch.thermCeFF[i] = evalEnthalpyState(tp, f.enthalpy[i]).dH_dT
 
   let h2 = f.kernel.h2
   let eps2 = T(0.01) * h2
@@ -4184,12 +4275,13 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   let hasSurfBc = f.hasActiveThermalSurfaceBc()
   if hasSurfBc and f.scratch.surfDelta.len < nf:
     f.ensureSurfaceScratch(nf)
-  let hasRad = f.hasActiveRadiation()
+  let hasRad = f.hasActiveRadiation() or hasVaporOpt
   let hasSolidNonlinear = hasSolidRad or hasSoftEnthalpy
-  let needsPicard = hasLatent or hasRad or hasSolidNonlinear
+  let needsPicard = hasLatent or hasRad or hasSolidNonlinear or hasBoiling or hasCond
   let maxPicard =
-    if hasSolidNonlinear: max(max(16, c.cfg.solidThermalPicardIters), f.cfg.thermalPicardIters)
-    elif hasRad: max(16, f.cfg.thermalPicardIters)
+    if hasBoiling: max(max(24, c.cfg.solidThermalPicardIters), f.cfg.thermalPicardIters)
+    elif hasSolidNonlinear: max(max(16, c.cfg.solidThermalPicardIters), f.cfg.thermalPicardIters)
+    elif hasRad or hasCond: max(16, f.cfg.thermalPicardIters)
     elif hasLatent: max(1, f.cfg.thermalPicardIters)
     else: 1
   let sigmaSB = T(StefanBoltzmannSigma)
@@ -4398,25 +4490,35 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
       let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
       let vi = mi / max(f.scratch.rho[i], T(0.25) * rho0i)
       let tpI = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
-      let ki = if tpI.enabled: tpI.conductivity else: T(0)
+      let fvI = if hasBoiling or hasCond: coupledVaporFracOf(f, i) else: T(0)
+      let ki = if tpI.enabled: (if hasBoiling: evalPhaseConductivity3Phase(tpI, fvI) else: tpI.conductivity) else: T(0)
+      let vpI = if f.isMultiphase: f.phases[int(f.phaseId[i])].vaporPlume else: f.cfg.vaporPlume
+      let boilI = if f.isMultiphase: f.phases[int(f.phaseId[i])].boiling else: f.cfg.boiling
       let xi = f.pos[i]; let ti = f.scratch.thermTStar[i]
       var dAcc = mi * f.scratch.thermCeFF[i]
       var bAcc = -mi * (f.scratch.thermHCur[i] - f.scratch.thermH0[i])
 
-      if ki > T(0):
+      if ki > T(0) or (hasCond and vpI.enableCondensation) or (hasBoiling and boilI.enabled):
         template accFl(jIdx: int32) =
           let j = int(jIdx)
           if j != i:
             let tpJ = if f.isMultiphase: f.phases[int(f.phaseId[j])].thermal else: f.cfg.thermal
-            let kj = if tpJ.enabled: tpJ.conductivity else: T(0)
-            if kj > T(0):
+            let fvJ = if hasBoiling or hasCond: coupledVaporFracOf(f, j) else: T(0)
+            let kj = if tpJ.enabled: (if hasBoiling: evalPhaseConductivity3Phase(tpJ, fvJ) else: tpJ.conductivity) else: T(0)
+            if (ki > T(0) and kj > T(0)) or (hasCond and vpI.enableCondensation):
               let diff = xi - f.pos[j]
               let r2 = lengthSq(diff)
               if r2 < h2 and r2 > T(1e-24):
                 let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
                 let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
                 let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
-                let dtG = subDt * vi * vj * clearyConductance(ki, kj) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+                var gij = T(0)
+                if ki > T(0) and kj > T(0):
+                  gij += vi * vj * clearyConductance(ki, kj) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+                if hasCond and vpI.enableCondensation:
+                  let uRel = if i < f.vel.len and j < f.vel.len: length(f.vel[i] - f.vel[j]) else: T(0)
+                  gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
+                let dtG = subDt * gij
                 dAcc += dtG
                 bAcc -= dtG * (ti - f.scratch.thermTStar[j])
         if useSlab:
@@ -4438,15 +4540,33 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
             let r2 = lengthSq(diff)
             if r2 < h2 and r2 > T(1e-24):
               let vb = c.dbPsi[bIdx] * invRho0Ref
-              var dtG, qPow: T
-              dbPairConductance(bIdx, ki, sK, vi, vb, diff, r2, -mpWPrimeOverR(f.kernel, r2), dtG, qPow)
-              let flux = dtG * (ti - sT)
-              dAcc += dtG
-              bAcc -= flux
-              bAcc += subDt * qPow
-              if sNode >= 0:
-                c.thermSolidDiag[sNode] += dtG
-                c.thermSolidB[sNode] += flux
+              let negWpor = -mpWPrimeOverR(f.kernel, r2)
+              if hasBoiling and boilI.enabled and sT > boilI.tSat:
+                var aEff = T(0)
+                if hetDb and c.dbHet[bIdx] and lengthSq(c.dbNormal[bIdx]) > T(1e-12):
+                  let dotN = dot(diff, c.dbNormal[bIdx])
+                  aEff = if dotN > T(0): dbXiDir * vi * vb * negWpor * dotN else: T(0)
+                else:
+                  aEff = dbXiIso * vi * vb * negWpor * sqrt(r2)
+                if aEff > T(0):
+                  let (qBoil, hMaj, _) = evalNukiyamaFluxAndMajorant(boilI, sT)
+                  let dtGmaj = subDt * aEff * hMaj
+                  let dtQboil = subDt * aEff * qBoil
+                  dAcc += dtGmaj
+                  bAcc += dtQboil
+                  if sNode >= 0:
+                    c.thermSolidDiag[sNode] += dtGmaj
+                    c.thermSolidB[sNode] -= dtQboil
+              elif ki > T(0):
+                var dtG, qPow: T
+                dbPairConductance(bIdx, ki, sK, vi, vb, diff, r2, negWpor, dtG, qPow)
+                let flux = dtG * (ti - sT)
+                dAcc += dtG
+                bAcc -= flux
+                bAcc += subDt * qPow
+                if sNode >= 0:
+                  c.thermSolidDiag[sNode] += dtG
+                  c.thermSolidB[sNode] += flux
         if useSlab:
           let dCnt = int(c.dbSlab.counts[i])
           let dBase = i * int(c.dbSlab.maxSlab)
@@ -4536,23 +4656,24 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
           let tMax = max(ti, tj)
           dAcc += subDt * T(4) * sigmaSB * w * tMax * tMax * tMax
           bAcc -= subDt * sigmaSB * w * diffT4Factored(ti, tj)
-        if hasP1Coupled:
-          let betaI = p1BetaOf(f, i)
-          for j in 0 ..< nf:
-            if j == i: continue
-            let diff = xi - f.pos[j]
-            let r2 = lengthSq(diff)
-            if r2 < h2 and r2 > T(1e-24):
-              let betaSum = betaI + p1BetaOf(f, j)
-              if betaSum <= T(0): continue
-              let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
-              let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
-              let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
-              let wDiff = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
-              let tj = f.scratch.thermTStar[j]
-              let tMax = max(ti, tj)
-              dAcc += subDt * T(4) * sigmaSB * wDiff * tMax * tMax * tMax
-              bAcc -= subDt * sigmaSB * wDiff * diffT4Factored(ti, tj)
+      if hasP1Coupled:
+        let betaI = p1BetaOf(f, i)
+        for j in 0 ..< nf:
+          if j == i: continue
+          let diff = xi - f.pos[j]
+          let r2 = lengthSq(diff)
+          if r2 < h2 and r2 > T(1e-24):
+            let betaSum = betaI + p1BetaOf(f, j)
+            if betaSum <= T(0): continue
+            let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+            let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
+            let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
+            let wDiffRaw = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+            let wDiff = evalFluxLimitedP1Weight(wDiffRaw, vi, vj, coupledFluxLimOf(f, i, j))
+            let tj = f.scratch.thermTStar[j]
+            let tMax = max(ti, tj)
+            dAcc += subDt * T(4) * sigmaSB * wDiff * tMax * tMax * tMax
+            bAcc -= subDt * sigmaSB * wDiff * diffT4Factored(ti, tj)
 
       f.scratch.thermDiag[i] = max(dAcc, T(1e-30))
       f.scratch.thermB[i] = bAcc
@@ -4623,24 +4744,33 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
         let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
         let vi = mi / max(f.scratch.rho[i], T(0.25) * rho0i)
         let tpI = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
-        let ki = if tpI.enabled: tpI.conductivity else: T(0)
+        let fvI = if hasBoiling or hasCond: coupledVaporFracOf(f, i) else: T(0)
+        let ki = if tpI.enabled: (if hasBoiling: evalPhaseConductivity3Phase(tpI, fvI) else: tpI.conductivity) else: T(0)
+        let vpI = if f.isMultiphase: f.phases[int(f.phaseId[i])].vaporPlume else: f.cfg.vaporPlume
+        let boilI = if f.isMultiphase: f.phases[int(f.phaseId[i])].boiling else: f.cfg.boiling
         let xi = f.pos[i]; let ui = f.scratch.thermP[i]
         var ax = mi * f.scratch.thermCeFF[i] * ui
-        if ki > T(0):
+        if ki > T(0) or (hasCond and vpI.enableCondensation) or (hasBoiling and boilI.enabled):
           template mvFl(jIdx: int32) =
             let j = int(jIdx)
             if j != i:
               let tpJ = if f.isMultiphase: f.phases[int(f.phaseId[j])].thermal else: f.cfg.thermal
-              let kj = if tpJ.enabled: tpJ.conductivity else: T(0)
-              if kj > T(0):
+              let fvJ = if hasBoiling or hasCond: coupledVaporFracOf(f, j) else: T(0)
+              let kj = if tpJ.enabled: (if hasBoiling: evalPhaseConductivity3Phase(tpJ, fvJ) else: tpJ.conductivity) else: T(0)
+              if (ki > T(0) and kj > T(0)) or (hasCond and vpI.enableCondensation):
                 let diff = xi - f.pos[j]
                 let r2 = lengthSq(diff)
                 if r2 < h2 and r2 > T(1e-24):
                   let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
                   let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
                   let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
-                  let dtG = subDt * vi * vj * clearyConductance(ki, kj) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
-                  ax += dtG * (ui - f.scratch.thermP[j])
+                  var gij = T(0)
+                  if ki > T(0) and kj > T(0):
+                    gij += vi * vj * clearyConductance(ki, kj) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+                  if hasCond and vpI.enableCondensation:
+                    let uRel = if i < f.vel.len and j < f.vel.len: length(f.vel[i] - f.vel[j]) else: T(0)
+                    gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
+                  ax += subDt * gij * (ui - f.scratch.thermP[j])
           if useSlab:
             let cnt = int(f.scratch.ffSlab.counts[i])
             let base = i * int(f.scratch.ffSlab.maxSlab)
@@ -4660,14 +4790,32 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
               let r2 = lengthSq(diff)
               if r2 < h2 and r2 > T(1e-24):
                 let vb = c.dbPsi[bIdx] * invRho0Ref
-                var dtG, qPow: T
-                dbPairConductance(bIdx, ki, sK, vi, vb, diff, r2, -mpWPrimeOverR(f.kernel, r2), dtG, qPow)
-                if sNode >= 0:
-                  let fVal = dtG * (ui - c.thermSolidP[sNode])
-                  ax += fVal
-                  c.thermSolidAp[sNode] -= fVal
-                else:
-                  ax += dtG * ui
+                let negWpor = -mpWPrimeOverR(f.kernel, r2)
+                if hasBoiling and boilI.enabled and sT > boilI.tSat:
+                  var aEff = T(0)
+                  if hetDb and c.dbHet[bIdx] and lengthSq(c.dbNormal[bIdx]) > T(1e-12):
+                    let dotN = dot(diff, c.dbNormal[bIdx])
+                    aEff = if dotN > T(0): dbXiDir * vi * vb * negWpor * dotN else: T(0)
+                  else:
+                    aEff = dbXiIso * vi * vb * negWpor * sqrt(r2)
+                  if aEff > T(0):
+                    let (_, hMaj, _) = evalNukiyamaFluxAndMajorant(boilI, sT)
+                    let dtGmaj = subDt * aEff * hMaj
+                    if sNode >= 0:
+                      let fVal = dtGmaj * (ui - c.thermSolidP[sNode])
+                      ax += fVal
+                      c.thermSolidAp[sNode] -= fVal
+                    else:
+                      ax += dtGmaj * ui
+                elif ki > T(0):
+                  var dtG, qPow: T
+                  dbPairConductance(bIdx, ki, sK, vi, vb, diff, r2, negWpor, dtG, qPow)
+                  if sNode >= 0:
+                    let fVal = dtG * (ui - c.thermSolidP[sNode])
+                    ax += fVal
+                    c.thermSolidAp[sNode] -= fVal
+                  else:
+                    ax += dtG * ui
           if useSlab:
             let dCnt = int(c.dbSlab.counts[i])
             let dBase = i * int(c.dbSlab.maxSlab)
@@ -4741,22 +4889,24 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
             let tj = f.scratch.thermTStar[j]
             let tMax = max(ti, tj)
             ax += subDt * T(4) * sigmaSB * w * tMax * tMax * tMax * (ui - f.scratch.thermP[j])
-          if hasP1Coupled:
-            let betaI = p1BetaOf(f, i)
-            for j in 0 ..< nf:
-              if j == i: continue
-              let diff = xi - f.pos[j]
-              let r2 = lengthSq(diff)
-              if r2 < h2 and r2 > T(1e-24):
-                let betaSum = betaI + p1BetaOf(f, j)
-                if betaSum <= T(0): continue
-                let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
-                let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
-                let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
-                let wDiff = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
-                let tj = f.scratch.thermTStar[j]
-                let tMax = max(ti, tj)
-                ax += subDt * T(4) * sigmaSB * wDiff * tMax * tMax * tMax * (ui - f.scratch.thermP[j])
+        if hasP1Coupled:
+          let ti = f.scratch.thermTStar[i]
+          let betaI = p1BetaOf(f, i)
+          for j in 0 ..< nf:
+            if j == i: continue
+            let diff = xi - f.pos[j]
+            let r2 = lengthSq(diff)
+            if r2 < h2 and r2 > T(1e-24):
+              let betaSum = betaI + p1BetaOf(f, j)
+              if betaSum <= T(0): continue
+              let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+              let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
+              let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
+              let wDiffRaw = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+              let wDiff = evalFluxLimitedP1Weight(wDiffRaw, vi, vj, coupledFluxLimOf(f, i, j))
+              let tj = f.scratch.thermTStar[j]
+              let tMax = max(ti, tj)
+              ax += subDt * T(4) * sigmaSB * wDiff * tMax * tMax * tMax * (ui - f.scratch.thermP[j])
 
         f.scratch.thermAp[i] = ax
 
@@ -4793,27 +4943,55 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
             damp = min(damp, maxDrop / (-dtk))
 
     var maxRelDt = T(0)
-    for i in 0 ..< nf:
-      let dti = if damp < T(1): damp * f.scratch.thermDt[i] else: f.scratch.thermDt[i]
-      let tNew = f.scratch.thermTStar[i] + dti
-      f.scratch.thermTStar[i] = tNew
-      let rel = abs(dti) / max(abs(tNew), T(1))
-      if rel > maxRelDt: maxRelDt = rel
-    for k in 0 ..< nNodes:
-      let dtk = if damp < T(1): damp * c.thermSolidDt[k] else: c.thermSolidDt[k]
-      let tNew = c.thermSolidTStar[k] + dtk
-      c.thermSolidTStar[k] = tNew
-      let rel = abs(dtk) / max(abs(tNew), T(1))
-      if rel > maxRelDt: maxRelDt = rel
-
-    if needsPicard:
+    if hasBoiling:
       for i in 0 ..< nf:
+        let dti = if damp < T(1): damp * f.scratch.thermDt[i] else: f.scratch.thermDt[i]
         let tp = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
-        let hStar = enthalpyFromTemp(tp, f.scratch.thermTStar[i])
-        f.scratch.thermHCur[i] = hStar
-        f.scratch.thermCeFF[i] = evalEnthalpyState(tp, hStar).dH_dT
+        if hasBoilingPhase(tp):
+          f.scratch.thermHCur[i] = advanceEnthalpy3PhasePiecewise(tp, f.scratch.thermHCur[i], f.scratch.thermCeFF[i], dti)
+          let st3 = evalEnthalpyState3Phase(tp, f.scratch.thermHCur[i])
+          f.scratch.thermTStar[i] = st3.temp
+          f.scratch.thermCeFF[i] = st3.dH_dT
+          let rel = abs(dti) / max(abs(st3.temp), T(1))
+          if rel > maxRelDt: maxRelDt = rel
+        else:
+          let tNew = f.scratch.thermTStar[i] + dti
+          f.scratch.thermTStar[i] = tNew
+          let hStar = enthalpyFromTemp(tp, tNew)
+          f.scratch.thermHCur[i] = hStar
+          f.scratch.thermCeFF[i] = evalEnthalpyState(tp, hStar).dH_dT
+          let rel = abs(dti) / max(abs(tNew), T(1))
+          if rel > maxRelDt: maxRelDt = rel
+      for k in 0 ..< nNodes:
+        let dtk = if damp < T(1): damp * c.thermSolidDt[k] else: c.thermSolidDt[k]
+        let tNew = c.thermSolidTStar[k] + dtk
+        c.thermSolidTStar[k] = tNew
+        let rel = abs(dtk) / max(abs(tNew), T(1))
+        if rel > maxRelDt: maxRelDt = rel
       if not hasSolidNonlinear and maxRelDt <= (when T is float32: T(1e-5) else: T(1e-10)):
         break
+    else:
+      for i in 0 ..< nf:
+        let dti = if damp < T(1): damp * f.scratch.thermDt[i] else: f.scratch.thermDt[i]
+        let tNew = f.scratch.thermTStar[i] + dti
+        f.scratch.thermTStar[i] = tNew
+        let rel = abs(dti) / max(abs(tNew), T(1))
+        if rel > maxRelDt: maxRelDt = rel
+      for k in 0 ..< nNodes:
+        let dtk = if damp < T(1): damp * c.thermSolidDt[k] else: c.thermSolidDt[k]
+        let tNew = c.thermSolidTStar[k] + dtk
+        c.thermSolidTStar[k] = tNew
+        let rel = abs(dtk) / max(abs(tNew), T(1))
+        if rel > maxRelDt: maxRelDt = rel
+
+      if needsPicard:
+        for i in 0 ..< nf:
+          let tp = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
+          let hStar = enthalpyFromTemp(tp, f.scratch.thermTStar[i])
+          f.scratch.thermHCur[i] = hStar
+          f.scratch.thermCeFF[i] = evalEnthalpyState(tp, hStar).dH_dT
+        if not hasSolidNonlinear and maxRelDt <= (when T is float32: T(1e-5) else: T(1e-10)):
+          break
 
   # Conservative pairwise & surface flux enthalpy/energy update at converged T*
   for k in 0 ..< nNodes: c.thermSolidB[k] = T(0) # reuse thermSolidB as qIn accumulator
@@ -4822,24 +5000,33 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
     let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
     let vi = mi / max(f.scratch.rho[i], T(0.25) * rho0i)
     let tpI = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
-    let ki = if tpI.enabled: tpI.conductivity else: T(0)
+    let fvI = if hasBoiling or hasCond: coupledVaporFracOf(f, i) else: T(0)
+    let ki = if tpI.enabled: (if hasBoiling: evalPhaseConductivity3Phase(tpI, fvI) else: tpI.conductivity) else: T(0)
+    let vpI = if f.isMultiphase: f.phases[int(f.phaseId[i])].vaporPlume else: f.cfg.vaporPlume
+    let boilI = if f.isMultiphase: f.phases[int(f.phaseId[i])].boiling else: f.cfg.boiling
     let xi = f.pos[i]; let ti = f.scratch.thermTStar[i]
     var qOut = T(0)
-    if ki > T(0):
+    if ki > T(0) or (hasCond and vpI.enableCondensation) or (hasBoiling and boilI.enabled):
       template cfFl(jIdx: int32) =
         let j = int(jIdx)
         if j != i:
           let tpJ = if f.isMultiphase: f.phases[int(f.phaseId[j])].thermal else: f.cfg.thermal
-          let kj = if tpJ.enabled: tpJ.conductivity else: T(0)
-          if kj > T(0):
+          let fvJ = if hasBoiling or hasCond: coupledVaporFracOf(f, j) else: T(0)
+          let kj = if tpJ.enabled: (if hasBoiling: evalPhaseConductivity3Phase(tpJ, fvJ) else: tpJ.conductivity) else: T(0)
+          if (ki > T(0) and kj > T(0)) or (hasCond and vpI.enableCondensation):
             let diff = xi - f.pos[j]
             let r2 = lengthSq(diff)
             if r2 < h2 and r2 > T(1e-24):
               let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
               let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
               let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
-              let dtG = subDt * vi * vj * clearyConductance(ki, kj) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
-              qOut += dtG * (ti - f.scratch.thermTStar[j])
+              var gij = T(0)
+              if ki > T(0) and kj > T(0):
+                gij += vi * vj * clearyConductance(ki, kj) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+              if hasCond and vpI.enableCondensation:
+                let uRel = if i < f.vel.len and j < f.vel.len: length(f.vel[i] - f.vel[j]) else: T(0)
+                gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
+              qOut += subDt * gij * (ti - f.scratch.thermTStar[j])
       if useSlab:
         let cnt = int(f.scratch.ffSlab.counts[i])
         let base = i * int(f.scratch.ffSlab.maxSlab)
@@ -4859,12 +5046,26 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
           let r2 = lengthSq(diff)
           if r2 < h2 and r2 > T(1e-24):
             let vb = c.dbPsi[bIdx] * invRho0Ref
-            var dtG, qPow: T
-            dbPairConductance(bIdx, ki, sK, vi, vb, diff, r2, -mpWPrimeOverR(f.kernel, r2), dtG, qPow)
-            let flux = dtG * (ti - sT)
-            qOut += flux
-            qOut -= subDt * qPow
-            if sNode >= 0: c.thermSolidB[sNode] += flux
+            let negWpor = -mpWPrimeOverR(f.kernel, r2)
+            if hasBoiling and boilI.enabled and sT > boilI.tSat:
+              var aEff = T(0)
+              if hetDb and c.dbHet[bIdx] and lengthSq(c.dbNormal[bIdx]) > T(1e-12):
+                let dotN = dot(diff, c.dbNormal[bIdx])
+                aEff = if dotN > T(0): dbXiDir * vi * vb * negWpor * dotN else: T(0)
+              else:
+                aEff = dbXiIso * vi * vb * negWpor * sqrt(r2)
+              if aEff > T(0):
+                let (qBoil, _, _) = evalNukiyamaFluxAndMajorant(boilI, sT)
+                let dtQboil = subDt * aEff * qBoil
+                qOut -= dtQboil
+                if sNode >= 0: c.thermSolidB[sNode] -= dtQboil
+            elif ki > T(0):
+              var dtG, qPow: T
+              dbPairConductance(bIdx, ki, sK, vi, vb, diff, r2, negWpor, dtG, qPow)
+              let flux = dtG * (ti - sT)
+              qOut += flux
+              qOut -= subDt * qPow
+              if sNode >= 0: c.thermSolidB[sNode] += flux
       if useSlab:
         let dCnt = int(c.dbSlab.counts[i])
         let dBase = i * int(c.dbSlab.maxSlab)
@@ -4933,22 +5134,23 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
         if wgg <= T(0): continue
         let w = wgg * c.fluidRadOmega[i] * c.fluidRadOmega[j]
         qOut += subDt * sigmaSB * w * diffT4Factored(ti, f.scratch.thermTStar[j])
-      if hasP1Coupled:
-        let betaI = p1BetaOf(f, i)
-        for j in 0 ..< nf:
-          if j == i: continue
-          let diff = xi - f.pos[j]
-          let r2 = lengthSq(diff)
-          if r2 < h2 and r2 > T(1e-24):
-            let betaSum = betaI + p1BetaOf(f, j)
-            if betaSum <= T(0): continue
-            let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
-            let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
-            let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
-            let wDiff = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
-            qOut += subDt * sigmaSB * wDiff * diffT4Factored(ti, f.scratch.thermTStar[j])
+    if hasP1Coupled:
+      let betaI = p1BetaOf(f, i)
+      for j in 0 ..< nf:
+        if j == i: continue
+        let diff = xi - f.pos[j]
+        let r2 = lengthSq(diff)
+        if r2 < h2 and r2 > T(1e-24):
+          let betaSum = betaI + p1BetaOf(f, j)
+          if betaSum <= T(0): continue
+          let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+          let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
+          let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
+          let wDiffRaw = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+          let wDiff = evalFluxLimitedP1Weight(wDiffRaw, vi, vj, coupledFluxLimOf(f, i, j))
+          qOut += subDt * sigmaSB * wDiff * diffT4Factored(ti, f.scratch.thermTStar[j])
 
-    f.scratch.thermHCur[i] = f.scratch.thermH0[i] - qOut / max(mi, T(1e-30))
+    f.scratch.thermB[i] = f.scratch.thermH0[i] - qOut / max(mi, T(1e-30))
 
   if useContactEdges:
     for ei in 0 ..< c.solidThermalEdges.len:
@@ -4982,11 +5184,18 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   # Commit converged fluid & solid thermal states
   for i in 0 ..< nf:
     let tp = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
-    let hNew = f.scratch.thermHCur[i]
-    let st = evalEnthalpyState(tp, hNew)
-    f.enthalpy[i] = hNew
-    f.temp[i] = st.temp
-    f.liquidFrac[i] = st.liquidFrac
+    let hNew = f.scratch.thermB[i]
+    if hasBoilingPhase(tp):
+      let st3 = evalEnthalpyState3Phase(tp, hNew)
+      f.enthalpy[i] = hNew
+      f.temp[i] = st3.temp
+      f.liquidFrac[i] = st3.liquidFrac
+      if f.vaporFrac.len == nf: f.vaporFrac[i] = st3.vaporFrac
+    else:
+      let st = evalEnthalpyState(tp, hNew)
+      f.enthalpy[i] = hNew
+      f.temp[i] = st.temp
+      f.liquidFrac[i] = st.liquidFrac
   for idx in 0 ..< nNodes:
     let kind = c.thermSolidKind[idx]
     let own = int(c.thermSolidOwn[idx])

@@ -43,6 +43,9 @@ type
     darcy*: DarcyPorousDef[T]              ## Default: defaultDarcyPorous[T]() (dpkNone); construct via default* helpers so nested defaults are non-zero
     wetting*: WettingModel[T]              ## Default: defaultWettingModel[T]() (enabled = false)
     participatingMedia*: ParticipatingMediaDef[T] ## Slice 28: default pmkNone (participating radiation disabled)
+    boiling*: NukiyamaBoilingDef[T]               ## Slice 29: default disabled
+    vaporPlume*: VaporPlumeDef[T]                 ## Slice 29: default disabled
+    vaporOptical*: VaporOpticalDef[T]             ## Slice 29: default disabled
 
   PbfConfig*[T: SomeFloat] = object
     restDensity*: T           ## Default: 1000.0 kg/m^3
@@ -83,6 +86,9 @@ type
     darcy*: DarcyPorousDef[T]              ## Default: defaultDarcyPorous[T]() (dpkNone)
     multiPhysicsCfl*: MultiPhysicsCflDef[T] ## Default: defaultMultiPhysicsCfl[T]() (all flags false)
     participatingMedia*: ParticipatingMediaDef[T] ## Slice 28: default pmkNone (participating radiation disabled)
+    boiling*: NukiyamaBoilingDef[T]               ## Slice 29: default disabled
+    vaporPlume*: VaporPlumeDef[T]                 ## Slice 29: default disabled
+    vaporOptical*: VaporOpticalDef[T]             ## Slice 29: default disabled
 
   FluidHashGrid*[T: SomeFloat] = object
     invH*: T
@@ -135,7 +141,7 @@ type
     # Lazily reserved Thermal & Phase-Change PCG scratch (Slice 20)
     thermB*, thermDiag*, thermDt*, thermR*, thermZ*, thermP*, thermAp*: seq[T]
     thermCeFF*, thermTStar*, thermH0*, thermHCur*: seq[T]
-    mortonTmpTemp*, mortonTmpEnthalpy*, mortonTmpLiquidFrac*: seq[T]
+    mortonTmpTemp*, mortonTmpEnthalpy*, mortonTmpLiquidFrac*, mortonTmpVaporFrac*: seq[T]
     # Lazily reserved Surface Unity Gradient, CSS Marangoni & Thermal Expansion scratch (Slice 21)
     surfGrad1X*, surfGrad1Y*, surfGrad1Z*: seq[T]
     surfDelta*: seq[T]
@@ -186,8 +192,8 @@ type
     pInvMass*: seq[T]         ## Per-particle inverse mass w_i = 1 / m_i
     lastSubsteps*: int        ## Number of substeps executed in most recent step/stepParallel
     lastRheologyIters*: int   ## PCG iterations executed in most recent substep
-    # Lazily allocated thermal & phase-change fields (Slice 20)
-    temp*, enthalpy*, liquidFrac*: seq[T]
+    # Lazily allocated thermal & phase-change fields (Slice 20 / Slice 29)
+    temp*, enthalpy*, liquidFrac*, vaporFrac*: seq[T]
     staticBoundaryTemp*: seq[T]
     staticBoundaryConductivity*: T
     lastThermalIters*: int
@@ -244,6 +250,10 @@ func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T]
     thermalSurfaceBc: defaultThermalSurfaceBc[T](),
     darcy: defaultDarcyPorous[T](),
     multiPhysicsCfl: defaultMultiPhysicsCfl[T](),
+    participatingMedia: defaultParticipatingMedia[T](),
+    boiling: defaultNukiyamaBoiling[T](),
+    vaporPlume: defaultVaporPlume[T](),
+    vaporOptical: defaultVaporOptical[T](),
   )
 
 func nextPow2Fluid(x: int): int {.inline.} =
@@ -958,6 +968,47 @@ proc hasActiveDarcy*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
     return false
   f.cfg.darcy.kind != dpkNone
 
+proc hasActiveBoiling*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Slice 29: true when 3-phase vaporization or Nukiyama wall boiling is enabled.
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if hasBoilingPhase(f.phases[i].thermal) or f.phases[i].boiling.enabled:
+        return true
+    return false
+  hasBoilingPhase(f.cfg.thermal) or f.cfg.boiling.enabled
+
+proc hasActiveVaporPlume*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Slice 29: true when void-fraction vapor buoyancy or semi-implicit drift drag is enabled.
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      let vp = f.phases[i].vaporPlume
+      if vp.buoyancyKind != vbkNone or vp.enableDrag or vp.enablePairwiseDrag:
+        return true
+    return false
+  let vp = f.cfg.vaporPlume
+  vp.buoyancyKind != vbkNone or vp.enableDrag or vp.enablePairwiseDrag
+
+proc hasActiveCondensation*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Slice 29: true when symmetric Ranz-Marshall subcooled bulk condensation is enabled.
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].vaporPlume.enableCondensation:
+        return true
+    return false
+  f.cfg.vaporPlume.enableCondensation
+
+proc hasActiveVaporOptical*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Slice 29: true when vapor-fraction optical attenuation / flux-limited P1 is enabled.
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].vaporOptical.enabled:
+        return true
+    return false
+  f.cfg.vaporOptical.enabled
+
+proc hasAnyVaporState[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  f.hasActiveBoiling() or f.hasActiveVaporPlume() or f.hasActiveCondensation() or f.hasActiveVaporOptical()
+
 proc hasActiveAnisoDarcy*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
   ## Returns true when any single-phase or multiphase anisotropic SPD porous tensor is active.
   if f.isMultiphase and f.phases.len > 0:
@@ -998,32 +1049,72 @@ proc ensureThermalScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; n: int) =
     f.scratch.pcgChunkSums.setLen(nc)
 
 proc initThermalState*[T: SomeFloat](f: var PbfFluidSystem[T]; defaultTemp: T) =
-  ## Initializes per-particle temperature, specific enthalpy, and liquid fraction for all particles.
+  ## Initializes per-particle temperature, specific enthalpy, liquid fraction, and (lazily) vapor fraction.
   let n = f.pos.len
   f.temp.setLen(n)
   f.enthalpy.setLen(n)
   f.liquidFrac.setLen(n)
+  let useVap = f.hasAnyVaporState()
+  if useVap:
+    f.vaporFrac.setLen(n)
   for i in 0 ..< n:
     let tp = if f.isMultiphase and f.phaseId.len == n: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
-    let h = enthalpyFromTemp(tp, defaultTemp)
-    let st = evalEnthalpyState(tp, h)
-    f.temp[i] = st.temp
-    f.enthalpy[i] = h
-    f.liquidFrac[i] = st.liquidFrac
+    if hasBoilingPhase(tp):
+      let h = enthalpyFromTemp3Phase(tp, defaultTemp, T(0))
+      let st = evalEnthalpyState3Phase(tp, h)
+      f.temp[i] = st.temp
+      f.enthalpy[i] = h
+      f.liquidFrac[i] = st.liquidFrac
+      if useVap: f.vaporFrac[i] = st.vaporFrac
+    else:
+      let h = enthalpyFromTemp(tp, defaultTemp)
+      let st = evalEnthalpyState(tp, h)
+      f.temp[i] = st.temp
+      f.enthalpy[i] = h
+      f.liquidFrac[i] = st.liquidFrac
+      if useVap: f.vaporFrac[i] = T(0)
   f.ensureThermalScratch(n)
 
 proc setParticleTemperature*[T: SomeFloat](f: var PbfFluidSystem[T]; idx: int; temp: T) =
-  ## Sets particle `idx` temperature and synchronizes its enthalpy & liquid fraction.
+  ## Sets particle `idx` temperature and synchronizes its enthalpy, liquid fraction & vapor fraction.
   let n = f.pos.len
   if f.temp.len != n:
     let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
     f.initThermalState(tDef)
   let tp = if f.isMultiphase and f.phaseId.len == n: f.phases[int(f.phaseId[idx])].thermal else: f.cfg.thermal
-  let h = enthalpyFromTemp(tp, temp)
-  let st = evalEnthalpyState(tp, h)
-  f.temp[idx] = st.temp
-  f.enthalpy[idx] = h
-  f.liquidFrac[idx] = st.liquidFrac
+  if hasBoilingPhase(tp):
+    let h = enthalpyFromTemp3Phase(tp, temp, T(0))
+    let st = evalEnthalpyState3Phase(tp, h)
+    f.temp[idx] = st.temp
+    f.enthalpy[idx] = h
+    f.liquidFrac[idx] = st.liquidFrac
+    if f.vaporFrac.len == n: f.vaporFrac[idx] = st.vaporFrac
+  else:
+    let h = enthalpyFromTemp(tp, temp)
+    let st = evalEnthalpyState(tp, h)
+    f.temp[idx] = st.temp
+    f.enthalpy[idx] = h
+    f.liquidFrac[idx] = st.liquidFrac
+    if f.vaporFrac.len == n: f.vaporFrac[idx] = T(0)
+
+proc setParticleVaporFrac*[T: SomeFloat](f: var PbfFluidSystem[T]; idx: int; fv: T) =
+  ## Slice 29: sets particle `idx` vapor mass fraction f_v in [0, 1] and synchronizes 3-phase enthalpy if active.
+  let n = f.pos.len
+  if f.vaporFrac.len != n:
+    f.vaporFrac.setLen(n)
+  let fvClamped = clamp(fv, T(0), T(1))
+  f.vaporFrac[idx] = fvClamped
+  let tp = if f.isMultiphase and f.phaseId.len == n: f.phases[int(f.phaseId[idx])].thermal else: f.cfg.thermal
+  if hasBoilingPhase(tp):
+    if f.temp.len != n:
+      let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
+      f.initThermalState(tDef)
+    let h = enthalpyFromTemp3Phase(tp, tp.tBoilLo, fvClamped)
+    let st = evalEnthalpyState3Phase(tp, h)
+    f.enthalpy[idx] = h
+    f.temp[idx] = st.temp
+    f.liquidFrac[idx] = st.liquidFrac
+    f.vaporFrac[idx] = st.vaporFrac
 
 proc ensureRheologyScratch*[T: SomeFloat](f: var PbfFluidSystem[T]; n: int) =
   ## Lazily reserves Weiler (2018) PCG scratch buffers for at least `n` fluid particles.
@@ -1330,11 +1421,22 @@ proc addFluidParticle*[T: SomeFloat](
     f.pInvMass.add(T(1) / m0)
   if f.hasActiveThermal() or f.hasActiveBuoyancy() or f.hasActiveMarangoni() or f.temp.len > 0:
     let tp = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal else: f.cfg.thermal
-    let h = enthalpyFromTemp(tp, tp.tRef)
-    let st = evalEnthalpyState(tp, h)
-    f.temp.add(st.temp)
-    f.enthalpy.add(h)
-    f.liquidFrac.add(st.liquidFrac)
+    if hasBoilingPhase(tp):
+      let h = enthalpyFromTemp3Phase(tp, tp.tRef, T(0))
+      let st = evalEnthalpyState3Phase(tp, h)
+      f.temp.add(st.temp)
+      f.enthalpy.add(h)
+      f.liquidFrac.add(st.liquidFrac)
+      if f.vaporFrac.len > 0 or f.hasAnyVaporState(): f.vaporFrac.add(st.vaporFrac)
+    else:
+      let h = enthalpyFromTemp(tp, tp.tRef)
+      let st = evalEnthalpyState(tp, h)
+      f.temp.add(st.temp)
+      f.enthalpy.add(h)
+      f.liquidFrac.add(st.liquidFrac)
+      if f.vaporFrac.len > 0 or f.hasAnyVaporState(): f.vaporFrac.add(T(0))
+  elif f.vaporFrac.len > 0 or f.hasAnyVaporState():
+    f.vaporFrac.add(T(0))
 
 proc addFluidParticle*[T: SomeFloat](
   f: var PbfFluidSystem[T];
@@ -1354,11 +1456,22 @@ proc addFluidParticle*[T: SomeFloat](
   f.pInvMass.add(T(1) / m)
   if f.hasActiveThermal() or f.hasActiveBuoyancy() or f.hasActiveMarangoni() or f.temp.len > 0:
     let tp = f.phases[int(phase)].thermal
-    let h = enthalpyFromTemp(tp, tp.tRef)
-    let st = evalEnthalpyState(tp, h)
-    f.temp.add(st.temp)
-    f.enthalpy.add(h)
-    f.liquidFrac.add(st.liquidFrac)
+    if hasBoilingPhase(tp):
+      let h = enthalpyFromTemp3Phase(tp, tp.tRef, T(0))
+      let st = evalEnthalpyState3Phase(tp, h)
+      f.temp.add(st.temp)
+      f.enthalpy.add(h)
+      f.liquidFrac.add(st.liquidFrac)
+      if f.vaporFrac.len > 0 or f.hasAnyVaporState(): f.vaporFrac.add(st.vaporFrac)
+    else:
+      let h = enthalpyFromTemp(tp, tp.tRef)
+      let st = evalEnthalpyState(tp, h)
+      f.temp.add(st.temp)
+      f.enthalpy.add(h)
+      f.liquidFrac.add(st.liquidFrac)
+      if f.vaporFrac.len > 0 or f.hasAnyVaporState(): f.vaporFrac.add(T(0))
+  elif f.vaporFrac.len > 0 or f.hasAnyVaporState():
+    f.vaporFrac.add(T(0))
 
 proc addFluidBox*[T: SomeFloat](
   f: var PbfFluidSystem[T];
@@ -1619,6 +1732,14 @@ proc sortParticlesMorton*[T: SomeFloat](f: var PbfFluidSystem[T]) =
       f.temp[i] = f.scratch.mortonTmpTemp[i]
       f.enthalpy[i] = f.scratch.mortonTmpEnthalpy[i]
       f.liquidFrac[i] = f.scratch.mortonTmpLiquidFrac[i]
+  if f.vaporFrac.len == n:
+    if f.scratch.mortonTmpVaporFrac.len < n:
+      f.scratch.mortonTmpVaporFrac.setLen(n)
+    for i in 0 ..< n:
+      let src = int(f.scratch.mortonEntries[i].idx)
+      f.scratch.mortonTmpVaporFrac[i] = f.vaporFrac[src]
+    for i in 0 ..< n:
+      f.vaporFrac[i] = f.scratch.mortonTmpVaporFrac[i]
 
 proc sortStaticBoundariesMortonInternal[T: SomeFloat](f: var PbfFluidSystem[T]) =
   let n = f.staticBoundaryPos.len
@@ -4335,6 +4456,13 @@ type
     hasP1: bool
     p1Brute: bool
     singleBetaPM: ParticipatingMediaDef[T]
+    # Slice 29: 3-phase boiling, Nukiyama static wall, Ranz-Marshall condensation, vapor optical
+    hasBoiling, hasCond, hasVaporOpt: bool
+    singleBoil: NukiyamaBoilingDef[T]
+    singleVP: VaporPlumeDef[T]
+    singleVO: VaporOpticalDef[T]
+    vel: ptr UncheckedArray[Vec3[T]]
+    vaporFrac: ptr UncheckedArray[T]
 
   ThermDotCtx[T: SomeFloat] = object
     a, b: ptr UncheckedArray[T]
@@ -4363,10 +4491,30 @@ func thermWPrimeOverR[T: SomeFloat](ctx: ptr ThermPcgCtx[T]; r2: T): T {.inline.
     let g = evalGradW(ctx.kernel, vec3(r, T(0), T(0)), r)
     g.x / r
 
+func thermVaporFracOf[T: SomeFloat](ctx: ptr ThermPcgCtx[T]; i: int): T {.inline.} =
+  if ctx.vaporFrac != nil:
+    ctx.vaporFrac[i]
+  else:
+    let tp = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].thermal else: ctx.singleTherm
+    if hasBoilingPhase(tp): evalEnthalpyState3Phase(tp, ctx.h0[i]).vaporFrac else: T(0)
+
 func thermBetaOf[T: SomeFloat](ctx: ptr ThermPcgCtx[T]; i: int): T {.inline.} =
-  ## Slice 28: Rosseland extinction beta_R of particle i (0 if P1 disabled for its phase).
+  ## Slice 28/29: Rosseland extinction beta_R of particle i (supports vapor-optical beta(alpha_v)).
+  let vo = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].vaporOptical else: ctx.singleVO
+  if vo.enabled:
+    let vp = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].vaporPlume else: ctx.singleVP
+    let fv = thermVaporFracOf(ctx, i)
+    let aV = evalVoidFraction(fv, vp.rhoL, vp.rhoV, vp.slipRatio)
+    return evalVaporOpticalBeta(vo, aV)
   let pm = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].participatingMedia else: ctx.singleBetaPM
   if hasParticipatingP1(pm): pm.extinctionBeta else: T(0)
+
+func thermFluxLimOf[T: SomeFloat](ctx: ptr ThermPcgCtx[T]; i, j: int): bool {.inline.} =
+  let pmI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].participatingMedia else: ctx.singleBetaPM
+  let pmJ = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[j])].participatingMedia else: ctx.singleBetaPM
+  let voI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].vaporOptical else: ctx.singleVO
+  let voJ = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[j])].vaporOptical else: ctx.singleVO
+  pmI.enableFluxLimiter or pmJ.enableFluxLimiter or voI.enableFluxLimiter or voJ.enableFluxLimiter
 
 proc thermDotChunkWorker[T: SomeFloat](startChunk, endChunk: int; rawCtx: pointer) {.nimcall, gcsafe.} =
   let c = cast[ptr ThermDotCtx[T]](rawCtx)
@@ -4408,26 +4556,34 @@ proc thermBuildRhsDiagWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointe
     let rhoi = (if ctx.rho[i] > T(0): max(ctx.rho[i], T(0.25) * rho0i) else: rho0i)
     let vi = mi / rhoi
     let tpI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].thermal else: ctx.singleTherm
-    let ki = if tpI.enabled: tpI.conductivity else: T(0)
+    let fvI = if ctx.hasBoiling or ctx.hasCond: thermVaporFracOf(ctx, i) else: T(0)
+    let ki = if tpI.enabled: (if ctx.hasBoiling: evalPhaseConductivity3Phase(tpI, fvI) else: tpI.conductivity) else: T(0)
+    let vpI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].vaporPlume else: ctx.singleVP
     let xi = ctx.px[i]; let yi = ctx.py[i]; let zi = ctx.pz[i]
     let ti = ctx.tStar[i]
     var dAcc = mi * ctx.cEff[i]
     var bAcc = -mi * (ctx.hCur[i] - ctx.h0[i])
 
-    if ki > T(0):
+    if ki > T(0) or (ctx.hasCond and vpI.enableCondensation):
       template accFluid(jIdx: int32) =
         let j = int(jIdx)
         if j != i:
           let tpJ = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[j])].thermal else: ctx.singleTherm
-          let kj = if tpJ.enabled: tpJ.conductivity else: T(0)
-          if kj > T(0):
+          let fvJ = if ctx.hasBoiling or ctx.hasCond: thermVaporFracOf(ctx, j) else: T(0)
+          let kj = if tpJ.enabled: (if ctx.hasBoiling: evalPhaseConductivity3Phase(tpJ, fvJ) else: tpJ.conductivity) else: T(0)
+          if (ki > T(0) and kj > T(0)) or (ctx.hasCond and vpI.enableCondensation):
             let dx = xi - ctx.px[j]; let dy = yi - ctx.py[j]; let dz = zi - ctx.pz[j]
             let r2 = dx * dx + dy * dy + dz * dz
             if r2 < h2 and r2 > T(1e-24):
               let mj = if ctx.isMultiphase: ctx.pMass[j] else: ctx.mSingle
               let rho0j = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[j])].restDensity else: ctx.rho0Single
               let vj = mj / (if ctx.rho[j] > T(0): max(ctx.rho[j], T(0.25) * rho0j) else: rho0j)
-              let gij = vi * vj * clearyConductance(ki, kj) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              var gij = T(0)
+              if ki > T(0) and kj > T(0):
+                gij += vi * vj * clearyConductance(ki, kj) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              if ctx.hasCond and vpI.enableCondensation:
+                let uRel = if ctx.vel != nil: length(ctx.vel[i] - ctx.vel[j]) else: T(0)
+                gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
               let dtG = dt * gij
               dAcc += dtG
               bAcc -= dtG * (ti - ctx.tStar[j])
@@ -4456,7 +4612,8 @@ proc thermBuildRhsDiagWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointe
             let tj = ctx.tStar[j]
             let betaSum = betaI + thermBetaOf(ctx, j)
             if betaSum > T(0):
-              let wDiff = vi * vj * (T(8.0/3.0) / betaSum) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              let wDiffRaw = vi * vj * (T(8.0/3.0) / betaSum) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              let wDiff = evalFluxLimitedP1Weight(wDiffRaw, vi, vj, thermFluxLimOf(ctx, i, j))
               let tMax = max(ti, tj)
               dAcc += dt * T(4) * T(StefanBoltzmannSigma) * wDiff * tMax * tMax * tMax
               bAcc -= dt * T(StefanBoltzmannSigma) * wDiff * diffT4Factored(ti, tj)
@@ -4483,8 +4640,14 @@ proc thermBuildRhsDiagWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointe
           let kb = if ctx.hasSbCondPer: ctx.sbCondPer[b] else: ctx.sbCond
           let hb = if ctx.hasSbRobin: ctx.sbRobinH[b] else: T(0)
           let qb = if ctx.hasSbFlux: ctx.sbImposedFlux[b] else: T(0)
-          let aEff = if hb > T(0) or qb != T(0): thermWallAreaEff(ctx, b, vi, vb, dx, dy, dz, r2, negWpor) else: T(0)
-          if ctx.hasSbTemp and ki > T(0) and (kb > T(0) or hb > T(0)):
+          let boilI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].boiling else: ctx.singleBoil
+          let useWallBoil = ctx.hasBoiling and boilI.enabled and ctx.hasSbTemp and ctx.sbTemp[b] > boilI.tSat
+          let aEff = if hb > T(0) or qb != T(0) or useWallBoil: thermWallAreaEff(ctx, b, vi, vb, dx, dy, dz, r2, negWpor) else: T(0)
+          if useWallBoil and aEff > T(0):
+            let (qBoil, hMaj, _) = evalNukiyamaFluxAndMajorant(boilI, ctx.sbTemp[b])
+            dAcc += dt * aEff * hMaj
+            bAcc += dt * aEff * qBoil
+          elif ctx.hasSbTemp and ki > T(0) and (kb > T(0) or hb > T(0)):
             let gBase = vi * vb * negWpor * r2 / (r2 + eps2)
             let gEff = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
             let dtG = dt * gEff
@@ -4524,25 +4687,33 @@ proc thermSpmvWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nim
     let rhoi = (if ctx.rho[i] > T(0): max(ctx.rho[i], T(0.25) * rho0i) else: rho0i)
     let vi = mi / rhoi
     let tpI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].thermal else: ctx.singleTherm
-    let ki = if tpI.enabled: tpI.conductivity else: T(0)
+    let fvI = if ctx.hasBoiling or ctx.hasCond: thermVaporFracOf(ctx, i) else: T(0)
+    let ki = if tpI.enabled: (if ctx.hasBoiling: evalPhaseConductivity3Phase(tpI, fvI) else: tpI.conductivity) else: T(0)
+    let vpI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].vaporPlume else: ctx.singleVP
     let xi = ctx.px[i]; let yi = ctx.py[i]; let zi = ctx.pz[i]
     let ui = ctx.inX[i]
     var ax = mi * ctx.cEff[i] * ui
 
-    if ki > T(0):
+    if ki > T(0) or (ctx.hasCond and vpI.enableCondensation):
       template accFluid(jIdx: int32) =
         let j = int(jIdx)
         if j != i:
           let tpJ = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[j])].thermal else: ctx.singleTherm
-          let kj = if tpJ.enabled: tpJ.conductivity else: T(0)
-          if kj > T(0):
+          let fvJ = if ctx.hasBoiling or ctx.hasCond: thermVaporFracOf(ctx, j) else: T(0)
+          let kj = if tpJ.enabled: (if ctx.hasBoiling: evalPhaseConductivity3Phase(tpJ, fvJ) else: tpJ.conductivity) else: T(0)
+          if (ki > T(0) and kj > T(0)) or (ctx.hasCond and vpI.enableCondensation):
             let dx = xi - ctx.px[j]; let dy = yi - ctx.py[j]; let dz = zi - ctx.pz[j]
             let r2 = dx * dx + dy * dy + dz * dz
             if r2 < h2 and r2 > T(1e-24):
               let mj = if ctx.isMultiphase: ctx.pMass[j] else: ctx.mSingle
               let rho0j = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[j])].restDensity else: ctx.rho0Single
               let vj = mj / (if ctx.rho[j] > T(0): max(ctx.rho[j], T(0.25) * rho0j) else: rho0j)
-              let gij = vi * vj * clearyConductance(ki, kj) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              var gij = T(0)
+              if ki > T(0) and kj > T(0):
+                gij += vi * vj * clearyConductance(ki, kj) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              if ctx.hasCond and vpI.enableCondensation:
+                let uRel = if ctx.vel != nil: length(ctx.vel[i] - ctx.vel[j]) else: T(0)
+                gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
               ax += dt * gij * (ui - ctx.inX[j])
 
       if ctx.useSlab:
@@ -4558,18 +4729,24 @@ proc thermSpmvWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nim
       if ctx.hasStaticTherm and ctx.hasSbTemp:
         template accWall(bIdx: int32) =
           let b = int(bIdx)
+          let boilI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].boiling else: ctx.singleBoil
+          let useWallBoil = ctx.hasBoiling and boilI.enabled and ctx.hasSbTemp and ctx.sbTemp[b] > boilI.tSat
           let kb = if ctx.hasSbCondPer: ctx.sbCondPer[b] else: ctx.sbCond
           let hb = if ctx.hasSbRobin: ctx.sbRobinH[b] else: T(0)
-          if kb > T(0) or hb > T(0):
+          if useWallBoil or kb > T(0) or hb > T(0):
             let dx = xi - ctx.sbx[b]; let dy = yi - ctx.sby[b]; let dz = zi - ctx.sbz[b]
             let r2 = dx * dx + dy * dy + dz * dz
             if r2 < h2 and r2 > T(1e-24):
               let vb = ctx.sbPsi[b] * ctx.invRho0Ref
               let negWpor = -thermWPrimeOverR(ctx, r2)
-              let aEff = if hb > T(0): thermWallAreaEff(ctx, b, vi, vb, dx, dy, dz, r2, negWpor) else: T(0)
-              let gBase = vi * vb * negWpor * r2 / (r2 + eps2)
-              let gEff = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
-              ax += dt * gEff * ui
+              let aEff = if hb > T(0) or useWallBoil: thermWallAreaEff(ctx, b, vi, vb, dx, dy, dz, r2, negWpor) else: T(0)
+              if useWallBoil and aEff > T(0):
+                let (_, hMaj, _) = evalNukiyamaFluxAndMajorant(boilI, ctx.sbTemp[b])
+                ax += dt * aEff * hMaj * ui
+              elif ki > T(0) and (kb > T(0) or hb > T(0)):
+                let gBase = vi * vb * negWpor * r2 / (r2 + eps2)
+                let gEff = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+                ax += dt * gEff * ui
         if ctx.useSlab:
           let scnt = int(ctx.sbCnt[i])
           let sbase = i * int(ctx.sbMax)
@@ -4595,7 +4772,8 @@ proc thermSpmvWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nim
             let tj = ctx.tStar[j]
             let betaSum = betaI + thermBetaOf(ctx, j)
             if betaSum > T(0):
-              let wDiff = vi * vj * (T(8.0/3.0) / betaSum) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              let wDiffRaw = vi * vj * (T(8.0/3.0) / betaSum) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              let wDiff = evalFluxLimitedP1Weight(wDiffRaw, vi, vj, thermFluxLimOf(ctx, i, j))
               let tMax = max(ti, tj)
               ax += dt * T(4) * T(StefanBoltzmannSigma) * wDiff * tMax * tMax * tMax * (ui - ctx.inX[j])
       if ctx.p1Brute:
@@ -4631,25 +4809,33 @@ proc thermConservFluxWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer
     let rhoi = (if ctx.rho[i] > T(0): max(ctx.rho[i], T(0.25) * rho0i) else: rho0i)
     let vi = mi / rhoi
     let tpI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].thermal else: ctx.singleTherm
-    let ki = if tpI.enabled: tpI.conductivity else: T(0)
+    let fvI = if ctx.hasBoiling or ctx.hasCond: thermVaporFracOf(ctx, i) else: T(0)
+    let ki = if tpI.enabled: (if ctx.hasBoiling: evalPhaseConductivity3Phase(tpI, fvI) else: tpI.conductivity) else: T(0)
+    let vpI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].vaporPlume else: ctx.singleVP
     let xi = ctx.px[i]; let yi = ctx.py[i]; let zi = ctx.pz[i]
     let ti = ctx.tStar[i]
     var qOut = T(0)
 
-    if ki > T(0):
+    if ki > T(0) or (ctx.hasCond and vpI.enableCondensation):
       template accFluid(jIdx: int32) =
         let j = int(jIdx)
         if j != i:
           let tpJ = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[j])].thermal else: ctx.singleTherm
-          let kj = if tpJ.enabled: tpJ.conductivity else: T(0)
-          if kj > T(0):
+          let fvJ = if ctx.hasBoiling or ctx.hasCond: thermVaporFracOf(ctx, j) else: T(0)
+          let kj = if tpJ.enabled: (if ctx.hasBoiling: evalPhaseConductivity3Phase(tpJ, fvJ) else: tpJ.conductivity) else: T(0)
+          if (ki > T(0) and kj > T(0)) or (ctx.hasCond and vpI.enableCondensation):
             let dx = xi - ctx.px[j]; let dy = yi - ctx.py[j]; let dz = zi - ctx.pz[j]
             let r2 = dx * dx + dy * dy + dz * dz
             if r2 < h2 and r2 > T(1e-24):
               let mj = if ctx.isMultiphase: ctx.pMass[j] else: ctx.mSingle
               let rho0j = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[j])].restDensity else: ctx.rho0Single
               let vj = mj / (if ctx.rho[j] > T(0): max(ctx.rho[j], T(0.25) * rho0j) else: rho0j)
-              let gij = vi * vj * clearyConductance(ki, kj) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              var gij = T(0)
+              if ki > T(0) and kj > T(0):
+                gij += vi * vj * clearyConductance(ki, kj) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              if ctx.hasCond and vpI.enableCondensation:
+                let uRel = if ctx.vel != nil: length(ctx.vel[i] - ctx.vel[j]) else: T(0)
+                gij += evalRanzMarshallCondConductance(vpI, fvI, fvJ, vi, vj, uRel)
               qOut += dt * gij * (ti - ctx.tStar[j])
 
       if ctx.useSlab:
@@ -4676,7 +4862,8 @@ proc thermConservFluxWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer
             let tj = ctx.tStar[j]
             let betaSum = betaI + thermBetaOf(ctx, j)
             if betaSum > T(0):
-              let wDiff = vi * vj * (T(8.0/3.0) / betaSum) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              let wDiffRaw = vi * vj * (T(8.0/3.0) / betaSum) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              let wDiff = evalFluxLimitedP1Weight(wDiffRaw, vi, vj, thermFluxLimOf(ctx, i, j))
               qOut += dt * T(StefanBoltzmannSigma) * wDiff * diffT4Factored(ti, tj)
       if ctx.p1Brute:
         for j in 0 ..< ctx.n: accP1(int32(j))
@@ -4701,8 +4888,13 @@ proc thermConservFluxWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer
           let kb = if ctx.hasSbCondPer: ctx.sbCondPer[b] else: ctx.sbCond
           let hb = if ctx.hasSbRobin: ctx.sbRobinH[b] else: T(0)
           let qb = if ctx.hasSbFlux: ctx.sbImposedFlux[b] else: T(0)
-          let aEff = if hb > T(0) or qb != T(0): thermWallAreaEff(ctx, b, vi, vb, dx, dy, dz, r2, negWpor) else: T(0)
-          if ctx.hasSbTemp and ki > T(0) and (kb > T(0) or hb > T(0)):
+          let boilI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].boiling else: ctx.singleBoil
+          let useWallBoil = ctx.hasBoiling and boilI.enabled and ctx.hasSbTemp and ctx.sbTemp[b] > boilI.tSat
+          let aEff = if hb > T(0) or qb != T(0) or useWallBoil: thermWallAreaEff(ctx, b, vi, vb, dx, dy, dz, r2, negWpor) else: T(0)
+          if useWallBoil and aEff > T(0):
+            let (qBoil, _, _) = evalNukiyamaFluxAndMajorant(boilI, ctx.sbTemp[b])
+            qOut -= dt * aEff * qBoil
+          elif ctx.hasSbTemp and ki > T(0) and (kb > T(0) or hb > T(0)):
             let gBase = vi * vb * negWpor * r2 / (r2 + eps2)
             let gEff = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
             qOut += dt * gEff * (ti - ctx.sbTemp[b])
@@ -4726,7 +4918,7 @@ proc thermConservFluxWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer
           let dtVd = dt * (mi / rho0i) * di
           qOut -= dtVd * evalSurfaceHeatFlux(sbc, ti)
 
-    ctx.hCur[i] = ctx.h0[i] - qOut / max(mi, T(1e-30))
+    ctx.rhs[i] = ctx.h0[i] - qOut / max(mi, T(1e-30))
 
 proc applyThermalImplicitPcg*[T: SomeFloat](
   f: var PbfFluidSystem[T]; subDt: T; useSlab: bool; pool: ptr ForkJoinPool
@@ -4754,6 +4946,11 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
   else:
     hasLatent = f.cfg.thermal.latentHeat > T(0) and f.cfg.thermal.tLiquidus > f.cfg.thermal.tSolidus
 
+  let hasBoiling = f.hasActiveBoiling()
+  let hasCond = f.hasActiveCondensation()
+  let hasVaporOpt = f.hasActiveVaporOptical()
+  if (hasBoiling or hasCond or hasVaporOpt) and f.vaporFrac.len != nf:
+    f.vaporFrac.setLen(nf)
   for i in 0 ..< nf:
     f.scratch.predX[i] = f.pos[i].x
     f.scratch.predY[i] = f.pos[i].y
@@ -4762,8 +4959,13 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
     f.scratch.thermHCur[i] = f.enthalpy[i]
     f.scratch.thermTStar[i] = f.temp[i]
     let tp = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
-    let st = evalEnthalpyState(tp, f.enthalpy[i])
-    f.scratch.thermCeFF[i] = st.dH_dT
+    if hasBoilingPhase(tp):
+      let st3 = evalEnthalpyState3Phase(tp, f.enthalpy[i])
+      f.scratch.thermCeFF[i] = st3.dH_dT
+      f.scratch.thermTStar[i] = st3.temp
+    else:
+      let st = evalEnthalpyState(tp, f.enthalpy[i])
+      f.scratch.thermCeFF[i] = st.dH_dT
 
   let ns = f.staticBoundaryPos.len
   let hasSbTemp = ns > 0 and f.staticBoundaryTemp.len == ns
@@ -4781,8 +4983,8 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
   let hasSurfBc = f.hasActiveThermalSurfaceBc()
   if hasSurfBc and f.scratch.surfDelta.len < nf:
     f.ensureSurfaceScratch(nf)
-  let hasRad = f.hasActiveRadiation()
-  let hasP1 = f.hasActiveP1Diffusion()
+  let hasRad = f.hasActiveRadiation() or hasVaporOpt
+  let hasP1 = f.hasActiveP1Diffusion() or hasVaporOpt
   var p1Brute = false
   if hasP1:
     # Use the fluid neighbor lists when they have been built; otherwise brute-force pairs.
@@ -4793,9 +4995,10 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
     elif f.scratch.ffOff.len == nf + 1:
       anyNbr = f.scratch.ffOff[nf] > 0
     p1Brute = not anyNbr
-  let needsPicard = hasLatent or hasRad
+  let needsPicard = hasLatent or hasRad or hasBoiling or hasCond
   let maxPicard =
-    if hasRad: max(16, f.cfg.thermalPicardIters)
+    if hasBoiling: max(24, f.cfg.thermalPicardIters)
+    elif hasRad or hasCond: max(16, f.cfg.thermalPicardIters)
     elif hasLatent: max(1, f.cfg.thermalPicardIters)
     else: 1
   let maxIters = max(1, f.cfg.thermalMaxIters)
@@ -4864,6 +5067,14 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
     hasP1: hasP1,
     p1Brute: p1Brute,
     singleBetaPM: f.cfg.participatingMedia,
+    hasBoiling: hasBoiling,
+    hasCond: hasCond,
+    hasVaporOpt: hasVaporOpt,
+    singleBoil: f.cfg.boiling,
+    singleVP: f.cfg.vaporPlume,
+    singleVO: f.cfg.vaporOptical,
+    vel: if f.vel.len == nf: cast[ptr UncheckedArray[Vec3[T]]](addr f.vel[0]) else: nil,
+    vaporFrac: if f.vaporFrac.len == nf: cast[ptr UncheckedArray[T]](addr f.vaporFrac[0]) else: nil,
   )
 
   var totalIters = 0
@@ -4919,21 +5130,43 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
     totalIters += it
 
     var maxRelDt = T(0)
-    for i in 0 ..< nf:
-      let dti = f.scratch.thermDt[i]
-      let tNew = f.scratch.thermTStar[i] + dti
-      f.scratch.thermTStar[i] = tNew
-      let rel = abs(dti) / max(abs(tNew), T(1))
-      if rel > maxRelDt: maxRelDt = rel
-
-    if needsPicard:
+    if hasBoiling:
       for i in 0 ..< nf:
+        let dti = f.scratch.thermDt[i]
         let tp = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
-        let hStar = enthalpyFromTemp(tp, f.scratch.thermTStar[i])
-        f.scratch.thermHCur[i] = hStar
-        f.scratch.thermCeFF[i] = evalEnthalpyState(tp, hStar).dH_dT
+        if hasBoilingPhase(tp):
+          f.scratch.thermHCur[i] = advanceEnthalpy3PhasePiecewise(tp, f.scratch.thermHCur[i], f.scratch.thermCeFF[i], dti)
+          let st3 = evalEnthalpyState3Phase(tp, f.scratch.thermHCur[i])
+          f.scratch.thermTStar[i] = st3.temp
+          f.scratch.thermCeFF[i] = st3.dH_dT
+          let rel = abs(dti) / max(abs(st3.temp), T(1))
+          if rel > maxRelDt: maxRelDt = rel
+        else:
+          let tNew = f.scratch.thermTStar[i] + dti
+          f.scratch.thermTStar[i] = tNew
+          let hStar = enthalpyFromTemp(tp, tNew)
+          f.scratch.thermHCur[i] = hStar
+          f.scratch.thermCeFF[i] = evalEnthalpyState(tp, hStar).dH_dT
+          let rel = abs(dti) / max(abs(tNew), T(1))
+          if rel > maxRelDt: maxRelDt = rel
       if maxRelDt <= (when T is float32: T(1e-5) else: T(1e-10)):
         break
+    else:
+      for i in 0 ..< nf:
+        let dti = f.scratch.thermDt[i]
+        let tNew = f.scratch.thermTStar[i] + dti
+        f.scratch.thermTStar[i] = tNew
+        let rel = abs(dti) / max(abs(tNew), T(1))
+        if rel > maxRelDt: maxRelDt = rel
+
+      if needsPicard:
+        for i in 0 ..< nf:
+          let tp = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
+          let hStar = enthalpyFromTemp(tp, f.scratch.thermTStar[i])
+          f.scratch.thermHCur[i] = hStar
+          f.scratch.thermCeFF[i] = evalEnthalpyState(tp, hStar).dH_dT
+        if maxRelDt <= (when T is float32: T(1e-5) else: T(1e-10)):
+          break
 
   # Conservative enthalpy update from converged implicit pairwise & surface fluxes
   if pool != nil:
@@ -4945,11 +5178,18 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
   f.lastThermalPicardIters = picUsed
   for i in 0 ..< nf:
     let tp = if f.isMultiphase: f.phases[int(f.phaseId[i])].thermal else: f.cfg.thermal
-    let hNew = f.scratch.thermHCur[i]
-    let st = evalEnthalpyState(tp, hNew)
-    f.enthalpy[i] = hNew
-    f.temp[i] = st.temp
-    f.liquidFrac[i] = st.liquidFrac
+    let hNew = f.scratch.thermB[i]
+    if hasBoilingPhase(tp):
+      let st3 = evalEnthalpyState3Phase(tp, hNew)
+      f.enthalpy[i] = hNew
+      f.temp[i] = st3.temp
+      f.liquidFrac[i] = st3.liquidFrac
+      if f.vaporFrac.len == nf: f.vaporFrac[i] = st3.vaporFrac
+    else:
+      let st = evalEnthalpyState(tp, hNew)
+      f.enthalpy[i] = hNew
+      f.temp[i] = st.temp
+      f.liquidFrac[i] = st.liquidFrac
   totalIters
 
 type
@@ -5119,11 +5359,15 @@ proc stepSubstepSlab[T: SomeFloat](
   let useInt = f.hasActiveInterfacialTension()
   let useSurfBc = f.hasActiveThermalSurfaceBc()
   let useWet = f.hasActiveWetting()
+  let useVaporPlume = f.hasActiveVaporPlume()
   if (useBouss or useThermExp or useMar or useInt or f.hasActiveThermal()) and f.temp.len != nf:
     let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
     f.initThermalState(tDef)
+  if useVaporPlume and f.vaporFrac.len != nf:
+    f.vaporFrac.setLen(nf)
+  let gMagPlume = if useVaporPlume: length(f.cfg.gravity) else: T(0)
 
-  # 1. Symplectic velocity prediction & SoA position prediction (+ opt-in Boussinesq buoyancy)
+  # 1. Symplectic velocity prediction & SoA position prediction (+ opt-in Boussinesq & vapor-plume buoyancy/drag)
   if f.cfg.enableDomainClamp:
     let dMin = f.cfg.domainMin
     let dMax = f.cfg.domainMax
@@ -5132,7 +5376,15 @@ proc stepSubstepSlab[T: SomeFloat](
       if useBouss:
         let bDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].buoyancy else: f.cfg.buoyancy
         acc = acc + evalBoussinesqAccel(bDef, f.temp[i], f.cfg.gravity)
-      f.vel[i] = f.vel[i] + acc * subDt
+      if useVaporPlume:
+        let vp = if f.isMultiphase: f.phases[int(f.phaseId[i])].vaporPlume else: f.cfg.vaporPlume
+        let fv = f.vaporFrac[i]
+        acc = acc + evalVaporBuoyancyAccel(vp, fv, f.cfg.gravity)
+        let vStar = f.vel[i] + acc * subDt
+        let damp = evalSemiImplicitDragFactor(vp, fv, length(f.vel[i]), gMagPlume, subDt)
+        f.vel[i] = vStar * damp
+      else:
+        f.vel[i] = f.vel[i] + acc * subDt
       let p = f.pos[i] + f.vel[i] * subDt
       f.scratch.predX[i] = clamp(p.x, dMin.x, dMax.x)
       f.scratch.predY[i] = clamp(p.y, dMin.y, dMax.y)
@@ -5143,7 +5395,15 @@ proc stepSubstepSlab[T: SomeFloat](
       if useBouss:
         let bDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].buoyancy else: f.cfg.buoyancy
         acc = acc + evalBoussinesqAccel(bDef, f.temp[i], f.cfg.gravity)
-      f.vel[i] = f.vel[i] + acc * subDt
+      if useVaporPlume:
+        let vp = if f.isMultiphase: f.phases[int(f.phaseId[i])].vaporPlume else: f.cfg.vaporPlume
+        let fv = f.vaporFrac[i]
+        acc = acc + evalVaporBuoyancyAccel(vp, fv, f.cfg.gravity)
+        let vStar = f.vel[i] + acc * subDt
+        let damp = evalSemiImplicitDragFactor(vp, fv, length(f.vel[i]), gMagPlume, subDt)
+        f.vel[i] = vStar * damp
+      else:
+        f.vel[i] = f.vel[i] + acc * subDt
       let p = f.pos[i] + f.vel[i] * subDt
       f.scratch.predX[i] = p.x
       f.scratch.predY[i] = p.y
@@ -5516,17 +5776,29 @@ proc stepSubstepCsr[T: SomeFloat](
   let useInt = f.hasActiveInterfacialTension()
   let useSurfBc = f.hasActiveThermalSurfaceBc()
   let useWet = f.hasActiveWetting()
+  let useVaporPlume = f.hasActiveVaporPlume()
   if (useBouss or useThermExp or useMar or useInt or f.hasActiveThermal()) and f.temp.len != nf:
     let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
     f.initThermalState(tDef)
+  if useVaporPlume and f.vaporFrac.len != nf:
+    f.vaporFrac.setLen(nf)
+  let gMagPlume = if useVaporPlume: length(f.cfg.gravity) else: T(0)
 
-  # 1. Symplectic velocity prediction & position prediction (+ opt-in Boussinesq buoyancy)
+  # 1. Symplectic velocity prediction & position prediction (+ opt-in Boussinesq & vapor-plume buoyancy/drag)
   for i in 0 ..< nf:
     var acc = f.cfg.gravity
     if useBouss:
       let bDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].buoyancy else: f.cfg.buoyancy
       acc = acc + evalBoussinesqAccel(bDef, f.temp[i], f.cfg.gravity)
-    f.vel[i] = f.vel[i] + acc * subDt
+    if useVaporPlume:
+      let vp = if f.isMultiphase: f.phases[int(f.phaseId[i])].vaporPlume else: f.cfg.vaporPlume
+      let fv = f.vaporFrac[i]
+      acc = acc + evalVaporBuoyancyAccel(vp, fv, f.cfg.gravity)
+      let vStar = f.vel[i] + acc * subDt
+      let damp = evalSemiImplicitDragFactor(vp, fv, length(f.vel[i]), gMagPlume, subDt)
+      f.vel[i] = vStar * damp
+    else:
+      f.vel[i] = f.vel[i] + acc * subDt
     f.scratch.pred[i] = f.pos[i] + f.vel[i] * subDt
   f.clampPredictedPositions()
 
@@ -5857,7 +6129,44 @@ func fluidStateHash*[T: SomeFloat](f: PbfFluidSystem[T]): uint64 =
     for i in 0 ..< f.pos.len:
       h.update(f.temp[i])
       h.update(f.enthalpy[i])
+  if f.hasActiveBoiling() and f.vaporFrac.len == f.pos.len:
+    for i in 0 ..< f.pos.len:
+      h.update(f.vaporFrac[i])
   h.finish()
+
+proc applyPairwiseLiquidVaporDrag*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; subDt: T
+) =
+  ## Slice 29: momentum-conserving pairwise liquid-vapor semi-implicit drag exchange.
+  ## Exchanges equal-and-opposite impulses between neighboring particles with differing vaporFrac.
+  let nf = f.pos.len
+  if nf <= 1 or subDt <= T(0) or f.vaporFrac.len != nf: return
+  let gMag = length(f.cfg.gravity)
+  let h2 = f.kernel.h2
+  if f.scratch.dp.len < nf: f.scratch.dp.setLen(nf)
+  for i in 0 ..< nf: f.scratch.dp[i] = zeroVec3[T]()
+  for i in 0 ..< nf:
+    let vpI = if f.isMultiphase: f.phases[int(f.phaseId[i])].vaporPlume else: f.cfg.vaporPlume
+    if not vpI.enablePairwiseDrag: continue
+    let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
+    let fvI = f.vaporFrac[i]
+    for j in (i + 1) ..< nf:
+      let fvJ = f.vaporFrac[j]
+      let fvMax = max(fvI, fvJ)
+      if fvMax <= T(0) or abs(fvI - fvJ) <= T(1e-12): continue
+      let r2 = lengthSq(f.pos[i] - f.pos[j])
+      if r2 >= h2: continue
+      let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+      let uRel = f.vel[i] - f.vel[j]
+      let uMag = length(uRel)
+      if uMag <= T(1e-12): continue
+      let damp = evalSemiImplicitDragFactor(vpI, fvMax, uMag, gMag, subDt)
+      let mRed = (mi * mj) / max(mi + mj, T(1e-30))
+      let jImp = uRel * (mRed * (T(1) - damp))
+      f.scratch.dp[i] = f.scratch.dp[i] - jImp * (T(1) / max(mi, T(1e-30)))
+      f.scratch.dp[j] = f.scratch.dp[j] + jImp * (T(1) / max(mj, T(1e-30)))
+  for i in 0 ..< nf:
+    f.vel[i] = f.vel[i] + f.scratch.dp[i]
 
 proc prepareFluidNeighbors*[T: SomeFloat](f: var PbfFluidSystem[T]) =
   ## Populates fluid & static-boundary neighbor structures at current particle positions.

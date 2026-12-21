@@ -56,3 +56,6 @@ var dynSys = initPbfFluid[float64](dynCfg, 4)
 dynSys.pos = @[pbfVec3(0.0, 0.05, 0.0)]; dynSys.vel = @[pbfVec3(0.1, 0.0, 0.0)]
 applyPbfDynamicTripleLineWetting(dynSys, wDyn, dynP, dynPsi, dynV, newSeq[float64](0), 0.001, 0.001, outDyn)
 echo "v1.9.0 dynamic TL-CSS computed for ", outDyn.len, " particles"
+var vpEx = defaultPbfVaporPlume[float64]()
+vpEx.buoyancyKind = pbfVbkVirtualMass; vpEx.enableDrag = true
+echo "v1.12.0 Harmathy terminal vel = ", evalPbfHarmathyTerminalVel(vpEx, 9.81), " m/s"

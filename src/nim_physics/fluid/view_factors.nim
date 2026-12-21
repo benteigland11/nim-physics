@@ -75,6 +75,9 @@ type
     kappa*: seq[T]
     zoneId*: seq[int32]
     countBuf*: seq[int32]
+    alphaSumBuf*: seq[T]
+    prevKappaBuf*: seq[T]
+    prevKappaValid*: bool
 
 # Roberts (2018) R4 Kronecker lattice constants: phi_4^5 = phi_4 + 1
 const
@@ -433,6 +436,9 @@ proc initVoxelMediaGrid*[T: SomeFloat](nx, ny, nz, mZones: int; bMin, bMax: Vec3
   result.kappa = newSeq[T](nc)
   result.zoneId = newSeq[int32](nc)
   result.countBuf = newSeq[int32](nc)
+  result.alphaSumBuf = newSeq[T](nc)
+  result.prevKappaBuf = newSeq[T](nc)
+  result.prevKappaValid = false
 
 proc markVoxelMediaDirty*[T: SomeFloat](enc: var DynamicRadiativeEnclosure[T]) {.inline.} =
   ## Marks the participating-media grid as changed so the next refresh re-traces.

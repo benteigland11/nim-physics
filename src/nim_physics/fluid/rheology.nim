@@ -229,6 +229,11 @@ type
     tSolidus*: T           ## Solidus temperature T_s (K)
     tLiquidus*: T          ## Liquidus temperature T_l (K), > tSolidus when latentHeat > 0
     tRef*: T               ## Reference initial temperature (K)
+    latentHeatVap*: T      ## Slice 29: L_vap (J/kg); <= 0 disables boiling (bit-identical Slice 28)
+    tBoilLo*: T            ## Slice 29: Lower vaporization band T (K)
+    tBoilHi*: T            ## Slice 29: Upper vaporization band T (K); >= tBoilLo
+    specificHeatVapor*: T  ## Slice 29: Vapor specific heat c_{p,v} (J/(kg*K))
+    conductivityVapor*: T  ## Slice 29: Vapor thermal conductivity k_v (W/(m*K))
 
   ThermalViscDef*[T: SomeFloat] = object
     kind*: ThermalViscKind
@@ -255,6 +260,11 @@ func defaultThermalPhase*[T: SomeFloat](): ThermalPhaseDef[T] =
     tSolidus: T(272.0),
     tLiquidus: T(274.0),
     tRef: T(293.15),
+    latentHeatVap: T(0),
+    tBoilLo: T(373.15),
+    tBoilHi: T(373.65),
+    specificHeatVapor: T(2080.0),
+    conductivityVapor: T(0.025),
   )
 
 func defaultThermalVisc*[T: SomeFloat](): ThermalViscDef[T] =
@@ -2068,6 +2078,7 @@ type
     absorptionKappa*: T          ## Gray absorption coefficient kappa_a (1/m, >= 0)
     extinctionBeta*: T           ## Rosseland extinction beta_R = kappa_a + sigma_s*(1-g) (1/m, >= 0)
     enableP1FluidDiffusion*: bool ## Enables conservative T^4 P1/Rosseland fluid-fluid exchange
+    enableFluxLimiter*: bool     ## Slice 29: Levermore-Pomraning blackbody cap (default false for Slice 28 bit-identity)
 
   HottelZoneScratch* = object
     capN*, capM*: int
@@ -2078,7 +2089,7 @@ type
 func defaultParticipatingMedia*[T: SomeFloat](): ParticipatingMediaDef[T] {.inline.} =
   ## Transparent vacuum default (participating-media radiation disabled).
   ParticipatingMediaDef[T](kind: pmkNone, absorptionKappa: T(0), extinctionBeta: T(0),
-                           enableP1FluidDiffusion: false)
+                           enableP1FluidDiffusion: false, enableFluxLimiter: false)
 
 func hasParticipatingP1*[T: SomeFloat](pm: ParticipatingMediaDef[T]): bool {.inline.} =
   ## True when optically-thick P1/Rosseland fluid-fluid radiative diffusion is active.
@@ -2356,3 +2367,395 @@ proc buildHottelGebhartZeroAlloc*[T: SomeFloat](
       acc += sc.sg64[k * mm + g] * sc.rSqrt[k] * sc.sol[k]
     outGA[g] = T(max(0.0, acc))
   true
+
+# ============================================================================
+# Slice 29: 3-Phase Conservative Enthalpy, C0 Nukiyama Pool Boiling Curve,
+#           Vapor-Plume Buoyancy, Semi-Implicit Harmathy/Schiller-Naumann Drag,
+#           Ranz-Marshall Subcooled Condensation & Vapor Optical Coupling
+# ============================================================================
+
+type
+  EnthalpyState3Phase*[T: SomeFloat] = object
+    temp*: T               ## Temperature T (K)
+    liquidFrac*: T         ## Liquid mass fraction f_l in [0, 1]
+    vaporFrac*: T          ## Vapor mass fraction f_v in [0, 1]
+    dH_dT*: T              ## Effective specific heat c_eff = dH/dT (J/(kg*K))
+
+  BoilingRegime* = enum
+    brSubcooled, brNucleate, brTransition, brFilm
+
+  NukiyamaBoilingDef*[T: SomeFloat] = object
+    enabled*: bool
+    tSat*: T               ## Saturation temperature T_sat (K)
+    rhoL*, rhoV*: T        ## Liquid and vapor densities (kg/m^3)
+    muL*, muV*: T          ## Liquid and vapor dynamic viscosities (Pa*s)
+    cpL*, cpV*: T          ## Specific heats (J/(kg*K))
+    kL*, kV*: T            ## Thermal conductivities (W/(m*K))
+    latentHeatVap*: T      ## L_vap (J/kg)
+    sigma*: T              ## Surface tension (N/m)
+    gravityMag*: T         ## |g| (m/s^2)
+    cSf*: T                ## Rohsenow surface-fluid constant (0.013 polished copper-water)
+    prExpN*: T             ## Rohsenow Prandtl exponent (1.0 water, 1.7 others)
+    cZuber*: T             ## Zuber CHF constant (default pi/24 ~ 0.1309)
+    emissivityFilm*: T     ## Film-boiling radiative emissivity (0 disables)
+    # Precomputed float64 landmarks (populated by precomputeBoilingCurve)
+    kNuc64*, qChf64*, dTChf64*, qMin64*, dTLeid64*, transExp64*, filmBase64*: float64
+
+  VaporBuoyancyKind* = enum
+    vbkNone,
+    vbkMixtureBoussinesq,  ## a_b = -alpha_v * (1 - rho_v/rho_l) * g  (<= |g|)
+    vbkVirtualMass         ## a_b = -alpha_v * (rho_l - rho_v)/(rho_v + C_vm*rho_l) * g (C_vm=0.5 -> <= 2|g|)
+
+  VaporPlumeDef*[T: SomeFloat] = object
+    buoyancyKind*: VaporBuoyancyKind
+    rhoL*, rhoV*: T        ## Saturated liquid & vapor densities (kg/m^3)
+    muL*: T                ## Liquid viscosity (Pa*s)
+    sigma*: T              ## Surface tension (N/m)
+    slipRatio*: T          ## Zuber-Findlay / Zivi slip ratio S >= 1 (1.0 = homogeneous)
+    virtualMassCvm*: T     ## Added-mass coefficient C_vm (0.5 sphere)
+    bubbleDiameter*: T     ## Representative bubble diameter d_b (m)
+    enableDrag*: bool      ## Unconditionally stable semi-implicit Harmathy/Schiller-Naumann drag
+    enablePairwiseDrag*: bool ## Optional momentum-conserving pairwise liquid-vapor drag
+    enableCondensation*: bool ## Symmetric Ranz-Marshall subcooled bulk condensation in SPD PCG
+    kL*, cpL*: T           ## Liquid conductivity & specific heat for Ranz-Marshall Nu
+    tSat*: T               ## Saturation temperature (K)
+
+  VaporOpticalDef*[T: SomeFloat] = object
+    enabled*: bool
+    kappaLiquid*: T        ## Liquid absorption kappa_l (1/m)
+    kappaVapor*: T         ## Vapor absorption kappa_v (1/m)
+    betaLiquid*: T         ## Liquid Rosseland extinction beta_l (1/m)
+    betaVapor*: T          ## Vapor Rosseland extinction beta_v (1/m)
+    kappaDirtyEps*: T      ## Voxel refresh threshold max_c |dkappa| > eps
+    enableFluxLimiter*: bool ## Levermore-Pomraning blackbody cap on P1 fluid-fluid exchange
+
+func hasBoilingPhase*[T: SomeFloat](tp: ThermalPhaseDef[T]): bool {.inline.} =
+  ## True when the 3-phase vaporization band is enabled (latentHeatVap > 0).
+  tp.enabled and tp.latentHeatVap > T(0)
+
+func enthalpyFromTemp3Phase*[T: SomeFloat](
+  tp: ThermalPhaseDef[T]; temp: T; vaporFrac: T = T(0)
+): T {.inline.} =
+  ## Maps temperature T (K) and optional vaporFrac in [0, 1] to 3-phase specific enthalpy H (J/kg).
+  ## Falls back bit-identically to enthalpyFromTemp when latentHeatVap <= 0.
+  if not hasBoilingPhase(tp):
+    return enthalpyFromTemp(tp, temp)
+  let cpL = max(tp.specificHeat, T(1e-12))
+  let hMeltFull = if tp.latentHeat > T(0) and tp.tLiquidus > tp.tSolidus: tp.latentHeat else: T(0)
+  let hMelt = if hMeltFull > T(0):
+    hMeltFull * clamp((temp - tp.tSolidus) / (tp.tLiquidus - tp.tSolidus), T(0), T(1))
+  else: T(0)
+  let tLo = tp.tBoilLo
+  let tHi = max(tLo, tp.tBoilHi)
+  let cpV = if tp.specificHeatVapor > T(0): tp.specificHeatVapor else: cpL
+  if vaporFrac > T(0) and temp >= tLo - T(1e-6) and temp <= tHi + T(1e-6):
+    let fv = clamp(vaporFrac, T(0), T(1))
+    let tEff = tLo + fv * (tHi - tLo)
+    return cpL * tEff + hMeltFull + tp.latentHeatVap * fv
+  if temp < tLo:
+    cpL * temp + hMelt
+  elif temp <= tHi:
+    let fv = if tHi > tLo: clamp((temp - tLo) / (tHi - tLo), T(0), T(1)) else: clamp(vaporFrac, T(0), T(1))
+    cpL * temp + hMeltFull + tp.latentHeatVap * fv
+  else:
+    cpL * tHi + hMeltFull + tp.latentHeatVap + cpV * (temp - tHi)
+
+func evalEnthalpyState3Phase*[T: SomeFloat](
+  tp: ThermalPhaseDef[T]; H: T
+): EnthalpyState3Phase[T] {.inline.} =
+  ## Inverts 3-phase specific enthalpy H (J/kg) -> (temp, liquidFrac, vaporFrac, dH_dT).
+  if not hasBoilingPhase(tp):
+    let st = evalEnthalpyState(tp, H)
+    return EnthalpyState3Phase[T](temp: st.temp, liquidFrac: st.liquidFrac, vaporFrac: T(0), dH_dT: st.dH_dT)
+  let cpL = max(tp.specificHeat, T(1e-12))
+  let hMeltFull = if tp.latentHeat > T(0) and tp.tLiquidus > tp.tSolidus: tp.latentHeat else: T(0)
+  let tLo = tp.tBoilLo
+  let tHi = max(tLo, tp.tBoilHi)
+  let cpV = if tp.specificHeatVapor > T(0): tp.specificHeatVapor else: cpL
+  let hBoilLo = cpL * tLo + hMeltFull
+  let hBoilHi = cpL * tHi + hMeltFull + tp.latentHeatVap
+  if H < hBoilLo:
+    let st = evalEnthalpyState(tp, H)
+    EnthalpyState3Phase[T](temp: st.temp, liquidFrac: st.liquidFrac, vaporFrac: T(0), dH_dT: st.dH_dT)
+  elif H <= hBoilHi:
+    let dH = max(hBoilHi - hBoilLo, T(1e-30))
+    let fv = clamp((H - hBoilLo) / dH, T(0), T(1))
+    let dT = tHi - tLo
+    let temp = tLo + fv * dT
+    let cEff = if dT > T(1e-9): cpL + tp.latentHeatVap / dT else: cpL + tp.latentHeatVap / T(1e-3)
+    EnthalpyState3Phase[T](temp: temp, liquidFrac: T(1) - fv, vaporFrac: fv, dH_dT: cEff)
+  else:
+    let temp = tHi + (H - hBoilHi) / cpV
+    EnthalpyState3Phase[T](temp: temp, liquidFrac: T(0), vaporFrac: T(1), dH_dT: cpV)
+
+
+func advanceEnthalpy3PhasePiecewise*[T: SomeFloat](
+  tp: ThermalPhaseDef[T]; hCur, cEff, dT: T
+): T {.inline.} =
+  ## Advances 3-phase specific enthalpy H by temperature increment dT using exact
+  ## piecewise-linear segment crossing across hBoilLo / hBoilHi so exiting a
+  ## high-c_eff boiling band never overshoots into liquid or superheated vapor.
+  if not hasBoilingPhase(tp):
+    return hCur + cEff * dT
+  let cpL = max(tp.specificHeat, T(1e-12))
+  let hMeltFull = if tp.latentHeat > T(0) and tp.tLiquidus > tp.tSolidus: tp.latentHeat else: T(0)
+  let tLo = tp.tBoilLo
+  let tHi = max(tLo, tp.tBoilHi)
+  let cpV = if tp.specificHeatVapor > T(0): tp.specificHeatVapor else: cpL
+  let hBoilLo = cpL * tLo + hMeltFull
+  let hBoilHi = cpL * tHi + hMeltFull + tp.latentHeatVap
+  let dTband = tHi - tLo
+  let cBoil = if dTband > T(1e-9): cpL + tp.latentHeatVap / dTband else: cpL + tp.latentHeatVap / T(1e-3)
+  var h = hCur
+  var remT = dT
+  # At most 2 segment crossings (liquid <-> boil <-> vapor)
+  for _ in 0 ..< 3:
+    if abs(remT) <= T(1e-30): break
+    if h < hBoilLo or (h == hBoilLo and remT < T(0)):
+      let slope = if h < hBoilLo: cEff else: cpL
+      let hTry = h + slope * remT
+      if remT > T(0) and hTry > hBoilLo:
+        remT -= (hBoilLo - h) / max(slope, T(1e-12))
+        h = hBoilLo
+      else:
+        return hTry
+    elif h > hBoilHi or (h == hBoilHi and remT > T(0)):
+      let hTry = h + cpV * remT
+      if remT < T(0) and hTry < hBoilHi:
+        remT -= (hBoilHi - h) / max(cpV, T(1e-12))
+        h = hBoilHi
+      else:
+        return hTry
+    else:
+      let hTry = h + cBoil * remT
+      if remT < T(0) and hTry < hBoilLo:
+        remT -= (hBoilLo - h) / max(cBoil, T(1e-12))
+        h = hBoilLo
+      elif remT > T(0) and hTry > hBoilHi:
+        remT -= (hBoilHi - h) / max(cBoil, T(1e-12))
+        h = hBoilHi
+      else:
+        return hTry
+  h
+
+func evalPhaseConductivity3Phase*[T: SomeFloat](
+  tp: ThermalPhaseDef[T]; vaporFrac: T
+): T {.inline.} =
+  ## Evaluates 3-phase thermal conductivity k(f_v), blending liquid k to vapor k_v.
+  if not hasBoilingPhase(tp) or vaporFrac <= T(0):
+    return tp.conductivity
+  let fv = clamp(vaporFrac, T(0), T(1))
+  let kV = if tp.conductivityVapor > T(0): tp.conductivityVapor else: tp.conductivity
+  (T(1) - fv) * tp.conductivity + fv * kV
+
+proc precomputeBoilingCurve*[T: SomeFloat](b: var NukiyamaBoilingDef[T]) =
+  ## Precomputes C0 Nukiyama boiling curve landmarks in float64 to prevent float32 overflow/underflow.
+  let rhoL = float64(b.rhoL); let rhoV = float64(b.rhoV)
+  let muL = float64(b.muL); let muV = float64(b.muV)
+  let cpL = float64(b.cpL); let cpV = float64(b.cpV)
+  let kL = float64(b.kL); let kV = float64(b.kV)
+  let lv = float64(b.latentHeatVap); let sig = float64(b.sigma)
+  let g = float64(b.gravityMag); let cSf = float64(b.cSf)
+  let n = float64(b.prExpN); let cZub = if b.cZuber > T(0): float64(b.cZuber) else: PI / 24.0
+  let dRho = max(rhoL - rhoV, 1e-12)
+  let prL = cpL * muL / max(kL, 1e-12)
+  let cap = sqrt(g * dRho / max(sig, 1e-12))
+  let rohsTerm = cpL / max(cSf * lv * pow(prL, n), 1e-30)
+  b.kNuc64 = muL * lv * cap * (rohsTerm * rohsTerm * rohsTerm)
+  b.qChf64 = cZub * lv * rhoV * pow(sig * g * dRho / max(rhoV * rhoV, 1e-30), 0.25)
+  b.dTChf64 = cbrt(b.qChf64 / max(b.kNuc64, 1e-30))
+  b.qMin64 = 0.09 * lv * rhoV * pow(sig * g * dRho / max((rhoL + rhoV) * (rhoL + rhoV), 1e-30), 0.25)
+  b.dTLeid64 = 0.127 * (rhoV * lv / max(kV, 1e-12)) *
+               pow(g * dRho / max(rhoL + rhoV, 1e-12), 2.0 / 3.0) *
+               sqrt(sig / max(g * dRho, 1e-12)) *
+               pow(muV / max(g * dRho, 1e-12), 1.0 / 3.0)
+  if b.dTLeid64 <= b.dTChf64 * 1.1:
+    b.dTLeid64 = b.dTChf64 * 2.5
+  b.transExp64 = ln(b.qMin64 / max(b.qChf64, 1e-30)) / ln(b.dTLeid64 / max(b.dTChf64, 1e-30))
+  let filmRef = pow(b.dTLeid64, 0.75) * pow(lv + 0.5 * cpV * b.dTLeid64, 0.25)
+  b.filmBase64 = b.qMin64 / max(filmRef, 1e-30)
+
+func defaultNukiyamaBoiling*[T: SomeFloat](): NukiyamaBoilingDef[T] =
+  ## Disabled default Nukiyama pool boiling definition.
+  NukiyamaBoilingDef[T](
+    enabled: false,
+    tSat: T(373.15),
+    rhoL: T(958.4), rhoV: T(0.5977),
+    muL: T(2.82e-4), muV: T(1.23e-5),
+    cpL: T(4216.0), cpV: T(2080.0),
+    kL: T(0.679), kV: T(0.025),
+    latentHeatVap: T(2.257e6),
+    sigma: T(0.0589),
+    gravityMag: T(9.81),
+    cSf: T(0.013),
+    prExpN: T(1.0),
+    cZuber: T(PI / 24.0),
+    emissivityFilm: T(0),
+  )
+
+proc waterAtmNukiyamaBoiling*[T: SomeFloat](emissivityFilm: T = T(0)): NukiyamaBoilingDef[T] =
+  ## Precomputed 1 atm saturated water on polished copper Nukiyama pool boiling curve.
+  result = defaultNukiyamaBoiling[T]()
+  result.enabled = true
+  result.emissivityFilm = emissivityFilm
+  precomputeBoilingCurve(result)
+
+func evalNukiyamaFluxAndMajorant*[T: SomeFloat](
+  b: NukiyamaBoilingDef[T]; tWall: T
+): tuple[qFlux, hMajorant: T, regime: BoilingRegime] {.inline.} =
+  ## Evaluates C0 Nukiyama boiling heat flux q''(W/m^2), Positive Majorant h_maj = max(h_sec, |dq''/dT|) >= 0,
+  ## and active BoilingRegime. Preserves SPD PCG even across the negative-slope transition regime.
+  if not b.enabled:
+    return (T(0), T(0), brSubcooled)
+  let dT = float64(tWall) - float64(b.tSat)
+  if dT <= 0.0:
+    return (T(0), T(0), brSubcooled)
+  if dT <= b.dTChf64:
+    let q = b.kNuc64 * dT * dT * dT
+    let hSec = b.kNuc64 * dT * dT
+    let dq = 3.0 * hSec
+    return (T(q), T(max(hSec, abs(dq))), brNucleate)
+  elif dT < b.dTLeid64:
+    let q = b.qChf64 * pow(dT / b.dTChf64, b.transExp64)
+    let hSec = q / dT
+    let dq = b.transExp64 * hSec
+    return (T(q), T(max(hSec, abs(dq))), brTransition)
+  else:
+    let lv = float64(b.latentHeatVap)
+    let cpV = float64(b.cpV)
+    let hLat = lv + 0.5 * cpV * dT
+    let qConv = b.filmBase64 * pow(dT, 0.75) * pow(hLat, 0.25)
+    let dqConv = qConv * (0.75 / dT + 0.125 * cpV / hLat)
+    var qRad = 0.0
+    var dqRad = 0.0
+    if b.emissivityFilm > T(0):
+      let ramp = min(1.0, (dT - b.dTLeid64) / max(0.2 * b.dTLeid64, 1.0))
+      let eps = float64(b.emissivityFilm) * ramp
+      qRad = eps * StefanBoltzmannSigma * float64(diffT4Factored(tWall, b.tSat))
+      let tw = float64(tWall)
+      dqRad = 4.0 * eps * StefanBoltzmannSigma * tw * tw * tw
+    let q = qConv + qRad
+    let hSec = q / dT
+    let dq = dqConv + dqRad
+    return (T(q), T(max(hSec, abs(dq))), brFilm)
+
+func defaultVaporPlume*[T: SomeFloat](): VaporPlumeDef[T] =
+  ## Disabled default vapor-plume buoyancy, drag, and condensation definition.
+  VaporPlumeDef[T](
+    buoyancyKind: vbkNone,
+    rhoL: T(958.4), rhoV: T(0.5977),
+    muL: T(2.82e-4),
+    sigma: T(0.0589),
+    slipRatio: T(1.0),
+    virtualMassCvm: T(0.5),
+    bubbleDiameter: T(0.002),
+    enableDrag: false,
+    enablePairwiseDrag: false,
+    enableCondensation: false,
+    kL: T(0.679), cpL: T(4216.0),
+    tSat: T(373.15),
+  )
+
+func evalVoidFraction*[T: SomeFloat](fv, rhoL, rhoV, slipRatio: T): T {.inline.} =
+  ## Maps vapor mass fraction f_v in [0, 1] to volume void fraction alpha_v in [0, 1] via Zuber-Findlay / Zivi slip S.
+  let f = clamp(fv, T(0), T(1))
+  if f <= T(0): return T(0)
+  if f >= T(1): return T(1)
+  let s = max(slipRatio, T(1e-6))
+  let num = float64(f) / max(float64(rhoV), 1e-12)
+  let den = num + float64(s) * (1.0 - float64(f)) / max(float64(rhoL), 1e-12)
+  T(clamp(num / max(den, 1e-30), 0.0, 1.0))
+
+func evalVaporBuoyancyAccel*[T: SomeFloat](
+  vp: VaporPlumeDef[T]; fv: T; gravity: Vec3[T]
+): Vec3[T] {.inline.} =
+  ## PBF-stable void-fraction vapor buoyancy acceleration (bounded <= |g| or <= 2|g|).
+  if vp.buoyancyKind == vbkNone or fv <= T(0):
+    return vec3(T(0), T(0), T(0))
+  let alphaV = evalVoidFraction(fv, vp.rhoL, vp.rhoV, vp.slipRatio)
+  let dRho = max(vp.rhoL - vp.rhoV, T(0))
+  let coeff = case vp.buoyancyKind
+    of vbkNone: T(0)
+    of vbkMixtureBoussinesq: alphaV * dRho / max(vp.rhoL, T(1e-12))
+    of vbkVirtualMass:
+      let cvm = max(vp.virtualMassCvm, T(0.1))
+      alphaV * dRho / max(vp.rhoV + cvm * vp.rhoL, T(1e-12))
+  gravity * (-coeff)
+
+func evalHarmathyTerminalVel*[T: SomeFloat](vp: VaporPlumeDef[T]; gMag: T): T {.inline.} =
+  ## Harmathy (1960) churn-turbulent distorted-bubble terminal rise speed (m/s).
+  let dRho = max(float64(vp.rhoL) - float64(vp.rhoV), 0.0)
+  if dRho <= 0.0 or gMag <= T(0): return T(0)
+  T(1.53 * pow(float64(gMag) * float64(vp.sigma) * dRho / (float64(vp.rhoL) * float64(vp.rhoL)), 0.25))
+
+func evalSemiImplicitDragFactor*[T: SomeFloat](
+  vp: VaporPlumeDef[T]; fv: T; uRelMag, gMag, dt: T
+): T {.inline.} =
+  ## Unconditionally stable semi-implicit Harmathy / Schiller-Naumann drag damping factor in [0, 1].
+  if not vp.enableDrag or fv <= T(0) or dt <= T(0):
+    return T(1)
+  let db = max(float64(vp.bubbleDiameter), 1e-6)
+  let rhoL = max(float64(vp.rhoL), 1e-12)
+  let muL = max(float64(vp.muL), 1e-12)
+  let uRel = max(float64(uRelMag), 1e-6)
+  let re = rhoL * uRel * db / muL
+  let cdSN = (24.0 / max(re, 1e-6)) * (1.0 + 0.15 * pow(re, 0.687))
+  let vHarm = max(float64(evalHarmathyTerminalVel(vp, gMag)), 1e-6)
+  let cdHarm = (4.0 / 3.0) * float64(gMag) * db * max(rhoL - float64(vp.rhoV), 0.0) / (rhoL * vHarm * vHarm)
+  let cd = max(cdSN, cdHarm)
+  let mEff = float64(vp.rhoV) + max(float64(vp.virtualMassCvm), 0.1) * rhoL
+  let tauInv = (0.75 * cd * rhoL * uRel) / (db * mEff)
+  T(1.0 / (1.0 + float64(dt) * tauInv))
+
+func evalRanzMarshallCondConductance*[T: SomeFloat](
+  vp: VaporPlumeDef[T]; fvI, fvJ, volI, volJ, uRelMag: T
+): T {.inline.} =
+  ## Symmetric positive Ranz-Marshall subcooled bulk condensation conductance G_cond >= 0 (W/K).
+  if not vp.enableCondensation: return T(0)
+  let fvMax = max(fvI, fvJ)
+  if fvMax <= T(0): return T(0)
+  let alphaV = evalVoidFraction(fvMax, vp.rhoL, vp.rhoV, vp.slipRatio)
+  if alphaV <= T(0): return T(0)
+  let db = max(float64(vp.bubbleDiameter), 1e-6)
+  let rhoL = max(float64(vp.rhoL), 1e-12)
+  let muL = max(float64(vp.muL), 1e-12)
+  let kL = max(float64(vp.kL), 1e-12)
+  let cpL = max(float64(vp.cpL), 1e-12)
+  let re = rhoL * float64(uRelMag) * db / muL
+  let pr = cpL * muL / kL
+  let nu = 2.0 + 0.6 * sqrt(max(re, 0.0)) * cbrt(max(pr, 0.0))
+  let hCond = nu * kL / db
+  let vPair = min(float64(volI), float64(volJ))
+  let aInt = (6.0 * float64(alphaV) / db) * vPair * 0.25
+  T(hCond * aInt)
+
+func defaultVaporOptical*[T: SomeFloat](): VaporOpticalDef[T] =
+  ## Disabled default vapor-fraction optical coupling definition.
+  VaporOpticalDef[T](
+    enabled: false,
+    kappaLiquid: T(120.0),
+    kappaVapor: T(0.5),
+    betaLiquid: T(200.0),
+    betaVapor: T(0.5),
+    kappaDirtyEps: T(2.0),
+    enableFluxLimiter: false,
+  )
+
+func evalVaporOpticalKappa*[T: SomeFloat](vo: VaporOpticalDef[T]; alphaV: T): T {.inline.} =
+  ## Convex void-fraction-weighted absorption coefficient kappa_a(alpha_v) (1/m).
+  let a = clamp(alphaV, T(0), T(1))
+  (T(1) - a) * vo.kappaLiquid + a * vo.kappaVapor
+
+func evalVaporOpticalBeta*[T: SomeFloat](vo: VaporOpticalDef[T]; alphaV: T): T {.inline.} =
+  ## Convex void-fraction-weighted Rosseland extinction beta_R(alpha_v) (1/m).
+  let a = clamp(alphaV, T(0), T(1))
+  (T(1) - a) * vo.betaLiquid + a * vo.betaVapor
+
+func evalFluxLimitedP1Weight*[T: SomeFloat](
+  wDiff, volI, volJ: T; enableFluxLimiter: bool
+): T {.inline.} =
+  ## Levermore-Pomraning blackbody flux-limited P1 exchange weight: caps w_eff <= min(V_i, V_j)^(2/3).
+  ## Returns wDiff bit-identically when enableFluxLimiter is false.
+  if not enableFluxLimiter: return wDiff
+  let aEff = pow(float64(min(volI, volJ)), 2.0 / 3.0)
+  T(min(float64(wDiff), aEff))

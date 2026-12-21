@@ -859,3 +859,11 @@ Recorded in `100-slice25-build-results.md`:
 
 ### Next: Cycle 115 (Slot 3 — Build Slice 29)
 - Implement frozen Slice 29 spec (`115-slice29-preflight.md`) across `rheology.nim`, `pbf_solver.nim`, `multiphysics_world.nim`, and `tests/test_slice29.nim`, verify full `nimble test` + ARC/ORC + `-d:nimAllocStats` + `-march=native`, and upgrade/validate/check in Cartograph widgets v1.10.0 / v1.12.0.
+
+## Discovered in Cycle 115 (Build Slice 29)
+
+- Build Slice 29 (conjugate boiling, vapor-plume buoyancy/drag, subcooled condensation & vapor-optical coupling) is complete (30/30 `nimble test` suites passing, `(0, 0)` allocs, bitwise-exact `S==T1==T4==T8==ARC==ORC==AVX2`).
+- Next candidate research topics for Cycles 116–118 (Build Slice 30):
+  1. **Spectral / Multi-Band (Non-Gray) Participating Radiation (WSGGM / Box Model)** for $\text{H}_2\text{O}/\text{CO}_2$ steam/combustion enclosures.
+  2. **Anisotropic Scattering ($g \neq 0$, Delta-Eddington) & Specular–Diffuse Surface Reflection** in dynamic BVH enclosures.
+  3. **Non-Condensable Gas Partial-Pressure Suppression & Rayleigh–Plesset Cavitation** around fast-moving rigid/articulated hydrofoils.

@@ -36,3 +36,6 @@ var sEdges: seq[FcSolidThermalEdge[float64]]
 aggregateSolidThermalEdges(@[(0'i32, 1'i32, 20.0), (1'i32, 0'i32, 20.0)], sNodes, cmyM, sEdges)
 stepImplicitSolidThermalNetwork(sNodes, sEdges, 0.5)
 echo fmt"v1.7.0 solid contact: edges={sEdges.len}, G={sEdges[0].conductance:.4f} W/K, T=({sNodes[0].temperature:.3f}, {sNodes[1].temperature:.3f}) K"
+let fcBoil = waterAtmFcNukiyamaWallBoiling[float64](0.25)
+let (fcQ, fcG, fcR) = evalFcNukiyamaWallFluxAndMajorant(fcBoil, 430.0, 1e-4)
+echo fmt"v1.12.0 wall boiling @ 430 K: regime={fcR}, Q={fcQ:.2f} W, G_maj={fcG:.4f} W/K"

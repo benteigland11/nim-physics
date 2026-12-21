@@ -438,3 +438,15 @@ suite "v1.10.0 Anisotropic SPD Darcy-Forchheimer Arrest":
     let w32 = evalPbfP1PairExchange(2.0'f32, 2.0'f32, 0.01'f32, 0.01'f32, 10.0'f32, 0.04'f32, 1e-4'f32)
     let (q32, _) = evalPbfP1FluxAndMajorant(w32, 900.0'f32, 600.0'f32)
     check abs(float64(q32) - qIJ) / qIJ < 1e-5
+
+  test "v1.12.0: Vapor-plume buoyancy, Harmathy/SN semi-implicit drag, Ranz-Marshall condensation & flux-limited P1":
+    var vp = defaultPbfVaporPlume[float64]()
+    vp.buoyancyKind = pbfVbkVirtualMass; vp.enableDrag = true; vp.enableCondensation = true
+    let ab = evalPbfVaporBuoyancyAccel(vp, 1.0, pbfVec3(0.0, -9.81, 0.0))
+    check ab.y > 18.0 and ab.y <= 19.63
+    check abs(evalPbfHarmathyTerminalVel(vp, 9.81) - 0.239708) < 1e-3
+    let damp = evalPbfSemiImplicitDragFactor(vp, 1.0, 0.2, 9.81, 0.01)
+    check damp > 0.0 and damp < 1.0
+    check evalPbfRanzMarshallCondConductance(vp, 0.02, 0.0, 8e-6, 8e-6, 0.1) > 0.0
+    check evalPbfFluxLimitedP1Weight(0.05, 8e-6, 8e-6, true) <= pow(8e-6, 2.0 / 3.0) + 1e-12
+    check evalPbfFluxLimitedP1Weight(0.05, 8e-6, 8e-6, false) == 0.05

@@ -3905,6 +3905,7 @@ type
     absorptionKappa*: T
     extinctionBeta*: T
     enableP1FluidDiffusion*: bool
+    enableFluxLimiter*: bool
 
 func defaultPbfParticipatingMedia*[T: SomeFloat](): PbfParticipatingMediaDef[T] {.inline.} =
   PbfParticipatingMediaDef[T](kind: pbfPmkNone, absorptionKappa: T(0), extinctionBeta: T(0), enableP1FluidDiffusion: false)
@@ -3932,3 +3933,90 @@ func evalPbfP1FluxAndMajorant*[T: SomeFloat](
   let dT4 = (ti - tj) * (ti + tj) * (ti * ti + tj * tj)
   let tMax = max(ti, tj)
   (sigma * wDiff * dT4, T(4) * sigma * wDiff * tMax * tMax * tMax)
+
+# --- v1.12.0 (Slice 29): Vapor-Plume Buoyancy, Semi-Implicit Drag, Ranz-Marshall Condensation & Flux-Limited P1 ---
+
+type
+  PbfVaporBuoyancyKind* = enum
+    pbfVbkNone, pbfVbkMixtureBoussinesq, pbfVbkVirtualMass
+
+  PbfVaporPlumeDef*[T: SomeFloat] = object
+    buoyancyKind*: PbfVaporBuoyancyKind
+    rhoL*, rhoV*, muL*, sigma*: T
+    slipRatio*, virtualMassCvm*, bubbleDiameter*: T
+    enableDrag*, enablePairwiseDrag*, enableCondensation*: bool
+    kL*, cpL*, tSat*: T
+
+func defaultPbfVaporPlume*[T: SomeFloat](): PbfVaporPlumeDef[T] =
+  PbfVaporPlumeDef[T](
+    buoyancyKind: pbfVbkNone, rhoL: T(958.4), rhoV: T(0.5977), muL: T(2.82e-4),
+    sigma: T(0.0589), slipRatio: T(1.0), virtualMassCvm: T(0.5), bubbleDiameter: T(0.002),
+    enableDrag: false, enablePairwiseDrag: false, enableCondensation: false,
+    kL: T(0.679), cpL: T(4216.0), tSat: T(373.15),
+  )
+
+func evalPbfVoidFraction*[T: SomeFloat](fv, rhoL, rhoV, slipRatio: T): T {.inline.} =
+  let f = clamp(fv, T(0), T(1))
+  if f <= T(0): return T(0)
+  if f >= T(1): return T(1)
+  let s = max(slipRatio, T(1e-6))
+  let num = float64(f) / max(float64(rhoV), 1e-12)
+  let den = num + float64(s) * (1.0 - float64(f)) / max(float64(rhoL), 1e-12)
+  T(clamp(num / max(den, 1e-30), 0.0, 1.0))
+
+func evalPbfVaporBuoyancyAccel*[T: SomeFloat](
+  vp: PbfVaporPlumeDef[T]; fv: T; gravity: PbfVec3[T]
+): PbfVec3[T] {.inline.} =
+  if vp.buoyancyKind == pbfVbkNone or fv <= T(0): return pbfVec3(T(0), T(0), T(0))
+  let aV = evalPbfVoidFraction(fv, vp.rhoL, vp.rhoV, vp.slipRatio)
+  let dRho = max(vp.rhoL - vp.rhoV, T(0))
+  let coeff = case vp.buoyancyKind
+    of pbfVbkNone: T(0)
+    of pbfVbkMixtureBoussinesq: aV * dRho / max(vp.rhoL, T(1e-12))
+    of pbfVbkVirtualMass: aV * dRho / max(vp.rhoV + max(vp.virtualMassCvm, T(0.1)) * vp.rhoL, T(1e-12))
+  pbfVec3(-coeff * gravity.x, -coeff * gravity.y, -coeff * gravity.z)
+
+func evalPbfHarmathyTerminalVel*[T: SomeFloat](vp: PbfVaporPlumeDef[T]; gMag: T): T {.inline.} =
+  let dRho = max(float64(vp.rhoL) - float64(vp.rhoV), 0.0)
+  if dRho <= 0.0 or gMag <= T(0): return T(0)
+  T(1.53 * pow(float64(gMag) * float64(vp.sigma) * dRho / (float64(vp.rhoL) * float64(vp.rhoL)), 0.25))
+
+func evalPbfSemiImplicitDragFactor*[T: SomeFloat](
+  vp: PbfVaporPlumeDef[T]; fv: T; uRelMag, gMag, dt: T
+): T {.inline.} =
+  if not vp.enableDrag or fv <= T(0) or dt <= T(0): return T(1)
+  let db = max(float64(vp.bubbleDiameter), 1e-6)
+  let rhoL = max(float64(vp.rhoL), 1e-12)
+  let muL = max(float64(vp.muL), 1e-12)
+  let uRel = max(float64(uRelMag), 1e-6)
+  let re = rhoL * uRel * db / muL
+  let cdSN = (24.0 / max(re, 1e-6)) * (1.0 + 0.15 * pow(re, 0.687))
+  let vHarm = max(float64(evalPbfHarmathyTerminalVel(vp, gMag)), 1e-6)
+  let cdHarm = (4.0 / 3.0) * float64(gMag) * db * max(rhoL - float64(vp.rhoV), 0.0) / (rhoL * vHarm * vHarm)
+  let cd = max(cdSN, cdHarm)
+  let mEff = float64(vp.rhoV) + max(float64(vp.virtualMassCvm), 0.1) * rhoL
+  T(1.0 / (1.0 + float64(dt) * (0.75 * cd * rhoL * uRel) / (db * mEff)))
+
+func evalPbfRanzMarshallCondConductance*[T: SomeFloat](
+  vp: PbfVaporPlumeDef[T]; fvI, fvJ, volI, volJ, uRelMag: T
+): T {.inline.} =
+  if not vp.enableCondensation: return T(0)
+  let fvMax = max(fvI, fvJ)
+  if fvMax <= T(0): return T(0)
+  let aV = evalPbfVoidFraction(fvMax, vp.rhoL, vp.rhoV, vp.slipRatio)
+  if aV <= T(0): return T(0)
+  let db = max(float64(vp.bubbleDiameter), 1e-6)
+  let rhoL = max(float64(vp.rhoL), 1e-12)
+  let muL = max(float64(vp.muL), 1e-12)
+  let kL = max(float64(vp.kL), 1e-12)
+  let cpL = max(float64(vp.cpL), 1e-12)
+  let re = rhoL * float64(uRelMag) * db / muL
+  let pr = cpL * muL / kL
+  let nu = 2.0 + 0.6 * sqrt(max(re, 0.0)) * cbrt(max(pr, 0.0))
+  T((nu * kL / db) * (6.0 * float64(aV) / db) * min(float64(volI), float64(volJ)) * 0.25)
+
+func evalPbfFluxLimitedP1Weight*[T: SomeFloat](
+  wDiff, volI, volJ: T; enableFluxLimiter: bool
+): T {.inline.} =
+  if not enableFluxLimiter: return wDiff
+  T(min(float64(wDiff), pow(float64(min(volI, volJ)), 2.0 / 3.0)))

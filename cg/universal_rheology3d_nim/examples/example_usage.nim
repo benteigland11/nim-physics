@@ -67,3 +67,6 @@ cmyDemo.kind = tccCmyPlastic; cmyDemo.roughnessRms = 1e-6; cmyDemo.asperitySlope
 cmyDemo.microhardness = 1e9; cmyDemo.apparentArea = 1e-4
 let gCmy = evalSolidContactConductance(cmyDemo, 100.0, 200.0, 50.0)
 echo &"Dynamic wetting cos(theta_d)={cAdv:.4f}, CMY G_c(50 N)={gCmy:.4f} W/K"
+let boilDemo = waterAtmNukiyamaBoiling[float64](0.25)
+let (qBoilDemo, hMajDemo, regDemo) = evalNukiyamaFluxAndMajorant(boilDemo, 420.0)
+echo &"v1.10.0 Nukiyama @ 420 K: regime={regDemo}, q={qBoilDemo/1e3:.2f} kW/m^2, h_maj={hMajDemo:.1f} W/(m^2 K)"

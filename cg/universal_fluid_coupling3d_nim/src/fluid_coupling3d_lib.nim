@@ -1495,3 +1495,142 @@ proc evalVolumeWeightedZoneWeights*[T: SomeFloat](
       outWeights[i] = volumes[i] / outZoneVol[z]
     else:
       outWeights[i] = T(0)
+
+# --- v1.12.0 (Slice 29): Conjugate Nukiyama Wall Boiling Positive Majorant & Zero-Alloc Vapor Voxel Rasterization ---
+
+type
+  FcBoilingRegime* = enum
+    fcBrSubcooled, fcBrNucleate, fcBrTransition, fcBrFilm
+
+  FcNukiyamaWallBoilingDef*[T: SomeFloat] = object
+    enabled*: bool
+    tSat*, rhoL*, rhoV*, muL*, muV*, cpL*, cpV*, kL*, kV*: T
+    latentHeatVap*, sigma*, gravityMag*, cSf*, prExpN*, cZuber*, emissivityFilm*: T
+    kNuc64*, qChf64*, dTChf64*, qMin64*, dTLeid64*, transExp64*, filmBase64*: float64
+
+  FcVaporVoxelGrid*[T: SomeFloat] = object
+    nx*, ny*, nz*: int
+    bMin*, bMax*, invCell*: FcVec3[T]
+    kappa*, alphaSumBuf*, prevKappaBuf*: seq[T]
+    countBuf*: seq[int32]
+    prevKappaValid*: bool
+
+proc precomputeFcBoilingCurve*[T: SomeFloat](b: var FcNukiyamaWallBoilingDef[T]) =
+  let rhoL = float64(b.rhoL); let rhoV = float64(b.rhoV)
+  let muL = float64(b.muL); let muV = float64(b.muV)
+  let cpL = float64(b.cpL); let cpV = float64(b.cpV)
+  let kL = float64(b.kL); let kV = float64(b.kV)
+  let lv = float64(b.latentHeatVap); let sig = float64(b.sigma)
+  let g = float64(b.gravityMag); let cSf = float64(b.cSf)
+  let n = float64(b.prExpN); let cZub = if b.cZuber > T(0): float64(b.cZuber) else: PI / 24.0
+  let dRho = max(rhoL - rhoV, 1e-12)
+  let prL = cpL * muL / max(kL, 1e-12)
+  let cap = sqrt(g * dRho / max(sig, 1e-12))
+  let rohsTerm = cpL / max(cSf * lv * pow(prL, n), 1e-30)
+  b.kNuc64 = muL * lv * cap * (rohsTerm * rohsTerm * rohsTerm)
+  b.qChf64 = cZub * lv * rhoV * pow(sig * g * dRho / max(rhoV * rhoV, 1e-30), 0.25)
+  b.dTChf64 = cbrt(b.qChf64 / max(b.kNuc64, 1e-30))
+  b.qMin64 = 0.09 * lv * rhoV * pow(sig * g * dRho / max((rhoL + rhoV) * (rhoL + rhoV), 1e-30), 0.25)
+  b.dTLeid64 = 0.127 * (rhoV * lv / max(kV, 1e-12)) *
+               pow(g * dRho / max(rhoL + rhoV, 1e-12), 2.0 / 3.0) *
+               sqrt(sig / max(g * dRho, 1e-12)) *
+               pow(muV / max(g * dRho, 1e-12), 1.0 / 3.0)
+  if b.dTLeid64 <= b.dTChf64 * 1.1: b.dTLeid64 = b.dTChf64 * 2.5
+  b.transExp64 = ln(b.qMin64 / max(b.qChf64, 1e-30)) / ln(b.dTLeid64 / max(b.dTChf64, 1e-30))
+  let filmRef = pow(b.dTLeid64, 0.75) * pow(lv + 0.5 * cpV * b.dTLeid64, 0.25)
+  b.filmBase64 = b.qMin64 / max(filmRef, 1e-30)
+
+proc waterAtmFcNukiyamaWallBoiling*[T: SomeFloat](emissivityFilm: T = T(0)): FcNukiyamaWallBoilingDef[T] =
+  result = FcNukiyamaWallBoilingDef[T](
+    enabled: true, tSat: T(373.15), rhoL: T(958.4), rhoV: T(0.5977),
+    muL: T(2.82e-4), muV: T(1.23e-5), cpL: T(4216.0), cpV: T(2080.0),
+    kL: T(0.679), kV: T(0.025), latentHeatVap: T(2.257e6), sigma: T(0.0589),
+    gravityMag: T(9.81), cSf: T(0.013), prExpN: T(1.0), cZuber: T(PI / 24.0), emissivityFilm: emissivityFilm,
+  )
+  precomputeFcBoilingCurve(result)
+
+func evalFcNukiyamaWallFluxAndMajorant*[T: SomeFloat](
+  b: FcNukiyamaWallBoilingDef[T]; tWall, aEff: T
+): tuple[qPower, gMajorant: T, regime: FcBoilingRegime] {.inline.} =
+  if not b.enabled or aEff <= T(0): return (T(0), T(0), fcBrSubcooled)
+  let dT = float64(tWall) - float64(b.tSat)
+  if dT <= 0.0: return (T(0), T(0), fcBrSubcooled)
+  if dT <= b.dTChf64:
+    let q = b.kNuc64 * dT * dT * dT
+    let hSec = b.kNuc64 * dT * dT
+    return (T(q) * aEff, T(max(hSec, abs(3.0 * hSec))) * aEff, fcBrNucleate)
+  elif dT < b.dTLeid64:
+    let q = b.qChf64 * pow(dT / b.dTChf64, b.transExp64)
+    let hSec = q / dT
+    return (T(q) * aEff, T(max(hSec, abs(b.transExp64 * hSec))) * aEff, fcBrTransition)
+  else:
+    let lv = float64(b.latentHeatVap); let cpV = float64(b.cpV)
+    let hLat = lv + 0.5 * cpV * dT
+    let qConv = b.filmBase64 * pow(dT, 0.75) * pow(hLat, 0.25)
+    let dqConv = qConv * (0.75 / dT + 0.125 * cpV / hLat)
+    var qRad = 0.0; var dqRad = 0.0
+    if b.emissivityFilm > T(0):
+      let ramp = min(1.0, (dT - b.dTLeid64) / max(0.2 * b.dTLeid64, 1.0))
+      let eps = float64(b.emissivityFilm) * ramp
+      let tw = float64(tWall); let ts = float64(b.tSat)
+      qRad = eps * 5.670374419e-8 * (tw - ts) * (tw + ts) * (tw * tw + ts * ts)
+      dqRad = 4.0 * eps * 5.670374419e-8 * tw * tw * tw
+    let q = qConv + qRad
+    return (T(q) * aEff, T(max(q / dT, abs(dqConv + dqRad))) * aEff, fcBrFilm)
+
+proc initFcVaporVoxelGrid*[T: SomeFloat](nx, ny, nz: int; bMin, bMax: FcVec3[T]): FcVaporVoxelGrid[T] =
+  result.nx = max(1, nx); result.ny = max(1, ny); result.nz = max(1, nz)
+  result.bMin = bMin; result.bMax = bMax
+  result.invCell = FcVec3[T](
+    x: T(result.nx) / max(bMax.x - bMin.x, T(1e-12)),
+    y: T(result.ny) / max(bMax.y - bMin.y, T(1e-12)),
+    z: T(result.nz) / max(bMax.z - bMin.z, T(1e-12)),
+  )
+  let nc = result.nx * result.ny * result.nz
+  result.kappa = newSeq[T](nc)
+  result.alphaSumBuf = newSeq[T](nc)
+  result.prevKappaBuf = newSeq[T](nc)
+  result.countBuf = newSeq[int32](nc)
+  result.prevKappaValid = false
+
+proc rasterizeFcFluidVaporToVoxelGrid*[T: SomeFloat](
+  g: var FcVaporVoxelGrid[T];
+  positions: openArray[FcVec3[T]];
+  alphaV: openArray[T];
+  kappaLiquid, kappaVapor, kappaDirtyEps: T;
+  mediaDirty: var bool;
+): bool =
+  ## Zero-alloc rasterization of per-particle void fraction alpha_v into VoxelGrid.kappa.
+  ## Sets mediaDirty = true only on first call or when max_c |dKappa_c| > kappaDirtyEps.
+  let nc = g.nx * g.ny * g.nz
+  if g.countBuf.len < nc: g.countBuf.setLen(nc)
+  if g.alphaSumBuf.len < nc: g.alphaSumBuf.setLen(nc)
+  if g.prevKappaBuf.len < nc: g.prevKappaBuf.setLen(nc)
+  for c in 0 ..< nc:
+    g.countBuf[c] = 0'i32
+    g.alphaSumBuf[c] = T(0)
+  for i in 0 ..< positions.len:
+    let p = positions[i]
+    if p.x < g.bMin.x or p.y < g.bMin.y or p.z < g.bMin.z or
+       p.x > g.bMax.x or p.y > g.bMax.y or p.z > g.bMax.z: continue
+    let ix = clamp(int(floor((p.x - g.bMin.x) * g.invCell.x)), 0, g.nx - 1)
+    let iy = clamp(int(floor((p.y - g.bMin.y) * g.invCell.y)), 0, g.ny - 1)
+    let iz = clamp(int(floor((p.z - g.bMin.z) * g.invCell.z)), 0, g.nz - 1)
+    let cIdx = (iz * g.ny + iy) * g.nx + ix
+    inc g.countBuf[cIdx]
+    g.alphaSumBuf[cIdx] += clamp(alphaV[i], T(0), T(1))
+  var maxDk = T(0)
+  for c in 0 ..< nc:
+    let kNew = if g.countBuf[c] > 0'i32:
+      let aBar = g.alphaSumBuf[c] / T(g.countBuf[c])
+      max(T(0), (T(1) - aBar) * kappaLiquid + aBar * kappaVapor)
+    else: T(0)
+    let dk = abs(kNew - g.prevKappaBuf[c])
+    if dk > maxDk: maxDk = dk
+    g.kappa[c] = kNew
+  if not g.prevKappaValid or maxDk > kappaDirtyEps:
+    for c in 0 ..< nc: g.prevKappaBuf[c] = g.kappa[c]
+    g.prevKappaValid = true
+    mediaDirty = true
+    return true
+  false

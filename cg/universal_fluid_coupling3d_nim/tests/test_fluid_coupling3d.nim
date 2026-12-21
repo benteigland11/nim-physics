@@ -276,3 +276,16 @@ suite "v1.8.0 Frictional Heating Partitioning & Coupled Implicit Thermal Step":
     var wts, zVol: seq[float64]
     evalVolumeWeightedZoneWeights(@[1.0, 3.0, 2.0], @[0'i32, 0'i32, 1'i32], 2, wts, zVol)
     check abs(wts[0] - 0.25) < 1e-14 and abs(wts[1] - 0.75) < 1e-14 and abs(wts[2] - 1.0) < 1e-14
+
+  test "v1.12.0: Conjugate Nukiyama wall boiling Positive Majorant & zero-alloc vapor voxel rasterization":
+    let boil = waterAtmFcNukiyamaWallBoiling[float64](0.25)
+    let (qTrans, gMaj, reg) = evalFcNukiyamaWallFluxAndMajorant(boil, boil.tSat + 50.0, 1e-4)
+    check reg == fcBrTransition and qTrans > 0.0 and gMaj > 0.0
+    var vg = initFcVaporVoxelGrid[float64](2, 2, 2, FcVec3[float64](x: 0.0, y: 0.0, z: 0.0), FcVec3[float64](x: 1.0, y: 1.0, z: 1.0))
+    var dirty = false
+    let pts = @[FcVec3[float64](x: 0.25, y: 0.25, z: 0.25)]
+    check rasterizeFcFluidVaporToVoxelGrid(vg, pts, @[0.0], 120.0, 0.5, 2.0, dirty)
+    check dirty and abs(vg.kappa[0] - 120.0) < 1e-12
+    dirty = false
+    check not rasterizeFcFluidVaporToVoxelGrid(vg, pts, @[0.005], 120.0, 0.5, 2.0, dirty)
+    check not dirty

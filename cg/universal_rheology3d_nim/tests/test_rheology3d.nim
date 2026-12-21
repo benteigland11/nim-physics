@@ -372,3 +372,25 @@ suite "v1.6.0 Anisotropic Porous Media, Deformable K(J) & Frictional Heating":
     check abs(outSS[1] - ss01Exact) < 1e-12
     check abs(outSG[0] - sg0Exact) < 1e-12
     check abs(outSS[1] - outSS[2]) < 1e-14
+
+  test "v1.10.0: 3-phase enthalpy, C0 Nukiyama boiling, vapor plume, condensation & flux-limited P1":
+    var tp = defaultThermalPhase[float64]()
+    tp.enabled = true; tp.latentHeatVap = 2.257e6; tp.tBoilLo = 373.15; tp.tBoilHi = 373.65
+    let h = enthalpyFromTemp3Phase(tp, 373.15, 0.4)
+    let st = evalEnthalpyState3Phase(tp, h)
+    check abs(st.vaporFrac - 0.4) < 1e-12
+    check abs(st.liquidFrac - 0.6) < 1e-12
+    let boil = waterAtmNukiyamaBoiling[float64](0.25)
+    check abs(boil.qChf64 / 1e6 - 1.1078) < 0.002
+    check abs(boil.qMin64 / 1e3 - 19.016) < 0.05
+    let (_, hMajTrans, regTrans) = evalNukiyamaFluxAndMajorant(boil, boil.tSat + 50.0)
+    check regTrans == brTransition and hMajTrans > 0.0
+    var vp = defaultVaporPlume[float64]()
+    vp.buoyancyKind = vbkVirtualMass; vp.enableDrag = true; vp.enableCondensation = true
+    let ab = evalVaporBuoyancyAccel(vp, 1.0, RheoVec3[float64](x: 0.0, y: -9.81, z: 0.0))
+    check ab.y > 18.0 and ab.y <= 19.63
+    check abs(evalHarmathyTerminalVel(vp, 9.81) - 0.239708) < 1e-3
+    check evalRanzMarshallCondConductance(vp, 0.05, 0.0, 8e-6, 8e-6, 0.1) > 0.0
+    let vo = VaporOpticalDef[float64](enabled: true, kappaLiquid: 120.0, kappaVapor: 0.5, betaLiquid: 200.0, betaVapor: 0.5, kappaDirtyEps: 2.0, enableFluxLimiter: true)
+    check abs(evalVaporOpticalKappa(vo, 0.5) - 60.25) < 1e-12
+    check evalFluxLimitedP1Weight(0.05, 8e-6, 8e-6, true) <= pow(8e-6, 2.0 / 3.0) + 1e-12
