@@ -761,3 +761,14 @@ Recorded in `100-slice25-build-results.md`:
 
 ### Next: Cycle 105 (Slot 1 — Build Slice 27 Research Part B)
 - Research **Active Thermal Expansion $\mathbf{F}_{\text{th}}(T)$ & Gough–Joule Thermoelastic Coupling in XPBD SNH Soft Bodies** (energy-consistent rest-volume / multiplicative deformation scaling $\mathbf{F} = \mathbf{F}_e \mathbf{F}_{\text{th}}(T)$, thermal stress + Gough–Joule latent heating/cooling inside the monolithic SPD thermal PCG, and First/Second-Law passivity & `f32`/`f64` determinism invariants).
+
+## Done: Cycle 105 (Slot 1 — Build Slice 27 Research Part B) — Active Thermal Expansion $\mathbf{F}_{\text{th}}(T)$ & Gough–Joule / Kelvin SNH Coupling (`106-thermoelastic-expansion-and-gough-joule-snh.md`)
+
+- Audited Cartograph (`universal-snh-xpbd-nim` v1.1.0, `universal-rheology3d-nim` v1.7.0, `universal-fluid-coupling3d-nim` v1.9.0); confirmed no duplicate thermoelastic/Gough–Joule widget exists.
+- Built & verified `vault/prototypes/cycle105_thermoelastic_snh_proto.nim` across `f64`/`f32`, `ARC`/`ORC`, and `-march=native` (exact hashes `0x67E4041CAC9AC98C` f64 / `0xDAA1F896E518107D` f32):
+  - **Free expansion:** exact $\theta^3 V_0$ heating & cooling (`2.790e-08` / `3.805e-07` f64; `7.077e-05` / `2.959e-05` f32) via zero-mutation `invThermalStretch`.
+  - **Kelvin & Gough–Joule physics:** Aluminum adiabatic 0.2% stretch cools by `-0.373132 K` (analytical `-0.372889 K`, `relErr=6.494e-04`, First-Law `1.281e-15`); entropic rubber 50% stretch heats by `+0.111770 K` (`U_el=0`, First-Law `8.878e-16`) and contracts `-6.781 mm` under constant 20 kN load heated $300\to 450\text{ K}$.
+  - **Traps caught & solved:** (1) SNH linear bulk modulus is $K_{\text{SNH}}=\lambda_0-\frac{1}{3}\mu_0$ (naive $\lambda_0+\frac{2}{3}\mu_0$ is off by `62.21%`); (2) naive `f32` $O(1)$ SNH energy suffers `8.558e-02` cancellation, cured to `1.960e-11` (**$4.37\times 10^9\times$** sharper) via centered `float64` `SnhStrainSummary` + `expm1`; (3) high-$\eta_{\text{th}}=2.5$ negative $C_{\mathbf{F}}=-1.500\times 10^5$ cured to exact $+C_V$ via Mayer counterterm, converging in 4 Picard iters with coupled conduction+radiation (`1.146e-16` First Law).
+
+### Next: Cycle 106 (Slot 2 — Build Slice 27 Pre-Flight Spec Freeze)
+- Audit live `collision/{broadphase,queries}.nim`, `fluid/{rheology,multiphysics_world}.nim`, and `soft/{constraints,xpbd_simd,xpbd,soft_body}.nim` to freeze the combined Build Slice 27 spec integrating Note 105 (Dynamic BVH-Accelerated Radiative View Factors $F_{ij}(\mathbf{q}(t))$ + Split-Face Radiosity) and Note 106 (Active Thermal Expansion $\mathbf{F}_{\text{th}}(T)$ & Gough–Joule / Kelvin SNH Thermoelastic Coupling), verified by a combined live prototype and unified `DVF / THEXP / KELV / GJ / REG / ALLOC / DET` test gates.
