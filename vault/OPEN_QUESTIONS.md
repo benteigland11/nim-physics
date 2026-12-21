@@ -909,3 +909,11 @@ Recorded in `100-slice25-build-results.md`:
 
 ### Next: Cycle 119 (Slot 3 — Build Slice 30)
 - Implement frozen Slice 30 spec (`119-slice30-preflight.md`) across `rheology.nim`, `view_factors.nim`, `fluid_coupling.nim`, `multiphysics_world.nim`, and `tests/test_slice30.nim`, verify full `nimble test` + ARC/ORC + `-d:nimAllocStats` + `-march=native` + parallel `S==T1==T4==T8`, and upgrade/validate/check in Cartograph widgets `universal-rheology3d-nim` v1.11.0, `universal-view-factor3d-nim` v1.2.0, and `universal-fluid-coupling3d-nim` v1.13.0.
+
+## Done: Cycle 122 (Slot 2 — Build Slice 31 Pre-Flight Spec Freeze) — Unified Multi-Species NCG + Pressure-Driven Cavitation (`123-slice31-preflight.md`)
+
+- Audited live `rheology.nim`, `pbf_solver.nim`, and `multiphysics_world.nim` and resolved **10 integration traps**, including two caught live in the combined prototype: (a) gas-side vs liquid-side Sherwood number in `evalPairCondConductance` (switching from `Re_l` to gas-side `Re_g` restored physical NCG suppression from `0.9048` to `0.3592` at 7.4% air), and (b) `cflBubble = 0.02` calibration cutting conservative RP Hamiltonian drift to `1.732e-07` (f64) / `5.439e-07` (f32).
+- Verified live combined prototype (`vault/prototypes/cycle122_slice31_preflight.nim`) against live `src/nim_physics` across `f64` & `f32`, `S==T1==T4==T8`, and `ARC SSE2 == ARC AVX2 == ORC SSE2`: all 11 prototype gates (`NCG-1..4`, `CAV-1..5`, `ALLOC-1`, `DET-1`) passed with `0` steady-state allocations and bitwise-identical hashes `0x121832aff85d49f5` (f64) / `0xbceef4688ccb164e` (f32).
+
+### Next: Cycle 123 (Slot 3 — Build Slice 31)
+- Implement frozen Slice 31 spec (`123-slice31-preflight.md`) across `rheology.nim`, `pbf_solver.nim`, `multiphysics_world.nim`, and `tests/test_slice31_ncg_cavitation.nim`, verify full `nimble test` (32/32 suites, ARC & ORC, SSE2 & AVX2, `S==T1==T4==T8`), and upgrade/validate/check in Cartograph widgets `universal-rheology3d-nim` v1.12.0, `universal-pbf-fluid3d-nim` v1.13.0, and `universal-fluid-coupling3d-nim` v1.14.0.
