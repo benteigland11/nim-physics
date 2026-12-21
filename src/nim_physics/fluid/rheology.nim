@@ -346,6 +346,7 @@ func evalThermalViscosity*[T: SomeFloat](
 # ============================================================================
 
 const StefanBoltzmannSigma* = 5.670374419e-8  ## W / (m^2 * K^4)
+const MinActiveRadiativePatchArea* = 1e-12  ## Slice 28: collapsed radiative patch threshold (m^2)
 
 type
   ThermalBuoyancyKind* = enum
@@ -1441,12 +1442,20 @@ proc projectSymmetricViewFactorsZeroAlloc*[T: SomeFloat](
   if n <= 0:
     return (0, 0.0)
   ensureEnclosureScratch(sc, n)
+  # Slice 28: active-patch masking only engages when a collapsed patch (A <= 1e-12) exists,
+  # keeping the all-active path bitwise identical to Slice 27.
+  var anyInactive = false
   for i in 0 ..< n:
     sc.a64[i] = max(0.0, float64(areas[i]))
+    if sc.a64[i] <= MinActiveRadiativePatchArea: anyInactive = true
+  if anyInactive:
+    for i in 0 ..< n:
+      if sc.a64[i] <= MinActiveRadiativePatchArea: sc.a64[i] = 0.0
   for i in 0 ..< n:
     for j in i ..< n:
-      let sij = 0.5 * (sc.a64[i] * max(0.0, float64(rawF[i * n + j])) +
+      var sij = 0.5 * (sc.a64[i] * max(0.0, float64(rawF[i * n + j])) +
                        sc.a64[j] * max(0.0, float64(rawF[j * n + i])))
+      if anyInactive and (sc.a64[i] <= 0.0 or sc.a64[j] <= 0.0): sij = 0.0
       sc.s64[i * n + j] = sij
       sc.s64[j * n + i] = sij
   var it = 0
@@ -1485,6 +1494,88 @@ proc projectSymmetricViewFactorsZeroAlloc*[T: SomeFloat](
     outS[k] = T(sc.s64[k])
   (it, maxErr)
 
+proc buildGrayBodyExchangeMatrixMasked[T: SomeFloat](
+  areas: openArray[T];
+  emissivity: openArray[T];
+  symS: openArray[T];
+  n: int;
+  outW: var seq[T];
+  outWa: var seq[T];
+  sc: var RadiativeEnclosureScratch;
+): bool =
+  ## Slice 28: active-patch-masked Gebhart-Oppenheim Cholesky. Inactive patches
+  ## (A <= MinActiveRadiativePatchArea) get pinned rows (M_ii = 1, M_ij = 0) and
+  ## contribute zero exchange, keeping M strictly SPD with zero NaNs.
+  ensureEnclosureScratch(sc, n)
+  var act = newSeq[bool](n)  # cold path: only reached when a collapsed patch exists
+  for i in 0 ..< n:
+    let a = max(0.0, float64(areas[i]))
+    act[i] = a > MinActiveRadiativePatchArea
+    sc.a64[i] = if act[i]: a else: 0.0
+    sc.e64[i] = if act[i]: clamp(float64(emissivity[i]), 0.0, 1.0) else: 0.0
+    sc.rSqrt[i] = if act[i]: sqrt(max(0.0, 1.0 - sc.e64[i])) else: 0.0
+    var rs = 0.0
+    for j in 0 ..< n:
+      if act[i] and act[j]: rs += max(0.0, float64(symS[i * n + j]))
+    sc.sa[i] = if act[i]: max(0.0, sc.a64[i] - rs) else: 0.0
+  template sij(i, j: int): float64 =
+    (if act[i] and act[j]: max(0.0, float64(symS[i * n + j])) else: 0.0)
+  for i in 0 ..< n:
+    for j in 0 ..< n:
+      if not act[i] or not act[j]:
+        sc.mMat[i * n + j] = if i == j: 1.0 else: 0.0
+      else:
+        sc.mMat[i * n + j] = (if i == j: sc.a64[i] else: 0.0) - sc.rSqrt[i] * sij(i, j) * sc.rSqrt[j]
+      sc.lMat[i * n + j] = 0.0
+  for i in 0 ..< n:
+    for j in 0 .. i:
+      var s = sc.mMat[i * n + j]
+      for k in 0 ..< j: s -= sc.lMat[i * n + k] * sc.lMat[j * n + k]
+      if i == j:
+        if not (s > 1e-30): return false
+        sc.lMat[i * n + j] = sqrt(s)
+      else:
+        sc.lMat[i * n + j] = s / sc.lMat[j * n + j]
+  template solveM() =
+    for i in 0 ..< n:
+      var s = sc.rhs[i]
+      for k in 0 ..< i: s -= sc.lMat[i * n + k] * sc.sol[k]
+      sc.sol[i] = s / sc.lMat[i * n + i]
+    for i in countdown(n - 1, 0):
+      var s = sc.sol[i]
+      for k in (i + 1) ..< n: s -= sc.lMat[k * n + i] * sc.sol[k]
+      sc.sol[i] = s / sc.lMat[i * n + i]
+  for k in 0 ..< n * n: outW[k] = T(0)
+  for j in 0 ..< n:
+    if not act[j]: continue
+    for i in 0 ..< n:
+      sc.rhs[i] = sc.rSqrt[i] * sij(i, j)
+    solveM()
+    for i in 0 ..< n:
+      if not act[i]: continue
+      var corr = 0.0
+      for k in 0 ..< n:
+        corr += sij(i, k) * sc.rSqrt[k] * sc.sol[k]
+      outW[i * n + j] = T(max(0.0, sc.e64[i] * (sij(i, j) + corr) * sc.e64[j]))
+  for i in 0 ..< n:
+    outW[i * n + i] = T(0)
+    for j in (i + 1) ..< n:
+      let avg = T(0.5) * (outW[i * n + j] + outW[j * n + i])
+      outW[i * n + j] = avg
+      outW[j * n + i] = avg
+  for i in 0 ..< n:
+    sc.rhs[i] = sc.rSqrt[i] * sc.sa[i]
+  solveM()
+  for i in 0 ..< n:
+    if not act[i]:
+      outWa[i] = T(0)
+      continue
+    var corr = 0.0
+    for k in 0 ..< n:
+      corr += sij(i, k) * sc.rSqrt[k] * sc.sol[k]
+    outWa[i] = T(max(0.0, sc.e64[i] * (sc.sa[i] + corr)))
+  true
+
 proc buildGrayBodyExchangeMatrixZeroAlloc*[T: SomeFloat](
   areas: openArray[T];
   emissivity: openArray[T];
@@ -1501,6 +1592,11 @@ proc buildGrayBodyExchangeMatrixZeroAlloc*[T: SomeFloat](
   if n <= 0:
     return true
   ensureEnclosureScratch(sc, n)
+  var anyInactive = false
+  for i in 0 ..< n:
+    if max(0.0, float64(areas[i])) <= MinActiveRadiativePatchArea: anyInactive = true
+  if anyInactive:
+    return buildGrayBodyExchangeMatrixMasked(areas, emissivity, symS, n, outW, outWa, sc)
   for i in 0 ..< n:
     sc.a64[i] = max(0.0, float64(areas[i]))
     sc.e64[i] = clamp(float64(emissivity[i]), 0.0, 1.0)
@@ -1953,3 +2049,310 @@ func evalSnhThermoO1*[T: SomeFloat](
     uEl: eEl - temp * dEdT,
     uComp: uComp, dUCompdT: dUCompdT,
   )
+
+# ==============================================================================
+# Build Slice 28 (Notes 109, 110, 111): Participating-Media Fluid Radiation
+# (absorptanceSafe, Hottel-Gebhart zones, P1/Rosseland) & Active-Patch Masking
+# ==============================================================================
+
+
+type
+  ParticipatingMediaKind* = enum
+    pmkNone,          ## Transparent vacuum (default; bit-identical to Slice 27)
+    pmkGrayUniform,   ## Spatially uniform gray absorption kappa_a (1/m)
+    pmkGrayVoxelDda,  ## Heterogeneous 3D Amanatides-Woo DDA voxel grid
+    pmkP1Diffusion    ## Optically-thick P1/Rosseland conservative T^4 fluid-fluid diffusion
+
+  ParticipatingMediaDef*[T: SomeFloat] = object
+    kind*: ParticipatingMediaKind
+    absorptionKappa*: T          ## Gray absorption coefficient kappa_a (1/m, >= 0)
+    extinctionBeta*: T           ## Rosseland extinction beta_R = kappa_a + sigma_s*(1-g) (1/m, >= 0)
+    enableP1FluidDiffusion*: bool ## Enables conservative T^4 P1/Rosseland fluid-fluid exchange
+
+  HottelZoneScratch* = object
+    capN*, capM*: int
+    a64*, e64*, rSqrt*, sa*, d*, rhs*, sol*: seq[float64]
+    s64*, mMat*, lMat*, sg64*: seq[float64]
+    active*: seq[bool]
+
+func defaultParticipatingMedia*[T: SomeFloat](): ParticipatingMediaDef[T] {.inline.} =
+  ## Transparent vacuum default (participating-media radiation disabled).
+  ParticipatingMediaDef[T](kind: pmkNone, absorptionKappa: T(0), extinctionBeta: T(0),
+                           enableP1FluidDiffusion: false)
+
+func hasParticipatingP1*[T: SomeFloat](pm: ParticipatingMediaDef[T]): bool {.inline.} =
+  ## True when optically-thick P1/Rosseland fluid-fluid radiative diffusion is active.
+  pm.enableP1FluidDiffusion and pm.extinctionBeta > T(0) and pm.kind != pmkNone
+
+func absorptanceSafe*[T: SomeFloat](tau: T): T {.inline.} =
+  ## Pure-Nim, zero-FFI precision-safe 1 - exp(-tau) without cancellation at small tau.
+  ## 12-term Horner Taylor series in float64 for tau < 0.25 (truncation < 2.4e-18),
+  ## 1 - exp(-tau) otherwise. Negative tau returns 0.
+  if tau <= T(0): return T(0)
+  let x = float64(tau)
+  if x < 0.25:
+    let res = x * (1.0 - x * (0.5 - x * (1.0/6.0 - x * (1.0/24.0 -
+              x * (1.0/120.0 - x * (1.0/720.0 - x * (1.0/5040.0 -
+              x * (1.0/40320.0 - x * (1.0/362880.0 - x * (1.0/3628800.0 -
+              x * (1.0/39916800.0 - x * (1.0/479001600.0))))))))))))
+    return T(res)
+  T(1.0 - exp(-x))
+
+func evalRosselandRadConductivity*[T: SomeFloat](temp, extinctionBeta: T): T {.inline.} =
+  ## Rosseland radiative conductivity k_rad(T) = 16 sigma T^3 / (3 beta_R).
+  if extinctionBeta <= T(0): return T(0)
+  let t = max(T(0), temp)
+  T(16.0 * StefanBoltzmannSigma) * t * t * t / (T(3) * extinctionBeta)
+
+proc ensureHottelScratch*(sc: var HottelZoneScratch; n, m: int) =
+  ## Pre-allocates float64 scratch buffers for zero-alloc participating-media solves.
+  let nn = max(1, n)
+  let mm = max(1, m)
+  if sc.capN < nn: sc.capN = nn
+  if sc.capM < mm: sc.capM = mm
+  let cn = sc.capN
+  let cm = sc.capM
+  template grow(s: untyped; k: int) =
+    if s.len < k: s.setLen(k)
+  grow(sc.a64, cn); grow(sc.e64, cn); grow(sc.rSqrt, cn); grow(sc.sa, cn)
+  grow(sc.d, cn); grow(sc.rhs, cn); grow(sc.sol, cn); grow(sc.active, cn)
+  grow(sc.s64, cn * cn); grow(sc.mMat, cn * cn); grow(sc.lMat, cn * cn)
+  grow(sc.sg64, cn * cm)
+
+proc projectParticipatingClosureZeroAlloc*[T: SomeFloat](
+  areas, rawStau, rawSsg, rawSa: openArray[T];
+  n, m: int; closedEnclosure: bool;
+  outStau, outSsg, outSa: var seq[T];
+  sc: var HottelZoneScratch;
+  maxIters: int = 500; tol: float64 = 1e-13;
+): tuple[iters: int, maxClosureErr: float64] =
+  ## Symmetrizes direct transmitted exchange areas S_tau and projects exact row closure
+  ## sum_j S_tau_ij + sum_g S_sg_ig + S_a_i = A_i for active patches.
+  ## Closed vacuum (remainder <= 1e-30) falls back to full symmetric Sinkhorn-Knopp.
+  ## Inactive patches (A <= 1e-12) are masked to zero rows/cols.
+  let mm = max(1, m)
+  if outStau.len < n * n: outStau.setLen(n * n)
+  if outSsg.len < n * mm: outSsg.setLen(n * mm)
+  if outSa.len < n: outSa.setLen(n)
+  if n <= 0:
+    return (0, 0.0)
+  ensureHottelScratch(sc, n, m)
+  var anyInactive = false
+  for i in 0 ..< n:
+    let a = max(0.0, float64(areas[i]))
+    sc.active[i] = a > MinActiveRadiativePatchArea
+    if not sc.active[i]: anyInactive = true
+    sc.a64[i] = if sc.active[i]: a else: 0.0
+  for i in 0 ..< n:
+    for j in i ..< n:
+      var sym = 0.0
+      if sc.active[i] and sc.active[j]:
+        sym = 0.5 * (max(0.0, float64(rawStau[i * n + j])) + max(0.0, float64(rawStau[j * n + i])))
+      sc.s64[i * n + j] = sym
+      sc.s64[j * n + i] = sym
+
+  var totalRawRem = 0.0
+  for i in 0 ..< n:
+    if not sc.active[i]: continue
+    for g in 0 ..< m:
+      totalRawRem += max(0.0, float64(rawSsg[i * m + g]))
+    if not closedEnclosure and i < rawSa.len:
+      totalRawRem += max(0.0, float64(rawSa[i]))
+
+  var iters = 0
+  if closedEnclosure and totalRawRem <= 1e-30:
+    for iter in 0 ..< maxIters:
+      iters = iter + 1
+      var maxErr = 0.0
+      var anyScale = false
+      for i in 0 ..< n:
+        var rs = 0.0
+        for j in 0 ..< n: rs += sc.s64[i * n + j]
+        if not sc.active[i] or rs <= 0.0:
+          sc.d[i] = 1.0
+        else:
+          maxErr = max(maxErr, abs(rs - sc.a64[i]) / sc.a64[i])
+          sc.d[i] = sqrt(sc.a64[i] / rs)
+          anyScale = true
+      if not anyScale or maxErr <= tol: break
+      for i in 0 ..< n:
+        let di = sc.d[i]
+        for j in i ..< n:
+          let v = di * sc.s64[i * n + j] * sc.d[j]
+          sc.s64[i * n + j] = v
+          sc.s64[j * n + i] = v
+  else:
+    for iter in 0 ..< maxIters:
+      iters = iter + 1
+      var violated = false
+      for i in 0 ..< n:
+        if not sc.active[i]: continue
+        var rs = 0.0
+        for j in 0 ..< n: rs += sc.s64[i * n + j]
+        if rs > sc.a64[i] * (1.0 + 1e-13) and rs > 0.0:
+          violated = true
+          let s = sqrt(sc.a64[i] / rs)
+          for j in 0 ..< n:
+            sc.s64[i * n + j] *= s
+            sc.s64[j * n + i] *= s
+      if not violated: break
+
+  var maxClosure = 0.0
+  for i in 0 ..< n:
+    if not sc.active[i]:
+      for g in 0 ..< m: outSsg[i * mm + g] = T(0)
+      outSa[i] = T(0)
+      continue
+    var rsTau = 0.0
+    for j in 0 ..< n: rsTau += sc.s64[i * n + j]
+    let rem = max(0.0, sc.a64[i] - rsTau)
+    var rawRem = 0.0
+    for g in 0 ..< m: rawRem += max(0.0, float64(rawSsg[i * m + g]))
+    let rawA = if closedEnclosure or i >= rawSa.len: 0.0 else: max(0.0, float64(rawSa[i]))
+    rawRem += rawA
+    var sgSum = 0.0
+    if rawRem > 1e-30:
+      let s = rem / rawRem
+      for g in 0 ..< m:
+        let v = max(0.0, float64(rawSsg[i * m + g])) * s
+        outSsg[i * mm + g] = T(v)
+        sgSum += v
+      outSa[i] = T(rawA * s)
+      sgSum += rawA * s
+    elif closedEnclosure and totalRawRem <= 1e-30:
+      for g in 0 ..< m: outSsg[i * mm + g] = T(0)
+      outSa[i] = T(0)
+    else:
+      for g in 0 ..< m: outSsg[i * mm + g] = T(0)
+      outSa[i] = if closedEnclosure: T(0) else: T(rem)
+      if not closedEnclosure: sgSum = rem
+    if not (closedEnclosure and totalRawRem <= 1e-30):
+      maxClosure = max(maxClosure, abs(rsTau + sgSum - sc.a64[i]) / sc.a64[i])
+    else:
+      maxClosure = max(maxClosure, abs(rsTau - sc.a64[i]) / sc.a64[i])
+  for k in 0 ..< n * n:
+    outStau[k] = T(sc.s64[k])
+  (iters, maxClosure)
+
+proc buildHottelGebhartZeroAlloc*[T: SomeFloat](
+  areas, emissivity, symStau, symSsg, symSa: openArray[T];
+  n, m: int;
+  outSS, outSG, outGG, outSA, outGA: var seq[T];
+  sc: var HottelZoneScratch;
+): bool =
+  ## Singularity-free symmetrized Hottel-Gebhart total exchange areas
+  ## SS (n x n), SG (n x m), GG^refl (m x m), SA (n), GA^refl (m) via one float64
+  ## Cholesky factorization of M = A - R S_tau R. Inactive patches are pinned
+  ## (M_ii = 1, M_ij = 0) and contribute zero exchange.
+  let mm = max(1, m)
+  if outSS.len < n * n: outSS.setLen(n * n)
+  if outSG.len < n * mm: outSG.setLen(n * mm)
+  if outGG.len < mm * mm: outGG.setLen(mm * mm)
+  if outSA.len < n: outSA.setLen(n)
+  if outGA.len < mm: outGA.setLen(mm)
+  for k in 0 ..< n * n: outSS[k] = T(0)
+  for k in 0 ..< n * mm: outSG[k] = T(0)
+  for k in 0 ..< mm * mm: outGG[k] = T(0)
+  for k in 0 ..< n: outSA[k] = T(0)
+  for k in 0 ..< mm: outGA[k] = T(0)
+  if n <= 0: return true
+  ensureHottelScratch(sc, n, m)
+
+  for i in 0 ..< n:
+    let a = max(0.0, float64(areas[i]))
+    sc.active[i] = a > MinActiveRadiativePatchArea
+    sc.a64[i] = if sc.active[i]: a else: 0.0
+    sc.e64[i] = if sc.active[i]: clamp(float64(emissivity[i]), 0.0, 1.0) else: 0.0
+    sc.rSqrt[i] = sqrt(max(0.0, 1.0 - sc.e64[i]))
+    sc.sa[i] = if sc.active[i] and i < symSa.len: max(0.0, float64(symSa[i])) else: 0.0
+  for i in 0 ..< n:
+    for g in 0 ..< m:
+      sc.sg64[i * mm + g] = if sc.active[i]: max(0.0, float64(symSsg[i * m + g])) else: 0.0
+
+  template stau(i, j: int): float64 =
+    (if sc.active[i] and sc.active[j]: max(0.0, float64(symStau[i * n + j])) else: 0.0)
+
+  for i in 0 ..< n:
+    for j in 0 ..< n:
+      if not sc.active[i] or not sc.active[j]:
+        sc.mMat[i * n + j] = if i == j: 1.0 else: 0.0
+      else:
+        sc.mMat[i * n + j] = (if i == j: sc.a64[i] else: 0.0) - sc.rSqrt[i] * stau(i, j) * sc.rSqrt[j]
+      sc.lMat[i * n + j] = 0.0
+  for i in 0 ..< n:
+    for j in 0 .. i:
+      var s = sc.mMat[i * n + j]
+      for k in 0 ..< j: s -= sc.lMat[i * n + k] * sc.lMat[j * n + k]
+      if i == j:
+        if not (s > 1e-30): return false
+        sc.lMat[i * n + j] = sqrt(s)
+      else:
+        sc.lMat[i * n + j] = s / sc.lMat[j * n + j]
+
+  template solveH() =
+    for i in 0 ..< n:
+      var s = sc.rhs[i]
+      for k in 0 ..< i: s -= sc.lMat[i * n + k] * sc.sol[k]
+      sc.sol[i] = s / sc.lMat[i * n + i]
+    for i in countdown(n - 1, 0):
+      var s = sc.sol[i]
+      for k in (i + 1) ..< n: s -= sc.lMat[k * n + i] * sc.sol[k]
+      sc.sol[i] = s / sc.lMat[i * n + i]
+
+  # 1. SS = diag(eps) (S_tau + S_tau R M^-1 R S_tau) diag(eps); reuse mMat as K
+  for j in 0 ..< n:
+    for i in 0 ..< n:
+      sc.rhs[i] = sc.rSqrt[i] * stau(i, j)
+    solveH()
+    for i in 0 ..< n:
+      var acc = stau(i, j)
+      for k in 0 ..< n:
+        acc += stau(i, k) * sc.rSqrt[k] * sc.sol[k]
+      sc.mMat[i * n + j] = acc
+  for i in 0 ..< n:
+    for j in i ..< n:
+      var w = 0.0
+      if sc.active[i] and sc.active[j]:
+        w = max(0.0, sc.e64[i] * 0.5 * (sc.mMat[i * n + j] + sc.mMat[j * n + i]) * sc.e64[j])
+      outSS[i * n + j] = T(w)
+      outSS[j * n + i] = T(w)
+    outSS[i * n + i] = T(0)
+
+  # 2. SG and GG^refl
+  for g in 0 ..< m:
+    for i in 0 ..< n:
+      sc.rhs[i] = sc.rSqrt[i] * sc.sg64[i * mm + g]
+    solveH()
+    for i in 0 ..< n:
+      if not sc.active[i]: continue
+      var acc = sc.sg64[i * mm + g]
+      for k in 0 ..< n:
+        acc += stau(i, k) * sc.rSqrt[k] * sc.sol[k]
+      outSG[i * mm + g] = T(max(0.0, sc.e64[i] * acc))
+    for g2 in 0 ..< m:
+      var acc = 0.0
+      for k in 0 ..< n:
+        acc += sc.sg64[k * mm + g2] * sc.rSqrt[k] * sc.sol[k]
+      outGG[g2 * mm + g] = T(max(0.0, acc))
+  for g1 in 0 ..< m:
+    for g2 in (g1 + 1) ..< m:
+      let sym = T(0.5) * (outGG[g1 * mm + g2] + outGG[g2 * mm + g1])
+      outGG[g1 * mm + g2] = sym
+      outGG[g2 * mm + g1] = sym
+
+  # 3. SA and GA^refl
+  for i in 0 ..< n:
+    sc.rhs[i] = sc.rSqrt[i] * sc.sa[i]
+  solveH()
+  for i in 0 ..< n:
+    if not sc.active[i]: continue
+    var acc = sc.sa[i]
+    for k in 0 ..< n:
+      acc += stau(i, k) * sc.rSqrt[k] * sc.sol[k]
+    outSA[i] = T(max(0.0, sc.e64[i] * acc))
+  for g in 0 ..< m:
+    var acc = 0.0
+    for k in 0 ..< n:
+      acc += sc.sg64[k * mm + g] * sc.rSqrt[k] * sc.sol[k]
+    outGA[g] = T(max(0.0, acc))
+  true

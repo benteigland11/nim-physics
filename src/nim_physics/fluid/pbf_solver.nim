@@ -42,6 +42,7 @@ type
     thermalSurfaceBc*: ThermalSurfaceBcDef[T] ## Default: defaultThermalSurfaceBc[T]() (disabled)
     darcy*: DarcyPorousDef[T]              ## Default: defaultDarcyPorous[T]() (dpkNone); construct via default* helpers so nested defaults are non-zero
     wetting*: WettingModel[T]              ## Default: defaultWettingModel[T]() (enabled = false)
+    participatingMedia*: ParticipatingMediaDef[T] ## Slice 28: default pmkNone (participating radiation disabled)
 
   PbfConfig*[T: SomeFloat] = object
     restDensity*: T           ## Default: 1000.0 kg/m^3
@@ -81,6 +82,7 @@ type
     thermalSurfaceBc*: ThermalSurfaceBcDef[T] ## Default: defaultThermalSurfaceBc[T]() (disabled)
     darcy*: DarcyPorousDef[T]              ## Default: defaultDarcyPorous[T]() (dpkNone)
     multiPhysicsCfl*: MultiPhysicsCflDef[T] ## Default: defaultMultiPhysicsCfl[T]() (all flags false)
+    participatingMedia*: ParticipatingMediaDef[T] ## Slice 28: default pmkNone (participating radiation disabled)
 
   FluidHashGrid*[T: SomeFloat] = object
     invH*: T
@@ -806,8 +808,19 @@ proc hasActiveThermalSurfaceBc*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inli
     return false
   f.cfg.thermalSurfaceBc.enabled
 
+proc hasActiveP1Diffusion*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Slice 28: true if optically-thick P1/Rosseland fluid-fluid radiative diffusion is enabled.
+  if f.isMultiphase and f.phases.len > 0:
+    for p in 0 ..< f.phases.len:
+      if hasParticipatingP1(f.phases[p].participatingMedia):
+        return true
+  hasParticipatingP1(f.cfg.participatingMedia)
+
 proc hasActiveRadiation*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
-  ## Returns true if Stefan-Boltzmann surface radiation (emissivity > 0) is enabled.
+  ## Returns true if Stefan-Boltzmann surface radiation (emissivity > 0) is enabled,
+  ## or (Slice 28) if P1/Rosseland participating-media fluid diffusion is enabled.
+  if f.hasActiveP1Diffusion():
+    return true
   if f.isMultiphase and f.phases.len > 0:
     for p in 0 ..< f.phases.len:
       if f.phases[p].thermalSurfaceBc.enabled and f.phases[p].thermalSurfaceBc.emissivity > T(0):
@@ -4318,6 +4331,10 @@ type
     sbNorm: ptr UncheckedArray[Vec3[T]]
     sbCnt, sbSlab, sbOvOff, sbOvIdx: ptr UncheckedArray[int32]
     sbOff, sbIdx: ptr UncheckedArray[int32]
+    # Slice 28: P1/Rosseland participating-media fluid-fluid diffusion
+    hasP1: bool
+    p1Brute: bool
+    singleBetaPM: ParticipatingMediaDef[T]
 
   ThermDotCtx[T: SomeFloat] = object
     a, b: ptr UncheckedArray[T]
@@ -4345,6 +4362,11 @@ func thermWPrimeOverR[T: SomeFloat](ctx: ptr ThermPcgCtx[T]; r2: T): T {.inline.
     let r = sqrt(r2)
     let g = evalGradW(ctx.kernel, vec3(r, T(0), T(0)), r)
     g.x / r
+
+func thermBetaOf[T: SomeFloat](ctx: ptr ThermPcgCtx[T]; i: int): T {.inline.} =
+  ## Slice 28: Rosseland extinction beta_R of particle i (0 if P1 disabled for its phase).
+  let pm = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].participatingMedia else: ctx.singleBetaPM
+  if hasParticipatingP1(pm): pm.extinctionBeta else: T(0)
 
 proc thermDotChunkWorker[T: SomeFloat](startChunk, endChunk: int; rawCtx: pointer) {.nimcall, gcsafe.} =
   let c = cast[ptr ThermDotCtx[T]](rawCtx)
@@ -4419,6 +4441,36 @@ proc thermBuildRhsDiagWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointe
           for e in int(ctx.ffOvOff[i]) ..< int(ctx.ffOvOff[i + 1]): accFluid(ctx.ffOvIdx[e])
       else:
         for e in int(ctx.ffOff[i]) ..< int(ctx.ffOff[i + 1]): accFluid(ctx.ffIdx[e])
+
+    if ctx.hasP1:
+      let betaI = thermBetaOf(ctx, i)
+      template accP1(jIdx: int32) =
+        let j = int(jIdx)
+        if j != i:
+          let dx = xi - ctx.px[j]; let dy = yi - ctx.py[j]; let dz = zi - ctx.pz[j]
+          let r2 = dx * dx + dy * dy + dz * dz
+          if r2 < h2 and r2 > T(1e-24):
+            let mj = if ctx.isMultiphase: ctx.pMass[j] else: ctx.mSingle
+            let rho0j = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[j])].restDensity else: ctx.rho0Single
+            let vj = mj / (if ctx.rho[j] > T(0): max(ctx.rho[j], T(0.25) * rho0j) else: rho0j)
+            let tj = ctx.tStar[j]
+            let betaSum = betaI + thermBetaOf(ctx, j)
+            if betaSum > T(0):
+              let wDiff = vi * vj * (T(8.0/3.0) / betaSum) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              let tMax = max(ti, tj)
+              dAcc += dt * T(4) * T(StefanBoltzmannSigma) * wDiff * tMax * tMax * tMax
+              bAcc -= dt * T(StefanBoltzmannSigma) * wDiff * diffT4Factored(ti, tj)
+      if ctx.p1Brute:
+        for j in 0 ..< ctx.n: accP1(int32(j))
+      elif ctx.useSlab:
+        let cnt = int(ctx.ffCnt[i])
+        let base = i * int(ctx.ffMax)
+        let lim = min(cnt, int(ctx.ffMax))
+        for k in 0 ..< lim: accP1(ctx.ffSlab[base + k])
+        if ctx.ffHasOv and cnt > int(ctx.ffMax):
+          for e in int(ctx.ffOvOff[i]) ..< int(ctx.ffOvOff[i + 1]): accP1(ctx.ffOvIdx[e])
+      else:
+        for e in int(ctx.ffOff[i]) ..< int(ctx.ffOff[i + 1]): accP1(ctx.ffIdx[e])
 
     if ctx.hasStaticTherm and tpI.enabled:
       template accWall(bIdx: int32) =
@@ -4528,6 +4580,36 @@ proc thermSpmvWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nim
         else:
           for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): accWall(ctx.sbIdx[e])
 
+    if ctx.hasP1:
+      let betaI = thermBetaOf(ctx, i)
+      let ti = ctx.tStar[i]
+      template accP1(jIdx: int32) =
+        let j = int(jIdx)
+        if j != i:
+          let dx = xi - ctx.px[j]; let dy = yi - ctx.py[j]; let dz = zi - ctx.pz[j]
+          let r2 = dx * dx + dy * dy + dz * dz
+          if r2 < h2 and r2 > T(1e-24):
+            let mj = if ctx.isMultiphase: ctx.pMass[j] else: ctx.mSingle
+            let rho0j = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[j])].restDensity else: ctx.rho0Single
+            let vj = mj / (if ctx.rho[j] > T(0): max(ctx.rho[j], T(0.25) * rho0j) else: rho0j)
+            let tj = ctx.tStar[j]
+            let betaSum = betaI + thermBetaOf(ctx, j)
+            if betaSum > T(0):
+              let wDiff = vi * vj * (T(8.0/3.0) / betaSum) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              let tMax = max(ti, tj)
+              ax += dt * T(4) * T(StefanBoltzmannSigma) * wDiff * tMax * tMax * tMax * (ui - ctx.inX[j])
+      if ctx.p1Brute:
+        for j in 0 ..< ctx.n: accP1(int32(j))
+      elif ctx.useSlab:
+        let cnt = int(ctx.ffCnt[i])
+        let base = i * int(ctx.ffMax)
+        let lim = min(cnt, int(ctx.ffMax))
+        for k in 0 ..< lim: accP1(ctx.ffSlab[base + k])
+        if ctx.ffHasOv and cnt > int(ctx.ffMax):
+          for e in int(ctx.ffOvOff[i]) ..< int(ctx.ffOvOff[i + 1]): accP1(ctx.ffOvIdx[e])
+      else:
+        for e in int(ctx.ffOff[i]) ..< int(ctx.ffOff[i + 1]): accP1(ctx.ffIdx[e])
+
     if ctx.hasSurfBc:
       let sbc = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].thermalSurfaceBc else: ctx.singleSurfBc
       if sbc.enabled:
@@ -4579,6 +4661,34 @@ proc thermConservFluxWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer
           for e in int(ctx.ffOvOff[i]) ..< int(ctx.ffOvOff[i + 1]): accFluid(ctx.ffOvIdx[e])
       else:
         for e in int(ctx.ffOff[i]) ..< int(ctx.ffOff[i + 1]): accFluid(ctx.ffIdx[e])
+
+    if ctx.hasP1:
+      let betaI = thermBetaOf(ctx, i)
+      template accP1(jIdx: int32) =
+        let j = int(jIdx)
+        if j != i:
+          let dx = xi - ctx.px[j]; let dy = yi - ctx.py[j]; let dz = zi - ctx.pz[j]
+          let r2 = dx * dx + dy * dy + dz * dz
+          if r2 < h2 and r2 > T(1e-24):
+            let mj = if ctx.isMultiphase: ctx.pMass[j] else: ctx.mSingle
+            let rho0j = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[j])].restDensity else: ctx.rho0Single
+            let vj = mj / (if ctx.rho[j] > T(0): max(ctx.rho[j], T(0.25) * rho0j) else: rho0j)
+            let tj = ctx.tStar[j]
+            let betaSum = betaI + thermBetaOf(ctx, j)
+            if betaSum > T(0):
+              let wDiff = vi * vj * (T(8.0/3.0) / betaSum) * (-thermWPrimeOverR(ctx, r2)) * r2 / (r2 + eps2)
+              qOut += dt * T(StefanBoltzmannSigma) * wDiff * diffT4Factored(ti, tj)
+      if ctx.p1Brute:
+        for j in 0 ..< ctx.n: accP1(int32(j))
+      elif ctx.useSlab:
+        let cnt = int(ctx.ffCnt[i])
+        let base = i * int(ctx.ffMax)
+        let lim = min(cnt, int(ctx.ffMax))
+        for k in 0 ..< lim: accP1(ctx.ffSlab[base + k])
+        if ctx.ffHasOv and cnt > int(ctx.ffMax):
+          for e in int(ctx.ffOvOff[i]) ..< int(ctx.ffOvOff[i + 1]): accP1(ctx.ffOvIdx[e])
+      else:
+        for e in int(ctx.ffOff[i]) ..< int(ctx.ffOff[i + 1]): accP1(ctx.ffIdx[e])
 
     if ctx.hasStaticTherm and tpI.enabled:
       template accWall(bIdx: int32) =
@@ -4672,6 +4782,17 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
   if hasSurfBc and f.scratch.surfDelta.len < nf:
     f.ensureSurfaceScratch(nf)
   let hasRad = f.hasActiveRadiation()
+  let hasP1 = f.hasActiveP1Diffusion()
+  var p1Brute = false
+  if hasP1:
+    # Use the fluid neighbor lists when they have been built; otherwise brute-force pairs.
+    var anyNbr = false
+    if useSlab and f.scratch.ffSlab.active and f.scratch.ffSlab.counts.len >= nf:
+      for i in 0 ..< nf:
+        if f.scratch.ffSlab.counts[i] > 0: anyNbr = true; break
+    elif f.scratch.ffOff.len == nf + 1:
+      anyNbr = f.scratch.ffOff[nf] > 0
+    p1Brute = not anyNbr
   let needsPicard = hasLatent or hasRad
   let maxPicard =
     if hasRad: max(16, f.cfg.thermalPicardIters)
@@ -4740,6 +4861,9 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
     sbOvIdx: if useSlab and hasStaticTherm and f.scratch.sbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovIdx[0]) else: nil,
     sbOff: if (not useSlab) and hasStaticTherm: cast[ptr UncheckedArray[int32]](addr f.scratch.sbOff[0]) else: nil,
     sbIdx: if (not useSlab) and hasStaticTherm and f.scratch.sbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbIdx[0]) else: nil,
+    hasP1: hasP1,
+    p1Brute: p1Brute,
+    singleBetaPM: f.cfg.participatingMedia,
   )
 
   var totalIters = 0

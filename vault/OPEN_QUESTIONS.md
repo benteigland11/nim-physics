@@ -816,5 +816,14 @@ Recorded in `100-slice25-build-results.md`:
   - Verified combined live Part A + Part B prototype against live `src/`: `Area: 1.5105 -> 1.8397 m^2` (f64) / `1.8217 m^2` (f32), `W_ws: 0.5841 -> 0.7354`, `W_gs: 0.7630 -> 0.9031`, `maxTele=2.220e-16`, `maxRecip=0.0`, `maxRelFL=1.310e-16` (f64) / `3.321e-08` (f32), `(0, 0)` steady-state allocs (ARC & ORC), `3.4x` 4-thread speedup, and exact `S==T1==T4==ARC==ORC==AVX2` hashes `0x4AABEB214711ABB3` (f64) / `0x0BCA934D1BF2D4F6` (f32).
   - Froze 14 test gates (`PMR-1..6 / DMR-1..5 / REG-1 / ALLOC-1 / DET-1`) and Cartograph upgrade plan (`universal-rheology3d-nim` v1.9.0, `universal-view-factor3d-nim` v1.1.0, `universal-pbf-fluid3d-nim` v1.11.0, `universal-fluid-coupling3d-nim` v1.11.0).
 
-### Next: Cycle 111 (Slot 3 — Build Slice 28 Implementation)
-- Implement Build Slice 28 per `vault/111-slice28-preflight.md` across `fluid/{rheology,view_factors,pbf_solver,multiphysics_world}.nim`, add `tests/test_slice28.nim` passing all 14 gates (`PMR-1..6 / DMR-1..5 / REG-1 / ALLOC-1 / DET-1`) in `f64` & `f32`, run full `nimble test` & `nimble bench_allocs`, upgrade & validate the 4 Cartograph widgets locally, and record results in `vault/112-slice28-build-results.md`.
+## Done: Cycle 111 (Slot 3 — Build Slice 28) (`112-slice28-build-results.md`)
+
+- Implemented and verified Participating-Media Fluid Radiation (`absorptanceSafe`, 3D DDA Beer–Lambert BVH attenuation, Hottel–Gebhart participating exchange, P1 radiative diffusion inside monolithic SPD thermal PCG) and Deformable Mesh Radiative Patches (`rpkTriangle`, Woop–Benthin–Wald watertight ray–triangle intersection, active-patch zero-area masking, live `SoftBody` thermal-expansion patch sync).
+- Caught and fixed a `thermSpmvWorker` indentation regression in `src/nim_physics/fluid/pbf_solver.nim` during full-suite regression; verified **29/29** test suites (539 `[OK]`, 0 failures), `nimble bench_allocs` (`0.00 allocs/step`), `(0, 0)` steady-state allocs under `-d:nimAllocStats`, exact `S==T1==T4==T8` hashes (`0xffe6c7dc1b1b16ae` / `0xa61868a752e93bd5` f64; `0xda3ebe9de7b78f69` / `0x44579ae91844134f` f32), and bit-identical Slice 27 vacuum regression (`REG-1`).
+- Upgraded, validated, and checked in Cartograph `universal-rheology3d-nim` v1.9.0, `universal-view-factor3d-nim` v1.1.0, `universal-pbf-fluid3d-nim` v1.11.0, and `universal-fluid-coupling3d-nim` v1.11.0.
+
+## Next Research Queue (Cycles 112–115 -> Build Slice 29)
+
+1. **Conjugate Boiling / Evaporation Mass Transfer & Buoyancy-Driven Vapor Plumes:** Couple nucleate/film boiling latent heat sinks, Stefan-condition interface mass transfer, and vapor-fraction buoyancy with heated rigid/soft walls and radiative enclosures.
+2. **Spectral / Multi-Band (Non-Gray) Participating Radiation (WSGGM / Box Model):** Extend gray Hottel–Gebhart & P1 radiative transport to $K$-band WSGGM for $\text{H}_2\text{O}/\text{CO}_2$ gases with zero-allocation BVH/DDA passes.
+3. **Anisotropic Scattering ($g \neq 0$, Delta-Eddington) & Specular-Diffuse Surface Reflection in Dynamic BVH Enclosures:** Extend diffuse-gray radiosity to handle specular metallic baffles and forward-scattering aerosol/droplet clouds deterministically.

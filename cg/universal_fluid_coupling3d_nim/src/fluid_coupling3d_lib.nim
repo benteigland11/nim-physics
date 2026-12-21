@@ -1423,3 +1423,75 @@ proc aggregateRadiativePatches*[T: SomeFloat](
           break
       if not found:
         outEdges.add(FcRadiativeEdge[T](nodeA: lo, nodeB: hi, wRad: wij))
+
+# --- v1.11.0: Participating-Media Fluid-Zone Radiative Edge Aggregation & Volume Weighting ---
+
+type
+  FcFluidWallRadEdge*[T: SomeFloat] = object
+    solidNode*: int32
+    zone*: int32
+    wRad*: T
+
+  FcFluidZoneRadEdge*[T: SomeFloat] = object
+    zoneA*, zoneB*: int32
+    wRad*: T
+
+proc aggregateParticipatingRadEdges*[T: SomeFloat](
+  patchSolidIds: openArray[int32];
+  nSolids, mZones: int;
+  outSG, outGG, outGA: openArray[T];
+  outWallEdges: var seq[FcFluidWallRadEdge[T]];
+  outZoneEdges: var seq[FcFluidZoneRadEdge[T]];
+  outZoneAmb: var seq[T];
+) =
+  ## Aggregates per-patch Hottel-Gebhart SG (n x m), GG^refl (m x m), and GA^refl (m)
+  ## total exchange areas into canonical solid-zone and zone-zone radiative edges.
+  let n = patchSolidIds.len
+  outWallEdges.setLen(0)
+  outZoneEdges.setLen(0)
+  if outZoneAmb.len < mZones: outZoneAmb.setLen(mZones)
+  for g in 0 ..< mZones:
+    outZoneAmb[g] = if g < outGA.len: max(T(0), outGA[g]) else: T(0)
+  for i in 0 ..< n:
+    let sId = int(patchSolidIds[i])
+    if sId < 0 or sId >= nSolids: continue
+    for g in 0 ..< mZones:
+      let w = outSG[i * mZones + g]
+      if w <= T(0): continue
+      var found = false
+      for ei in 0 ..< outWallEdges.len:
+        if outWallEdges[ei].solidNode == int32(sId) and outWallEdges[ei].zone == int32(g):
+          outWallEdges[ei].wRad += w
+          found = true
+          break
+      if not found:
+        outWallEdges.add(FcFluidWallRadEdge[T](solidNode: int32(sId), zone: int32(g), wRad: w))
+  for g1 in 0 ..< mZones:
+    for g2 in (g1 + 1) ..< mZones:
+      let w = outGG[g1 * mZones + g2]
+      if w > T(0):
+        outZoneEdges.add(FcFluidZoneRadEdge[T](zoneA: int32(g1), zoneB: int32(g2), wRad: w))
+
+proc evalVolumeWeightedZoneWeights*[T: SomeFloat](
+  volumes: openArray[T];
+  particleZones: openArray[int32];
+  mZones: int;
+  outWeights: var seq[T];
+  outZoneVol: var seq[T];
+) =
+  ## Computes volume-weighted per-particle radiative distribution weights
+  ## omega_p = V_p / sum_{q in m} V_q so each zone's weights sum strictly to 1.
+  let np = volumes.len
+  if outWeights.len < np: outWeights.setLen(np)
+  if outZoneVol.len < mZones: outZoneVol.setLen(mZones)
+  for g in 0 ..< mZones: outZoneVol[g] = T(0)
+  for i in 0 ..< np:
+    let z = int(particleZones[i])
+    if z >= 0 and z < mZones and volumes[i] > T(0):
+      outZoneVol[z] += volumes[i]
+  for i in 0 ..< np:
+    let z = int(particleZones[i])
+    if z >= 0 and z < mZones and outZoneVol[z] > T(0) and volumes[i] > T(0):
+      outWeights[i] = volumes[i] / outZoneVol[z]
+    else:
+      outWeights[i] = T(0)

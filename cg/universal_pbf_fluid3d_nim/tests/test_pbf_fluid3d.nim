@@ -424,3 +424,17 @@ suite "v1.10.0 Anisotropic SPD Darcy-Forchheimer Arrest":
     d32.forchheimer = 0.25'f32
     applyPbfAnisoDarcyArrest(f32, d32, 1000.0'f32, 1.0'f32, 0.1'f32)
     check abs(float64(f32.vel[0].x) - f64.vel[0].x) < 1e-5
+
+  test "v1.11.0: Conservative P1/Rosseland T^4 fluid-fluid radiative pair exchange (f64 & f32)":
+    let pm = PbfParticipatingMediaDef[float64](kind: pbfPmkP1Diffusion, absorptionKappa: 1.0, extinctionBeta: 2.0, enableP1FluidDiffusion: true)
+    check hasPbfParticipatingP1(pm)
+    let w = evalPbfP1PairExchange(2.0, 2.0, 0.01, 0.01, 10.0, 0.04, 1e-4)
+    check w > 0.0
+    let (qIJ, jMaj) = evalPbfP1FluxAndMajorant(w, 900.0, 600.0)
+    let (qJI, jMajJI) = evalPbfP1FluxAndMajorant(w, 600.0, 900.0)
+    check abs(qIJ + qJI) < 1e-14
+    check abs(jMaj - jMajJI) < 1e-14
+    check jMaj > 0.0 and qIJ > 0.0
+    let w32 = evalPbfP1PairExchange(2.0'f32, 2.0'f32, 0.01'f32, 0.01'f32, 10.0'f32, 0.04'f32, 1e-4'f32)
+    let (q32, _) = evalPbfP1FluxAndMajorant(w32, 900.0'f32, 600.0'f32)
+    check abs(float64(q32) - qIJ) / qIJ < 1e-5

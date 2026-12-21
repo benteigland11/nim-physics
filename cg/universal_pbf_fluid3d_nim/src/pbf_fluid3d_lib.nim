@@ -3893,3 +3893,42 @@ proc applyPbfAnisoDarcyArrest*[T: SomeFloat](
       if sqrt(dx * dx + dy * dy + dz * dz) <= 1e-13 * max(1e-15, sqrt(ux * ux + uy * uy + uz * uz)):
         break
     f.vel[i] = pbfVec3(T(ux), T(uy), T(uz))
+
+# --- v1.11.0: Conservative P1/Rosseland T^4 Participating-Media Fluid Radiation ---
+
+type
+  PbfParticipatingMediaKind* = enum
+    pbfPmkNone, pbfPmkGrayUniform, pbfPmkGrayVoxelDda, pbfPmkP1Diffusion
+
+  PbfParticipatingMediaDef*[T: SomeFloat] = object
+    kind*: PbfParticipatingMediaKind
+    absorptionKappa*: T
+    extinctionBeta*: T
+    enableP1FluidDiffusion*: bool
+
+func defaultPbfParticipatingMedia*[T: SomeFloat](): PbfParticipatingMediaDef[T] {.inline.} =
+  PbfParticipatingMediaDef[T](kind: pbfPmkNone, absorptionKappa: T(0), extinctionBeta: T(0), enableP1FluidDiffusion: false)
+
+func hasPbfParticipatingP1*[T: SomeFloat](pm: PbfParticipatingMediaDef[T]): bool {.inline.} =
+  pm.enableP1FluidDiffusion and pm.extinctionBeta > T(0) and pm.kind != pbfPmkNone
+
+func evalPbfP1PairExchange*[T: SomeFloat](betaI, betaJ, volI, volJ, negDWr, rSq, epsSq: T): T {.inline.} =
+  ## Conservative P1/Rosseland pair radiative conductance factor W_ij^diff (m^2).
+  let bSum = betaI + betaJ
+  if bSum <= T(0) or negDWr <= T(0) or volI <= T(0) or volJ <= T(0):
+    return T(0)
+  (T(4) / T(3)) * (T(2) / bSum) * volI * volJ * negDWr * (rSq / (rSq + epsSq))
+
+func evalPbfP1FluxAndMajorant*[T: SomeFloat](
+  wDiff, tI, tJ: T;
+  sigma: T = T(5.670374419e-8);
+): tuple[qIJ: T, jMaj: T] {.inline.} =
+  ## Factored antisymmetric T^4 radiative flux q_ij = sigma * W_ij * (T_i^4 - T_j^4)
+  ## and Symmetric Max-Tangent Majorant 4 * sigma * W_ij * max(T_i, T_j)^3.
+  if wDiff <= T(0):
+    return (T(0), T(0))
+  let ti = max(T(0), tI)
+  let tj = max(T(0), tJ)
+  let dT4 = (ti - tj) * (ti + tj) * (ti * ti + tj * tj)
+  let tMax = max(ti, tj)
+  (sigma * wDiff * dT4, T(4) * sigma * wDiff * tMax * tMax * tMax)

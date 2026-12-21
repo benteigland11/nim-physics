@@ -326,3 +326,49 @@ suite "v1.6.0 Anisotropic Porous Media, Deformable K(J) & Frictional Heating":
     let sum = SnhStrainSummary(sumVolDF: 0.0, sumVolDJ1: 0.0, sumVolDJ2: 0.0, totalVol: 1.0)
     let ev = evalSnhThermoO1(sum, 3.8e6, 5.7e6, 310.0, 1.0, 0.0, 0.0, em, true)
     check ev.eEl > 0.0 and ev.uComp > 0.0
+
+  test "v1.9.0: absorptanceSafe, degenerate masking, and Hottel-Gebhart participating media":
+    for tau in [1e-2, 1e-4, 1e-6, 1e-8]:
+      let exact = tau * (1.0 - tau * (0.5 - tau * (1.0/6.0 - tau * (1.0/24.0 - tau / 120.0))))
+      check abs(absorptanceSafe(tau) - exact) / exact < 1e-12
+    check absorptanceSafe(0.0) == 0.0
+    check absorptanceSafe(-1.0) == 0.0
+    check abs(evalRosselandRadConductivity(1000.0, 2.0) - (16.0 * StefanBoltzmannSigma * 1e9 / 6.0)) < 1e-9
+
+    # Degenerate zero-area patch masking
+    let areasDeg = [0.0, 1.0, 1.0]
+    let epsDeg = [0.8, 0.8, 0.5]
+    let rawFDeg = [0.0, 0.5, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+    var symS = newSeq[float64](9)
+    var wMat = newSeq[float64](9)
+    var wAmb = newSeq[float64](3)
+    var sc: RadiativeEnclosureScratch
+    discard projectSymmetricViewFactorsZeroAlloc(areasDeg, rawFDeg, 3, true, symS, sc)
+    check buildGrayBodyExchangeMatrixZeroAlloc(areasDeg, epsDeg, symS, 3, wMat, wAmb, sc)
+    check wMat[0] == 0.0 and wMat[1] == 0.0 and wMat[3] == 0.0
+    let exp12 = 1.0 / (1.0 / 0.8 + 1.0 / 0.5 - 1.0)
+    check abs(wMat[1 * 3 + 2] - exp12) / exp12 < 1e-12
+
+    # Hottel-Gebhart parallel gray plates with uniform optical depth tau = 0.5
+    let tau = 0.5
+    let tr = exp(-tau)
+    let al = absorptanceSafe(tau)
+    let areas2 = [1.0, 1.0]
+    let eps2 = [0.8, 0.6]
+    let rawStau = [0.0, tr, tr, 0.0]
+    let rawSsg = [al, al]
+    let rawSa = [0.0, 0.0]
+    var outStau, outSsg, outSymSa, outSS, outSG, outGG, outTotSA, outGA: seq[float64]
+    var hsc: HottelZoneScratch
+    let (_, cErr) = projectParticipatingClosureZeroAlloc(
+      areas2, rawStau, rawSsg, rawSa, 2, 1, true, outStau, outSsg, outSymSa, hsc)
+    check cErr < 1e-13
+    check buildHottelGebhartZeroAlloc(
+      areas2, eps2, outStau, outSsg, outSymSa, 2, 1, outSS, outSG, outGG, outTotSA, outGA, hsc)
+    # Exact analytical parallel gray plates with uniform optical depth tau = 0.5
+    let denom = 1.0 - (1.0 - eps2[0]) * (1.0 - eps2[1]) * tr * tr
+    let ss01Exact = eps2[0] * eps2[1] * tr / denom
+    let sg0Exact = eps2[0] * al * (1.0 + (1.0 - eps2[1]) * tr) / denom
+    check abs(outSS[1] - ss01Exact) < 1e-12
+    check abs(outSG[0] - sg0Exact) < 1e-12
+    check abs(outSS[1] - outSS[2]) < 1e-14

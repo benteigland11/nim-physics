@@ -258,3 +258,21 @@ suite "v1.8.0 Frictional Heating Partitioning & Coupled Implicit Thermal Step":
     let sum = FcSnhStrainSummary(sumVolDF: 0.0, sumVolDJ1: 0.0, sumVolDJ2: 0.0, totalVol: 1.0)
     let ev = evalFcSnhThermoO1(sum, 7.4e5, 1.7e6, 320.0, 1.0, 0.0, 0.0, em, true)
     check ev.eEl > 0.0 and ev.uComp > 0.0
+
+  test "v1.11.0: Participating-media radiative edge aggregation & volume-weighted zone distribution":
+    let patchSolids = @[0'i32, 0'i32, 1'i32]
+    let outSG = @[0.1, 0.2, 0.3, 0.4, 0.5, 0.0] # 3 patches x 2 zones
+    let outGG = @[0.0, 0.25, 0.25, 0.0]         # 2 x 2 zones
+    let outGA = @[0.05, 0.15]
+    var wEdges: seq[FcFluidWallRadEdge[float64]]
+    var zEdges: seq[FcFluidZoneRadEdge[float64]]
+    var zAmb: seq[float64]
+    aggregateParticipatingRadEdges(patchSolids, 2, 2, outSG, outGG, outGA, wEdges, zEdges, zAmb)
+    check wEdges.len == 3
+    check abs(wEdges[0].wRad - 0.4) < 1e-14 # solid 0, zone 0: 0.1 + 0.3
+    check abs(wEdges[1].wRad - 0.6) < 1e-14 # solid 0, zone 1: 0.2 + 0.4
+    check zEdges.len == 1 and abs(zEdges[0].wRad - 0.25) < 1e-14
+    check abs(zAmb[1] - 0.15) < 1e-14
+    var wts, zVol: seq[float64]
+    evalVolumeWeightedZoneWeights(@[1.0, 3.0, 2.0], @[0'i32, 0'i32, 1'i32], 2, wts, zVol)
+    check abs(wts[0] - 0.25) < 1e-14 and abs(wts[1] - 0.75) < 1e-14 and abs(wts[2] - 1.0) < 1e-14

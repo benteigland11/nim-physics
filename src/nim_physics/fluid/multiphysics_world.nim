@@ -308,7 +308,24 @@ type
     thermSolidPrevUcomp: seq[float64]
     thermSolidMechWork: seq[float64]
     lastAppliedRadRefresh: int
-
+    # Slice 28: participating-media fluid-zone radiative coupling (per fluid particle)
+    fluidRadActive*: bool
+    fluidRadZoneOf*: seq[int32]       ## zone index per fluid particle (-1 = unzoned)
+    fluidRadOmega*: seq[T]           ## volume weight omega_p = V_p / sum_{q in zone} V_q
+    fluidRadWallW*: seq[T]           ## nf x nNodes: solid-node -> particle exchange area (SG distributed)
+    fluidRadDirW*: seq[T]            ## nf: isothermal (Dirichlet) solid -> particle exchange area
+    fluidRadDirT4*: seq[T]           ## nf: sum_s W_sp * T_s^4 over isothermal solids
+    fluidRadGG*: seq[T]              ## m x m wall-reflected gas-gas exchange areas
+    fluidRadAmbW*: seq[T]            ## nf: particle -> ambient exchange area (GA distributed + fluid ambient)
+    fluidRadZones*: int
+    fluidRadSolidAmb*: seq[T]        ## participating SA accumulated per solid node key (diagnostic)
+    pmP1NbrReady: bool
+    fluidRadPatchSG*: seq[T]         ## nPatch x m SG snapshot from last participating refresh
+    fluidRadPatchGA*: seq[T]         ## m GA^refl snapshot
+    fluidRadPatchKind*: seq[uint8]
+    fluidRadPatchOwn*, fluidRadPatchSub*: seq[int32]
+    fluidRadPatches*: int
+  
 proc defaultMultiPhysicsConfig*[T: SomeFloat](): MultiPhysicsConfig[T] =
   MultiPhysicsConfig[T](
     boundaryViscosity: T(0),
@@ -766,6 +783,217 @@ proc setRadiativeEnclosure*[T: SomeFloat](
   applyRadiativeExchangeMatrix(c, n, getStaticSurf, cast[pointer](unsafeAddr surfaces[0]), wMat, wAmb)
   true
 
+
+proc solidThermalProps[T: SomeFloat](
+  c: MultiPhysicsCoupler[T]; kind: uint8; own, sub: int32
+): tuple[enabled: bool, k, temp, cap, qs, eff: T]
+
+proc addSoftBodyTrianglePatches*[T: SomeFloat](
+  patches: var seq[RadiativePatch[T]];
+  sb: SoftBody[T];
+  tris: openArray[array[3, int32]];
+  emissivity: T;
+  softOwn: int32;
+  doubleSided: bool = false;
+) =
+  ## Slice 28: appends one rpkTriangle patch per surface triangle of a SoftBody,
+  ## bound to its vertex indices for zero-alloc sync. doubleSided adds the reversed
+  ## winding (v0, v2, v1) sharing the same thermal DOF (thin cloth shields).
+  for t in tris:
+    let a = t[0]; let b = t[1]; let c = t[2]
+    if int(a) >= sb.localPos.len or int(b) >= sb.localPos.len or int(c) >= sb.localPos.len: continue
+    let o = sb.origin
+    patches.add(initTrianglePatch(o + sb.localPos[a], o + sb.localPos[b], o + sb.localPos[c],
+      emissivity, MpKindSoft, softOwn, 0'i32, [a, b, c]))
+    if doubleSided:
+      patches.add(initTrianglePatch(o + sb.localPos[a], o + sb.localPos[c], o + sb.localPos[b],
+        emissivity, MpKindSoft, softOwn, 0'i32, [a, c, b]))
+
+proc populateVoxelMediaGridFromPbf*[T: SomeFloat](
+  g: var VoxelMediaGrid[T];
+  f: PbfFluidSystem[T];
+  kappaOccupied: T;
+  zoneAxis: int = 2;
+  zoneSplit: T = T(0);
+  kappaOccupied1: T = T(-1);
+  occupancyThreshold: int32 = 1'i32;
+) =
+  ## Slice 28: rasterizes live PBF particles into the voxel grid. Cells containing at
+  ## least occupancyThreshold particles become participating with kappaOccupied
+  ## (zone 0) or kappaOccupied1 (zone 1, coordinate along zoneAxis >= zoneSplit);
+  ## empty cells are transparent. zoneAxis < 0 assigns all cells to zone 0.
+  let nc = g.nx * g.ny * g.nz
+  if g.countBuf.len < nc: g.countBuf.setLen(nc)
+  for c in 0 ..< nc: g.countBuf[c] = 0'i32
+  for i in 0 ..< f.pos.len:
+    let p = f.pos[i]
+    if p.x < g.bMin.x or p.y < g.bMin.y or p.z < g.bMin.z or
+       p.x > g.bMax.x or p.y > g.bMax.y or p.z > g.bMax.z:
+      continue
+    inc g.countBuf[voxelCellIndex(g, p)]
+  let k1 = if kappaOccupied1 >= T(0): kappaOccupied1 else: kappaOccupied
+  for iz in 0 ..< g.nz:
+    for iy in 0 ..< g.ny:
+      for ix in 0 ..< g.nx:
+        let c = (iz * g.ny + iy) * g.nx + ix
+        var zone = 0'i32
+        if zoneAxis >= 0 and g.mZones > 1:
+          let cc = case zoneAxis
+            of 0: g.bMin.x + (T(ix) + T(0.5)) / g.invCell.x
+            of 1: g.bMin.y + (T(iy) + T(0.5)) / g.invCell.y
+            else: g.bMin.z + (T(iz) + T(0.5)) / g.invCell.z
+          if cc >= zoneSplit: zone = 1'i32
+        g.zoneId[c] = zone
+        if g.countBuf[c] >= occupancyThreshold:
+          g.kappa[c] = if zone == 0'i32: max(T(0), kappaOccupied) else: max(T(0), k1)
+        else:
+          g.kappa[c] = T(0)
+
+proc fluidParticleVolume[T: SomeFloat](f: PbfFluidSystem[T]; i: int): T {.inline.} =
+  let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
+  let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
+  let rhoi = if i < f.scratch.rho.len and f.scratch.rho[i] > T(0): max(f.scratch.rho[i], T(0.25) * rho0i) else: rho0i
+  mi / rhoi
+
+proc assignFluidRadiativeZones[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  f: PbfFluidSystem[T];
+  enc: DynamicRadiativeEnclosure[T];
+  zoneAxis: int = 2;
+  zoneSplit: T = T(0);
+) =
+  ## Slice 28: assigns each fluid particle to a participating zone (grid zone of its voxel
+  ## when a voxel grid is attached, else by zoneAxis/zoneSplit) and computes volume weights.
+  let nf = f.pos.len
+  let mz = max(1, if enc.mediaKappa > T(0) or enc.voxelGrid != nil: enc.mZones else: 1)
+  if c.fluidRadZoneOf.len < nf: c.fluidRadZoneOf.setLen(nf)
+  if c.fluidRadOmega.len < nf: c.fluidRadOmega.setLen(nf)
+  for i in 0 ..< nf:
+    var z = 0'i32
+    if enc.voxelGrid != nil:
+      let g = enc.voxelGrid  # pointer access: avoid copying the grid's seqs (zero-alloc)
+      z = g.zoneId[voxelCellIndex(g[], f.pos[i])]
+    elif mz > 1 and zoneAxis >= 0:
+      let cc = if zoneAxis == 0: f.pos[i].x elif zoneAxis == 1: f.pos[i].y else: f.pos[i].z
+      if cc >= zoneSplit: z = 1'i32
+    if z < 0 or int(z) >= mz: z = 0'i32
+    c.fluidRadZoneOf[i] = z
+  var zoneVol: array[MaxParticipatingZones, float64]
+  doAssert mz <= MaxParticipatingZones
+  for i in 0 ..< nf:
+    zoneVol[int(c.fluidRadZoneOf[i])] += float64(fluidParticleVolume(f, i))
+  for i in 0 ..< nf:
+    let zv = zoneVol[int(c.fluidRadZoneOf[i])]
+    c.fluidRadOmega[i] = if zv > 0.0: T(float64(fluidParticleVolume(f, i)) / zv) else: T(0)
+  c.fluidRadZones = mz
+
+proc solidNodeSlotOf[T: SomeFloat](c: MultiPhysicsCoupler[T]; kind: uint8; own, sub: int32): int {.inline.} =
+  ## Dynamic solid thermal node index (heatCapacity > 0) or -1.
+  let o = int(own)
+  if o < 0: return -1
+  if kind == MpKindRigid:
+    if o < c.thermRigidNodeIdx.len: int(c.thermRigidNodeIdx[o]) else: -1
+  elif kind == MpKindSoft:
+    if o < c.thermSoftNodeIdx.len: int(c.thermSoftNodeIdx[o]) else: -1
+  else:
+    if o < c.thermArtNodeIdx.len and sub >= 0 and int(sub) < c.thermArtNodeIdx[o].len: int(c.thermArtNodeIdx[o][sub]) else: -1
+
+proc buildFluidRadiativeCoupling[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  f: PbfFluidSystem[T];
+  enc: DynamicRadiativeEnclosure[T];
+) =
+  ## Slice 28: distributes participating-media SG / GA exchange areas onto fluid particles
+  ## by volume weights omega_p and maps solid patches onto dynamic solid nodes.
+  let nf = f.pos.len
+  let n = enc.patches.len
+  let mz = max(1, c.fluidRadZones)
+  let nNodes = c.thermSolidKind.len
+  c.fluidRadWallW.setLen(nf * nNodes)
+  for k in 0 ..< nf * nNodes: c.fluidRadWallW[k] = T(0)
+  c.fluidRadDirW.setLen(nf); c.fluidRadDirT4.setLen(nf); c.fluidRadAmbW.setLen(nf)
+  for i in 0 ..< nf:
+    c.fluidRadDirW[i] = T(0); c.fluidRadDirT4[i] = T(0); c.fluidRadAmbW[i] = T(0)
+  c.fluidRadGG.setLen(mz * mz)
+  for k in 0 ..< mz * mz:
+    c.fluidRadGG[k] = if k < enc.outGG.len: enc.outGG[k] else: T(0)
+  c.fluidRadPatches = n
+  c.fluidRadPatchSG.setLen(n * mz)
+  for pi in 0 ..< n:
+    for z in 0 ..< mz:
+      c.fluidRadPatchSG[pi * mz + z] = if pi * mz + z < enc.outSG.len: enc.outSG[pi * mz + z] else: T(0)
+  c.fluidRadPatchGA.setLen(mz)
+  for z in 0 ..< mz:
+    c.fluidRadPatchGA[z] = if z < enc.outGA.len: enc.outGA[z] else: T(0)
+  c.fluidRadPatchKind.setLen(n); c.fluidRadPatchOwn.setLen(n); c.fluidRadPatchSub.setLen(n)
+  for pi in 0 ..< n:
+    c.fluidRadPatchKind[pi] = enc.patches[pi].thermalKind
+    c.fluidRadPatchOwn[pi] = enc.patches[pi].thermalOwn
+    c.fluidRadPatchSub[pi] = enc.patches[pi].thermalSub
+  if nf == 0 or n == 0:
+    c.fluidRadActive = false
+    return
+  for pi in 0 ..< n:
+    let pk = c.fluidRadPatchKind[pi]; let po = c.fluidRadPatchOwn[pi]; let ps = c.fluidRadPatchSub[pi]
+    if po < 0: continue
+    let slot = solidNodeSlotOf(c, pk, po, ps)
+    let props = solidThermalProps(c, pk, po, ps)
+    let t4 = props.temp * props.temp * props.temp * props.temp
+    for i in 0 ..< nf:
+      let z = int(c.fluidRadZoneOf[i])
+      let w = c.fluidRadPatchSG[pi * mz + z] * c.fluidRadOmega[i]
+      if w <= T(0): continue
+      if slot >= 0:
+        c.fluidRadWallW[i * nNodes + slot] += w
+      elif props.enabled:
+        c.fluidRadDirW[i] += w
+        c.fluidRadDirT4[i] += w * t4
+  for i in 0 ..< nf:
+    let z = int(c.fluidRadZoneOf[i])
+    if z < c.fluidRadPatchGA.len:
+      c.fluidRadAmbW[i] += c.fluidRadPatchGA[z] * c.fluidRadOmega[i]
+  c.fluidRadActive = true
+
+func p1BetaOf[T: SomeFloat](f: PbfFluidSystem[T]; i: int): T {.inline.} =
+  ## Slice 28: Rosseland extinction of fluid particle i (0 when P1 disabled).
+  let pm = if f.isMultiphase: f.phases[int(f.phaseId[i])].participatingMedia else: f.cfg.participatingMedia
+  if hasParticipatingP1(pm): pm.extinctionBeta else: T(0)
+
+proc rebuildFluidRadiativeCouplingFromSnapshot[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T]; f: PbfFluidSystem[T]
+) =
+  ## Re-resolves solid node slots (which are assigned inside the coupled thermal solve).
+  let nf = f.pos.len
+  let n = c.fluidRadPatches
+  let mz = max(1, c.fluidRadZones)
+  let nNodes = c.thermSolidKind.len
+  if c.fluidRadWallW.len < nf * nNodes: c.fluidRadWallW.setLen(nf * nNodes)
+  for k in 0 ..< nf * nNodes: c.fluidRadWallW[k] = T(0)
+  if c.fluidRadDirW.len < nf:
+    c.fluidRadDirW.setLen(nf); c.fluidRadDirT4.setLen(nf); c.fluidRadAmbW.setLen(nf)
+  for i in 0 ..< nf:
+    c.fluidRadDirW[i] = T(0); c.fluidRadDirT4[i] = T(0); c.fluidRadAmbW[i] = T(0)
+  if nf == 0 or n == 0 or c.fluidRadZoneOf.len < nf: return
+  for pi in 0 ..< n:
+    let pk = c.fluidRadPatchKind[pi]; let po = c.fluidRadPatchOwn[pi]; let ps = c.fluidRadPatchSub[pi]
+    if po < 0: continue
+    let slot = solidNodeSlotOf(c, pk, po, ps)
+    let props = solidThermalProps(c, pk, po, ps)
+    let t4 = props.temp * props.temp * props.temp * props.temp
+    for i in 0 ..< nf:
+      let z = int(c.fluidRadZoneOf[i])
+      let w = c.fluidRadPatchSG[pi * mz + z] * c.fluidRadOmega[i]
+      if w <= T(0): continue
+      if slot >= 0:
+        c.fluidRadWallW[i * nNodes + slot] += w
+      elif props.enabled:
+        c.fluidRadDirW[i] += w
+        c.fluidRadDirT4[i] += w * t4
+  for i in 0 ..< nf:
+    let z = int(c.fluidRadZoneOf[i])
+    if z < c.fluidRadPatchGA.len:
+      c.fluidRadAmbW[i] += c.fluidRadPatchGA[z] * c.fluidRadOmega[i]
+
 proc syncRadiativeEnclosurePoses*[T: SomeFloat](
   c: MultiPhysicsCoupler[T];
   w: PhysicsWorld[T];
@@ -784,21 +1012,31 @@ proc syncRadiativeEnclosurePoses*[T: SomeFloat](
         let dIdx = w.arena.denseIndex(c.rigidBinds[own].handle)
         if dIdx >= 0:
           let bodyXf = transform(w.arena.sims[dIdx].rot, w.arena.sims[dIdx].pos)
-          enc.patches[i].worldXform = compose(bodyXf, enc.patches[i].localXform)
+          enc.patches[i].worldXform = bodyXf * enc.patches[i].localXform
     elif k == MpKindSoft:
+      if enc.patches[i].kind == rpkTriangle and enc.patches[i].vertIdx[0] >= 0:
+        # Slice 28: zero-alloc direct SoftBody vertex sync for deformable triangle patches
+        if own < softs.len:
+          let vi = enc.patches[i].vertIdx
+          let nvp = softs[own].localPos.len
+          if int(vi[0]) < nvp and int(vi[1]) < nvp and int(vi[2]) < nvp:
+            let o = softs[own].origin
+            updateTrianglePatchGeom(enc.patches[i], o + softs[own].localPos[vi[0]],
+                                    o + softs[own].localPos[vi[1]], o + softs[own].localPos[vi[2]])
+        continue
       if own < softs.len and softs[own].localPos.len > 0:
         var cen = zeroVec3[T]()
         for p in softs[own].localPos:
           cen = cen + p
         cen = softs[own].origin + cen * (T(1) / T(softs[own].localPos.len))
         let bodyXf = transform(identityQuat[T](), cen)
-        enc.patches[i].worldXform = compose(bodyXf, enc.patches[i].localXform)
+        enc.patches[i].worldXform = bodyXf * enc.patches[i].localXform
     else:
       let sub = int(enc.patches[i].thermalSub)
       if own < arts.len and sub >= 0 and sub < arts[own].xWorld.len:
         let xW = arts[own].xWorld[sub]
         let bodyXf = transform(toQuat(transpose(xW.E)), xW.r)
-        enc.patches[i].worldXform = compose(bodyXf, enc.patches[i].localXform)
+        enc.patches[i].worldXform = bodyXf * enc.patches[i].localXform
 
 proc applyDynamicRadiativeEnclosure*[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
@@ -807,14 +1045,20 @@ proc applyDynamicRadiativeEnclosure*[T: SomeFloat](
   forceRefresh: bool = false;
   maxSinkhornIters: int = 500;
   sinkhornTol: float64 = 1e-13;
+  f: ptr PbfFluidSystem[T] = nil;
+  zoneAxis: int = 2;
+  zoneSplit: T = T(0);
 ): bool =
   ## Refreshes the dynamic BVH radiative enclosure if any patch pose is dirty (or forceRefresh),
   ## and applies the resulting gray-body exchange matrix W & ambient exchange w_a to the coupler
   ## with zero steady-state heap allocations. Returns true if a BVH refresh occurred.
+  ## Slice 28: when the enclosure carries participating media and f is given, also builds
+  ## the fluid-particle radiative coupling (SG / GG^refl / GA^refl distributed by volume weights).
   let refreshed = refreshDynamicRadiativeEnclosure(enc, pool, forceRefresh, maxSinkhornIters, sinkhornTol)
   let n = enc.patches.len
   if n == 0:
     c.solidRadiativeEdges.setLen(0)
+    c.fluidRadActive = false
     return refreshed
   if refreshed or c.lastAppliedRadRefresh != enc.refreshCount:
     proc getDynSurf[U: SomeFloat](idx: int; ctx: pointer): tuple[kind: uint8, own, sub: int32] {.nimcall.} =
@@ -822,7 +1066,13 @@ proc applyDynamicRadiativeEnclosure*[T: SomeFloat](
       (arr[idx].thermalKind, arr[idx].thermalOwn, arr[idx].thermalSub)
     applyRadiativeExchangeMatrix(c, n, getDynSurf[T], cast[pointer](unsafeAddr enc.patches[0]), enc.wMat, enc.wAmb)
     c.lastAppliedRadRefresh = enc.refreshCount
+    if enclosureParticipating(enc) and f != nil:
+      assignFluidRadiativeZones(c, f[], enc, zoneAxis, zoneSplit)
+      buildFluidRadiativeCoupling(c, f[], enc)
+    elif not enclosureParticipating(enc):
+      c.fluidRadActive = false
   refreshed
+
 
 proc setRigidBoundaryThermalSample*[T: SomeFloat](
   c: var MultiPhysicsCoupler[T]; rigidBindIdx, sampleIdx: int;
@@ -3748,7 +3998,9 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
   let nfRaw = f.pos.len
   let fluidThermal = nfRaw > 0 and f.hasActiveThermal()
   let hasFricHeat = c.cfg.enableSolidThermalCoupling and c.cfg.frictionHeating.kind != fhpNone
-  let hasSolidRad = c.cfg.enableSolidThermalCoupling and c.hasAnySolidRadiation()
+  let hasFluidRad = c.cfg.enableSolidThermalCoupling and c.fluidRadActive
+  let hasP1Coupled = nfRaw > 0 and f.hasActiveP1Diffusion()
+  let hasSolidRad = (c.cfg.enableSolidThermalCoupling and c.hasAnySolidRadiation()) or hasFluidRad
   let hasSoftSoften = c.cfg.enableSolidThermalCoupling and c.hasAnySoftThermoelastic()
   let solidDry = c.cfg.enableSolidThermalCoupling and
     (c.cfg.enableSolidContactConduction or hasFricHeat or hasSolidRad or hasSoftSoften or c.hasAnyEnabledSolidThermal())
@@ -3879,6 +4131,9 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
       c.solidRadiativeEdges[ei].nodeB = if pB.enabled and pB.cap > T(0): solidThermalNodeOf(c, e.kindB, e.ownB, e.subB) else: -1'i32
       c.solidRadiativeEdges[ei].tA = pA.temp
       c.solidRadiativeEdges[ei].tB = pB.temp
+
+  if hasFluidRad and nf > 0:
+    rebuildFluidRadiativeCouplingFromSnapshot(c, f)
 
   var hasLatent = false
   if f.isMultiphase and f.phases.len > 0:
@@ -4243,6 +4498,62 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
             dAcc += dtVd * dqNeg
             bAcc += dtVd * qSurf
 
+
+      if hasFluidRad and i < c.fluidRadOmega.len:
+        let nNd = c.thermSolidKind.len
+        let tp4i = ti
+        for k in 0 ..< nNd:
+          let w = c.fluidRadWallW[i * nNd + k]
+          if w > T(0):
+            let ts = c.thermSolidTStar[k]
+            let flux = subDt * sigmaSB * w * diffT4Factored(ti, ts)
+            let tMax = max(ti, ts)
+            let dtGr = subDt * T(4) * sigmaSB * w * tMax * tMax * tMax
+            dAcc += dtGr
+            bAcc -= flux
+            c.thermSolidDiag[k] += dtGr
+            c.thermSolidB[k] += flux
+        if c.fluidRadDirW[i] > T(0):
+          let ti2 = ti * ti
+          let flux = subDt * sigmaSB * (c.fluidRadDirW[i] * ti2 * ti2 - c.fluidRadDirT4[i])
+          dAcc += subDt * T(4) * sigmaSB * c.fluidRadDirW[i] * ti * ti2
+          bAcc -= flux
+        if c.fluidRadAmbW[i] > T(0):
+          let w = c.fluidRadAmbW[i]
+          bAcc -= subDt * sigmaSB * w * diffT4Factored(ti, tRadAmb)
+          let tMax = max(ti, tRadAmb)
+          dAcc += subDt * T(4) * sigmaSB * w * tMax * tMax * tMax
+        let zi = int(c.fluidRadZoneOf[i])
+        let mz = max(1, c.fluidRadZones)
+        for j in 0 ..< nf:
+          if j == i: continue
+          let zj = int(c.fluidRadZoneOf[j])
+          if zi == zj: continue
+          let wgg = c.fluidRadGG[zi * mz + zj]
+          if wgg <= T(0): continue
+          let w = wgg * c.fluidRadOmega[i] * c.fluidRadOmega[j]
+          let tj = f.scratch.thermTStar[j]
+          let tMax = max(ti, tj)
+          dAcc += subDt * T(4) * sigmaSB * w * tMax * tMax * tMax
+          bAcc -= subDt * sigmaSB * w * diffT4Factored(ti, tj)
+        if hasP1Coupled:
+          let betaI = p1BetaOf(f, i)
+          for j in 0 ..< nf:
+            if j == i: continue
+            let diff = xi - f.pos[j]
+            let r2 = lengthSq(diff)
+            if r2 < h2 and r2 > T(1e-24):
+              let betaSum = betaI + p1BetaOf(f, j)
+              if betaSum <= T(0): continue
+              let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+              let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
+              let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
+              let wDiff = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+              let tj = f.scratch.thermTStar[j]
+              let tMax = max(ti, tj)
+              dAcc += subDt * T(4) * sigmaSB * wDiff * tMax * tMax * tMax
+              bAcc -= subDt * sigmaSB * wDiff * diffT4Factored(ti, tj)
+
       f.scratch.thermDiag[i] = max(dAcc, T(1e-30))
       f.scratch.thermB[i] = bAcc
 
@@ -4400,6 +4711,53 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
               let dtVd = subDt * (mi / rho0i) * di
               let (_, dqNeg) = evalSurfaceHeatFluxJac(sbc, f.scratch.thermTStar[i])
               ax += dtVd * dqNeg * ui
+
+        if hasFluidRad and i < c.fluidRadOmega.len:
+          let ti = f.scratch.thermTStar[i]
+          let nNd = c.thermSolidKind.len
+          for k in 0 ..< nNd:
+            let w = c.fluidRadWallW[i * nNd + k]
+            if w > T(0):
+              let ts = c.thermSolidTStar[k]
+              let tMax = max(ti, ts)
+              let dtGr = subDt * T(4) * sigmaSB * w * tMax * tMax * tMax
+              let fVal = dtGr * (ui - c.thermSolidP[k])
+              ax += fVal
+              c.thermSolidAp[k] -= fVal
+          if c.fluidRadDirW[i] > T(0):
+            ax += subDt * T(4) * sigmaSB * c.fluidRadDirW[i] * ti * ti * ti * ui
+          if c.fluidRadAmbW[i] > T(0):
+            let tMax = max(ti, tRadAmb)
+            ax += subDt * T(4) * sigmaSB * c.fluidRadAmbW[i] * tMax * tMax * tMax * ui
+          let zi = int(c.fluidRadZoneOf[i])
+          let mz = max(1, c.fluidRadZones)
+          for j in 0 ..< nf:
+            if j == i: continue
+            let zj = int(c.fluidRadZoneOf[j])
+            if zi == zj: continue
+            let wgg = c.fluidRadGG[zi * mz + zj]
+            if wgg <= T(0): continue
+            let w = wgg * c.fluidRadOmega[i] * c.fluidRadOmega[j]
+            let tj = f.scratch.thermTStar[j]
+            let tMax = max(ti, tj)
+            ax += subDt * T(4) * sigmaSB * w * tMax * tMax * tMax * (ui - f.scratch.thermP[j])
+          if hasP1Coupled:
+            let betaI = p1BetaOf(f, i)
+            for j in 0 ..< nf:
+              if j == i: continue
+              let diff = xi - f.pos[j]
+              let r2 = lengthSq(diff)
+              if r2 < h2 and r2 > T(1e-24):
+                let betaSum = betaI + p1BetaOf(f, j)
+                if betaSum <= T(0): continue
+                let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+                let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
+                let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
+                let wDiff = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+                let tj = f.scratch.thermTStar[j]
+                let tMax = max(ti, tj)
+                ax += subDt * T(4) * sigmaSB * wDiff * tMax * tMax * tMax * (ui - f.scratch.thermP[j])
+
         f.scratch.thermAp[i] = ax
 
       let pap = coupledThermDot(f.scratch.thermP, f.scratch.thermAp, c.thermSolidP, c.thermSolidAp)
@@ -4551,6 +4909,45 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
         if di > T(0):
           let dtVd = subDt * (mi / rho0i) * di
           qOut -= dtVd * evalSurfaceHeatFlux(sbc, ti)
+
+    if hasFluidRad and i < c.fluidRadOmega.len:
+      let nNd = c.thermSolidKind.len
+      for k in 0 ..< nNd:
+        let w = c.fluidRadWallW[i * nNd + k]
+        if w > T(0):
+          let flux = subDt * sigmaSB * w * diffT4Factored(ti, c.thermSolidTStar[k])
+          qOut += flux
+          c.thermSolidB[k] += flux
+      if c.fluidRadDirW[i] > T(0):
+        let ti2 = ti * ti
+        qOut += subDt * sigmaSB * (c.fluidRadDirW[i] * ti2 * ti2 - c.fluidRadDirT4[i])
+      if c.fluidRadAmbW[i] > T(0):
+        qOut += subDt * sigmaSB * c.fluidRadAmbW[i] * diffT4Factored(ti, tRadAmb)
+      let zi = int(c.fluidRadZoneOf[i])
+      let mz = max(1, c.fluidRadZones)
+      for j in 0 ..< nf:
+        if j == i: continue
+        let zj = int(c.fluidRadZoneOf[j])
+        if zi == zj: continue
+        let wgg = c.fluidRadGG[zi * mz + zj]
+        if wgg <= T(0): continue
+        let w = wgg * c.fluidRadOmega[i] * c.fluidRadOmega[j]
+        qOut += subDt * sigmaSB * w * diffT4Factored(ti, f.scratch.thermTStar[j])
+      if hasP1Coupled:
+        let betaI = p1BetaOf(f, i)
+        for j in 0 ..< nf:
+          if j == i: continue
+          let diff = xi - f.pos[j]
+          let r2 = lengthSq(diff)
+          if r2 < h2 and r2 > T(1e-24):
+            let betaSum = betaI + p1BetaOf(f, j)
+            if betaSum <= T(0): continue
+            let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+            let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
+            let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
+            let wDiff = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+            qOut += subDt * sigmaSB * wDiff * diffT4Factored(ti, f.scratch.thermTStar[j])
+
     f.scratch.thermHCur[i] = f.scratch.thermH0[i] - qOut / max(mi, T(1e-30))
 
   if useContactEdges:

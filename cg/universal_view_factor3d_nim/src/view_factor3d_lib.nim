@@ -30,7 +30,7 @@ type
     qskPrng, qskHalton4D, qskRobertsR4
 
   RadiativePatchKind* = enum
-    rpkQuad, rpkDisc, rpkSphere
+    rpkQuad, rpkDisc, rpkSphere, rpkTriangle
 
   RadiativePatch*[T: SomeFloat] = object
     kind*: RadiativePatchKind
@@ -38,6 +38,17 @@ type
     worldXform*, lastXform*: VfTransform[T]
     hx*, hy*, radius*, area*, emissivity*: T
     inwardFacing*: bool
+    v0*, v1*, v2*: VfVec3[T]
+    lastV0*, lastV1*, lastV2*: VfVec3[T]
+    nrm*: VfVec3[T]
+    lastArea*: T
+    active*: bool
+
+  VoxelMediaGrid*[T: SomeFloat] = object
+    nx*, ny*, nz*, mZones*: int
+    bMin*, bMax*, invCell*: VfVec3[T]
+    kappa*: seq[T]
+    zoneId*: seq[int32]
 
   VfBvhNode[T: SomeFloat] = object
     bounds: VfAabb[T]
@@ -58,6 +69,13 @@ type
     rawF*, symS*, wMat*, wAmb*, areasBuf*, epsBuf*: seq[T]
     scratch*: RadiativeScratch
     refreshCount*, cacheHitCount*: int
+    areaEps*: T
+    mediaKappa*: T
+    mZones*: int
+    voxelGrid*: ptr VoxelMediaGrid[T]
+    mediaDirty*: bool
+    rawSsg*, rawSa*: seq[T]
+    maxTelescopingErr*: float64
 
 func vfVec3*[T: SomeFloat](x, y, z: T): VfVec3[T] {.inline.} =
   VfVec3[T](x: x, y: y, z: z)
@@ -86,6 +104,20 @@ func `-`[T: SomeFloat](a: VfVec3[T]): VfVec3[T] {.inline.} =
 
 func dot[T: SomeFloat](a, b: VfVec3[T]): T {.inline.} =
   a.x * b.x + a.y * b.y + a.z * b.z
+
+func cross[T: SomeFloat](a, b: VfVec3[T]): VfVec3[T] {.inline.} =
+  VfVec3[T](x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x)
+
+func absorptanceSafe*[T: SomeFloat](tau: T): T {.inline.} =
+  if tau <= T(0): return T(0)
+  let x = float64(tau)
+  if x < 0.25:
+    let res = x * (1.0 - x * (0.5 - x * (1.0/6.0 - x * (1.0/24.0 -
+              x * (1.0/120.0 - x * (1.0/720.0 - x * (1.0/5040.0 -
+              x * (1.0/40320.0 - x * (1.0/362880.0 - x * (1.0/3628800.0 -
+              x * (1.0/39916800.0 - x * (1.0/479001600.0))))))))))))
+    return T(res)
+  T(1.0 - exp(-x))
 
 func dotQ[T: SomeFloat](a, b: VfQuat[T]): T {.inline.} =
   a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
@@ -184,8 +216,157 @@ func initSpherePatch*[T: SomeFloat](
     emissivity: clamp(emissivity, T(0), T(1)), inwardFacing: inwardFacing,
   )
 
+proc updateTrianglePatchGeom*[T: SomeFloat](p: var RadiativePatch[T]; v0, v1, v2: VfVec3[T]; minActiveArea: float64 = 1e-12) {.inline.} =
+  p.v0 = v0; p.v1 = v1; p.v2 = v2
+  let c = cross(v1 - v0, v2 - v0)
+  let len2 = float64(dot(c, c))
+  if len2 > 1e-24:
+    let l = sqrt(len2)
+    p.area = T(0.5 * l)
+    p.nrm = c * T(1.0 / l)
+    p.active = (0.5 * l) > minActiveArea
+  else:
+    p.area = T(0)
+    p.nrm = vfVec3(T(0), T(0), T(1))
+    p.active = false
+
+func initTrianglePatch*[T: SomeFloat](
+  v0, v1, v2: VfVec3[T];
+  emissivity: T;
+  groupId: int32 = 0'i32;
+): RadiativePatch[T] =
+  result = RadiativePatch[T](
+    kind: rpkTriangle, groupId: groupId,
+    worldXform: VfTransform[T](translation: vfVec3(T(0), T(0), T(0)), rotation: vfIdentityQuat[T]()),
+    lastXform: VfTransform[T](translation: vfVec3(T(1e20), T(1e20), T(1e20)), rotation: vfIdentityQuat[T]()),
+    emissivity: clamp(emissivity, T(0), T(1)),
+    inwardFacing: false,
+    lastArea: T(-1),
+  )
+  let far = vfVec3(T(1e20), T(1e20), T(1e20))
+  result.lastV0 = far; result.lastV1 = far; result.lastV2 = far
+  updateTrianglePatchGeom(result, v0, v1, v2)
+
+func vfComp[T: SomeFloat](v: VfVec3[T]; k: int): T {.inline.} =
+  if k == 0: v.x elif k == 1: v.y else: v.z
+
+func intersectTriWatertight*[T: SomeFloat](v0, v1, v2, orig, dir: VfVec3[T]; tMin, tMax: T): tuple[hit: bool, t: T] {.inline.} =
+  let ax = abs(dir.x); let ay = abs(dir.y); let az = abs(dir.z)
+  var kz = if ax >= ay and ax >= az: 0 elif ay >= az: 1 else: 2
+  var kx = kz + 1; if kx == 3: kx = 0
+  var ky = kx + 1; if ky == 3: ky = 0
+  let dz = vfComp(dir, kz)
+  if dz == T(0): return (false, tMax)
+  if dz < T(0): swap(kx, ky)
+  let invDz = T(1) / dz
+  let sx = vfComp(dir, kx) * invDz
+  let sy = vfComp(dir, ky) * invDz
+  let sz = invDz
+  let a = v0 - orig; let b = v1 - orig; let c = v2 - orig
+  let az0 = vfComp(a, kz); let bz0 = vfComp(b, kz); let cz0 = vfComp(c, kz)
+  let ax0 = vfComp(a, kx) - sx * az0; let ay0 = vfComp(a, ky) - sy * az0
+  let bx0 = vfComp(b, kx) - sx * bz0; let by0 = vfComp(b, ky) - sy * bz0
+  let cx0 = vfComp(c, kx) - sx * cz0; let cy0 = vfComp(c, ky) - sy * cz0
+  let u = float64(cx0) * float64(by0) - float64(cy0) * float64(bx0)
+  let v = float64(ax0) * float64(cy0) - float64(ay0) * float64(cx0)
+  let w = float64(bx0) * float64(ay0) - float64(by0) * float64(ax0)
+  if u < 0.0 or v < 0.0 or w < 0.0: return (false, tMax)
+  let det = u + v + w
+  if det <= 1e-30: return (false, tMax)
+  let tScaled = u * float64(az0) + v * float64(bz0) + w * float64(cz0)
+  let t = T((tScaled * float64(sz)) / det)
+  if t > tMin and t < tMax: (true, t) else: (false, tMax)
+
+func sampleTriBary*[T: SomeFloat](u0, u1: float64; sampler: QmcSamplerKind): tuple[b0, b1, b2: float64] {.inline.} =
+  if sampler == qskHalton4D:
+    var b1 = 0.5 * u0; var b2 = 0.5 * u1
+    let offset = b2 - b1
+    if offset > 0.0: b2 += offset else: b1 -= offset
+    (max(0.0, 1.0 - b1 - b2), b1, b2)
+  else:
+    let sq = sqrt(max(0.0, u0))
+    (1.0 - sq, sq * (1.0 - u1), sq * u1)
+
+proc initVoxelMediaGrid*[T: SomeFloat](nx, ny, nz, mZones: int; bMin, bMax: VfVec3[T]): VoxelMediaGrid[T] =
+  result.nx = max(1, nx); result.ny = max(1, ny); result.nz = max(1, nz)
+  result.mZones = max(1, mZones)
+  result.bMin = bMin; result.bMax = bMax
+  let ext = bMax - bMin
+  result.invCell = vfVec3(T(result.nx) / ext.x, T(result.ny) / ext.y, T(result.nz) / ext.z)
+  let nc = result.nx * result.ny * result.nz
+  result.kappa = newSeq[T](nc)
+  result.zoneId = newSeq[int32](nc)
+
+proc ddaAccumulateRay*[T: SomeFloat](
+  g: VoxelMediaGrid[T]; orig, dir: VfVec3[T]; tHit: T;
+  zoneAlpha: var openArray[float64]; mZones: int;
+): tuple[trans: float64, sumAlpha: float64, tauTotal: float64] {.inline.} =
+  let invDx = if abs(dir.x) > T(1e-12): T(1) / dir.x else: T(1e12)
+  let invDy = if abs(dir.y) > T(1e-12): T(1) / dir.y else: T(1e12)
+  let invDz = if abs(dir.z) > T(1e-12): T(1) / dir.z else: T(1e12)
+  let tx1 = (g.bMin.x - orig.x) * invDx; let tx2 = (g.bMax.x - orig.x) * invDx
+  var t0 = max(T(0), min(tx1, tx2)); var t1 = min(tHit, max(tx1, tx2))
+  let ty1 = (g.bMin.y - orig.y) * invDy; let ty2 = (g.bMax.y - orig.y) * invDy
+  t0 = max(t0, min(ty1, ty2)); t1 = min(t1, max(ty1, ty2))
+  let tz1 = (g.bMin.z - orig.z) * invDz; let tz2 = (g.bMax.z - orig.z) * invDz
+  t0 = max(t0, min(tz1, tz2)); t1 = min(t1, max(tz1, tz2))
+  if t1 <= t0: return (1.0, 0.0, 0.0)
+  let p0 = orig + dir * t0
+  var ix = clamp(int(floor((p0.x - g.bMin.x) * g.invCell.x)), 0, g.nx - 1)
+  var iy = clamp(int(floor((p0.y - g.bMin.y) * g.invCell.y)), 0, g.ny - 1)
+  var iz = clamp(int(floor((p0.z - g.bMin.z) * g.invCell.z)), 0, g.nz - 1)
+  let stepX = if dir.x >= T(0): 1 else: -1
+  let stepY = if dir.y >= T(0): 1 else: -1
+  let stepZ = if dir.z >= T(0): 1 else: -1
+  let cellX = T(1) / g.invCell.x; let cellY = T(1) / g.invCell.y; let cellZ = T(1) / g.invCell.z
+  let nbx = g.bMin.x + T(ix + (if stepX > 0: 1 else: 0)) * cellX
+  let nby = g.bMin.y + T(iy + (if stepY > 0: 1 else: 0)) * cellY
+  let nbz = g.bMin.z + T(iz + (if stepZ > 0: 1 else: 0)) * cellZ
+  var tMaxX = if abs(dir.x) > T(1e-12): t0 + (nbx - p0.x) * invDx else: T(1e30)
+  var tMaxY = if abs(dir.y) > T(1e-12): t0 + (nby - p0.y) * invDy else: T(1e30)
+  var tMaxZ = if abs(dir.z) > T(1e-12): t0 + (nbz - p0.z) * invDz else: T(1e30)
+  let tDeltaX = if abs(dir.x) > T(1e-12): cellX * abs(invDx) else: T(1e30)
+  let tDeltaY = if abs(dir.y) > T(1e-12): cellY * abs(invDy) else: T(1e30)
+  let tDeltaZ = if abs(dir.z) > T(1e-12): cellZ * abs(invDz) else: T(1e30)
+  var tCur = t0; var tauCum = 0.0; var alphaSum = 0.0
+  while tCur < t1:
+    let tNext = min(t1, min(tMaxX, min(tMaxY, tMaxZ)))
+    let ds = tNext - tCur
+    if ds > T(0):
+      let cIdx = (iz * g.ny + iy) * g.nx + ix
+      let kap = g.kappa[cIdx]
+      if kap > T(0):
+        let dTau = float64(kap) * float64(ds)
+        let segAbs = exp(-tauCum) * float64(absorptanceSafe(dTau))
+        let zid = int(g.zoneId[cIdx])
+        if zid >= 0 and zid < mZones and zid < zoneAlpha.len:
+          zoneAlpha[zid] += segAbs
+        alphaSum += segAbs
+        tauCum += dTau
+    tCur = tNext
+    if tCur >= t1: break
+    if tMaxX <= tMaxY and tMaxX <= tMaxZ:
+      ix += stepX; tMaxX += tDeltaX
+      if ix < 0 or ix >= g.nx: break
+    elif tMaxY <= tMaxZ:
+      iy += stepY; tMaxY += tDeltaY
+      if iy < 0 or iy >= g.ny: break
+    else:
+      iz += stepZ; tMaxZ += tDeltaZ
+      if iz < 0 or iz >= g.nz: break
+  (exp(-tauCum), alphaSum, tauCum)
+
 func patchAabb*[T: SomeFloat](p: RadiativePatch[T]): VfAabb[T] {.inline.} =
   let pad = T(1e-4)
+  if p.kind == rpkTriangle:
+    return VfAabb[T](
+      min: vfVec3(min(p.v0.x, min(p.v1.x, p.v2.x)) - pad,
+                  min(p.v0.y, min(p.v1.y, p.v2.y)) - pad,
+                  min(p.v0.z, min(p.v1.z, p.v2.z)) - pad),
+      max: vfVec3(max(p.v0.x, max(p.v1.x, p.v2.x)) + pad,
+                  max(p.v0.y, max(p.v1.y, p.v2.y)) + pad,
+                  max(p.v0.z, max(p.v1.z, p.v2.z)) + pad),
+    )
   if p.kind == rpkSphere:
     let r = vfVec3(p.radius + pad, p.radius + pad, p.radius + pad)
     return VfAabb[T](min: p.worldXform.translation - r, max: p.worldXform.translation + r)
@@ -249,6 +430,9 @@ func intersectPatch*[T: SomeFloat](p: RadiativePatch[T]; orig, dir: VfVec3[T]; t
     let sd = sqrt(disc)
     let t = if p.inwardFacing: (-b + sd) / a else: (-b - sd) / a
     if t > tMin and t < tMax: (true, t) else: (false, tMax)
+  of rpkTriangle:
+    if not p.active: return (false, tMax)
+    intersectTriWatertight(p.v0, p.v1, p.v2, orig, dir, tMin, tMax)
 
 func buildBvhRec[T: SomeFloat](
   nodes: var seq[VfBvhNode[T]];
@@ -443,12 +627,26 @@ func refreshEnclosure*[T: SomeFloat](
   if n == 0: return false
   var dirty = forceRefresh or enc.rootNode < 0'i32
   let posEps2 = enc.posEps * enc.posEps
+  let areaEps = if enc.areaEps > T(0): enc.areaEps else: T(1e-2)
   for i in 0 ..< n:
-    let dp = lengthSq(enc.patches[i].worldXform.translation - enc.patches[i].lastXform.translation)
-    let dq = abs(dotQ(enc.patches[i].worldXform.rotation, enc.patches[i].lastXform.rotation))
-    if dp > posEps2 or (T(1) - dq) > enc.rotEps:
-      dirty = true
-      enc.patches[i].lastXform = enc.patches[i].worldXform
+    if enc.patches[i].kind == rpkTriangle:
+      let d0 = lengthSq(enc.patches[i].v0 - enc.patches[i].lastV0)
+      let d1 = lengthSq(enc.patches[i].v1 - enc.patches[i].lastV1)
+      let d2 = lengthSq(enc.patches[i].v2 - enc.patches[i].lastV2)
+      let aPrev = enc.patches[i].lastArea
+      let aDiff = if aPrev > T(0): abs(enc.patches[i].area - aPrev) / aPrev else: T(1)
+      if d0 > posEps2 or d1 > posEps2 or d2 > posEps2 or aDiff > areaEps:
+        dirty = true
+        enc.patches[i].lastV0 = enc.patches[i].v0
+        enc.patches[i].lastV1 = enc.patches[i].v1
+        enc.patches[i].lastV2 = enc.patches[i].v2
+        enc.patches[i].lastArea = enc.patches[i].area
+    else:
+      let dp = lengthSq(enc.patches[i].worldXform.translation - enc.patches[i].lastXform.translation)
+      let dq = abs(dotQ(enc.patches[i].worldXform.rotation, enc.patches[i].lastXform.rotation))
+      if dp > posEps2 or (T(1) - dq) > enc.rotEps:
+        dirty = true
+        enc.patches[i].lastXform = enc.patches[i].worldXform
   if not dirty:
     inc enc.cacheHitCount
     return false
@@ -469,6 +667,7 @@ func refreshEnclosure*[T: SomeFloat](
 
   for i in 0 ..< n:
     let pi = enc.patches[i]
+    if pi.kind == rpkTriangle and not pi.active: continue
     let selfCanHit = pi.kind == rpkSphere and pi.inwardFacing
     var rng = uint64(i + 1) * 0x9e3779b97f4a7c15'u64 xor 0xbf58476d1ce4e5b9'u64
     var shSeed =
@@ -513,6 +712,10 @@ func refreshEnclosure*[T: SomeFloat](
         let dUnit = vfVec3(T(rr * cos(phi)), T(rr * sin(phi)), T(z))
         orig = pi.worldXform.translation + dUnit * pi.radius
         nrm = if pi.inwardFacing: -dUnit else: dUnit
+      of rpkTriangle:
+        let (b0, b1, b2) = sampleTriBary[T](u0, u1, enc.sampler)
+        orig = pi.v0 * T(b0) + pi.v1 * T(b1) + pi.v2 * T(b2)
+        nrm = pi.nrm
 
       let rad = sqrt(max(0.0, u2))
       let ang = 2.0 * PI * u3

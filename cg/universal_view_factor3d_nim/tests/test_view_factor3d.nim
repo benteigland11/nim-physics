@@ -32,6 +32,59 @@ proc runSuite[T: SomeFloat]() =
     check eBaf.refreshEnclosure()
     check eBaf.wMat[0 * 4 + 3] > T(0.1)
 
+  test "v1.1.0: Woop-Benthin-Wald watertight triangle, 12-tri cube QMC & heterogeneous DDA":
+    # Watertightness across shared diagonal of a unit square split into 2 CCW triangles
+    let v0 = vfVec3(T(0), T(0), T(0))
+    let v1 = vfVec3(T(1), T(0), T(0))
+    let v2 = vfVec3(T(1), T(1), T(0))
+    let v3 = vfVec3(T(0), T(1), T(0))
+    var leaks = 0
+    for k in 0 ..< 1000:
+      let s = T(k + 1) / T(1001)
+      let orig = vfVec3(s, s, T(1))
+      let dir = vfVec3(T(0), T(0), T(-1))
+      let h1 = intersectTriWatertight(v0, v1, v2, orig, dir, T(0), T(10))
+      let h2 = intersectTriWatertight(v0, v2, v3, orig, dir, T(0), T(10))
+      if not h1.hit and not h2.hit: inc leaks
+    check leaks == 0
+
+    # 12-triangle inward-facing unit cube: each face view factor to any other face == 0.2
+    let c = [
+      vfVec3(T(0), T(0), T(0)), vfVec3(T(1), T(0), T(0)),
+      vfVec3(T(1), T(1), T(0)), vfVec3(T(0), T(1), T(0)),
+      vfVec3(T(0), T(0), T(1)), vfVec3(T(1), T(0), T(1)),
+      vfVec3(T(1), T(1), T(1)), vfVec3(T(0), T(1), T(1)),
+    ]
+    let faces = [
+      (0, 1, 2, 3), # z=0 (+z inward)
+      (4, 7, 6, 5), # z=1 (-z inward)
+      (0, 4, 5, 1), # y=0 (+y inward)
+      (3, 2, 6, 7), # y=1 (-y inward)
+      (0, 3, 7, 4), # x=0 (+x inward)
+      (1, 5, 6, 2), # x=1 (-x inward)
+    ]
+    var cubeTris: seq[RadiativePatch[T]]
+    for fi, f in faces:
+      cubeTris.add(initTrianglePatch(c[f[0]], c[f[1]], c[f[2]], T(0.8), int32(fi)))
+      cubeTris.add(initTrianglePatch(c[f[0]], c[f[2]], c[f[3]], T(0.8), int32(fi)))
+    var eCube = initDynamicViewFactorEnclosure(cubeTris, closedEnclosure = true, raysPerPatch = 1024, sampler = qskHalton4D)
+    check eCube.refreshEnclosure()
+    let fMat = eCube.viewFactorMatrix()
+    var sumFace = 0.0
+    for j in 2 ..< 12:
+      sumFace += 0.5 * (float64(fMat[0 * 12 + j]) + float64(fMat[1 * 12 + j]))
+    check abs(sumFace - 1.0) < 1e-6
+
+    # Heterogeneous 3D Amanatides-Woo DDA telescoping check: trans + sumAlpha == 1
+    var grid = initVoxelMediaGrid[T](4, 4, 4, 2, vfVec3(T(0), T(0), T(0)), vfVec3(T(1), T(1), T(1)))
+    for k in 0 ..< grid.kappa.len:
+      grid.kappa[k] = if (k and 1) == 0: T(0.5) else: T(2.5)
+      grid.zoneId[k] = int32(k and 1)
+    var zAlpha = [0.0, 0.0]
+    let dda = ddaAccumulateRay(grid, vfVec3(T(0.1), T(0.2), T(0.05)), vfVec3(T(0.57735027), T(0.57735027), T(0.57735027)), T(1.5), zAlpha, 2)
+    check abs(dda.trans + dda.sumAlpha - 1.0) < 1e-13
+    check abs((zAlpha[0] + zAlpha[1]) - dda.sumAlpha) < 1e-13
+
 suite "ViewFactor3D float64":
   runSuite[float64]()
 
