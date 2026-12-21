@@ -4,18 +4,21 @@
 
 Implemented and verified in `120-slice30-build-results.md` (`tests/test_slice30.nim`, 31/31 `nimble test` suites passing, `(0, 0)` steady-state allocs, bitwise-exact `S==T1==T4==T8==ARC==ORC==SSE2==AVX2`, Cartograph widgets `universal-rheology3d-nim` v1.11.0, `universal-view-factor3d-nim` v1.2.0, `universal-fluid-coupling3d-nim` v1.13.0 checked in).
 
-## In Progress: Cycles 120–123 (Build Slice 31 — Multi-Species NCG & Rayleigh–Plesset Cavitation)
+## Done: Cycle 123 (Slot 3) — Build Slice 31 (Multi-Species NCG Condensation Suppression & Pressure-Driven Cavitation)
 
-- **Done: Cycle 120 (Slot 0) — Multi-Species Gas–Vapor Mixtures & NCG Condensation Suppression:** Answered in `121-multispecies-ncg-condensation-suppression.md` (Antoine/Clausius–Clapeyron saturation, 3–4 iter analytical-Newton Colburn–Hougen vs Peterson 1993, Sander 2023 Henry's law exsolution, SPD-preserving condensation edges & M-matrix species diffusion PCG; Cartograph audit confirms extending `universal-rheology3d-nim`, `universal-pbf-fluid3d-nim`, `universal-fluid-coupling3d-nim`).
-- **Done: Cycle 121 (Slot 1) — Pressure-Driven Cavitation (Rayleigh–Plesset / Keller–Miksis / Schnerr–Sauer) & Hydrofoil Fluid–Rigid–Articulated Coupling:** Answered in `122-rayleigh-plesset-cavitation-hydrofoil-coupling.md` (suction-clamped PBF+Bernoulli pressure, adaptive-RK4 Rayleigh–Plesset/Keller–Miksis with NCG polytropic cushion, exact $\Delta t$-invariant telescoping collapse impulse $\rho_l \Delta(R^2 \dot{R})$, exact logistic Schnerr–Sauer avoiding $\alpha_v=1$ lockup, and central momentum/angular-momentum-conserving hydrofoil rigid/articulated impulse coupling; Cartograph audit confirms zero existing cavitation widgets and extending `universal-rheology3d-nim`, `universal-pbf-fluid3d-nim`, `universal-fluid-coupling3d-nim`).
-- **Next: Cycle 122 (Slot 2) — Build Slice 31 Pre-Flight Spec Freeze & Live Prototype:** Unify Note 121 + Note 122 into frozen APIs, run live end-to-end prototype against `src/nim_physics` with `(0, 0)` allocs and bitwise determinism, and freeze Slice 31 test gates & Cartograph upgrade plan.
-- **Cycle 123 (Slot 3) — Build Slice 31 Implementation & Verification.**
+Implemented and verified in `124-slice31-build-results.md` (`tests/test_slice31_ncg_cavitation.nim`, 32/32 `nimble test` suites / 576 `[OK]` passing, `(0, 0)` steady-state allocs, bitwise-exact `S==T1==T4==T8==ARC==ORC==SSE2==AVX2`, Cartograph widgets `universal-rheology3d-nim` v1.12.0, `universal-pbf-fluid3d-nim` v1.13.0, `universal-fluid-coupling3d-nim` v1.14.0 checked in).
 
-## Open: Cycles 124+ (Future Slice Candidates)
+## In Progress: Cycles 124–127 (Build Slice 32 — Luminous Soot/Particle-Cloud Spectral Coupling & Rough-Specular Microfacet Radiative Enclosures)
 
-1. *(In progress for Slice 31 above)* **Multi-Species Gas–Vapor Mixture & Pressure-Driven Cavitation (Rayleigh–Plesset).**
-2. **Soot & Particle-Cloud Spectral Coupling (WSGGM + Soot $f_v$):** Luminous flame absorption $\kappa_{\text{soot}} = C_0 f_v T$ coupled with Smith (1982) WSGGM bands.
-3. **Rough-Specular (Microfacet) Radiative Enclosures:** Generalizing mirror+Lambertian split to lobe-weighted rough metallic reflectors with reciprocity-preserving Weighted Sinkhorn–Knopp.
+- **Done: Cycle 124 (Slot 0) — Soot & Particle-Cloud Spectral Coupling (WSGGM + Soot $f_v$, Rayleigh–Mie–Geometric Extinction & Luminous Flame Heat Release):** Answered in `125-soot-particle-cloud-spectral-coupling.md` (Modest Eq. 11.126–11.128 Planck/Rosseland/Felske–Tien soot means, exact pentagamma $\varepsilon_s(\xi)$, 2-point Gauss–Planck non-gray soot cutting max error $3\times$ to `2.24%`, band-0-inclusive `kappaCont` WSGGM superposition preserving exact Hottel–Sarofim overlap inside `MaxWsggBands = 5`, $C^\infty$ Rayleigh–Mie–Geometric particle-cloud efficiencies, and SPD-safe soot transport + combustion heat release; Cartograph audit confirms extending `universal-rheology3d-nim`, `universal-view-factor3d-nim`, `universal-fluid-coupling3d-nim`).
+- **Next: Cycle 125 (Slot 1) — Sub-Grid / Adaptive Rough-Specular (GGX / Beckmann Microfacet) Radiative Enclosures:** Generalize Slice 30's pure mirror + Lambertian split ($\rho_s + \rho_d$) to lobe-weighted rough-metallic surface reflections while preserving Weighted Sinkhorn–Knopp reciprocity, Helmholtz energy conservation, and zero-allocation BVH QMC tracing.
+- **Cycle 126 (Slot 2) — Build Slice 32 Pre-Flight Spec Freeze & Live Prototype:** Unify Note 125 + Note 126 into frozen APIs, run live end-to-end prototype against `src/nim_physics` with `(0, 0)` allocs and bitwise determinism, and freeze Slice 32 test gates & Cartograph upgrade plan.
+- **Cycle 127 (Slot 3) — Build Slice 32 Implementation & Verification.**
+
+## Open: Cycles 128+ (Future Slice Candidates)
+
+1. **Cavitation Erosion Pit-Damage Accumulation & Acoustic Far-Field Pressure Monitoring:** Couple Slice 31's telescoping collapse impulse `cavAcImpulse` to a surface fatigue/erosion accumulator on rigid/articulated hydrofoils (analogous to Archard wear) and optional monopole acoustic pressure probes.
+2. *(In progress for Slice 32 above)* **Soot & Particle-Cloud Spectral Coupling + Rough-Specular Microfacet Radiative Enclosures.**
 
 
 Prioritized queue mapped onto the hourly 3:1 loop (`slot = cycle mod 4`; slots 0–2 research, slot 3 build).
