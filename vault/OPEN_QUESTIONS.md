@@ -827,3 +827,14 @@ Recorded in `100-slice25-build-results.md`:
 1. **Conjugate Boiling / Evaporation Mass Transfer & Buoyancy-Driven Vapor Plumes:** Couple nucleate/film boiling latent heat sinks, Stefan-condition interface mass transfer, and vapor-fraction buoyancy with heated rigid/soft walls and radiative enclosures.
 2. **Spectral / Multi-Band (Non-Gray) Participating Radiation (WSGGM / Box Model):** Extend gray Hottel–Gebhart & P1 radiative transport to $K$-band WSGGM for $\text{H}_2\text{O}/\text{CO}_2$ gases with zero-allocation BVH/DDA passes.
 3. **Anisotropic Scattering ($g \neq 0$, Delta-Eddington) & Specular-Diffuse Surface Reflection in Dynamic BVH Enclosures:** Extend diffuse-gray radiosity to handle specular metallic baffles and forward-scattering aerosol/droplet clouds deterministically.
+
+## Done: Cycle 112 (Slot 0 — Build Slice 29 Research Part A) — Conjugate Boiling & Nukiyama Monolithic Thermal PCG (`113-conjugate-boiling-and-nukiyama-pcg.md`)
+
+- Audited Cartograph (`.cartograph/departments/` & `.cartograph/library/universal/`): no existing boiling/Nukiyama/3-phase enthalpy widget; planned Slice 29 upgrades for `universal-rheology3d-nim` v1.10.0, `universal-pbf-fluid3d-nim` v1.12.0, and `universal-fluid-coupling3d-nim` v1.12.0.
+- Built & verified `vault/prototypes/cycle112_conjugate_boiling_proto.nim` across `f64`/`f32`, ARC/ORC, SSE2/AVX2, and `-d:nimAllocStats`:
+  - 3-phase conservative enthalpy (`Solid -> Liquid -> Vapor`) matches analytical 1D Neumann–Stefan vaporization front to **`0.001%`** at `N=160` with `8.465e-16` (f64) / `1.447e-07` (f32) First-Law conservation.
+  - $C^0$ Nukiyama pool boiling curve for water at 1 atm reproduces Zuber CHF (`1.1078 MW/m^2` @ `19.89 K`) and Berenson Leidenfrost (`19.016 kW/m^2` @ `85.53 K`) with `<= 2.09e-08` f64 boundary jumps.
+  - Caught & solved 3 monolithic SPD PCG traps: naive tangent breaks SPD in negative-slope transition boiling; positive secant diverges/overshoots below $T_{\text{sat}}$ on cubic nucleate shocks; **Positive Majorant** ($G_{\text{maj}} = A \max(h_{\text{sec}}, |\partial q''/\partial T_w|)$) + incremental `dH` converges cleanly (`6–7` iters on stiff nucleate, `4.60e-16` f64 / `8.77e-07` f32 First-Law, `(0, 0)` steady-state allocs, bitwise-exact `ARC+SSE2 == ORC+AVX2`).
+
+### Next: Cycle 113 (Slot 1 — Build Slice 29 Research Part B)
+- **Vapor-Plume Buoyancy, Drift-Flux Drag, Subcooled Bulk Condensation & Slice 28 Optical Coupling:** Formulate PBF-stable void-fraction ($\alpha_v(f_v)$) vapor buoyancy without $1667:1$ rest-density explosion, Harmathy/Schiller–Naumann terminal bubble-rise velocity drag, subcooled bulk condensation latent-heat release, and vapor-fraction optical attenuation $\kappa_a(f_v)$ coupling into Slice 28 participating-media radiation.
