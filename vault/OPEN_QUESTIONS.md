@@ -874,3 +874,11 @@ Recorded in `100-slice25-build-results.md`:
 
 ### Next: Cycle 117 (Slot 1 — Build Slice 30 Research Part B)
 - **Anisotropic Scattering ($g \neq 0$, Delta-Eddington) & Specular–Diffuse Surface Reflection in Dynamic BVH Enclosures:** Extend diffuse-gray / WSGGM radiosity to handle mirror/polished metallic baffles ($\rho_s > 0$) and forward-scattering aerosol/droplet clouds ($\sigma_s, g$) deterministically with zero steady-state allocations and exact First-Law conservation.
+
+## Done: Cycle 117 (Slot 1 — Build Slice 30 Research Part B) — Anisotropic Scattering & Specular–Diffuse Surface Reflection (`118-anisotropic-scattering-and-specular-reflection.md`)
+
+- Replaced the interrupted WIP with a clean prototype `vault/prototypes/cycle117_anisotropic_specular_proto.nim`: incidence-weighted specular exchange factors on the live dynamic BVH (reciprocity `3.226e-04`, weighted closure `5.351e-14`; naive terminating bookkeeping breaks reciprocity at `2.279e-01`), image-method verification (`0.910530` vs `0.910542`), deterministic weight-cutoff chain extension, participating-media chains with absorbed/out-scattered split, Delta-Eddington identity (`1.110e-16`), transport P1 slab benchmarks, and a coupled WSGGM + specular + scattering SPD thermal PCG (`relFirstLaw` `5.933e-14`, isothermal `0.000e+00`, `(0, 0)` allocs, hashes `0xcc6d318254230c1b` f64 / `0x682aaa5ac85d7758` f32).
+- Open items for pre-flight: perfect-mirror mirror↔mirror incidence divergence (exclude $J_d=0$ columns); redistribution of the out-scattered direct-beam channel back into surface/gas exchange is not yet coupled in EXP C; direct chains in EXP C are attenuated by $\kappa_a$ only.
+
+### Next: Cycle 118 (Slot 2 — Build Slice 30 Pre-Flight Spec Freeze)
+- **Build Slice 30 Pre-Flight Spec Freeze combining Note 117 (WSGGM non-gray radiation) + Note 118 (anisotropic scattering & specular–diffuse reflection):** freeze APIs, resolve the open items above, and define the combined `WSGG-*` / `SPEC-*` / `SCAT-*` gates before the Cycle 119 build.
