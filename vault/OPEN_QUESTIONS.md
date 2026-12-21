@@ -867,3 +867,10 @@ Recorded in `100-slice25-build-results.md`:
   1. **Spectral / Multi-Band (Non-Gray) Participating Radiation (WSGGM / Box Model)** for $\text{H}_2\text{O}/\text{CO}_2$ steam/combustion enclosures.
   2. **Anisotropic Scattering ($g \neq 0$, Delta-Eddington) & Specular–Diffuse Surface Reflection** in dynamic BVH enclosures.
   3. **Non-Condensable Gas Partial-Pressure Suppression & Rayleigh–Plesset Cavitation** around fast-moving rigid/articulated hydrofoils.
+## Done: Cycle 116 (Slot 0 — Build Slice 30 Research Part A) — Spectral / Multi-Band Non-Gray WSGGM Radiation (`117-spectral-wsggm-nongray-radiation.md`)
+
+- Researched and prototyped $J+1$-band WSGGM (`vault/prototypes/cycle116_wsggm_proto.nim`, verbatim Smith, Shen & Friedman 1982 Table 7 coefficients + piecewise-linear $RR$ interpolation), catching the negative band-$k=3$ emissive slope trap across all 5 presets inside $[600, 2400]\text{ K}$ and curing it with a Positive-Majorant Defect-Correction Picard split (`nonMonoHits=18`, strict SPD, `relFirstLaw=1.158e-16`, exact `0.000e+00` isothermal equilibrium).
+- Verified zero-alloc single-pass multi-band 3D DDA with algebraic `transCur -= segAbs` (**1.67×** DDA speedup, `maxTele=6.661e-16`, `(0, 0)` steady-state allocs in ARC & ORC), per-band flux-limited P1 diffusion (curing **71.7×** raw gray Rosseland overshoot), and bitwise `ARC SSE2 == ORC AVX2` determinism (`0x6534bb4d3c15cba5` f64 / `0xf2b46af88162cc28` f32); defined Slice 30 Part A gates `WSGG-1..5` and Cartograph upgrade plan.
+
+### Next: Cycle 117 (Slot 1 — Build Slice 30 Research Part B)
+- **Anisotropic Scattering ($g \neq 0$, Delta-Eddington) & Specular–Diffuse Surface Reflection in Dynamic BVH Enclosures:** Extend diffuse-gray / WSGGM radiosity to handle mirror/polished metallic baffles ($\rho_s > 0$) and forward-scattering aerosol/droplet clouds ($\sigma_s, g$) deterministically with zero steady-state allocations and exact First-Law conservation.
