@@ -1634,3 +1634,71 @@ proc rasterizeFcFluidVaporToVoxelGrid*[T: SomeFloat](
     mediaDirty = true
     return true
   false
+
+
+# ==============================================================================
+# v1.13.0 (Slice 30): Multi-Band WSGGM Radiative Edge & Positive-Majorant PCG
+# ==============================================================================
+
+const FcMaxWsggBands* = 5
+
+type
+  FcMultiBandRadEdge*[T: SomeFloat] = object
+    nodeA*, nodeB*: int32
+    wBand*: array[FcMaxWsggBands, T]
+
+func evalFcMultiBandRadEdgeMajorant*(
+  wBands, aA, aB, aM, daM: array[FcMaxWsggBands, float64];
+  nBands: int;
+  tA, tB, sigmaSB: float64;
+  nonMonoHits: var int;
+): tuple[gEff, flux: float64] {.inline.} =
+  ## Collapses nBands spectral exchange areas into ONE non-negative SPD conductance gEff >= 0
+  ## (Positive Majorant) and ONE exact antisymmetric radiative flux.
+  let eA = sigmaSB * (tA * tA) * (tA * tA)
+  let eB = sigmaSB * (tB * tB) * (tB * tB)
+  let dT = tA - tB
+  let tM = 0.5 * (tA + tB)
+  let hGray = sigmaSB * (tA + tB) * (tA * tA + tB * tB)
+  var gEff = 0.0
+  var flux = 0.0
+  if abs(dT) <= 1e-9:
+    let tM3 = tM * tM * tM
+    let tM4 = tM3 * tM
+    for b in 0 ..< nBands:
+      let w = wBands[b]
+      if w <= 0.0: continue
+      let hExact = sigmaSB * (4.0 * aM[b] * tM3 + daM[b] * tM4)
+      let hPos = if hExact >= 0.0: hExact else:
+        inc nonMonoHits
+        max(0.0, aM[b] * hGray)
+      gEff += w * hPos
+      flux += w * (aA[b] * eA - aB[b] * eB)
+  else:
+    for b in 0 ..< nBands:
+      let w = wBands[b]
+      if w <= 0.0: continue
+      let dE = aA[b] * eA - aB[b] * eB
+      let hSec = dE / dT
+      let hPos = if hSec >= 0.0: hSec else:
+        inc nonMonoHits
+        max(0.0, aM[b] * hGray)
+      gEff += w * hPos
+      flux += w * dE
+  (gEff, flux)
+
+proc assembleFcMultiBandRadEdgePcg*[T: SomeFloat](
+  diag, rhs: var openArray[T];
+  nodeA, nodeB: int;
+  dt, gEff, flux: float64;
+) {.inline.} =
+  ## Conservative antisymmetric assembly of one collapsed multi-band radiative edge into PCG.
+  let dtG = T(dt * gEff)
+  let dtF = T(dt * flux)
+  if nodeA >= 0 and nodeB >= 0:
+    diag[nodeA] += dtG; diag[nodeB] += dtG
+    rhs[nodeA] -= dtF; rhs[nodeB] += dtF
+  elif nodeA >= 0:
+    diag[nodeA] += dtG; rhs[nodeA] -= dtF
+  elif nodeB >= 0:
+    diag[nodeB] += dtG; rhs[nodeB] += dtF

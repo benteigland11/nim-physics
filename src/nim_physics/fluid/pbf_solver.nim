@@ -4507,7 +4507,11 @@ func thermBetaOf[T: SomeFloat](ctx: ptr ThermPcgCtx[T]; i: int): T {.inline.} =
     let aV = evalVoidFraction(fv, vp.rhoL, vp.rhoV, vp.slipRatio)
     return evalVaporOpticalBeta(vo, aV)
   let pm = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].participatingMedia else: ctx.singleBetaPM
-  if hasParticipatingP1(pm): pm.extinctionBeta else: T(0)
+  if not hasParticipatingP1(pm): return T(0)
+  if pm.extinctionBeta > T(0): pm.extinctionBeta
+  elif pm.absorptionKappa > T(0) or pm.scatteringSigma > T(0):
+    evalTransportBeta(pm.absorptionKappa, pm.scatteringSigma, pm.asymmetryG)
+  else: T(0)
 
 func thermFluxLimOf[T: SomeFloat](ctx: ptr ThermPcgCtx[T]; i, j: int): bool {.inline.} =
   let pmI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].participatingMedia else: ctx.singleBetaPM

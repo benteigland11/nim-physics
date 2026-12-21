@@ -39,3 +39,9 @@ echo fmt"v1.7.0 solid contact: edges={sEdges.len}, G={sEdges[0].conductance:.4f}
 let fcBoil = waterAtmFcNukiyamaWallBoiling[float64](0.25)
 let (fcQ, fcG, fcR) = evalFcNukiyamaWallFluxAndMajorant(fcBoil, 430.0, 1e-4)
 echo fmt"v1.12.0 wall boiling @ 430 K: regime={fcR}, Q={fcQ:.2f} W, G_maj={fcG:.4f} W/K"
+
+var mbHits = 0
+let (mbG, mbF) = evalFcMultiBandRadEdgeMajorant([0.5, 0.3, 0.2, 0.1, 0.0],
+  [0.4, 0.3, 0.2, 0.1, 0.0], [0.4, 0.3, 0.2, 0.1, 0.0], [0.4, 0.3, 0.2, 0.1, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0],
+  4, 1500.0, 1200.0, 5.670374419e-8, mbHits)
+echo "Multi-band PCG gEff=" & $mbG & " flux=" & $mbF

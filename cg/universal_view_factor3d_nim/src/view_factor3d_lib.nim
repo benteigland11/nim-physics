@@ -43,12 +43,14 @@ type
     nrm*: VfVec3[T]
     lastArea*: T
     active*: bool
+    specularReflectivity*: T
 
   VoxelMediaGrid*[T: SomeFloat] = object
     nx*, ny*, nz*, mZones*: int
     bMin*, bMax*, invCell*: VfVec3[T]
     kappa*: seq[T]
     zoneId*: seq[int32]
+    sigmaScat*: seq[T]
 
   VfBvhNode[T: SomeFloat] = object
     bounds: VfAabb[T]
@@ -774,3 +776,124 @@ func viewFactorMatrix*[T: SomeFloat](enc: DynamicViewFactorEnclosure[T]): seq[T]
       let invA = T(1) / ai
       for j in 0 ..< n:
         result[i * n + j] = enc.symS[i * n + j] * invA
+
+
+# ==============================================================================
+# v1.2.0 (Slice 30): Multi-Band Scattering DDA & Specular-Diffuse Helpers
+# ==============================================================================
+
+const
+  VfMaxWsggBands* = 5
+  VfMaxParticipatingZones* = 64
+
+func vfAbsorptanceSafe(tau: float64): float64 {.inline.} =
+  if tau <= 0.0: return 0.0
+  if tau < 0.25:
+    return tau * (1.0 - tau * (0.5 - tau * (1.0/6.0 - tau * (1.0/24.0 -
+           tau * (1.0/120.0 - tau * (1.0/720.0 - tau * (1.0/5040.0)))))))
+  1.0 - exp(-tau)
+
+func enclosureHasSpecular*[T: SomeFloat](enc: DynamicViewFactorEnclosure[T]): bool {.inline.} =
+  ## True if any patch in the enclosure has non-zero specular reflectivity rho_s.
+  for p in enc.patches:
+    if p.specularReflectivity > T(0): return true
+  false
+
+proc ddaAccumulateRayMultiBandScatter*[T: SomeFloat](
+  g: VoxelMediaGrid[T];
+  orig, dir: VfVec3[T];
+  tMax: T;
+  kBands: array[VfMaxWsggBands, float64];
+  nAbsBands: int;
+  bandTrans: var array[VfMaxWsggBands, float64];
+  bandZoneAbs: var array[VfMaxWsggBands, array[VfMaxParticipatingZones, float64]];
+  bandScat: var array[VfMaxWsggBands, float64];
+) {.inline.} =
+  ## Zero-alloc single-pass 3D Amanatides-Woo DDA across J+1 spectral bands with
+  ## exact absorption vs out-scattering split (pure scattering deposits 0.0 gas heating).
+  let nB = max(1, nAbsBands + 1)
+  if g.nx <= 0 or g.ny <= 0 or g.nz <= 0 or tMax <= T(0): return
+  var tEnter = 0.0
+  var tExit = float64(tMax)
+  template slabAxis(o, d, bMn, bMx: float64) =
+    if abs(d) < 1e-15:
+      if o < bMn or o > bMx: return
+    else:
+      let invD = 1.0 / d
+      var t0 = (bMn - o) * invD
+      var t1 = (bMx - o) * invD
+      if t0 > t1: swap(t0, t1)
+      if t0 > tEnter: tEnter = t0
+      if t1 < tExit: tExit = t1
+      if tEnter >= tExit: return
+  slabAxis(float64(orig.x), float64(dir.x), float64(g.bMin.x), float64(g.bMax.x))
+  slabAxis(float64(orig.y), float64(dir.y), float64(g.bMin.y), float64(g.bMax.y))
+  slabAxis(float64(orig.z), float64(dir.z), float64(g.bMin.z), float64(g.bMax.z))
+  if tExit <= tEnter: return
+  let epsStart = tEnter + 1e-9 * max(1.0, tExit - tEnter)
+  let p0x = float64(orig.x) + epsStart * float64(dir.x)
+  let p0y = float64(orig.y) + epsStart * float64(dir.y)
+  let p0z = float64(orig.z) + epsStart * float64(dir.z)
+  var ix = clamp(int(floor((p0x - float64(g.bMin.x)) * float64(g.invCell.x))), 0, g.nx - 1)
+  var iy = clamp(int(floor((p0y - float64(g.bMin.y)) * float64(g.invCell.y))), 0, g.ny - 1)
+  var iz = clamp(int(floor((p0z - float64(g.bMin.z)) * float64(g.invCell.z))), 0, g.nz - 1)
+  let dx = float64(dir.x); let dy = float64(dir.y); let dz = float64(dir.z)
+  let cellX = 1.0 / float64(g.invCell.x)
+  let cellY = 1.0 / float64(g.invCell.y)
+  let cellZ = 1.0 / float64(g.invCell.z)
+  let stepX = if dx > 0.0: 1 elif dx < 0.0: -1 else: 0
+  let stepY = if dy > 0.0: 1 elif dy < 0.0: -1 else: 0
+  let stepZ = if dz > 0.0: 1 elif dz < 0.0: -1 else: 0
+  var tMaxX = if stepX != 0: ((float64(g.bMin.x) + float64(ix + (if stepX > 0: 1 else: 0)) * cellX) - float64(orig.x)) / dx else: Inf
+  var tMaxY = if stepY != 0: ((float64(g.bMin.y) + float64(iy + (if stepY > 0: 1 else: 0)) * cellY) - float64(orig.y)) / dy else: Inf
+  var tMaxZ = if stepZ != 0: ((float64(g.bMin.z) + float64(iz + (if stepZ > 0: 1 else: 0)) * cellZ) - float64(orig.z)) / dz else: Inf
+  let tDeltaX = if stepX != 0: abs(cellX / dx) else: Inf
+  let tDeltaY = if stepY != 0: abs(cellY / dy) else: Inf
+  let tDeltaZ = if stepZ != 0: abs(cellZ / dz) else: Inf
+  let hasScat = g.sigmaScat.len >= g.nx * g.ny * g.nz
+  var tCur = tEnter
+  for _ in 0 ..< g.nx + g.ny + g.nz + 8:
+    let tNext = min(tExit, min(tMaxX, min(tMaxY, tMaxZ)))
+    let ds = tNext - tCur
+    if ds > 0.0:
+      let cIdx = (iz * g.ny + iy) * g.nx + ix
+      let pWc = max(0.0, float64(g.kappa[cIdx]))
+      let sigTr = if hasScat: max(0.0, float64(g.sigmaScat[cIdx])) else: 0.0
+      if pWc > 0.0 or sigTr > 0.0:
+        let z = clamp(int(g.zoneId[cIdx]), 0, VfMaxParticipatingZones - 1)
+        for b in 0 ..< nB:
+          let tr = bandTrans[b]
+          if tr <= 0.0: continue
+          let ka = kBands[b] * pWc
+          let ke = ka + sigTr
+          if ke <= 0.0: continue
+          let segExt = tr * vfAbsorptanceSafe(ke * ds)
+          bandTrans[b] = max(0.0, tr - segExt)
+          if sigTr <= 0.0:
+            bandZoneAbs[b][z] += segExt
+          elif ka <= 0.0:
+            bandScat[b] += segExt
+          else:
+            let fracAbs = ka / ke
+            bandZoneAbs[b][z] += segExt * fracAbs
+            bandScat[b] += segExt * (1.0 - fracAbs)
+    tCur = tNext
+    if tCur >= tExit - 1e-12: break
+    if tMaxX <= tMaxY and tMaxX <= tMaxZ:
+      ix += stepX; tMaxX += tDeltaX
+      if ix < 0 or ix >= g.nx: break
+    elif tMaxY <= tMaxZ:
+      iy += stepY; tMaxY += tDeltaY
+      if iy < 0 or iy >= g.ny: break
+    else:
+      iz += stepZ; tMaxZ += tDeltaZ
+      if iz < 0 or iz >= g.nz: break
+
+func reflectSpecularDir*[T: SomeFloat](dir, normal: VfVec3[T]): VfVec3[T] {.inline.} =
+  ## Exact mirror reflection r = d - 2*(d . n)*n normalized.
+  let dn = dir.x * normal.x + dir.y * normal.y + dir.z * normal.z
+  let rx = dir.x - T(2) * dn * normal.x
+  let ry = dir.y - T(2) * dn * normal.y
+  let rz = dir.z - T(2) * dn * normal.z
+  let invL = T(1) / max(sqrt(rx * rx + ry * ry + rz * rz), T(1e-12))
+  VfVec3[T](x: rx * invL, y: ry * invL, z: rz * invL)

@@ -1878,6 +1878,7 @@ type
     a64*, e64*, rSqrt*, sa*, d*, rhs*, sol*: seq[float64]
     s64*, mMat*, lMat*, sg64*: seq[float64]
     active*: seq[bool]
+    c64*, target64*, rhoD64*, solGas64*: seq[float64]
 
 func defaultParticipatingMedia*[T: SomeFloat](): ParticipatingMediaDef[T] {.inline.} =
   ## Transparent vacuum default (participating-media radiation disabled).
@@ -1922,6 +1923,8 @@ proc ensureHottelScratch*(sc: var HottelZoneScratch; n, m: int) =
   grow(sc.d, cn); grow(sc.rhs, cn); grow(sc.sol, cn); grow(sc.active, cn)
   grow(sc.s64, cn * cn); grow(sc.mMat, cn * cn); grow(sc.lMat, cn * cn)
   grow(sc.sg64, cn * cm)
+  grow(sc.c64, cn); grow(sc.target64, cn); grow(sc.rhoD64, cn)
+  grow(sc.solGas64, cm * cn)
 
 proc projectParticipatingClosureZeroAlloc*[T: SomeFloat](
   areas, rawStau, rawSsg, rawSa: openArray[T];
@@ -2469,3 +2472,493 @@ func evalVaporOpticalBeta*[T: SomeFloat](vo: VaporOpticalDef[T]; alphaV: T): T {
 func evalFluxLimitedP1Weight*[T: SomeFloat](wDiff, volI, volJ: T; enableFluxLimiter: bool): T {.inline.} =
   if not enableFluxLimiter: return wDiff
   T(min(float64(wDiff), pow(float64(min(volI, volJ)), 2.0 / 3.0)))
+
+
+const
+  MaxWsggBands* = 5
+  PerfectMirrorEps* = 1e-12
+
+type
+  WsggPresetKind* = enum
+    wpkGrayExact,
+    wpkSmithCO2,
+    wpkSmithH2ODilute,
+    wpkSmithH2O1Atm,
+    wpkSmithRatio1,
+    wpkSmithRatio2
+
+  WsggModel*[T: SomeFloat] = object
+    nAbsBands*: int
+    kBand*: array[MaxWsggBands, T]
+    bPoly*: array[MaxWsggBands, array[4, float64]]
+    tMin*, tMax*: float64
+    pWcDefault*: T
+
+# ==============================================================================
+# Build Slice 30 (Notes 117, 118, 119): WSGGM Non-Gray Participating Radiation,
+# Anisotropic Scattering (Delta-Eddington / Transport P1) & Specular-Diffuse
+# Weighted Sinkhorn-Knopp / Perfect-Mirror-Masked Hottel-Gebhart Exchange
+# ==============================================================================
+
+# Verbatim Smith, Shen & Friedman (1982) ASME JHT 104(4) Table 7 coefficients
+const SmithWsggTables: array[5, tuple[k: array[3, float64], b: array[3, array[4, float64]]]] = [
+  # 0: pure CO2 (RR = 0)
+  (
+    k: [0.3966, 15.64, 394.3],
+    b: [
+      [ 0.4334e-1,  2.620e-4, -1.560e-7,  2.565e-11],
+      [-0.4814e-1,  2.822e-4, -1.794e-7,  3.274e-11],
+      [ 0.5492e-1,  0.1087e-4, -0.3500e-7,  0.9123e-11]
+    ]
+  ),
+  # 1: pure H2O dilute (P_w -> 0)
+  (
+    k: [0.4098, 6.325, 120.5],
+    b: [
+      [ 0.5977, -5.119e-4,  3.042e-7, -5.564e-11],
+      [ 0.05677, 3.333e-4, -1.967e-7,  2.718e-11],
+      [ 0.1800, -2.334e-4,  1.008e-7, -1.454e-11]
+    ]
+  ),
+  # 2: pure H2O 1 atm
+  (
+    k: [0.4496, 7.113, 119.7],
+    b: [
+      [ 0.6324, -8.358e-4,  6.135e-7, -13.03e-11],
+      [-0.02016, 7.145e-4, -5.212e-7,  9.868e-11],
+      [ 0.3500, -5.040e-4,  2.425e-7, -3.888e-11]
+    ]
+  ),
+  # 3: P_w / P_c = 1 (RR = 1/2, oil combustion)
+  (
+    k: [0.4303, 7.055, 178.1],
+    b: [
+      [ 0.5150, -2.303e-4,  0.9779e-7, -1.494e-11],
+      [ 0.07749, 3.399e-4, -2.297e-7,  3.770e-11],
+      [ 0.1907, -1.824e-4,  0.5608e-7, -0.5122e-11]
+    ]
+  ),
+  # 4: P_w / P_c = 2 (RR = 2/3, methane combustion)
+  (
+    k: [0.4201, 6.516, 131.9],
+    b: [
+      [ 0.6508, -5.551e-4,  3.029e-7, -5.353e-11],
+      [-0.02504, 6.112e-4, -3.882e-7,  6.528e-11],
+      [ 0.2718, -3.118e-4,  1.221e-7, -1.612e-11]
+    ]
+  )
+]
+
+func initWsggPreset*[T: SomeFloat](
+  kind: WsggPresetKind;
+  pWc: T = T(0.3);
+  grayKappa: T = T(1.0);
+): WsggModel[T] =
+  ## Initializes a WSGGM spectral model from verbatim Smith (1982) Table 7 presets
+  ## or exact 1-band gray reduction (wpkGrayExact).
+  result.tMin = 600.0
+  result.tMax = 2400.0
+  result.pWcDefault = max(T(0), pWc)
+  if kind == wpkGrayExact:
+    result.nAbsBands = 1
+    result.kBand[0] = T(0)
+    result.kBand[1] = max(T(0), grayKappa)
+    result.bPoly[1] = [1.0, 0.0, 0.0, 0.0]
+    result.pWcDefault = T(1.0)
+    return
+  let idx = ord(kind) - 1
+  result.nAbsBands = 3
+  result.kBand[0] = T(0)
+  for b in 0 ..< 3:
+    result.kBand[b + 1] = T(SmithWsggTables[idx].k[b])
+    result.bPoly[b + 1] = SmithWsggTables[idx].b[b]
+
+func initWsggSmithInterpolated*[T: SomeFloat](pH2O, pCO2: T): WsggModel[T] =
+  ## Piecewise-linear interpolation of Smith (1982) Table 7 in RR = P_w / (P_w + P_c) in [0, 1]
+  ## across nodes {0 (CO2), 1/2 (Ratio1), 2/3 (Ratio2), 1 (H2O 1atm or dilute)}.
+  let pw = max(0.0, float64(pH2O))
+  let pc = max(0.0, float64(pCO2))
+  let pTot = pw + pc
+  if pTot <= 1e-15:
+    return initWsggPreset[T](wpkSmithCO2, pWc = T(0))
+  let rr = clamp(pw / pTot, 0.0, 1.0)
+  let h2oPreset = if pw > 0.5: wpkSmithH2O1Atm else: wpkSmithH2ODilute
+  var m0, m1: WsggModel[T]
+  var alpha: float64
+  if rr <= 0.5:
+    m0 = initWsggPreset[T](wpkSmithCO2, T(pTot))
+    m1 = initWsggPreset[T](wpkSmithRatio1, T(pTot))
+    alpha = rr / 0.5
+  elif rr <= (2.0 / 3.0):
+    m0 = initWsggPreset[T](wpkSmithRatio1, T(pTot))
+    m1 = initWsggPreset[T](wpkSmithRatio2, T(pTot))
+    alpha = (rr - 0.5) / ((2.0 / 3.0) - 0.5)
+  else:
+    m0 = initWsggPreset[T](wpkSmithRatio2, T(pTot))
+    m1 = initWsggPreset[T](h2oPreset, T(pTot))
+    alpha = (rr - (2.0 / 3.0)) / (1.0 - (2.0 / 3.0))
+  result.nAbsBands = 3
+  result.tMin = 600.0
+  result.tMax = 2400.0
+  result.pWcDefault = T(pTot)
+  result.kBand[0] = T(0)
+  let omt = 1.0 - alpha
+  for b in 1 .. 3:
+    result.kBand[b] = T(omt * float64(m0.kBand[b]) + alpha * float64(m1.kBand[b]))
+    for c in 0 ..< 4:
+      result.bPoly[b][c] = omt * m0.bPoly[b][c] + alpha * m1.bPoly[b][c]
+
+func evalWsggWeights*[T: SomeFloat](m: WsggModel[T]; tempK: float64): array[MaxWsggBands, float64] {.inline.} =
+  ## Evaluates non-negative WSGGM band weights a_0..a_J summing identically to 1.0.
+  if m.nAbsBands <= 0:
+    result[0] = 1.0
+    return
+  let tc = clamp(tempK, m.tMin, m.tMax)
+  var sumAbs = 0.0
+  for b in 1 .. m.nAbsBands:
+    let c = m.bPoly[b]
+    let raw = ((c[3] * tc + c[2]) * tc + c[1]) * tc + c[0]
+    let a = max(0.0, raw)
+    result[b] = a
+    sumAbs += a
+  if sumAbs > 1.0:
+    let inv = 1.0 / sumAbs
+    for b in 1 .. m.nAbsBands: result[b] *= inv
+    result[0] = 0.0
+  else:
+    result[0] = 1.0 - sumAbs
+
+func evalWsggWeightDeriv*[T: SomeFloat](m: WsggModel[T]; tempK: float64): array[MaxWsggBands, float64] {.inline.} =
+  ## Evaluates temperature derivatives da_b/dT (0 outside [tMin, tMax] clamp).
+  if m.nAbsBands <= 0: return
+  if tempK <= m.tMin or tempK >= m.tMax: return
+  let tc = tempK
+  var sumAbs = 0.0
+  var sumD = 0.0
+  for b in 1 .. m.nAbsBands:
+    let c = m.bPoly[b]
+    let raw = ((c[3] * tc + c[2]) * tc + c[1]) * tc + c[0]
+    if raw > 0.0:
+      let da = (3.0 * c[3] * tc + 2.0 * c[2]) * tc + c[1]
+      result[b] = da
+      sumAbs += raw
+      sumD += da
+    else:
+      result[b] = 0.0
+  if sumAbs >= 1.0:
+    for b in 0 .. m.nAbsBands: result[b] = 0.0
+  else:
+    result[0] = -sumD
+
+func evalWsggTotalEmissivity*[T: SomeFloat](m: WsggModel[T]; tempK, pWcL: float64): float64 {.inline.} =
+  ## Total WSGGM gas emissivity eps(T, P_wc * L) = sum_{b=1..J} a_b(T) * (1 - exp(-K_b * P_wc * L)).
+  if m.nAbsBands <= 0 or pWcL <= 0.0: return 0.0
+  let a = evalWsggWeights(m, tempK)
+  var epsTot = 0.0
+  for b in 1 .. m.nAbsBands:
+    epsTot += a[b] * absorptanceSafe(float64(m.kBand[b]) * pWcL)
+  epsTot
+
+func evalWsggEdgeLinearization*[T: SomeFloat](
+  m: WsggModel[T];
+  wBands: array[MaxWsggBands, float64];
+  tA, tB: float64;
+  nonMonoHits: var int;
+): tuple[gEff, flux: float64] {.inline.} =
+  ## Positive-Majorant Defect-Correction Picard split across all J+1 bands.
+  ## Collapses all bands into ONE gEff >= 0 (strict SPD LHS) and ONE exact antisymmetric flux (RHS).
+  let nB = m.nAbsBands + 1
+  let aA = evalWsggWeights(m, tA)
+  let aB = evalWsggWeights(m, tB)
+  let eTotA = StefanBoltzmannSigma * (tA * tA) * (tA * tA)
+  let eTotB = StefanBoltzmannSigma * (tB * tB) * (tB * tB)
+  let dT = tA - tB
+  let tM = 0.5 * (tA + tB)
+  let hGray = StefanBoltzmannSigma * (tA + tB) * (tA * tA + tB * tB)
+  var gEff = 0.0
+  var flux = 0.0
+  if abs(dT) <= 1e-9:
+    let aM = evalWsggWeights(m, tM)
+    let daM = evalWsggWeightDeriv(m, tM)
+    let tM3 = tM * tM * tM
+    let tM4 = tM3 * tM
+    for b in 0 ..< nB:
+      let w = wBands[b]
+      if w <= 0.0: continue
+      let hExact = StefanBoltzmannSigma * (4.0 * aM[b] * tM3 + daM[b] * tM4)
+      let hPos = if hExact >= 0.0: hExact else:
+        inc nonMonoHits
+        max(0.0, aM[b] * hGray)
+      gEff += w * hPos
+      flux += w * (aA[b] * eTotA - aB[b] * eTotB)
+  else:
+    let aM = evalWsggWeights(m, tM)
+    for b in 0 ..< nB:
+      let w = wBands[b]
+      if w <= 0.0: continue
+      let dE = aA[b] * eTotA - aB[b] * eTotB
+      let hSec = dE / dT
+      let hPos = if hSec >= 0.0: hSec else:
+        inc nonMonoHits
+        max(0.0, aM[b] * hGray)
+      gEff += w * hPos
+      flux += w * dE
+  (gEff, flux)
+
+func evalWsggFluxLimitedP1Edge*[T: SomeFloat](
+  m: WsggModel[T];
+  pWcI, pWcJ, sigTrI, sigTrJ, tI, tJ, vi, vj, wKernelGeom: float64;
+  fluxLimited: bool;
+  nonMonoHits: var int;
+): tuple[gEff, flux: float64] {.inline.} =
+  ## Per-band transport-corrected flux-limited P1 diffusion edge collapsed via Positive Majorant.
+  ## wKernelGeom = V_i * V_j * (-W'(r)/r) * r^2 / (r^2 + eps^2).
+  if m.nAbsBands <= 0 or wKernelGeom <= 0.0:
+    return (0.0, 0.0)
+  let nB = m.nAbsBands + 1
+  let aEff = if fluxLimited: pow(max(0.0, min(vi, vj)), 2.0 / 3.0) else: Inf
+  var wBands: array[MaxWsggBands, float64]
+  for b in 0 ..< nB:
+    let kb = float64(m.kBand[b])
+    let betaSum = (kb * max(0.0, pWcI) + max(0.0, sigTrI)) +
+                  (kb * max(0.0, pWcJ) + max(0.0, sigTrJ))
+    if betaSum > 0.0:
+      let wRaw = (8.0 / 3.0) / betaSum * wKernelGeom
+      wBands[b] = if fluxLimited: min(wRaw, aEff) else: wRaw
+  evalWsggEdgeLinearization(m, wBands, tI, tJ, nonMonoHits)
+
+func evalDeltaEddington*[T: SomeFloat](kappaA, sigmaS, g: T): tuple[kappaA, sigmaStar, gStar, betaTr: T] {.inline.} =
+  ## Delta-Eddington anisotropic scattering scaling (Joseph, Wiscombe & Weinman 1976):
+  ## f = g^2, sigma* = (1 - f)*sigma_s, g* = g / (1 + g), beta_tr = kappa_a + (1 - g)*sigma_s.
+  let ka = max(T(0), kappaA)
+  let ss = max(T(0), sigmaS)
+  let gc = clamp(g, T(-0.999999), T(0.999999))
+  let f = gc * gc
+  let sStar = (T(1) - f) * ss
+  let gStar = gc / (T(1) + gc)
+  let betaTr = ka + (T(1) - gc) * ss
+  (ka, sStar, gStar, betaTr)
+
+func evalTransportBeta*[T: SomeFloat](kappaA, sigmaS, g: T): T {.inline.} =
+  ## Transport-corrected extinction beta_tr = kappa_a + (1 - g) * sigma_s.
+  let ka = max(T(0), kappaA)
+  let ss = max(T(0), sigmaS)
+  let gc = clamp(g, T(-0.999999), T(0.999999))
+  ka + (T(1) - gc) * ss
+
+proc projectSpecularWeightedSinkhornZeroAlloc*[T: SomeFloat](
+  areas, rhoS, rawSs, remR: openArray[T];
+  n: int;
+  closedEnclosure: bool;
+  outSymSs: var seq[T];
+  sc: var HottelZoneScratch;
+  maxIters: int = 500;
+  tol: float64 = 1e-13;
+): tuple[iters: int, maxWeightedClosureErr: float64, maxRecipErr: float64] =
+  ## Zero-allocation Weighted Symmetric Sinkhorn-Knopp for specular-diffuse enclosures.
+  ## Projects S_tilde_ij = c_i * c_j * S^s_ij (c_i = 1 - rho_s,i > PerfectMirrorEps)
+  ## to exact row sum t_i = c_i * max(0, A_i - R_i), then recovers S^s_ij = S_tilde_ij / (c_i * c_j).
+  ## Perfect mirrors (c_i <= PerfectMirrorEps) are cleanly masked to zero rows/cols.
+  if outSymSs.len < n * n: outSymSs.setLen(n * n)
+  for k in 0 ..< n * n: outSymSs[k] = T(0)
+  if n <= 0:
+    return (0, 0.0, 0.0)
+  ensureHottelScratch(sc, n, 1)
+  for i in 0 ..< n:
+    let a = max(0.0, float64(areas[i]))
+    let c = max(0.0, 1.0 - float64(rhoS[i]))
+    sc.a64[i] = a
+    sc.c64[i] = c
+    sc.active[i] = a > MinActiveRadiativePatchArea and c > PerfectMirrorEps
+    if sc.active[i]:
+      let r = if i < remR.len: max(0.0, float64(remR[i])) else: 0.0
+      sc.target64[i] = c * max(0.0, a - r)
+    else:
+      sc.target64[i] = 0.0
+  # Build symmetric S_tilde_ij = c_i * c_j * 0.5 * (rawSs_ij + rawSs_ji) in sc.s64
+  for i in 0 ..< n:
+    for j in i ..< n:
+      var v = 0.0
+      if sc.active[i] and sc.active[j]:
+        let sym = 0.5 * (max(0.0, float64(rawSs[i * n + j])) + max(0.0, float64(rawSs[j * n + i])))
+        v = sc.c64[i] * sc.c64[j] * sym
+      sc.s64[i * n + j] = v
+      sc.s64[j * n + i] = v
+  for i in 0 ..< n: sc.d[i] = 1.0
+  var iters = 0
+  if closedEnclosure:
+    for it in 0 ..< maxIters:
+      iters = it + 1
+      var maxErr = 0.0
+      for i in 0 ..< n:
+        if not sc.active[i] or sc.target64[i] <= 1e-30: continue
+        var rowSum = 0.0
+        for j in 0 ..< n:
+          if sc.active[j]:
+            rowSum += sc.s64[i * n + j] * sc.d[j]
+        rowSum *= sc.d[i]
+        if rowSum > 1e-30:
+          let err = abs(rowSum - sc.target64[i]) / sc.target64[i]
+          if err > maxErr: maxErr = err
+          sc.d[i] *= sqrt(sc.target64[i] / rowSum)
+      if maxErr <= tol: break
+  for i in 0 ..< n:
+    if not sc.active[i]: continue
+    for j in 0 ..< n:
+      if not sc.active[j]: continue
+      let val = (sc.d[i] * sc.d[j] * sc.s64[i * n + j]) / (sc.c64[i] * sc.c64[j])
+      outSymSs[i * n + j] = T(val)
+  var maxWCE = 0.0
+  var maxRec = 0.0
+  for i in 0 ..< n:
+    if not sc.active[i]: continue
+    var wSum = if i < remR.len: max(0.0, float64(remR[i])) else: 0.0
+    for j in 0 ..< n:
+      if sc.active[j]:
+        let sIJ = float64(outSymSs[i * n + j])
+        let sJI = float64(outSymSs[j * n + i])
+        wSum += sc.c64[j] * sIJ
+        let rec = abs(sIJ - sJI)
+        if rec > maxRec: maxRec = rec
+    let err = abs(wSum - sc.a64[i]) / sc.a64[i]
+    if err > maxWCE: maxWCE = err
+  (iters, maxWCE, maxRec)
+
+proc buildSpecularHottelExchangeZeroAlloc*[T: SomeFloat](
+  areas, eps, rhoS, symSs, sgIn, saIn: openArray[T];
+  n, m: int;
+  outW, outWa, outSG, outGG, outGA, outSelf: var seq[T];
+  sc: var HottelZoneScratch;
+): bool =
+  ## Zero-allocation specular-diffuse participating Hottel-Gebhart Cholesky solve.
+  ## Perfect mirrors (1 - rho_s <= PerfectMirrorEps) and collapsed patches (A <= 1e-12)
+  ## are cleanly masked out with pinned diagonal M_ii = 1 and zero exchange rows/cols.
+  let mm = max(1, m)
+  if outW.len < n * n: outW.setLen(n * n)
+  if outWa.len < n: outWa.setLen(n)
+  if outSG.len < n * mm: outSG.setLen(n * mm)
+  if outGG.len < mm * mm: outGG.setLen(mm * mm)
+  if outGA.len < mm: outGA.setLen(mm)
+  if outSelf.len < n: outSelf.setLen(n)
+  for k in 0 ..< n * n: outW[k] = T(0)
+  for k in 0 ..< n: outWa[k] = T(0); outSelf[k] = T(0)
+  for k in 0 ..< n * m: outSG[k] = T(0)
+  for k in 0 ..< m * m: outGG[k] = T(0)
+  for k in 0 ..< m: outGA[k] = T(0)
+  if n <= 0: return true
+  ensureHottelScratch(sc, n, mm)
+  for i in 0 ..< n:
+    let a = max(0.0, float64(areas[i]))
+    let e = clamp(float64(eps[i]), 0.0, 1.0)
+    let c = max(0.0, 1.0 - float64(rhoS[i]))
+    sc.a64[i] = a
+    sc.e64[i] = e
+    sc.c64[i] = c
+    sc.active[i] = a > MinActiveRadiativePatchArea and c > PerfectMirrorEps
+    if sc.active[i]:
+      sc.rhoD64[i] = max(0.0, c - e)
+      sc.rSqrt[i] = sqrt(sc.rhoD64[i])
+    else:
+      sc.rhoD64[i] = 0.0
+      sc.rSqrt[i] = 0.0
+  # Build symmetric SPD M_ij = A_i delta_ij - sqrt(rho_d,i) * symSs_ij * sqrt(rho_d,j)
+  for i in 0 ..< n:
+    if not sc.active[i]:
+      for j in 0 ..< n: sc.mMat[i * n + j] = if i == j: 1.0 else: 0.0
+      continue
+    for j in 0 ..< n:
+      if not sc.active[j]:
+        sc.mMat[i * n + j] = 0.0
+      else:
+        let v = (if i == j: sc.a64[i] else: 0.0) - sc.rSqrt[i] * float64(symSs[i * n + j]) * sc.rSqrt[j]
+        sc.mMat[i * n + j] = v
+  # Dense Cholesky L L^T = M
+  for i in 0 ..< n:
+    for j in 0 .. i:
+      var s = sc.mMat[i * n + j]
+      for k in 0 ..< j: s -= sc.lMat[i * n + k] * sc.lMat[j * n + k]
+      if i == j:
+        if s <= 1e-18: return false
+        sc.lMat[i * n + j] = sqrt(s)
+      else:
+        sc.lMat[i * n + j] = s / sc.lMat[j * n + j]
+    for j in (i + 1) ..< n:
+      sc.lMat[i * n + j] = 0.0
+
+  template cholSolve() =
+    for ii in 0 ..< n:
+      var s = sc.rhs[ii]
+      for kk in 0 ..< ii: s -= sc.lMat[ii * n + kk] * sc.sol[kk]
+      sc.sol[ii] = s / sc.lMat[ii * n + ii]
+    for ii in countdown(n - 1, 0):
+      var s = sc.sol[ii]
+      for kk in (ii + 1) ..< n: s -= sc.lMat[kk * n + ii] * sc.sol[kk]
+      sc.sol[ii] = s / sc.lMat[ii * n + ii]
+
+  # Surface-surface W_ij and self-absorption
+  for j in 0 ..< n:
+    if not sc.active[j] or sc.e64[j] <= 0.0: continue
+    for i in 0 ..< n:
+      sc.rhs[i] = if sc.active[i]: sc.rSqrt[i] * float64(symSs[i * n + j]) * sc.e64[j] else: 0.0
+    cholSolve()
+    for i in 0 ..< n:
+      if not sc.active[i] or sc.e64[i] <= 0.0: continue
+      var bounce = 0.0
+      for k in 0 ..< n:
+        if sc.active[k]: bounce += float64(symSs[i * n + k]) * sc.rSqrt[k] * sc.sol[k]
+      let tot = sc.e64[i] * (float64(symSs[i * n + j]) * sc.e64[j] + bounce)
+      if i == j:
+        outSelf[i] = T(max(0.0, tot))
+      else:
+        outW[i * n + j] = T(max(0.0, tot))
+  for i in 0 ..< n:
+    for j in (i + 1) ..< n:
+      let sym = T(0.5 * (float64(outW[i * n + j]) + float64(outW[j * n + i])))
+      outW[i * n + j] = sym
+      outW[j * n + i] = sym
+
+  # Surface-gas SG_iz and reflected gas-gas GG_zm
+  for z in 0 ..< m:
+    for i in 0 ..< n:
+      let sgVal = if i * m + z < sgIn.len: max(0.0, float64(sgIn[i * m + z])) else: 0.0
+      sc.rhs[i] = if sc.active[i]: sc.rSqrt[i] * sgVal else: 0.0
+    cholSolve()
+    for i in 0 ..< n: sc.solGas64[z * n + i] = sc.sol[i]
+    for i in 0 ..< n:
+      if not sc.active[i] or sc.e64[i] <= 0.0: continue
+      let sgVal = if i * m + z < sgIn.len: max(0.0, float64(sgIn[i * m + z])) else: 0.0
+      var bounce = 0.0
+      for k in 0 ..< n:
+        if sc.active[k]: bounce += float64(symSs[i * n + k]) * sc.rSqrt[k] * sc.sol[k]
+      outSG[i * m + z] = T(max(0.0, sc.e64[i] * (sgVal + bounce)))
+  for z1 in 0 ..< m:
+    for z2 in z1 ..< m:
+      var s = 0.0
+      for k in 0 ..< n:
+        if sc.active[k]:
+          let sgVal = if k * m + z1 < sgIn.len: max(0.0, float64(sgIn[k * m + z1])) else: 0.0
+          s += sgVal * sc.rSqrt[k] * sc.solGas64[z2 * n + k]
+      let v = T(max(0.0, s))
+      outGG[z1 * m + z2] = v
+      outGG[z2 * m + z1] = v
+
+  # Ambient SA & reflected GA
+  for i in 0 ..< n:
+    let saVal = if i < saIn.len: max(0.0, float64(saIn[i])) else: 0.0
+    sc.rhs[i] = if sc.active[i]: sc.rSqrt[i] * saVal else: 0.0
+  cholSolve()
+  for i in 0 ..< n:
+    if not sc.active[i] or sc.e64[i] <= 0.0: continue
+    let saVal = if i < saIn.len: max(0.0, float64(saIn[i])) else: 0.0
+    var bounce = 0.0
+    for k in 0 ..< n:
+      if sc.active[k]: bounce += float64(symSs[i * n + k]) * sc.rSqrt[k] * sc.sol[k]
+    outWa[i] = T(max(0.0, sc.e64[i] * (saVal + bounce)))
+  for z in 0 ..< m:
+    var s = 0.0
+    for k in 0 ..< n:
+      if sc.active[k]:
+        let sgVal = if k * m + z < sgIn.len: max(0.0, float64(sgIn[k * m + z])) else: 0.0
+        s += sgVal * sc.rSqrt[k] * sc.sol[k]
+    outGA[z] = T(max(0.0, s))
+  true

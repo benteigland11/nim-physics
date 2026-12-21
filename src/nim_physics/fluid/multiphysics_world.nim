@@ -114,6 +114,7 @@ type
     kindA*, kindB*: uint8
     ownA*, subA*, ownB*, subB*: int32
     wRad*: T               ## Symmetric exchange area W_ij >= 0 (m^2)
+    wBand*: array[MaxWsggBands, T]  ## Slice 30: per-band WSGGM exchange areas W_ij^(b)
     nodeA*, nodeB*: int32  ## Resolved thermal DOF index, -1 = isothermal (Dirichlet) solid
     tA*, tB*: T            ## Resolved surface temperatures (K)
 
@@ -325,6 +326,16 @@ type
     fluidRadPatchKind*: seq[uint8]
     fluidRadPatchOwn*, fluidRadPatchSub*: seq[int32]
     fluidRadPatches*: int
+    # Slice 30: WSGGM non-gray multi-band radiative buffers & telemetry
+    radWsgg*: WsggModel[T]
+    fluidRadWallBandW*: seq[T]     ## (nf * nNodes) * MaxWsggBands
+    fluidRadGGBand*: seq[T]        ## nB * mz * mz
+    fluidRadAmbBandW*: seq[T]      ## nf * MaxWsggBands
+    solidRadAmbBandW*: seq[T]      ## nNodes * MaxWsggBands
+    fluidRadPatchSGBand*: seq[T]   ## nB * nPatch * mz
+    fluidRadPatchGABand*: seq[T]   ## nB * mz
+    solidRadPatchAmbBand*: seq[T]  ## nB * nPatch
+    lastPicardNonMonoHits*: int
   
 proc defaultMultiPhysicsConfig*[T: SomeFloat](): MultiPhysicsConfig[T] =
   MultiPhysicsConfig[T](
@@ -1010,6 +1021,40 @@ proc buildFluidRadiativeCoupling[T: SomeFloat](
     let z = int(c.fluidRadZoneOf[i])
     if z < c.fluidRadPatchGA.len:
       c.fluidRadAmbW[i] += c.fluidRadPatchGA[z] * c.fluidRadOmega[i]
+  if c.radWsgg.nAbsBands > 0:
+    let nB = c.radWsgg.nAbsBands + 1
+    let wallLen = nf * nNodes * MaxWsggBands
+    if c.fluidRadWallBandW.len < wallLen: c.fluidRadWallBandW.setLen(wallLen)
+    for k in 0 ..< wallLen: c.fluidRadWallBandW[k] = T(0)
+    let ambLen = nf * MaxWsggBands
+    if c.fluidRadAmbBandW.len < ambLen: c.fluidRadAmbBandW.setLen(ambLen)
+    for k in 0 ..< ambLen: c.fluidRadAmbBandW[k] = T(0)
+    let sAmbLen = nNodes * MaxWsggBands
+    if c.solidRadAmbBandW.len < sAmbLen: c.solidRadAmbBandW.setLen(sAmbLen)
+    for k in 0 ..< sAmbLen: c.solidRadAmbBandW[k] = T(0)
+    for pi in 0 ..< n:
+      let pk = c.fluidRadPatchKind[pi]; let po = c.fluidRadPatchOwn[pi]; let ps = c.fluidRadPatchSub[pi]
+      if po < 0: continue
+      let slot = solidNodeSlotOf(c, pk, po, ps)
+      if slot >= 0:
+        for b in 0 ..< nB:
+          if b * n + pi < c.solidRadPatchAmbBand.len:
+            c.solidRadAmbBandW[slot * MaxWsggBands + b] += c.solidRadPatchAmbBand[b * n + pi]
+        for i in 0 ..< nf:
+          let z = int(c.fluidRadZoneOf[i])
+          let om = c.fluidRadOmega[i]
+          let base = (i * nNodes + slot) * MaxWsggBands
+          for b in 0 ..< nB:
+            let sgIdx = b * n * mz + pi * mz + z
+            if sgIdx < c.fluidRadPatchSGBand.len:
+              c.fluidRadWallBandW[base + b] += c.fluidRadPatchSGBand[sgIdx] * om
+    for i in 0 ..< nf:
+      let z = int(c.fluidRadZoneOf[i])
+      let om = c.fluidRadOmega[i]
+      for b in 0 ..< nB:
+        let gaIdx = b * mz + z
+        if gaIdx < c.fluidRadPatchGABand.len:
+          c.fluidRadAmbBandW[i * MaxWsggBands + b] += c.fluidRadPatchGABand[gaIdx] * om
   c.fluidRadActive = true
 
 func coupledVaporFracOf[T: SomeFloat](f: PbfFluidSystem[T]; i: int): T {.inline.} =
@@ -1023,7 +1068,7 @@ func coupledVaporFracOf[T: SomeFloat](f: PbfFluidSystem[T]; i: int): T {.inline.
       T(0)
 
 func p1BetaOf[T: SomeFloat](f: PbfFluidSystem[T]; i: int): T {.inline.} =
-  ## Slice 28/29: Rosseland extinction of fluid particle i (supports vapor-optical beta(alpha_v)).
+  ## Slice 28/29/30: Rosseland extinction of fluid particle i (vapor-optical or transport-corrected beta_tr).
   let vo = if f.isMultiphase: f.phases[int(f.phaseId[i])].vaporOptical else: f.cfg.vaporOptical
   if vo.enabled:
     let vp = if f.isMultiphase: f.phases[int(f.phaseId[i])].vaporPlume else: f.cfg.vaporPlume
@@ -1031,7 +1076,19 @@ func p1BetaOf[T: SomeFloat](f: PbfFluidSystem[T]; i: int): T {.inline.} =
     let aV = evalVoidFraction(fv, vp.rhoL, vp.rhoV, vp.slipRatio)
     return evalVaporOpticalBeta(vo, aV)
   let pm = if f.isMultiphase: f.phases[int(f.phaseId[i])].participatingMedia else: f.cfg.participatingMedia
-  if hasParticipatingP1(pm): pm.extinctionBeta else: T(0)
+  if not hasParticipatingP1(pm): return T(0)
+  if pm.extinctionBeta > T(0): pm.extinctionBeta
+  elif pm.absorptionKappa > T(0) or pm.scatteringSigma > T(0):
+    evalTransportBeta(pm.absorptionKappa, pm.scatteringSigma, pm.asymmetryG)
+  else: T(0)
+
+func p1WsggParamsOf[T: SomeFloat](
+  c: MultiPhysicsCoupler[T]; f: PbfFluidSystem[T]; i: int
+): tuple[pWc, sigTr: float64] {.inline.} =
+  let pm = if f.isMultiphase: f.phases[int(f.phaseId[i])].participatingMedia else: f.cfg.participatingMedia
+  let pWc = if pm.wsgg.nAbsBands > 0: float64(pm.wsgg.pWcDefault) else: float64(c.radWsgg.pWcDefault)
+  let sigTr = float64(evalTransportBeta(T(0), pm.scatteringSigma, pm.asymmetryG))
+  (pWc, sigTr)
 
 func coupledFluxLimOf[T: SomeFloat](f: PbfFluidSystem[T]; i, j: int): bool {.inline.} =
   let pmI = if f.isMultiphase: f.phases[int(f.phaseId[i])].participatingMedia else: f.cfg.participatingMedia
@@ -1074,6 +1131,40 @@ proc rebuildFluidRadiativeCouplingFromSnapshot[T: SomeFloat](
     let z = int(c.fluidRadZoneOf[i])
     if z < c.fluidRadPatchGA.len:
       c.fluidRadAmbW[i] += c.fluidRadPatchGA[z] * c.fluidRadOmega[i]
+  if c.radWsgg.nAbsBands > 0:
+    let nB = c.radWsgg.nAbsBands + 1
+    let wallLen = nf * nNodes * MaxWsggBands
+    if c.fluidRadWallBandW.len < wallLen: c.fluidRadWallBandW.setLen(wallLen)
+    for k in 0 ..< wallLen: c.fluidRadWallBandW[k] = T(0)
+    let ambLen = nf * MaxWsggBands
+    if c.fluidRadAmbBandW.len < ambLen: c.fluidRadAmbBandW.setLen(ambLen)
+    for k in 0 ..< ambLen: c.fluidRadAmbBandW[k] = T(0)
+    let sAmbLen = nNodes * MaxWsggBands
+    if c.solidRadAmbBandW.len < sAmbLen: c.solidRadAmbBandW.setLen(sAmbLen)
+    for k in 0 ..< sAmbLen: c.solidRadAmbBandW[k] = T(0)
+    for pi in 0 ..< n:
+      let pk = c.fluidRadPatchKind[pi]; let po = c.fluidRadPatchOwn[pi]; let ps = c.fluidRadPatchSub[pi]
+      if po < 0: continue
+      let slot = solidNodeSlotOf(c, pk, po, ps)
+      if slot >= 0:
+        for b in 0 ..< nB:
+          if b * n + pi < c.solidRadPatchAmbBand.len:
+            c.solidRadAmbBandW[slot * MaxWsggBands + b] += c.solidRadPatchAmbBand[b * n + pi]
+        for i in 0 ..< nf:
+          let z = int(c.fluidRadZoneOf[i])
+          let om = c.fluidRadOmega[i]
+          let base = (i * nNodes + slot) * MaxWsggBands
+          for b in 0 ..< nB:
+            let sgIdx = b * n * mz + pi * mz + z
+            if sgIdx < c.fluidRadPatchSGBand.len:
+              c.fluidRadWallBandW[base + b] += c.fluidRadPatchSGBand[sgIdx] * om
+    for i in 0 ..< nf:
+      let z = int(c.fluidRadZoneOf[i])
+      let om = c.fluidRadOmega[i]
+      for b in 0 ..< nB:
+        let gaIdx = b * mz + z
+        if gaIdx < c.fluidRadPatchGABand.len:
+          c.fluidRadAmbBandW[i * MaxWsggBands + b] += c.fluidRadPatchGABand[gaIdx] * om
 
 proc syncRadiativeEnclosurePoses*[T: SomeFloat](
   c: MultiPhysicsCoupler[T];
@@ -1145,13 +1236,110 @@ proc applyDynamicRadiativeEnclosure*[T: SomeFloat](
     proc getDynSurf[U: SomeFloat](idx: int; ctx: pointer): tuple[kind: uint8, own, sub: int32] {.nimcall.} =
       let arr = cast[ptr UncheckedArray[RadiativePatch[U]]](ctx)
       (arr[idx].thermalKind, arr[idx].thermalOwn, arr[idx].thermalSub)
-    applyRadiativeExchangeMatrix(c, n, getDynSurf[T], cast[pointer](unsafeAddr enc.patches[0]), enc.wMat, enc.wAmb)
-    c.lastAppliedRadRefresh = enc.refreshCount
-    if enclosureParticipating(enc) and f != nil:
-      assignFluidRadiativeZones(c, f[], enc, zoneAxis, zoneSplit)
-      buildFluidRadiativeCoupling(c, f[], enc)
-    elif not enclosureParticipating(enc):
-      c.fluidRadActive = false
+    c.radWsgg = enc.wsgg
+    if enclosureIsMultiBand(enc):
+      let nB = enc.wsgg.nAbsBands + 1
+      # Aggregate per-band solid-solid edges and per-patch ambient snapshot (zero steady-state allocs)
+      c.solidRadiativeEdges.setLen(0)
+      if c.solidRadPatchAmbBand.len < nB * n: c.solidRadPatchAmbBand.setLen(nB * n)
+      for i in 0 ..< n:
+        let s = (enc.patches[i].thermalKind, enc.patches[i].thermalOwn, enc.patches[i].thermalSub)
+        let o = int(s[1])
+        if o >= 0:
+          if s[0] == MpKindRigid:
+            if o < c.rigidThermal.len: c.rigidThermal[o].radAmbientExchange = T(0)
+          elif s[0] == MpKindSoft:
+            if o < c.softThermal.len: c.softThermal[o].radAmbientExchange = T(0)
+          else:
+            let l = int(s[2])
+            if o < c.artLinkThermal.len and l >= 0 and l < c.artLinkThermal[o].len:
+              c.artLinkThermal[o][l].radAmbientExchange = T(0)
+      for i in 0 ..< n:
+        var ambSum = T(0)
+        for b in 0 ..< nB:
+          let v = enc.wAmbBands[b * n + i]
+          c.solidRadPatchAmbBand[b * n + i] = v
+          ambSum += v
+        let s = (enc.patches[i].thermalKind, enc.patches[i].thermalOwn, enc.patches[i].thermalSub)
+        let o = int(s[1])
+        if o >= 0:
+          if s[0] == MpKindRigid:
+            if o < c.rigidThermal.len: c.rigidThermal[o].radAmbientExchange += ambSum
+          elif s[0] == MpKindSoft:
+            if o < c.softThermal.len: c.softThermal[o].radAmbientExchange += ambSum
+          else:
+            let l = int(s[2])
+            if o < c.artLinkThermal.len and l >= 0 and l < c.artLinkThermal[o].len:
+              c.artLinkThermal[o][l].radAmbientExchange += ambSum
+      for i in 0 ..< n:
+        let sA = (kind: enc.patches[i].thermalKind, own: enc.patches[i].thermalOwn, sub: enc.patches[i].thermalSub)
+        if sA.own < 0: continue
+        for j in (i + 1) ..< n:
+          var wSum = T(0)
+          var wb: array[MaxWsggBands, T]
+          for b in 0 ..< nB:
+            let v = enc.wMatBands[b * n * n + i * n + j]
+            wb[b] = v
+            wSum += v
+          if wSum <= T(0): continue
+          let sB = (kind: enc.patches[j].thermalKind, own: enc.patches[j].thermalOwn, sub: enc.patches[j].thermalSub)
+          if sB.own < 0: continue
+          if sA.kind == sB.kind and sA.own == sB.own and sA.sub == sB.sub: continue
+          var a = sA; var bS = sB
+          if (bS.kind < a.kind) or (bS.kind == a.kind and bS.own < a.own) or
+             (bS.kind == a.kind and bS.own == a.own and bS.sub < a.sub):
+            swap(a, bS)
+          var found = false
+          for ei in 0 ..< c.solidRadiativeEdges.len:
+            if c.solidRadiativeEdges[ei].kindA == a.kind and
+               c.solidRadiativeEdges[ei].ownA == a.own and
+               c.solidRadiativeEdges[ei].subA == a.sub and
+               c.solidRadiativeEdges[ei].kindB == bS.kind and
+               c.solidRadiativeEdges[ei].ownB == bS.own and
+               c.solidRadiativeEdges[ei].subB == bS.sub:
+              c.solidRadiativeEdges[ei].wRad += wSum
+              for bk in 0 ..< nB: c.solidRadiativeEdges[ei].wBand[bk] += wb[bk]
+              found = true
+              break
+          if not found:
+            c.solidRadiativeEdges.add(SolidRadiativeEdge[T](
+              kindA: a.kind, ownA: a.own, subA: a.sub,
+              kindB: bS.kind, ownB: bS.own, subB: bS.sub,
+              wRad: wSum, wBand: wb,
+              nodeA: -1'i32, nodeB: -1'i32, tA: T(0), tB: T(0),
+            ))
+      c.lastAppliedRadRefresh = enc.refreshCount
+      if (enclosureParticipating(enc) or enclosureIsMultiBand(enc)) and f != nil:
+        assignFluidRadiativeZones(c, f[], enc, zoneAxis, zoneSplit)
+        buildFluidRadiativeCoupling(c, f[], enc)
+        let mz = max(1, c.fluidRadZones)
+        if c.fluidRadGGBand.len < nB * mz * mz: c.fluidRadGGBand.setLen(nB * mz * mz)
+        for k in 0 ..< nB * mz * mz:
+          c.fluidRadGGBand[k] = if k < enc.outGGBands.len: enc.outGGBands[k] else: T(0)
+        if c.fluidRadPatchSGBand.len < nB * n * mz: c.fluidRadPatchSGBand.setLen(nB * n * mz)
+        for k in 0 ..< nB * n * mz:
+          c.fluidRadPatchSGBand[k] = if k < enc.outSGBands.len: enc.outSGBands[k] else: T(0)
+        if c.fluidRadPatchGABand.len < nB * mz: c.fluidRadPatchGABand.setLen(nB * mz)
+        for k in 0 ..< nB * mz:
+          c.fluidRadPatchGABand[k] = if k < enc.outGABands.len: enc.outGABands[k] else: T(0)
+      else:
+        c.fluidRadActive = false
+        c.fluidRadPatches = n
+        if c.fluidRadPatchKind.len < n: c.fluidRadPatchKind.setLen(n)
+        if c.fluidRadPatchOwn.len < n: c.fluidRadPatchOwn.setLen(n)
+        if c.fluidRadPatchSub.len < n: c.fluidRadPatchSub.setLen(n)
+        for pi in 0 ..< n:
+          c.fluidRadPatchKind[pi] = enc.patches[pi].thermalKind
+          c.fluidRadPatchOwn[pi] = enc.patches[pi].thermalOwn
+          c.fluidRadPatchSub[pi] = enc.patches[pi].thermalSub
+    else:
+      applyRadiativeExchangeMatrix(c, n, getDynSurf[T], cast[pointer](unsafeAddr enc.patches[0]), enc.wMat, enc.wAmb)
+      c.lastAppliedRadRefresh = enc.refreshCount
+      if enclosureParticipating(enc) and f != nil:
+        assignFluidRadiativeZones(c, f[], enc, zoneAxis, zoneSplit)
+        buildFluidRadiativeCoupling(c, f[], enc)
+      elif not enclosureParticipating(enc):
+        c.fluidRadActive = false
   refreshed
 
 
@@ -4218,6 +4406,20 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
 
   if hasFluidRad and nf > 0:
     rebuildFluidRadiativeCouplingFromSnapshot(c, f)
+  elif c.radWsgg.nAbsBands > 0 and nNodes > 0:
+    let nB = c.radWsgg.nAbsBands + 1
+    let sAmbLen = nNodes * MaxWsggBands
+    if c.solidRadAmbBandW.len < sAmbLen: c.solidRadAmbBandW.setLen(sAmbLen)
+    for k in 0 ..< sAmbLen: c.solidRadAmbBandW[k] = T(0)
+    let np = c.fluidRadPatches
+    for pi in 0 ..< np:
+      let pk = c.fluidRadPatchKind[pi]; let po = c.fluidRadPatchOwn[pi]; let ps = c.fluidRadPatchSub[pi]
+      if po < 0: continue
+      let slot = solidNodeSlotOf(c, pk, po, ps)
+      if slot >= 0:
+        for b in 0 ..< nB:
+          if b * np + pi < c.solidRadPatchAmbBand.len:
+            c.solidRadAmbBandW[slot * MaxWsggBands + b] += c.solidRadPatchAmbBand[b * np + pi]
 
   var hasLatent = false
   if f.isMultiphase and f.phases.len > 0:
@@ -4385,6 +4587,8 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
       elif kindR == MpKindSoft: c.softThermal[ownR].radAmbientExchange
       else: c.artLinkThermal[ownR][subR].radAmbientExchange
 
+  let hasWsgg = c.radWsgg.nAbsBands > 0
+  if hasWsgg: c.lastPicardNonMonoHits = 0
   var totalIters = 0
   for pic in 0 ..< maxPicard:
     for k in 0 ..< nNodes:
@@ -4420,10 +4624,24 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
       let qsK = solidHeatSource(k)
       if qsK != T(0): bK += subDt * qsK
       if hasSolidRad:
-        let wAmbK = solidRadAmbient(k)
-        if wAmbK > T(0):
-          bK -= subDt * sigmaSB * wAmbK * diffT4Factored(tK, tRadAmb)
-          dBase += subDt * T(4) * sigmaSB * wAmbK * tK * tK * tK
+        if hasWsgg:
+          var wBands: array[MaxWsggBands, float64]
+          var anyAmb = false
+          if (k + 1) * MaxWsggBands <= c.solidRadAmbBandW.len:
+            for b in 0 .. c.radWsgg.nAbsBands:
+              let v = float64(c.solidRadAmbBandW[k * MaxWsggBands + b])
+              wBands[b] = v
+              if v > 0.0: anyAmb = true
+          if anyAmb:
+            let (gEff, flx) = evalWsggEdgeLinearization(
+              c.radWsgg, wBands, float64(tK), float64(tRadAmb), c.lastPicardNonMonoHits)
+            bK -= T(float64(subDt) * flx)
+            dBase += T(float64(subDt) * gEff)
+        else:
+          let wAmbK = solidRadAmbient(k)
+          if wAmbK > T(0):
+            bK -= subDt * sigmaSB * wAmbK * diffT4Factored(tK, tRadAmb)
+            dBase += subDt * T(4) * sigmaSB * wAmbK * tK * tK * tK
       c.thermSolidBaseDiag[k] = dBase
       c.thermSolidDiag[k] = dBase
       c.thermSolidB[k] = bK
@@ -4437,25 +4655,47 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
         let nA = int(e.nodeA); let nB = int(e.nodeB)
         let tA = if nA >= 0: c.thermSolidTStar[nA] else: e.tA
         let tB = if nB >= 0: c.thermSolidTStar[nB] else: e.tB
-        let flux = subDt * sigmaSB * e.wRad * diffT4Factored(tA, tB)
-        if nA >= 0 and nB >= 0:
-          let tMax = max(tA, tB)
-          let dtGr = subDt * T(4) * sigmaSB * e.wRad * tMax * tMax * tMax
-          c.thermRadEdgeDtG[ei] = dtGr
-          c.thermSolidDiag[nA] += dtGr; c.thermSolidDiag[nB] += dtGr
-          c.thermSolidB[nA] -= flux; c.thermSolidB[nB] += flux
-        elif nA >= 0:
-          let dtGr = subDt * T(4) * sigmaSB * e.wRad * tA * tA * tA
-          c.thermRadEdgeDtG[ei] = dtGr
-          c.thermSolidDiag[nA] += dtGr
-          c.thermSolidB[nA] -= flux
-        elif nB >= 0:
-          let dtGr = subDt * T(4) * sigmaSB * e.wRad * tB * tB * tB
-          c.thermRadEdgeDtG[ei] = dtGr
-          c.thermSolidDiag[nB] += dtGr
-          c.thermSolidB[nB] += flux
+        if hasWsgg:
+          var wBands: array[MaxWsggBands, float64]
+          for b in 0 .. c.radWsgg.nAbsBands: wBands[b] = float64(e.wBand[b])
+          let (gEff, flx) = evalWsggEdgeLinearization(
+            c.radWsgg, wBands, float64(tA), float64(tB), c.lastPicardNonMonoHits)
+          let dtGr = T(float64(subDt) * gEff)
+          let flux = T(float64(subDt) * flx)
+          if nA >= 0 and nB >= 0:
+            c.thermRadEdgeDtG[ei] = dtGr
+            c.thermSolidDiag[nA] += dtGr; c.thermSolidDiag[nB] += dtGr
+            c.thermSolidB[nA] -= flux; c.thermSolidB[nB] += flux
+          elif nA >= 0:
+            c.thermRadEdgeDtG[ei] = dtGr
+            c.thermSolidDiag[nA] += dtGr
+            c.thermSolidB[nA] -= flux
+          elif nB >= 0:
+            c.thermRadEdgeDtG[ei] = dtGr
+            c.thermSolidDiag[nB] += dtGr
+            c.thermSolidB[nB] += flux
+          else:
+            c.thermRadEdgeDtG[ei] = T(0)
         else:
-          c.thermRadEdgeDtG[ei] = T(0)
+          let flux = subDt * sigmaSB * e.wRad * diffT4Factored(tA, tB)
+          if nA >= 0 and nB >= 0:
+            let tMax = max(tA, tB)
+            let dtGr = subDt * T(4) * sigmaSB * e.wRad * tMax * tMax * tMax
+            c.thermRadEdgeDtG[ei] = dtGr
+            c.thermSolidDiag[nA] += dtGr; c.thermSolidDiag[nB] += dtGr
+            c.thermSolidB[nA] -= flux; c.thermSolidB[nB] += flux
+          elif nA >= 0:
+            let dtGr = subDt * T(4) * sigmaSB * e.wRad * tA * tA * tA
+            c.thermRadEdgeDtG[ei] = dtGr
+            c.thermSolidDiag[nA] += dtGr
+            c.thermSolidB[nA] -= flux
+          elif nB >= 0:
+            let dtGr = subDt * T(4) * sigmaSB * e.wRad * tB * tB * tB
+            c.thermRadEdgeDtG[ei] = dtGr
+            c.thermSolidDiag[nB] += dtGr
+            c.thermSolidB[nB] += flux
+          else:
+            c.thermRadEdgeDtG[ei] = T(0)
 
     if useContactEdges:
       for ei in 0 ..< c.solidThermalEdges.len:
@@ -4621,59 +4861,125 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
 
       if hasFluidRad and i < c.fluidRadOmega.len:
         let nNd = c.thermSolidKind.len
-        let tp4i = ti
-        for k in 0 ..< nNd:
-          let w = c.fluidRadWallW[i * nNd + k]
-          if w > T(0):
-            let ts = c.thermSolidTStar[k]
-            let flux = subDt * sigmaSB * w * diffT4Factored(ti, ts)
-            let tMax = max(ti, ts)
-            let dtGr = subDt * T(4) * sigmaSB * w * tMax * tMax * tMax
-            dAcc += dtGr
-            bAcc -= flux
-            c.thermSolidDiag[k] += dtGr
-            c.thermSolidB[k] += flux
-        if c.fluidRadDirW[i] > T(0):
-          let ti2 = ti * ti
-          let flux = subDt * sigmaSB * (c.fluidRadDirW[i] * ti2 * ti2 - c.fluidRadDirT4[i])
-          dAcc += subDt * T(4) * sigmaSB * c.fluidRadDirW[i] * ti * ti2
-          bAcc -= flux
-        if c.fluidRadAmbW[i] > T(0):
-          let w = c.fluidRadAmbW[i]
-          bAcc -= subDt * sigmaSB * w * diffT4Factored(ti, tRadAmb)
-          let tMax = max(ti, tRadAmb)
-          dAcc += subDt * T(4) * sigmaSB * w * tMax * tMax * tMax
         let zi = int(c.fluidRadZoneOf[i])
         let mz = max(1, c.fluidRadZones)
-        for j in 0 ..< nf:
-          if j == i: continue
-          let zj = int(c.fluidRadZoneOf[j])
-          if zi == zj: continue
-          let wgg = c.fluidRadGG[zi * mz + zj]
-          if wgg <= T(0): continue
-          let w = wgg * c.fluidRadOmega[i] * c.fluidRadOmega[j]
-          let tj = f.scratch.thermTStar[j]
-          let tMax = max(ti, tj)
-          dAcc += subDt * T(4) * sigmaSB * w * tMax * tMax * tMax
-          bAcc -= subDt * sigmaSB * w * diffT4Factored(ti, tj)
-      if hasP1Coupled:
-        let betaI = p1BetaOf(f, i)
-        for j in 0 ..< nf:
-          if j == i: continue
-          let diff = xi - f.pos[j]
-          let r2 = lengthSq(diff)
-          if r2 < h2 and r2 > T(1e-24):
-            let betaSum = betaI + p1BetaOf(f, j)
-            if betaSum <= T(0): continue
-            let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
-            let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
-            let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
-            let wDiffRaw = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
-            let wDiff = evalFluxLimitedP1Weight(wDiffRaw, vi, vj, coupledFluxLimOf(f, i, j))
+        if hasWsgg:
+          let nB = c.radWsgg.nAbsBands + 1
+          for k in 0 ..< nNd:
+            var wBands: array[MaxWsggBands, float64]
+            var anyW = false
+            let base = (i * nNd + k) * MaxWsggBands
+            for b in 0 ..< nB:
+              let v = float64(c.fluidRadWallBandW[base + b])
+              wBands[b] = v
+              if v > 0.0: anyW = true
+            if anyW:
+              let (gEff, flx) = evalWsggEdgeLinearization(
+                c.radWsgg, wBands, float64(ti), float64(c.thermSolidTStar[k]), c.lastPicardNonMonoHits)
+              let dtGr = T(float64(subDt) * gEff)
+              let flux = T(float64(subDt) * flx)
+              dAcc += dtGr; bAcc -= flux
+              c.thermSolidDiag[k] += dtGr; c.thermSolidB[k] += flux
+          block:
+            var wBands: array[MaxWsggBands, float64]
+            var anyA = false
+            let base = i * MaxWsggBands
+            for b in 0 ..< nB:
+              let v = float64(c.fluidRadAmbBandW[base + b])
+              wBands[b] = v
+              if v > 0.0: anyA = true
+            if anyA:
+              let (gEff, flx) = evalWsggEdgeLinearization(
+                c.radWsgg, wBands, float64(ti), float64(tRadAmb), c.lastPicardNonMonoHits)
+              dAcc += T(float64(subDt) * gEff)
+              bAcc -= T(float64(subDt) * flx)
+          for j in 0 ..< nf:
+            if j == i: continue
+            let zj = int(c.fluidRadZoneOf[j])
+            if zi == zj: continue
+            let omIJ = float64(c.fluidRadOmega[i]) * float64(c.fluidRadOmega[j])
+            var wBands: array[MaxWsggBands, float64]
+            var anyGG = false
+            for b in 0 ..< nB:
+              let v = float64(c.fluidRadGGBand[b * mz * mz + zi * mz + zj]) * omIJ
+              wBands[b] = v
+              if v > 0.0: anyGG = true
+            if anyGG:
+              let (gEff, flx) = evalWsggEdgeLinearization(
+                c.radWsgg, wBands, float64(ti), float64(f.scratch.thermTStar[j]), c.lastPicardNonMonoHits)
+              dAcc += T(float64(subDt) * gEff)
+              bAcc -= T(float64(subDt) * flx)
+        else:
+          for k in 0 ..< nNd:
+            let w = c.fluidRadWallW[i * nNd + k]
+            if w > T(0):
+              let ts = c.thermSolidTStar[k]
+              let flux = subDt * sigmaSB * w * diffT4Factored(ti, ts)
+              let tMax = max(ti, ts)
+              let dtGr = subDt * T(4) * sigmaSB * w * tMax * tMax * tMax
+              dAcc += dtGr
+              bAcc -= flux
+              c.thermSolidDiag[k] += dtGr
+              c.thermSolidB[k] += flux
+          if c.fluidRadDirW[i] > T(0):
+            let ti2 = ti * ti
+            let flux = subDt * sigmaSB * (c.fluidRadDirW[i] * ti2 * ti2 - c.fluidRadDirT4[i])
+            dAcc += subDt * T(4) * sigmaSB * c.fluidRadDirW[i] * ti * ti2
+            bAcc -= flux
+          if c.fluidRadAmbW[i] > T(0):
+            let w = c.fluidRadAmbW[i]
+            bAcc -= subDt * sigmaSB * w * diffT4Factored(ti, tRadAmb)
+            let tMax = max(ti, tRadAmb)
+            dAcc += subDt * T(4) * sigmaSB * w * tMax * tMax * tMax
+          for j in 0 ..< nf:
+            if j == i: continue
+            let zj = int(c.fluidRadZoneOf[j])
+            if zi == zj: continue
+            let wgg = c.fluidRadGG[zi * mz + zj]
+            if wgg <= T(0): continue
+            let w = wgg * c.fluidRadOmega[i] * c.fluidRadOmega[j]
             let tj = f.scratch.thermTStar[j]
             let tMax = max(ti, tj)
-            dAcc += subDt * T(4) * sigmaSB * wDiff * tMax * tMax * tMax
-            bAcc -= subDt * sigmaSB * wDiff * diffT4Factored(ti, tj)
+            dAcc += subDt * T(4) * sigmaSB * w * tMax * tMax * tMax
+            bAcc -= subDt * sigmaSB * w * diffT4Factored(ti, tj)
+      if hasP1Coupled:
+        if hasWsgg:
+          let (pWcI, sigTrI) = p1WsggParamsOf(c, f, i)
+          for j in 0 ..< nf:
+            if j == i: continue
+            let diff = xi - f.pos[j]
+            let r2 = lengthSq(diff)
+            if r2 < h2 and r2 > T(1e-24):
+              let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+              let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
+              let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
+              let (pWcJ, sigTrJ) = p1WsggParamsOf(c, f, j)
+              let wGeom = float64(vi * vj * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2))
+              let (gEff, flx) = evalWsggFluxLimitedP1Edge(
+                c.radWsgg, pWcI, pWcJ, sigTrI, sigTrJ,
+                float64(ti), float64(f.scratch.thermTStar[j]),
+                float64(vi), float64(vj), wGeom,
+                coupledFluxLimOf(f, i, j), c.lastPicardNonMonoHits)
+              dAcc += T(float64(subDt) * gEff)
+              bAcc -= T(float64(subDt) * flx)
+        else:
+          let betaI = p1BetaOf(f, i)
+          for j in 0 ..< nf:
+            if j == i: continue
+            let diff = xi - f.pos[j]
+            let r2 = lengthSq(diff)
+            if r2 < h2 and r2 > T(1e-24):
+              let betaSum = betaI + p1BetaOf(f, j)
+              if betaSum <= T(0): continue
+              let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+              let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
+              let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
+              let wDiffRaw = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+              let wDiff = evalFluxLimitedP1Weight(wDiffRaw, vi, vj, coupledFluxLimOf(f, i, j))
+              let tj = f.scratch.thermTStar[j]
+              let tMax = max(ti, tj)
+              dAcc += subDt * T(4) * sigmaSB * wDiff * tMax * tMax * tMax
+              bAcc -= subDt * sigmaSB * wDiff * diffT4Factored(ti, tj)
 
       f.scratch.thermDiag[i] = max(dAcc, T(1e-30))
       f.scratch.thermB[i] = bAcc
@@ -4863,50 +5169,115 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
         if hasFluidRad and i < c.fluidRadOmega.len:
           let ti = f.scratch.thermTStar[i]
           let nNd = c.thermSolidKind.len
-          for k in 0 ..< nNd:
-            let w = c.fluidRadWallW[i * nNd + k]
-            if w > T(0):
-              let ts = c.thermSolidTStar[k]
-              let tMax = max(ti, ts)
-              let dtGr = subDt * T(4) * sigmaSB * w * tMax * tMax * tMax
-              let fVal = dtGr * (ui - c.thermSolidP[k])
-              ax += fVal
-              c.thermSolidAp[k] -= fVal
-          if c.fluidRadDirW[i] > T(0):
-            ax += subDt * T(4) * sigmaSB * c.fluidRadDirW[i] * ti * ti * ti * ui
-          if c.fluidRadAmbW[i] > T(0):
-            let tMax = max(ti, tRadAmb)
-            ax += subDt * T(4) * sigmaSB * c.fluidRadAmbW[i] * tMax * tMax * tMax * ui
           let zi = int(c.fluidRadZoneOf[i])
           let mz = max(1, c.fluidRadZones)
-          for j in 0 ..< nf:
-            if j == i: continue
-            let zj = int(c.fluidRadZoneOf[j])
-            if zi == zj: continue
-            let wgg = c.fluidRadGG[zi * mz + zj]
-            if wgg <= T(0): continue
-            let w = wgg * c.fluidRadOmega[i] * c.fluidRadOmega[j]
-            let tj = f.scratch.thermTStar[j]
-            let tMax = max(ti, tj)
-            ax += subDt * T(4) * sigmaSB * w * tMax * tMax * tMax * (ui - f.scratch.thermP[j])
-        if hasP1Coupled:
-          let ti = f.scratch.thermTStar[i]
-          let betaI = p1BetaOf(f, i)
-          for j in 0 ..< nf:
-            if j == i: continue
-            let diff = xi - f.pos[j]
-            let r2 = lengthSq(diff)
-            if r2 < h2 and r2 > T(1e-24):
-              let betaSum = betaI + p1BetaOf(f, j)
-              if betaSum <= T(0): continue
-              let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
-              let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
-              let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
-              let wDiffRaw = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
-              let wDiff = evalFluxLimitedP1Weight(wDiffRaw, vi, vj, coupledFluxLimOf(f, i, j))
+          if hasWsgg:
+            let nB = c.radWsgg.nAbsBands + 1
+            var dummyHits = 0
+            for k in 0 ..< nNd:
+              var wBands: array[MaxWsggBands, float64]
+              var anyW = false
+              let base = (i * nNd + k) * MaxWsggBands
+              for b in 0 ..< nB:
+                let v = float64(c.fluidRadWallBandW[base + b])
+                wBands[b] = v
+                if v > 0.0: anyW = true
+              if anyW:
+                let (gEff, _) = evalWsggEdgeLinearization(
+                  c.radWsgg, wBands, float64(ti), float64(c.thermSolidTStar[k]), dummyHits)
+                let fVal = T(float64(subDt) * gEff) * (ui - c.thermSolidP[k])
+                ax += fVal
+                c.thermSolidAp[k] -= fVal
+            block:
+              var wBands: array[MaxWsggBands, float64]
+              var anyA = false
+              let base = i * MaxWsggBands
+              for b in 0 ..< nB:
+                let v = float64(c.fluidRadAmbBandW[base + b])
+                wBands[b] = v
+                if v > 0.0: anyA = true
+              if anyA:
+                let (gEff, _) = evalWsggEdgeLinearization(
+                  c.radWsgg, wBands, float64(ti), float64(tRadAmb), dummyHits)
+                ax += T(float64(subDt) * gEff) * ui
+            for j in 0 ..< nf:
+              if j == i: continue
+              let zj = int(c.fluidRadZoneOf[j])
+              if zi == zj: continue
+              let omIJ = float64(c.fluidRadOmega[i]) * float64(c.fluidRadOmega[j])
+              var wBands: array[MaxWsggBands, float64]
+              var anyGG = false
+              for b in 0 ..< nB:
+                let v = float64(c.fluidRadGGBand[b * mz * mz + zi * mz + zj]) * omIJ
+                wBands[b] = v
+                if v > 0.0: anyGG = true
+              if anyGG:
+                let (gEff, _) = evalWsggEdgeLinearization(
+                  c.radWsgg, wBands, float64(ti), float64(f.scratch.thermTStar[j]), dummyHits)
+                ax += T(float64(subDt) * gEff) * (ui - f.scratch.thermP[j])
+          else:
+            for k in 0 ..< nNd:
+              let w = c.fluidRadWallW[i * nNd + k]
+              if w > T(0):
+                let ts = c.thermSolidTStar[k]
+                let tMax = max(ti, ts)
+                let dtGr = subDt * T(4) * sigmaSB * w * tMax * tMax * tMax
+                let fVal = dtGr * (ui - c.thermSolidP[k])
+                ax += fVal
+                c.thermSolidAp[k] -= fVal
+            if c.fluidRadDirW[i] > T(0):
+              ax += subDt * T(4) * sigmaSB * c.fluidRadDirW[i] * ti * ti * ti * ui
+            if c.fluidRadAmbW[i] > T(0):
+              let tMax = max(ti, tRadAmb)
+              ax += subDt * T(4) * sigmaSB * c.fluidRadAmbW[i] * tMax * tMax * tMax * ui
+            for j in 0 ..< nf:
+              if j == i: continue
+              let zj = int(c.fluidRadZoneOf[j])
+              if zi == zj: continue
+              let wgg = c.fluidRadGG[zi * mz + zj]
+              if wgg <= T(0): continue
+              let w = wgg * c.fluidRadOmega[i] * c.fluidRadOmega[j]
               let tj = f.scratch.thermTStar[j]
               let tMax = max(ti, tj)
-              ax += subDt * T(4) * sigmaSB * wDiff * tMax * tMax * tMax * (ui - f.scratch.thermP[j])
+              ax += subDt * T(4) * sigmaSB * w * tMax * tMax * tMax * (ui - f.scratch.thermP[j])
+        if hasP1Coupled:
+          let ti = f.scratch.thermTStar[i]
+          if hasWsgg:
+            var dummyHits = 0
+            let (pWcI, sigTrI) = p1WsggParamsOf(c, f, i)
+            for j in 0 ..< nf:
+              if j == i: continue
+              let diff = xi - f.pos[j]
+              let r2 = lengthSq(diff)
+              if r2 < h2 and r2 > T(1e-24):
+                let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+                let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
+                let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
+                let (pWcJ, sigTrJ) = p1WsggParamsOf(c, f, j)
+                let wGeom = float64(vi * vj * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2))
+                let (gEff, _) = evalWsggFluxLimitedP1Edge(
+                  c.radWsgg, pWcI, pWcJ, sigTrI, sigTrJ,
+                  float64(ti), float64(f.scratch.thermTStar[j]),
+                  float64(vi), float64(vj), wGeom,
+                  coupledFluxLimOf(f, i, j), dummyHits)
+                ax += T(float64(subDt) * gEff) * (ui - f.scratch.thermP[j])
+          else:
+            let betaI = p1BetaOf(f, i)
+            for j in 0 ..< nf:
+              if j == i: continue
+              let diff = xi - f.pos[j]
+              let r2 = lengthSq(diff)
+              if r2 < h2 and r2 > T(1e-24):
+                let betaSum = betaI + p1BetaOf(f, j)
+                if betaSum <= T(0): continue
+                let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+                let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
+                let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
+                let wDiffRaw = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+                let wDiff = evalFluxLimitedP1Weight(wDiffRaw, vi, vj, coupledFluxLimOf(f, i, j))
+                let tj = f.scratch.thermTStar[j]
+                let tMax = max(ti, tj)
+                ax += subDt * T(4) * sigmaSB * wDiff * tMax * tMax * tMax * (ui - f.scratch.thermP[j])
 
         f.scratch.thermAp[i] = ax
 
@@ -5113,42 +5484,107 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
 
     if hasFluidRad and i < c.fluidRadOmega.len:
       let nNd = c.thermSolidKind.len
-      for k in 0 ..< nNd:
-        let w = c.fluidRadWallW[i * nNd + k]
-        if w > T(0):
-          let flux = subDt * sigmaSB * w * diffT4Factored(ti, c.thermSolidTStar[k])
-          qOut += flux
-          c.thermSolidB[k] += flux
-      if c.fluidRadDirW[i] > T(0):
-        let ti2 = ti * ti
-        qOut += subDt * sigmaSB * (c.fluidRadDirW[i] * ti2 * ti2 - c.fluidRadDirT4[i])
-      if c.fluidRadAmbW[i] > T(0):
-        qOut += subDt * sigmaSB * c.fluidRadAmbW[i] * diffT4Factored(ti, tRadAmb)
       let zi = int(c.fluidRadZoneOf[i])
       let mz = max(1, c.fluidRadZones)
-      for j in 0 ..< nf:
-        if j == i: continue
-        let zj = int(c.fluidRadZoneOf[j])
-        if zi == zj: continue
-        let wgg = c.fluidRadGG[zi * mz + zj]
-        if wgg <= T(0): continue
-        let w = wgg * c.fluidRadOmega[i] * c.fluidRadOmega[j]
-        qOut += subDt * sigmaSB * w * diffT4Factored(ti, f.scratch.thermTStar[j])
+      if hasWsgg:
+        let nB = c.radWsgg.nAbsBands + 1
+        var dummyHits = 0
+        for k in 0 ..< nNd:
+          var wBands: array[MaxWsggBands, float64]
+          var anyW = false
+          let base = (i * nNd + k) * MaxWsggBands
+          for b in 0 ..< nB:
+            let v = float64(c.fluidRadWallBandW[base + b])
+            wBands[b] = v
+            if v > 0.0: anyW = true
+          if anyW:
+            let (_, flx) = evalWsggEdgeLinearization(
+              c.radWsgg, wBands, float64(ti), float64(c.thermSolidTStar[k]), dummyHits)
+            let flux = T(float64(subDt) * flx)
+            qOut += flux
+            c.thermSolidB[k] += flux
+        block:
+          var wBands: array[MaxWsggBands, float64]
+          var anyA = false
+          let base = i * MaxWsggBands
+          for b in 0 ..< nB:
+            let v = float64(c.fluidRadAmbBandW[base + b])
+            wBands[b] = v
+            if v > 0.0: anyA = true
+          if anyA:
+            let (_, flx) = evalWsggEdgeLinearization(
+              c.radWsgg, wBands, float64(ti), float64(tRadAmb), dummyHits)
+            qOut += T(float64(subDt) * flx)
+        for j in 0 ..< nf:
+          if j == i: continue
+          let zj = int(c.fluidRadZoneOf[j])
+          if zi == zj: continue
+          let omIJ = float64(c.fluidRadOmega[i]) * float64(c.fluidRadOmega[j])
+          var wBands: array[MaxWsggBands, float64]
+          var anyGG = false
+          for b in 0 ..< nB:
+            let v = float64(c.fluidRadGGBand[b * mz * mz + zi * mz + zj]) * omIJ
+            wBands[b] = v
+            if v > 0.0: anyGG = true
+          if anyGG:
+            let (_, flx) = evalWsggEdgeLinearization(
+              c.radWsgg, wBands, float64(ti), float64(f.scratch.thermTStar[j]), dummyHits)
+            qOut += T(float64(subDt) * flx)
+      else:
+        for k in 0 ..< nNd:
+          let w = c.fluidRadWallW[i * nNd + k]
+          if w > T(0):
+            let flux = subDt * sigmaSB * w * diffT4Factored(ti, c.thermSolidTStar[k])
+            qOut += flux
+            c.thermSolidB[k] += flux
+        if c.fluidRadDirW[i] > T(0):
+          let ti2 = ti * ti
+          qOut += subDt * sigmaSB * (c.fluidRadDirW[i] * ti2 * ti2 - c.fluidRadDirT4[i])
+        if c.fluidRadAmbW[i] > T(0):
+          qOut += subDt * sigmaSB * c.fluidRadAmbW[i] * diffT4Factored(ti, tRadAmb)
+        for j in 0 ..< nf:
+          if j == i: continue
+          let zj = int(c.fluidRadZoneOf[j])
+          if zi == zj: continue
+          let wgg = c.fluidRadGG[zi * mz + zj]
+          if wgg <= T(0): continue
+          let w = wgg * c.fluidRadOmega[i] * c.fluidRadOmega[j]
+          qOut += subDt * sigmaSB * w * diffT4Factored(ti, f.scratch.thermTStar[j])
     if hasP1Coupled:
-      let betaI = p1BetaOf(f, i)
-      for j in 0 ..< nf:
-        if j == i: continue
-        let diff = xi - f.pos[j]
-        let r2 = lengthSq(diff)
-        if r2 < h2 and r2 > T(1e-24):
-          let betaSum = betaI + p1BetaOf(f, j)
-          if betaSum <= T(0): continue
-          let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
-          let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
-          let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
-          let wDiffRaw = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
-          let wDiff = evalFluxLimitedP1Weight(wDiffRaw, vi, vj, coupledFluxLimOf(f, i, j))
-          qOut += subDt * sigmaSB * wDiff * diffT4Factored(ti, f.scratch.thermTStar[j])
+      if hasWsgg:
+        var dummyHits = 0
+        let (pWcI, sigTrI) = p1WsggParamsOf(c, f, i)
+        for j in 0 ..< nf:
+          if j == i: continue
+          let diff = xi - f.pos[j]
+          let r2 = lengthSq(diff)
+          if r2 < h2 and r2 > T(1e-24):
+            let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+            let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
+            let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
+            let (pWcJ, sigTrJ) = p1WsggParamsOf(c, f, j)
+            let wGeom = float64(vi * vj * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2))
+            let (_, flx) = evalWsggFluxLimitedP1Edge(
+              c.radWsgg, pWcI, pWcJ, sigTrI, sigTrJ,
+              float64(ti), float64(f.scratch.thermTStar[j]),
+              float64(vi), float64(vj), wGeom,
+              coupledFluxLimOf(f, i, j), dummyHits)
+            qOut += T(float64(subDt) * flx)
+      else:
+        let betaI = p1BetaOf(f, i)
+        for j in 0 ..< nf:
+          if j == i: continue
+          let diff = xi - f.pos[j]
+          let r2 = lengthSq(diff)
+          if r2 < h2 and r2 > T(1e-24):
+            let betaSum = betaI + p1BetaOf(f, j)
+            if betaSum <= T(0): continue
+            let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
+            let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
+            let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
+            let wDiffRaw = vi * vj * (T(8.0/3.0) / betaSum) * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2)
+            let wDiff = evalFluxLimitedP1Weight(wDiffRaw, vi, vj, coupledFluxLimOf(f, i, j))
+            qOut += subDt * sigmaSB * wDiff * diffT4Factored(ti, f.scratch.thermTStar[j])
 
     f.scratch.thermB[i] = f.scratch.thermH0[i] - qOut / max(mi, T(1e-30))
 

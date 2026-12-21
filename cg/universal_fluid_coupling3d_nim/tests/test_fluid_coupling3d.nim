@@ -289,3 +289,22 @@ suite "v1.8.0 Frictional Heating Partitioning & Coupled Implicit Thermal Step":
     dirty = false
     check not rasterizeFcFluidVaporToVoxelGrid(vg, pts, @[0.005], 120.0, 0.5, 2.0, dirty)
     check not dirty
+
+
+suite "v1.13.0 Multi-Band WSGGM Positive-Majorant PCG":
+  test "Positive-Majorant non-monotone band stays SPD and conserves antisymmetric flux":
+    var hits = 0
+    # Synthetic non-monotone band where aA[3] < aB[3] enough to make dE < 0 for tA > tB
+    let wB = [0.0, 0.0, 0.0, 1.0, 0.0]
+    let aA = [0.9, 0.0, 0.0, 0.05, 0.0]
+    let aB = [0.8, 0.0, 0.0, 0.15, 0.0]
+    let aM = [0.85, 0.0, 0.0, 0.10, 0.0]
+    let daM = [0.0, 0.0, 0.0, -0.002, 0.0]
+    let (gEff, flx) = evalFcMultiBandRadEdgeMajorant(wB, aA, aB, aM, daM, 4, 2390.0, 2340.0, 5.670374419e-8, hits)
+    check hits == 1
+    check gEff > 0.0
+    var diag = [100.0, 100.0]
+    var rhs = [0.0, 0.0]
+    assembleFcMultiBandRadEdgePcg(diag, rhs, 0, 1, 0.1, gEff, flx)
+    check diag[0] > 100.0 and diag[1] > 100.0
+    check abs(rhs[0] + rhs[1]) < 1e-12

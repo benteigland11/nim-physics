@@ -11,3 +11,6 @@ var enc = initDynamicViewFactorEnclosure(patches, closedEnclosure = false, raysP
 discard enc.refreshEnclosure()
 let fMat = enc.viewFactorMatrix()
 echo &"Parallel 1x1 plates at sep=1m: F12={fMat[1]:.5f}, W12={enc.wMat[1]:.5f}"
+
+let reflDir = reflectSpecularDir(vfVec3(0.0, 0.0, -1.0), vfVec3(0.0, 0.0, 1.0))
+echo "Specular reflected z=" & $reflDir.z

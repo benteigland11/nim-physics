@@ -70,3 +70,7 @@ echo &"Dynamic wetting cos(theta_d)={cAdv:.4f}, CMY G_c(50 N)={gCmy:.4f} W/K"
 let boilDemo = waterAtmNukiyamaBoiling[float64](0.25)
 let (qBoilDemo, hMajDemo, regDemo) = evalNukiyamaFluxAndMajorant(boilDemo, 420.0)
 echo &"v1.10.0 Nukiyama @ 420 K: regime={regDemo}, q={qBoilDemo/1e3:.2f} kW/m^2, h_maj={hMajDemo:.1f} W/(m^2 K)"
+
+let wsggEx = initWsggPreset[float64](wpkSmithRatio2, 0.3)
+let deEx = evalDeltaEddington(0.4, 2.5, 0.8)
+echo "WSGGM eps(1500K, 0.3)=" & $evalWsggTotalEmissivity(wsggEx, 1500.0, 0.3) & " betaTr=" & $deEx.betaTr

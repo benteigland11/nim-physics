@@ -394,3 +394,31 @@ suite "v1.6.0 Anisotropic Porous Media, Deformable K(J) & Frictional Heating":
     let vo = VaporOpticalDef[float64](enabled: true, kappaLiquid: 120.0, kappaVapor: 0.5, betaLiquid: 200.0, betaVapor: 0.5, kappaDirtyEps: 2.0, enableFluxLimiter: true)
     check abs(evalVaporOpticalKappa(vo, 0.5) - 60.25) < 1e-12
     check evalFluxLimitedP1Weight(0.05, 8e-6, 8e-6, true) <= pow(8e-6, 2.0 / 3.0) + 1e-12
+
+  test "Slice 30: WSGGM Smith 1982 presets, Delta-Eddington, Weighted Sinkhorn & Specular Hottel-Gebhart":
+    for kind in [wpkSmithCO2, wpkSmithH2ODilute, wpkSmithH2O1Atm, wpkSmithRatio1, wpkSmithRatio2]:
+      let m = initWsggPreset[float64](kind, 0.3)
+      let a = evalWsggWeights(m, 1500.0)
+      check abs(a[0] + a[1] + a[2] + a[3] - 1.0) <= 1e-15
+      check evalWsggTotalEmissivity(m, 1500.0, 0.5) > 0.0
+    let mInterp = initWsggSmithInterpolated[float64](0.2, 0.2)
+    let mRef = initWsggPreset[float64](wpkSmithRatio1, 0.4)
+    check abs(mInterp.kBand[1] - mRef.kBand[1]) < 1e-14
+    let de = evalDeltaEddington(0.4, 2.5, 0.8)
+    check abs((de.kappaA + (1.0 - de.gStar) * de.sigmaStar) - de.betaTr) < 1e-15
+    var hits = 0
+    let mH2O = initWsggPreset[float64](wpkSmithH2O1Atm, 0.3)
+    let (gEff, flx) = evalWsggEdgeLinearization(mH2O, [0.0, 0.0, 0.0, 1.0, 0.0], 2390.0, 2340.0, hits)
+    check hits > 0 and gEff >= 0.0 and flx != 0.0
+    var sc: HottelZoneScratch
+    var symSs, outW, outWa, outSG, outGG, outGA, outSelf: seq[float64]
+    let areas = [1.0, 1.0, 1.0]
+    let eps = [0.7, 0.6, 0.0]
+    let rhoS = [0.2, 0.1, 1.0]
+    let rawSs = [0.2, 0.9, 0.5, 0.9, 0.2, 0.5, 0.5, 0.5, 0.0]
+    let remR = [0.1, 0.1, 0.0]
+    let proj = projectSpecularWeightedSinkhornZeroAlloc(areas, rhoS, rawSs, remR, 3, true, symSs, sc)
+    check proj.maxWeightedClosureErr < 1e-12
+    check buildSpecularHottelExchangeZeroAlloc(areas, eps, rhoS, symSs, [0.1, 0.1, 0.0], [0.0, 0.0, 0.0], 3, 1,
+      outW, outWa, outSG, outGG, outGA, outSelf, sc)
+    check outW[2] == 0.0 and outSelf[2] == 0.0

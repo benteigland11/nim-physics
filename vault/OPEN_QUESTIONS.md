@@ -1,5 +1,16 @@
 # Open Research Questions
 
+## Done: Cycle 119 (Slot 3) — Build Slice 30 (WSGGM Non-Gray Radiation, Anisotropic Scattering & Specular–Diffuse Enclosures)
+
+Implemented and verified in `120-slice30-build-results.md` (`tests/test_slice30.nim`, 31/31 `nimble test` suites passing, `(0, 0)` steady-state allocs, bitwise-exact `S==T1==T4==T8==ARC==ORC==SSE2==AVX2`, Cartograph widgets `universal-rheology3d-nim` v1.11.0, `universal-view-factor3d-nim` v1.2.0, `universal-fluid-coupling3d-nim` v1.13.0 checked in).
+
+## Open: Cycles 120–123 (Build Slice 31 Candidates)
+
+1. **Multi-Species Gas–Vapor Mixture & Pressure-Driven Cavitation (Rayleigh–Plesset):** Non-condensable gas partial-pressure condensation suppression + cavitation bubble growth/collapse around rigid/articulated hydrofoils.
+2. **Soot & Particle-Cloud Spectral Coupling (WSGGM + Soot $f_v$):** Luminous flame absorption $\kappa_{\text{soot}} = C_0 f_v T$ coupled with Smith (1982) WSGGM bands.
+3. **Rough-Specular (Microfacet) Radiative Enclosures:** Generalizing mirror+Lambertian split to lobe-weighted rough metallic reflectors with reciprocity-preserving Weighted Sinkhorn–Knopp.
+
+
 Prioritized queue mapped onto the hourly 3:1 loop (`slot = cycle mod 4`; slots 0–2 research, slot 3 build).
 
 ## Done: Cycle 1 (Slot 1) — Symplectic integrators & rotational kinematics

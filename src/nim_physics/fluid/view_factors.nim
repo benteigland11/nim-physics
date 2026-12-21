@@ -46,6 +46,7 @@ type
     lastArea*: T
     vertIdx*: array[3, int32]  ## [-1, -1, -1] unless bound to SoftBody vertices
     active*: bool              ## false when area <= MinActiveRadiativePatchArea
+    specularReflectivity*: T  ## Slice 30: mirror reflectivity rho_s in [0, 1 - eps]
 
   DynamicRadiativeEnclosure*[T: SomeFloat] = object
     patches*: seq[RadiativePatch[T]]
@@ -68,6 +69,14 @@ type
     teleErrBuf*: seq[float64]
     hottelScratch*: HottelZoneScratch
     maxTelescopingErr*: float64
+    # Slice 30: WSGGM multi-band & specular-diffuse reflection (allocated only when active)
+    wsgg*: WsggModel[T]
+    specularWeightCut*: float64 = 1e-13
+    maxSpecularBounces*: int = 10000
+    wMatBands*, wAmbBands*, outSGBands*, outGGBands*, outGABands*, selfAbsBands*: seq[T]
+    # Internal zero-alloc work buffers for specular/multi-band path
+    rhoSBuf*, rawSsBands*, rawSgBands*, rawScatBands*, rawSaBands*, remRBuf*, saPlusScatBuf*: seq[T]
+    symSsBand*, bandW*, bandWa*, bandSG*, bandGG*, bandGA*, bandSelf*: seq[T]
 
   VoxelMediaGrid*[T: SomeFloat] = object
     nx*, ny*, nz*, mZones*: int
@@ -78,6 +87,7 @@ type
     alphaSumBuf*: seq[T]
     prevKappaBuf*: seq[T]
     prevKappaValid*: bool
+    sigmaScat*: seq[T]  ## Slice 30: transport scattering sigma_s*(1-g) (1/m); empty means 0
 
 # Roberts (2018) R4 Kronecker lattice constants: phi_4^5 = phi_4 + 1
 const
@@ -367,6 +377,8 @@ proc initDynamicRadiativeEnclosure*[T: SomeFloat](
   result.rotEps = rotEps
   result.areaEps = T(1e-2)
   result.mZones = 1
+  result.specularWeightCut = 1e-13
+  result.maxSpecularBounces = 10000
   result.bvh = initDynamicBvh[T](max(16, n * 2), fatMargin = T(1e-3))
   for i in 0 ..< n:
     if result.patches[i].area <= T(0):
@@ -535,6 +547,300 @@ func enclosureHasTriangles*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bo
     if p.kind == rpkTriangle: return true
   false
 
+func enclosureHasSpecular*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bool {.inline.} =
+  ## Slice 30: true if any patch has non-zero specular reflectivity rho_s.
+  for p in enc.patches:
+    if p.specularReflectivity > T(0): return true
+  false
+
+func enclosureIsMultiBand*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bool {.inline.} =
+  ## Slice 30: true if WSGGM multi-band spectral model is active (nAbsBands > 0).
+  enc.wsgg.nAbsBands > 0
+
+func patchHitNormal[T: SomeFloat](p: RadiativePatch[T]; hitPt: Vec3[T]): Vec3[T] {.inline.} =
+  case p.kind
+  of rpkQuad, rpkDisc:
+    normalize(rotate(p.worldXform.rotation, vec3(T(0), T(0), T(1))))
+  of rpkTriangle:
+    p.nrm
+  of rpkSphere:
+    let d = normalize(hitPt - p.worldXform.translation)
+    if p.inwardFacing: -d else: d
+
+proc ddaAccumulateRayMultiBandScatter*[T: SomeFloat](
+  g: VoxelMediaGrid[T];
+  orig, dir: Vec3[T];
+  tMax: T;
+  kBands: array[MaxWsggBands, float64];
+  nAbsBands: int;
+  bandTrans: var array[MaxWsggBands, float64];
+  bandZoneAbs: var array[MaxWsggBands, array[MaxParticipatingZones, float64]];
+  bandScat: var array[MaxWsggBands, float64];
+) {.inline.} =
+  ## Slice 30: Zero-alloc single-pass 3D Amanatides-Woo DDA across all J+1 bands with exact
+  ## absorption vs out-scattering split. Updates bandTrans in-place (for chained specular segments),
+  ## deposits kappa_a/kappa_e * segExt into bandZoneAbs[b][z], and sigma_tr/kappa_e * segExt into bandScat[b].
+  let nB = max(1, nAbsBands + 1)
+  if g.nx <= 0 or g.ny <= 0 or g.nz <= 0 or tMax <= T(0): return
+  var tEnter = 0.0
+  var tExit = float64(tMax)
+  template slabAxis(o, d, bMn, bMx: float64) =
+    if abs(d) < 1e-15:
+      if o < bMn or o > bMx: return
+    else:
+      let invD = 1.0 / d
+      var t0 = (bMn - o) * invD
+      var t1 = (bMx - o) * invD
+      if t0 > t1: swap(t0, t1)
+      if t0 > tEnter: tEnter = t0
+      if t1 < tExit: tExit = t1
+      if tEnter >= tExit: return
+  slabAxis(float64(orig.x), float64(dir.x), float64(g.bMin.x), float64(g.bMax.x))
+  slabAxis(float64(orig.y), float64(dir.y), float64(g.bMin.y), float64(g.bMax.y))
+  slabAxis(float64(orig.z), float64(dir.z), float64(g.bMin.z), float64(g.bMax.z))
+  if tExit <= tEnter: return
+
+  let epsStart = tEnter + 1e-9 * max(1.0, tExit - tEnter)
+  let p0x = float64(orig.x) + epsStart * float64(dir.x)
+  let p0y = float64(orig.y) + epsStart * float64(dir.y)
+  let p0z = float64(orig.z) + epsStart * float64(dir.z)
+  var ix = clamp(int(floor((p0x - float64(g.bMin.x)) * float64(g.invCell.x))), 0, g.nx - 1)
+  var iy = clamp(int(floor((p0y - float64(g.bMin.y)) * float64(g.invCell.y))), 0, g.ny - 1)
+  var iz = clamp(int(floor((p0z - float64(g.bMin.z)) * float64(g.invCell.z))), 0, g.nz - 1)
+  let dx = float64(dir.x); let dy = float64(dir.y); let dz = float64(dir.z)
+  let cellX = 1.0 / float64(g.invCell.x)
+  let cellY = 1.0 / float64(g.invCell.y)
+  let cellZ = 1.0 / float64(g.invCell.z)
+  let stepX = if dx > 0.0: 1 elif dx < 0.0: -1 else: 0
+  let stepY = if dy > 0.0: 1 elif dy < 0.0: -1 else: 0
+  let stepZ = if dz > 0.0: 1 elif dz < 0.0: -1 else: 0
+  var tMaxX = if stepX != 0: ((float64(g.bMin.x) + float64(ix + (if stepX > 0: 1 else: 0)) * cellX) - float64(orig.x)) / dx else: Inf
+  var tMaxY = if stepY != 0: ((float64(g.bMin.y) + float64(iy + (if stepY > 0: 1 else: 0)) * cellY) - float64(orig.y)) / dy else: Inf
+  var tMaxZ = if stepZ != 0: ((float64(g.bMin.z) + float64(iz + (if stepZ > 0: 1 else: 0)) * cellZ) - float64(orig.z)) / dz else: Inf
+  let tDeltaX = if stepX != 0: abs(cellX / dx) else: Inf
+  let tDeltaY = if stepY != 0: abs(cellY / dy) else: Inf
+  let tDeltaZ = if stepZ != 0: abs(cellZ / dz) else: Inf
+  let nCells = g.nx * g.ny * g.nz
+  let hasScat = g.sigmaScat.len >= nCells
+  var tCur = tEnter
+  let maxSteps = g.nx + g.ny + g.nz + 8
+  for _ in 0 ..< maxSteps:
+    let tNext = min(tExit, min(tMaxX, min(tMaxY, tMaxZ)))
+    let ds = tNext - tCur
+    if ds > 0.0:
+      let cIdx = (iz * g.ny + iy) * g.nx + ix
+      let pWc = max(0.0, float64(g.kappa[cIdx]))
+      let sigTr = if hasScat: max(0.0, float64(g.sigmaScat[cIdx])) else: 0.0
+      if pWc > 0.0 or sigTr > 0.0:
+        let z = clamp(int(g.zoneId[cIdx]), 0, MaxParticipatingZones - 1)
+        for b in 0 ..< nB:
+          let tr = bandTrans[b]
+          if tr <= 0.0: continue
+          let ka = kBands[b] * pWc
+          let ke = ka + sigTr
+          if ke <= 0.0: continue
+          let aSeg = absorptanceSafe(ke * ds)
+          let segExt = tr * aSeg
+          bandTrans[b] = max(0.0, tr - segExt)
+          if sigTr <= 0.0:
+            bandZoneAbs[b][z] += segExt
+          elif ka <= 0.0:
+            bandScat[b] += segExt
+          else:
+            let fracAbs = ka / ke
+            bandZoneAbs[b][z] += segExt * fracAbs
+            bandScat[b] += segExt * (1.0 - fracAbs)
+    tCur = tNext
+    if tCur >= tExit - 1e-12: break
+    if tMaxX <= tMaxY and tMaxX <= tMaxZ:
+      ix += stepX; tMaxX += tDeltaX
+      if ix < 0 or ix >= g.nx: break
+    elif tMaxY <= tMaxZ:
+      iy += stepY; tMaxY += tDeltaY
+      if iy < 0 or iy >= g.ny: break
+    else:
+      iz += stepZ; tMaxZ += tDeltaZ
+      if iz < 0 or iz >= g.nz: break
+
+type
+  VfSpecTraceTaskCtx[T: SomeFloat] = object
+    enc: ptr DynamicRadiativeEnclosure[T]
+    n: int
+    nRays: int
+    invN: float64
+    epsOrg: T
+    tMax: T
+    skipInactive: bool
+    nAbsBands: int
+    mZones: int
+    kBands: array[MaxWsggBands, float64]
+    uniformPwc: float64
+    weightCut: float64
+    maxBounces: int
+    teleErr: ptr UncheckedArray[float64]
+
+proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: pointer) {.nimcall, gcsafe.} =
+  let tc = cast[ptr VfSpecTraceTaskCtx[T]](ctxPtr)
+  let enc = tc.enc
+  let n = tc.n
+  let m = tc.mZones
+  let nB = tc.nAbsBands + 1
+  let nRays = tc.nRays
+  let invN = tc.invN
+  let epsOrg = tc.epsOrg
+  let tMax = tc.tMax
+  let patchesPtr = cast[ptr UncheckedArray[RadiativePatch[T]]](addr enc[].patches[0])
+
+  for i in startIdx ..< endIdx:
+    let pi = enc[].patches[i]
+    if tc.skipInactive and not pi.active:
+      continue
+    let ai = float64(pi.area)
+    if ai <= MinActiveRadiativePatchArea:
+      continue
+    let wRay = ai * invN
+    var rng = uint64(i + 1) * 0x9e3779b97f4a7c15'u64 xor 0xbf58476d1ce4e5b9'u64
+    var shSeed =
+      if enc[].sampler == qskHalton4D:
+        uint64(i + 1) * 0x9e3779b97f4a7c15'u64
+      else:
+        uint64(i + 1) * 0x517cc1b727220a95'u64
+    let sh0 = vfU64ToUnit(vfSplitMix64(shSeed))
+    let sh1 = vfU64ToUnit(vfSplitMix64(shSeed))
+    let sh2 = vfU64ToUnit(vfSplitMix64(shSeed))
+    let sh3 = vfU64ToUnit(vfSplitMix64(shSeed))
+    var locTele = 0.0
+
+    for r in 0 ..< nRays:
+      var u0, u1, u2, u3: float64
+      case enc[].sampler
+      of qskPrng:
+        u0 = vfU64ToUnit(vfSplitMix64(rng))
+        u1 = vfU64ToUnit(vfSplitMix64(rng))
+        u2 = vfU64ToUnit(vfSplitMix64(rng))
+        u3 = vfU64ToUnit(vfSplitMix64(rng))
+      of qskHalton4D:
+        let k = r + 1
+        u0 = vfFrac1(vfRadicalInverse(k, 2) + sh0)
+        u1 = vfFrac1(vfRadicalInverse(k, 3) + sh1)
+        u2 = vfFrac1(vfRadicalInverse(k, 5) + sh2)
+        u3 = vfFrac1(vfRadicalInverse(k, 7) + sh3)
+      of qskRobertsR4:
+        let kf = float64(r + 1)
+        u0 = vfFrac1(sh0 + kf * R4Alpha0)
+        u1 = vfFrac1(sh1 + kf * R4Alpha1)
+        u2 = vfFrac1(sh2 + kf * R4Alpha2)
+        u3 = vfFrac1(sh3 + kf * R4Alpha3)
+
+      var orig, nrm: Vec3[T]
+      case pi.kind
+      of rpkQuad:
+        let lx = T((2.0 * u0 - 1.0) * float64(pi.hx))
+        let ly = T((2.0 * u1 - 1.0) * float64(pi.hy))
+        orig = pi.worldXform.translation + rotate(pi.worldXform.rotation, vec3(lx, ly, T(0)))
+        nrm = normalize(rotate(pi.worldXform.rotation, vec3(T(0), T(0), T(1))))
+      of rpkDisc:
+        let rd = sqrt(max(0.0, u0)) * float64(pi.radius)
+        let phi = 2.0 * PI * u1
+        let lx = T(rd * cos(phi))
+        let ly = T(rd * sin(phi))
+        orig = pi.worldXform.translation + rotate(pi.worldXform.rotation, vec3(lx, ly, T(0)))
+        nrm = normalize(rotate(pi.worldXform.rotation, vec3(T(0), T(0), T(1))))
+      of rpkSphere:
+        let z = 1.0 - 2.0 * u0
+        let rr = sqrt(max(0.0, 1.0 - z * z))
+        let phi = 2.0 * PI * u1
+        let dUnit = vec3(T(rr * cos(phi)), T(rr * sin(phi)), T(z))
+        orig = pi.worldXform.translation + dUnit * pi.radius
+        nrm = if pi.inwardFacing: -dUnit else: dUnit
+      of rpkTriangle:
+        let (b0, b1, b2) = sampleTriBary[T](u0, u1, enc[].sampler)
+        orig = pi.v0 * T(b0) + pi.v1 * T(b1) + pi.v2 * T(b2)
+        nrm = pi.nrm
+
+      let rad = sqrt(max(0.0, u2))
+      let ang = 2.0 * PI * u3
+      let (t1, t2) = vfBuildOnb(nrm)
+      var curDir = normalize(t1 * T(rad * cos(ang)) + t2 * T(rad * sin(ang)) + nrm * T(sqrt(max(0.0, 1.0 - u2))))
+      var curOrig = orig + nrm * epsOrg
+      var curSelfIdx = int32(i)
+      var curSelfCanHit = pi.kind == rpkSphere and pi.inwardFacing
+
+      var bandTrans: array[MaxWsggBands, float64]
+      var bandZoneAbs: array[MaxWsggBands, array[MaxParticipatingZones, float64]]
+      var bandScat: array[MaxWsggBands, float64]
+      var bandSurfTerm: array[MaxWsggBands, float64]
+      var bandAmb: array[MaxWsggBands, float64]
+      for b in 0 ..< nB: bandTrans[b] = 1.0
+
+      for bounce in 0 ..< tc.maxBounces:
+        var maxW = 0.0
+        for b in 0 ..< nB:
+          if bandTrans[b] > maxW: maxW = bandTrans[b]
+        if maxW <= tc.weightCut: break
+
+        var hitCtx = VfPatchHitCtx[T](
+          patches: patchesPtr,
+          orig: curOrig,
+          dir: curDir,
+          selfIdx: curSelfIdx,
+          selfCanHit: curSelfCanHit,
+          bestHit: -1'i32,
+          bestT: tMax,
+        )
+        raycastNoAlloc(enc[].bvh, curOrig, curDir, tMax, vfPatchHitCb[T], addr hitCtx)
+        let segT = if hitCtx.bestHit >= 0'i32: hitCtx.bestT else: tMax
+        if enc[].voxelGrid != nil:
+          ddaAccumulateRayMultiBandScatter(
+            enc[].voxelGrid[], curOrig, curDir, segT,
+            tc.kBands, tc.nAbsBands, bandTrans, bandZoneAbs, bandScat
+          )
+        elif tc.uniformPwc > 0.0 and hitCtx.bestHit >= 0'i32:
+          for b in 0 ..< nB:
+            let tr = bandTrans[b]
+            if tr <= 0.0: continue
+            let ka = tc.kBands[b] * tc.uniformPwc
+            if ka <= 0.0: continue
+            let segAbs = tr * absorptanceSafe(ka * float64(segT))
+            bandTrans[b] = max(0.0, tr - segAbs)
+            bandZoneAbs[b][0] += segAbs
+
+        if hitCtx.bestHit < 0'i32:
+          for b in 0 ..< nB:
+            bandAmb[b] += bandTrans[b]
+            bandTrans[b] = 0.0
+          break
+
+        let j = int(hitCtx.bestHit)
+        let rsJ = clamp(float64(enc[].patches[j].specularReflectivity), 0.0, 1.0)
+        let cJ = max(0.0, 1.0 - rsJ)
+        for b in 0 ..< nB:
+          let tr = bandTrans[b]
+          if tr > 0.0:
+            enc[].rawSsBands[b * n * n + i * n + j] += T(wRay * tr)
+            bandSurfTerm[b] += cJ * tr
+            bandTrans[b] = tr * rsJ
+        if rsJ <= 0.0: break
+
+        let hitPt = curOrig + curDir * hitCtx.bestT
+        let nrmJ = patchHitNormal(enc[].patches[j], hitPt)
+        curDir = normalize(curDir - nrmJ * (T(2) * dot(curDir, nrmJ)))
+        curOrig = hitPt + nrmJ * epsOrg
+        curSelfIdx = hitCtx.bestHit
+        curSelfCanHit = enc[].patches[j].kind == rpkSphere and enc[].patches[j].inwardFacing
+
+      for b in 0 ..< nB:
+        var zSum = 0.0
+        for z in 0 ..< m:
+          enc[].rawSgBands[b * n * m + i * m + z] += T(wRay * bandZoneAbs[b][z])
+          zSum += bandZoneAbs[b][z]
+        enc[].rawScatBands[b * n + i] += T(wRay * bandScat[b])
+        enc[].rawSaBands[b * n + i] += T(wRay * bandAmb[b])
+        let tele = abs(bandSurfTerm[b] + zSum + bandScat[b] + bandAmb[b] + bandTrans[b] - 1.0)
+        if tele > locTele: locTele = tele
+    if tc.teleErr != nil:
+      tc.teleErr[i] = locTele
+
 proc vfTracePatchRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: pointer) {.nimcall, gcsafe.} =
   let tc = cast[ptr VfTraceTaskCtx[T]](ctxPtr)
   let enc = tc.enc
@@ -674,7 +980,10 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
   let posEps2 = enc.posEps * enc.posEps
   let participating = enclosureParticipating(enc)
   let hasTris = enclosureHasTriangles(enc)
-  if not hasTris and not participating:
+  let isMultiBand = enclosureIsMultiBand(enc)
+  let hasSpec = enclosureHasSpecular(enc)
+  let useSlice30 = isMultiBand or hasSpec
+  if not hasTris and not participating and not useSlice30:
     # Slice 27 vacuum pose-dirty path (bit-identical)
     for i in 0 ..< n:
       let dp = lengthSq(enc.patches[i].worldXform.translation - enc.patches[i].lastXform.translation)
@@ -702,7 +1011,7 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
   if not dirty:
     inc enc.cacheHitCount
     return false
-  if hasTris or participating:
+  if hasTris or participating or useSlice30:
     # Refresh fires: update BVH proxies and cached geometry for ALL patches
     for i in 0 ..< n:
       let disp = enc.patches[i].worldXform.translation - enc.patches[i].lastXform.translation
@@ -726,6 +1035,134 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
     enc.rawF[k] = T(0)
 
   let nRays = max(1, enc.raysPerPatch)
+  if useSlice30:
+    let nAbs = if isMultiBand: enc.wsgg.nAbsBands else: 0
+    let nB = nAbs + 1
+    let mz = if participating or isMultiBand: min(MaxParticipatingZones, max(1, enc.mZones)) else: 1
+    if enc.rhoSBuf.len < n: enc.rhoSBuf.setLen(n)
+    if enc.rawSsBands.len < nB * n * n: enc.rawSsBands.setLen(nB * n * n)
+    if enc.rawSgBands.len < nB * n * mz: enc.rawSgBands.setLen(nB * n * mz)
+    if enc.rawScatBands.len < nB * n: enc.rawScatBands.setLen(nB * n)
+    if enc.rawSaBands.len < nB * n: enc.rawSaBands.setLen(nB * n)
+    if enc.remRBuf.len < n: enc.remRBuf.setLen(n)
+    if enc.saPlusScatBuf.len < n: enc.saPlusScatBuf.setLen(n)
+    if enc.symSsBand.len < n * n: enc.symSsBand.setLen(n * n)
+    if enc.bandW.len < n * n: enc.bandW.setLen(n * n)
+    if enc.bandWa.len < n: enc.bandWa.setLen(n)
+    if enc.bandSG.len < n * mz: enc.bandSG.setLen(n * mz)
+    if enc.bandGG.len < mz * mz: enc.bandGG.setLen(mz * mz)
+    if enc.bandGA.len < mz: enc.bandGA.setLen(mz)
+    if enc.bandSelf.len < n: enc.bandSelf.setLen(n)
+    if enc.wMatBands.len < nB * n * n: enc.wMatBands.setLen(nB * n * n)
+    if enc.wAmbBands.len < nB * n: enc.wAmbBands.setLen(nB * n)
+    if enc.outSGBands.len < nB * n * mz: enc.outSGBands.setLen(nB * n * mz)
+    if enc.outGGBands.len < nB * mz * mz: enc.outGGBands.setLen(nB * mz * mz)
+    if enc.outGABands.len < nB * mz: enc.outGABands.setLen(nB * mz)
+    if enc.selfAbsBands.len < nB * n: enc.selfAbsBands.setLen(nB * n)
+    if enc.teleErrBuf.len < n: enc.teleErrBuf.setLen(n)
+    for k in 0 ..< nB * n * n: enc.rawSsBands[k] = T(0)
+    for k in 0 ..< nB * n * mz: enc.rawSgBands[k] = T(0)
+    for k in 0 ..< nB * n:
+      enc.rawScatBands[k] = T(0)
+      enc.rawSaBands[k] = T(0)
+    for i in 0 ..< n:
+      enc.teleErrBuf[i] = 0.0
+      if hasTris and enc.patches[i].kind != rpkTriangle:
+        enc.patches[i].active = float64(enc.patches[i].area) > MinActiveRadiativePatchArea
+    var kBands: array[MaxWsggBands, float64]
+    if isMultiBand:
+      for b in 0 ..< nB: kBands[b] = float64(enc.wsgg.kBand[b])
+    else:
+      kBands[0] = 1.0
+    let uniPwc =
+      if enc.voxelGrid != nil: 0.0
+      elif isMultiBand:
+        if enc.mediaKappa > T(0): float64(enc.mediaKappa) else: float64(enc.wsgg.pWcDefault)
+      else:
+        float64(enc.mediaKappa)
+    var sCtx = VfSpecTraceTaskCtx[T](
+      enc: addr enc,
+      n: n,
+      nRays: nRays,
+      invN: 1.0 / float64(nRays),
+      epsOrg: when T is float32: T(1e-4) else: T(1e-7),
+      tMax: T(1e6),
+      skipInactive: hasTris,
+      nAbsBands: nAbs,
+      mZones: mz,
+      kBands: kBands,
+      uniformPwc: uniPwc,
+      weightCut: if enc.specularWeightCut > 0.0: enc.specularWeightCut else: 1e-13,
+      maxBounces: if enc.maxSpecularBounces > 0: enc.maxSpecularBounces else: 10000,
+      teleErr: cast[ptr UncheckedArray[float64]](addr enc.teleErrBuf[0]),
+    )
+    if pool != nil and pool[].threadCount() > 1 and n > 1:
+      pool[].parallelFor(n, 1, vfTraceSpecMultiBandRange[T], addr sCtx)
+    else:
+      vfTraceSpecMultiBandRange[T](0, n, addr sCtx)
+
+    enc.maxTelescopingErr = 0.0
+    for i in 0 ..< n:
+      enc.areasBuf[i] = enc.patches[i].area
+      enc.epsBuf[i] = enc.patches[i].emissivity
+      enc.rhoSBuf[i] = enc.patches[i].specularReflectivity
+      if enc.teleErrBuf[i] > enc.maxTelescopingErr:
+        enc.maxTelescopingErr = enc.teleErrBuf[i]
+
+    for b in 0 ..< nB:
+      let ssOff = b * n * n
+      let sgOff = b * n * mz
+      let saOff = b * n
+      for i in 0 ..< n:
+        var sgSum = 0.0
+        for z in 0 ..< mz:
+          sgSum += float64(enc.rawSgBands[sgOff + i * mz + z])
+        let saScat = float64(enc.rawSaBands[saOff + i]) + float64(enc.rawScatBands[saOff + i])
+        enc.saPlusScatBuf[i] = T(saScat)
+        enc.remRBuf[i] = T(sgSum + saScat)
+      discard projectSpecularWeightedSinkhornZeroAlloc(
+        enc.areasBuf.toOpenArray(0, n - 1),
+        enc.rhoSBuf.toOpenArray(0, n - 1),
+        enc.rawSsBands.toOpenArray(ssOff, ssOff + n * n - 1),
+        enc.remRBuf.toOpenArray(0, n - 1),
+        n, enc.closedEnclosure, enc.symSsBand, enc.hottelScratch,
+        maxSinkhornIters, sinkhornTol,
+      )
+      discard buildSpecularHottelExchangeZeroAlloc(
+        enc.areasBuf.toOpenArray(0, n - 1),
+        enc.epsBuf.toOpenArray(0, n - 1),
+        enc.rhoSBuf.toOpenArray(0, n - 1),
+        enc.symSsBand.toOpenArray(0, n * n - 1),
+        enc.rawSgBands.toOpenArray(sgOff, sgOff + n * mz - 1),
+        enc.rawSaBands.toOpenArray(saOff, saOff + n - 1),
+        n, mz,
+        enc.bandW, enc.bandWa, enc.bandSG, enc.bandGG, enc.bandGA, enc.bandSelf,
+        enc.hottelScratch,
+      )
+      for k in 0 ..< n * n: enc.wMatBands[ssOff + k] = enc.bandW[k]
+      for k in 0 ..< n:
+        enc.wAmbBands[saOff + k] = enc.bandWa[k]
+        enc.selfAbsBands[saOff + k] = enc.bandSelf[k]
+      for k in 0 ..< n * mz: enc.outSGBands[sgOff + k] = enc.bandSG[k]
+      for k in 0 ..< mz * mz: enc.outGGBands[b * mz * mz + k] = enc.bandGG[k]
+      for k in 0 ..< mz: enc.outGABands[b * mz + k] = enc.bandGA[k]
+      if b == 0 and not isMultiBand:
+        for k in 0 ..< n * n:
+          enc.symS[k] = enc.symSsBand[k]
+          enc.wMat[k] = enc.bandW[k]
+        for k in 0 ..< n: enc.wAmb[k] = enc.bandWa[k]
+        if enc.outSG.len < n * mz: enc.outSG.setLen(n * mz)
+        if enc.outGG.len < mz * mz: enc.outGG.setLen(mz * mz)
+        if enc.outGA.len < mz: enc.outGA.setLen(mz)
+        for k in 0 ..< n * mz: enc.outSG[k] = enc.bandSG[k]
+        for k in 0 ..< mz * mz: enc.outGG[k] = enc.bandGG[k]
+        for k in 0 ..< mz: enc.outGA[k] = enc.bandGA[k]
+    if isMultiBand:
+      # Populate legacy wMat/wAmb with band-0 clear exchange as non-zero diagnostic fallback
+      for k in 0 ..< n * n: enc.wMat[k] = enc.wMatBands[k]
+      for k in 0 ..< n: enc.wAmb[k] = enc.wAmbBands[k]
+    return true
+
   let mz = if participating: min(MaxParticipatingZones, max(1, enc.mZones)) else: 0
   if hasTris:
     for i in 0 ..< n:

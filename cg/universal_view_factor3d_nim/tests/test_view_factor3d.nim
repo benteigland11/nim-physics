@@ -85,6 +85,28 @@ proc runSuite[T: SomeFloat]() =
     check abs(dda.trans + dda.sumAlpha - 1.0) < 1e-13
     check abs((zAlpha[0] + zAlpha[1]) - dda.sumAlpha) < 1e-13
 
+
+  test "v1.2.0: multi-band scattering DDA telescoping, pure-scattering zero heating & specular reflection":
+    var g = initVoxelMediaGrid[T](4, 4, 4, 2, vfVec3(T(0), T(0), T(0)), vfVec3(T(1), T(1), T(1)))
+    g.sigmaScat = newSeq[T](64)
+    for k in 0 ..< 64:
+      g.kappa[k] = T(0.0)
+      g.sigmaScat[k] = T(1.5)
+      g.zoneId[k] = int32(k and 1)
+    var kB: array[VfMaxWsggBands, float64]
+    kB[0] = 0.0; kB[1] = 0.45; kB[2] = 7.1; kB[3] = 120.0
+    var bT: array[VfMaxWsggBands, float64]
+    var bZ: array[VfMaxWsggBands, array[VfMaxParticipatingZones, float64]]
+    var bS: array[VfMaxWsggBands, float64]
+    for b in 0 ..< 4: bT[b] = 1.0
+    ddaAccumulateRayMultiBandScatter(g, vfVec3(T(0.1), T(0.2), T(0.05)), vfVec3(T(0.57735027), T(0.57735027), T(0.57735027)), T(1.2), kB, 3, bT, bZ, bS)
+    for b in 0 ..< 4:
+      check bZ[b][0] == 0.0 and bZ[b][1] == 0.0
+      check bS[b] > 0.5
+      check abs(bT[b] + bS[b] - 1.0) < 1e-13
+    let r = reflectSpecularDir(vfVec3(T(0), T(0), T(-1)), vfVec3(T(0), T(0), T(1)))
+    check abs(float64(r.z) - 1.0) < 1e-6
+
 suite "ViewFactor3D float64":
   runSuite[float64]()
 

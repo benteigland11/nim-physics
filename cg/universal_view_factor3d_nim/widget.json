@@ -2,13 +2,18 @@
   "meta": {
     "id": "universal-view-factor3d-nim",
     "name": "View Factor3D",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "domain": "universal",
     "tags": [
-      "[TODO: add 3-5 tags]"
+      "view-factors",
+      "radiation",
+      "bvh",
+      "qmc",
+      "specular",
+      "3d-simulation"
     ]
   },
-  "description": "Pure-Nim, zero-dependency 4D QMC (Halton4D, Roberts R4, PRNG) + fixed-stack BVH dynamic radiative view-factor engine over float32/float64 with quad, disc, exterior/inward sphere patches, pose-dirty caching, Sinkhorn-Knopp projection, and Gebhart-Oppenheim gray-body exchange matrices. Adds deformable CCW triangle patches (Woop-Benthin-Wald watertight intersection, Heitz/Turk QMC sampling, vertex/area dirty cache) and 3D Amanatides-Woo DDA heterogeneous participating-media ray march (v1.1.0).",
+  "description": "Pure-Nim, zero-dependency 4D QMC (Halton4D, Roberts R4, PRNG) + fixed-stack BVH dynamic radiative view-factor engine over float32/float64 with quad, disc, exterior/inward sphere patches, pose-dirty caching, Sinkhorn-Knopp projection, and Gebhart-Oppenheim gray-body exchange matrices. Adds deformable CCW triangle patches (Woop-Benthin-Wald watertight intersection, Heitz/Turk QMC sampling, vertex/area dirty cache) and 3D Amanatides-Woo DDA heterogeneous participating-media ray march (v1.1.0). Adds per-patch specularReflectivity, VoxelMediaGrid.sigmaScat transport scattering, zero-alloc single-pass multi-band scattering DDA (ddaAccumulateRayMultiBandScatter), enclosureHasSpecular, and mirror reflection helpers (v1.2.0).",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -16,7 +21,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-21T07:45:03.585295+00:00",
+    "validated_at": "2026-12-21T18:10:03.219099+00:00",
     "runtime": "nim 2.4.4"
   }
 }
