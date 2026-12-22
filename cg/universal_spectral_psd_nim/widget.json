@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "id": "universal-spectral-psd-nim",
+    "name": "SpectralPsd",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "acoustics",
+      "fft",
+      "welch",
+      "psd",
+      "iso-18405",
+      "iec-61260",
+      "spectral-analysis"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency IEC 61260-1 / ISO 18405 broadband spectral analysis primitives parameterized over float32 and float64. Provides decidecade/octave AcousticBandBank, Blake (1986) broadband cavitation spectral weights, zero-allocation radix-2 Cooley-Tukey FFT, and Welch overlapped-segment one-sided PSD/ESD with exact Parseval and band-sum conservation.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-22T19:37:25.978926+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

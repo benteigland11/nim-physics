@@ -56,6 +56,7 @@ type
     wallSootOxidation*: WallSootOxidationDef[T]   ## Slice 35: default disabled (hot-wall oxidative soot burn-off)
     bubbleCloudAcoustics*: BubbleCloudAcousticsDef[T] ## Slice 35: default disabled (Commander-Prosperetti/Wood bubble cloud)
     bjerknes*: BjerknesDef[T]                     ## Slice 35: default disabled (Secondary Bjerknes inter-bubble coupling)
+    wallSootSpallation*: WallSootSpallationDef[T] ## Slice 36: default disabled (wall-cake shear erosion & spallation)
 
   PbfConfig*[T: SomeFloat] = object
     restDensity*: T           ## Default: 1000.0 kg/m^3
@@ -109,6 +110,7 @@ type
     wallSootOxidation*: WallSootOxidationDef[T]   ## Slice 35: default disabled (hot-wall oxidative soot burn-off)
     bubbleCloudAcoustics*: BubbleCloudAcousticsDef[T] ## Slice 35: default disabled (Commander-Prosperetti/Wood bubble cloud)
     bjerknes*: BjerknesDef[T]                     ## Slice 35: default disabled (Secondary Bjerknes inter-bubble coupling)
+    wallSootSpallation*: WallSootSpallationDef[T] ## Slice 36: default disabled (wall-cake shear erosion & spallation)
 
   FluidHashGrid*[T: SomeFloat] = object
     invH*: T
@@ -204,6 +206,9 @@ type
     burnWallWsum*, burnWallYO2*, burnWallRho*, burnWallMO2Avail*: seq[float64]
     burnWallDmReq*, burnWallNuO2*, burnWallNuCo*, burnWallNuCo2*, burnWallDhOx*: seq[float64]
     burnFluidPhi*: seq[float64]
+    # Lazily reserved Slice 36 wall-cake spallation buffers
+    spallWallWsum*, spallWallTau*, spallWallTg*, spallWallDvSoot*, spallWallDvPart*: seq[float64]
+    spallFluidPhi*: seq[float64]
     bjForceBuf*: seq[Vec3[T]]
     bjDpRadBuf*: seq[T]
     mortonTmpCavVdotMean*, mortonTmpCavSMeanPrev*: seq[T]
@@ -317,6 +322,7 @@ func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T]
     wallSootOxidation: defaultWallSootOxidation[T](),
     bubbleCloudAcoustics: defaultBubbleCloudWater[T](),
     bjerknes: defaultBjerknesWater[T](),
+    wallSootSpallation: defaultWallSootSpallation[T](),
   )
 
 func nextPow2Fluid(x: int): int {.inline.} =
@@ -6878,6 +6884,308 @@ proc applyWallSootBurnOffSubstep*[T: SomeFloat](
     else:
       for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): decW(ctx.sbIdx[e])
 
+
+proc hasActiveWallSootSpallation*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].wallSootSpallation.enabled: return true
+  f.cfg.wallSootSpallation.enabled
+
+type
+  SpallSubstepCtx[T: SomeFloat] = object
+    nf, ns: int
+    dt64, h64: float64
+    h2, invRho0Ref, mSingle, rho0Single, muSingle: T
+    kernel: FluidKernel[T]
+    isMultiphase, useSlab, hasPred, hasNorm, hasTemp, hasRheoMu, hasPartFv, sbHasOv: bool
+    sbMax: int32
+    spCfg: WallSootSpallationDef[T]
+    pos, vel, sbPos, sbNormal: ptr UncheckedArray[Vec3[T]]
+    px, py, pz, pMass, sbPsi, sbTemp, sbFoulVol: ptr UncheckedArray[T]
+    fTemp, rheoMuEff, sootFv, partFv: ptr UncheckedArray[T]
+    phaseId: ptr UncheckedArray[uint16]
+    phases: ptr UncheckedArray[FluidPhaseDef[T]]
+    sbCnt, sbSlab, sbOvOff, sbOvIdx: ptr UncheckedArray[int32]
+    sbOff, sbIdx: ptr UncheckedArray[int32]
+    wWsum, wTau, wTg, wDvSoot, wDvPart, fPhi: ptr UncheckedArray[float64]
+
+func spallWallKernelW[T: SomeFloat](c: ptr SpallSubstepCtx[T]; i, b: int): float64 {.inline.} =
+  let xi = if c.hasPred: c.px[i] else: c.pos[i].x
+  let yi = if c.hasPred: c.py[i] else: c.pos[i].y
+  let zi = if c.hasPred: c.pz[i] else: c.pos[i].z
+  let dx = xi - c.sbPos[b].x; let dy = yi - c.sbPos[b].y; let dz = zi - c.sbPos[b].z
+  let r2 = dx * dx + dy * dy + dz * dz
+  if r2 >= c.h2: return 0.0
+  float64(evalW(c.kernel, sqrt(r2)))
+
+func spallLocalWallShear[T: SomeFloat](c: ptr SpallSubstepCtx[T]; i, b: int): float64 {.inline.} =
+  let xi = if c.hasPred: c.px[i] else: c.pos[i].x
+  let yi = if c.hasPred: c.py[i] else: c.pos[i].y
+  let zi = if c.hasPred: c.pz[i] else: c.pos[i].z
+  let dx = float64(xi - c.sbPos[b].x)
+  let dy = float64(yi - c.sbPos[b].y)
+  let dz = float64(zi - c.sbPos[b].z)
+  let dist = sqrt(dx * dx + dy * dy + dz * dz)
+  var nx = 0.0; var ny = 0.0; var nz = 0.0
+  if c.hasNorm:
+    let nb = c.sbNormal[b]
+    let nL = sqrt(float64(nb.x)*float64(nb.x) + float64(nb.y)*float64(nb.y) + float64(nb.z)*float64(nb.z))
+    if nL > 1e-6:
+      nx = float64(nb.x) / nL; ny = float64(nb.y) / nL; nz = float64(nb.z) / nL
+  if nx == 0.0 and ny == 0.0 and nz == 0.0:
+    if dist > 1e-12:
+      nx = dx / dist; ny = dy / dist; nz = dz / dist
+    else:
+      return 0.0
+  let yMin = max(float64(c.spCfg.yMinFracH), 1e-3) * c.h64
+  let yn = max(abs(dx * nx + dy * ny + dz * nz), yMin)
+  let v = c.vel[i]
+  let vn = float64(v.x) * nx + float64(v.y) * ny + float64(v.z) * nz
+  let vtx = float64(v.x) - vn * nx
+  let vty = float64(v.y) - vn * ny
+  let vtz = float64(v.z) - vn * nz
+  let vt = sqrt(vtx * vtx + vty * vty + vtz * vtz)
+  let muFallback =
+    if c.isMultiphase: max(float64(c.phases[int(c.phaseId[i])].rheology.viscosity), 0.0)
+    else: max(float64(c.muSingle), 0.0)
+  let muI =
+    if c.hasRheoMu and float64(c.rheoMuEff[i]) > 0.0: float64(c.rheoMuEff[i])
+    else: muFallback
+  let rho0i =
+    if c.isMultiphase: max(float64(c.phases[int(c.phaseId[i])].restDensity), 1e-9)
+    else: max(float64(c.rho0Single), 1e-9)
+  muI * (vt / yn) + 0.5 * max(float64(c.spCfg.cTurbFriction), 0.0) * rho0i * vt * vt
+
+proc spallSubstepPass1bWorker[T: SomeFloat](startB, endB: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr SpallSubstepCtx[T]](user)
+  for b in startB ..< endB:
+    let ws = c.wWsum[b]
+    let vS = float64(c.sbFoulVol[b])
+    if ws <= 1e-30 or vS <= 0.0:
+      c.wDvSoot[b] = 0.0; c.wDvPart[b] = 0.0
+      continue
+    let tauW = c.wTau[b] / ws
+    let dT = if c.hasTemp: abs(c.wTg[b] / ws - float64(c.sbTemp[b])) else: 0.0
+    let vb = max(float64(c.sbPsi[b]) * float64(c.invRho0Ref), 1e-18)
+    let aPatch = pow(vb, 2.0 / 3.0)
+    let r = evalWallSootSpallationStep(c.spCfg, vS, aPatch, tauW, dT, c.dt64)
+    c.wDvSoot[b] = r.dvSoot
+    c.wDvPart[b] = r.dvPart
+
+proc spallSubstepPass1cWorker[T: SomeFloat](startI, endI: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr SpallSubstepCtx[T]](user)
+  let fvCap = clamp(float64(c.spCfg.fvCap), 1e-6, 0.999)
+  for i in startI ..< endI:
+    var inTot = 0.0
+    template acc(bIdx: int32) =
+      let b = int(bIdx)
+      let ws = c.wWsum[b]
+      if ws > 1e-30:
+        let dvB = c.wDvSoot[b] + c.wDvPart[b]
+        if dvB > 0.0:
+          let w = spallWallKernelW(c, i, b)
+          if w > 0.0:
+            inTot += (w / ws) * dvB
+    if c.useSlab:
+      let cnt = int(c.sbCnt[i]); let base = i * int(c.sbMax); let lim = min(cnt, int(c.sbMax))
+      for k in 0 ..< lim: acc(c.sbSlab[base + k])
+      if c.sbHasOv and cnt > int(c.sbMax):
+        for e in int(c.sbOvOff[i]) ..< int(c.sbOvOff[i + 1]): acc(c.sbOvIdx[e])
+    else:
+      for e in int(c.sbOff[i]) ..< int(c.sbOff[i + 1]): acc(c.sbIdx[e])
+    if inTot <= 0.0:
+      c.fPhi[i] = 1.0
+    else:
+      let mi = float64(if c.isMultiphase: c.pMass[i] else: c.mSingle)
+      let rho0i = max(float64(if c.isMultiphase: c.phases[int(c.phaseId[i])].restDensity else: c.rho0Single), 1e-12)
+      let vi = max(mi / rho0i, 1e-18)
+      let curFv = float64(c.sootFv[i]) + (if c.hasPartFv: float64(c.partFv[i]) else: 0.0)
+      c.fPhi[i] = min(1.0, (vi * max(0.0, fvCap - curFv)) / inTot)
+
+proc spallSubstepPass2aWorker[T: SomeFloat](startI, endI: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr SpallSubstepCtx[T]](user)
+  let rhoC = max(float64(c.spCfg.rhoCarbon), 1.0)
+  for i in startI ..< endI:
+    let phi = c.fPhi[i]
+    if phi <= 0.0: continue
+    var dS = 0.0; var dP = 0.0
+    template acc(bIdx: int32) =
+      let b = int(bIdx)
+      let ws = c.wWsum[b]
+      if ws > 1e-30:
+        let w = spallWallKernelW(c, i, b)
+        if w > 0.0:
+          let frac = (w / ws) * phi
+          dS += frac * c.wDvSoot[b]
+          dP += frac * c.wDvPart[b]
+    if c.useSlab:
+      let cnt = int(c.sbCnt[i]); let base = i * int(c.sbMax); let lim = min(cnt, int(c.sbMax))
+      for k in 0 ..< lim: acc(c.sbSlab[base + k])
+      if c.sbHasOv and cnt > int(c.sbMax):
+        for e in int(c.sbOvOff[i]) ..< int(c.sbOvOff[i + 1]): acc(c.sbOvIdx[e])
+    else:
+      for e in int(c.sbOff[i]) ..< int(c.sbOff[i + 1]): acc(c.sbIdx[e])
+    let dTot = dS + dP
+    if dTot <= 0.0: continue
+    let mi = float64(if c.isMultiphase: c.pMass[i] else: c.mSingle)
+    let rho0i = max(float64(if c.isMultiphase: c.phases[int(c.phaseId[i])].restDensity else: c.rho0Single), 1e-12)
+    let vi = max(mi / rho0i, 1e-18)
+    let curFv = float64(c.sootFv[i]) + (if c.hasPartFv: float64(c.partFv[i]) else: 0.0)
+    let mOld = mi + rhoC * vi * curFv
+    c.sootFv[i] = T(float64(c.sootFv[i]) + dS / vi)
+    if c.hasPartFv:
+      c.partFv[i] = T(float64(c.partFv[i]) + dP / vi)
+    else:
+      c.sootFv[i] = T(float64(c.sootFv[i]) + dP / vi)
+    if c.spCfg.applyDragImpulse:
+      let dm = rhoC * dTot
+      let scale = T(mOld / (mOld + dm))
+      c.vel[i] = c.vel[i] * scale
+
+proc applyWallSootSpallationSubstep*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; dt: T; useSlab: bool; poolPtr: ptr ForkJoinPool = nil
+) =
+  ## Slice 36: Deterministic 2-pass parallel wall-cake mechanical shear erosion,
+  ## flake spallation & thermal-shock delamination over existing i -> b static-boundary
+  ## neighbors (zero new neighbor lists, 0 B steady-state allocs, S==T1==T4==T8).
+  let nf = f.pos.len
+  let ns = f.staticBoundaryPos.len
+  if nf == 0 or ns == 0 or dt <= T(0) or not f.hasActiveWallSootSpallation():
+    return
+  if f.sbFoulVol.len != ns or f.staticBoundaryPsi.len != ns:
+    return
+  let slabOk = useSlab and f.scratch.sbSlab.active and f.scratch.sbSlab.counts.len >= nf
+  let csrOk = (not slabOk) and f.scratch.sbOff.len == nf + 1
+  if not slabOk and not csrOk:
+    return
+  var spCfg = f.cfg.wallSootSpallation
+  if not spCfg.enabled and f.isMultiphase and f.phases.len > 0:
+    for p in 0 ..< f.phases.len:
+      if f.phases[p].wallSootSpallation.enabled:
+        spCfg = f.phases[p].wallSootSpallation
+        break
+  if not spCfg.enabled: return
+
+  # Trap 2: lazily allocate sootFv (and partFv when routed) on pre-fouled clean fluid
+  if f.sootFv.len != nf:
+    let old = f.sootFv.len
+    f.sootFv.setLen(nf)
+    for i in old ..< nf: f.sootFv[i] = T(0)
+  let needPart = float64(spCfg.fineToPartFrac) > 0.0 or float64(spCfg.flakeToPartFrac) > 0.0
+  if needPart and f.partFv.len != nf:
+    let old = f.partFv.len
+    f.partFv.setLen(nf)
+    for i in old ..< nf: f.partFv[i] = T(0)
+
+  template ensureF64(a: var seq[float64]; n: int) =
+    if a.len != n: a.setLen(n)
+  ensureF64(f.scratch.spallWallWsum, ns)
+  ensureF64(f.scratch.spallWallTau, ns)
+  ensureF64(f.scratch.spallWallTg, ns)
+  ensureF64(f.scratch.spallWallDvSoot, ns)
+  ensureF64(f.scratch.spallWallDvPart, ns)
+  ensureF64(f.scratch.spallFluidPhi, nf)
+
+  let isMulti = f.isMultiphase and f.pMass.len == nf and f.phaseId.len == nf and f.phases.len > 0
+  let hasPred = f.scratch.predX.len >= nf and f.scratch.predY.len >= nf and f.scratch.predZ.len >= nf
+  let hasNorm = f.staticBoundaryNormal.len == ns
+  let hasTemp = spCfg.enableThermalShock and f.staticBoundaryTemp.len == ns and f.temp.len == nf
+  let hasRheoMu = f.scratch.rheoMuEff.len >= nf
+  let hasPartFv = f.partFv.len == nf
+
+  var ctx = SpallSubstepCtx[T](
+    nf: nf, ns: ns, dt64: float64(dt), h64: float64(f.kernel.h),
+    h2: f.kernel.h2,
+    invRho0Ref: T(1) / max(f.cfg.restDensity, T(1e-12)),
+    mSingle: f.particleMass, rho0Single: f.cfg.restDensity, muSingle: f.cfg.rheology.viscosity,
+    kernel: f.kernel,
+    isMultiphase: isMulti, useSlab: slabOk, hasPred: hasPred, hasNorm: hasNorm,
+    hasTemp: hasTemp, hasRheoMu: hasRheoMu, hasPartFv: hasPartFv,
+    spCfg: spCfg,
+    pos: cast[ptr UncheckedArray[Vec3[T]]](addr f.pos[0]),
+    vel: cast[ptr UncheckedArray[Vec3[T]]](addr f.vel[0]),
+    sbPos: cast[ptr UncheckedArray[Vec3[T]]](addr f.staticBoundaryPos[0]),
+    sbNormal: if hasNorm: cast[ptr UncheckedArray[Vec3[T]]](addr f.staticBoundaryNormal[0]) else: nil,
+    px: if hasPred: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]) else: nil,
+    py: if hasPred: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]) else: nil,
+    pz: if hasPred: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]) else: nil,
+    pMass: if isMulti: cast[ptr UncheckedArray[T]](addr f.pMass[0]) else: nil,
+    sbPsi: cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0]),
+    sbTemp: if hasTemp: cast[ptr UncheckedArray[T]](addr f.staticBoundaryTemp[0]) else: nil,
+    sbFoulVol: cast[ptr UncheckedArray[T]](addr f.sbFoulVol[0]),
+    fTemp: if hasTemp: cast[ptr UncheckedArray[T]](addr f.temp[0]) else: nil,
+    rheoMuEff: if hasRheoMu: cast[ptr UncheckedArray[T]](addr f.scratch.rheoMuEff[0]) else: nil,
+    sootFv: cast[ptr UncheckedArray[T]](addr f.sootFv[0]),
+    partFv: if hasPartFv: cast[ptr UncheckedArray[T]](addr f.partFv[0]) else: nil,
+    phaseId: if isMulti: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
+    phases: if isMulti: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
+    wWsum: cast[ptr UncheckedArray[float64]](addr f.scratch.spallWallWsum[0]),
+    wTau: cast[ptr UncheckedArray[float64]](addr f.scratch.spallWallTau[0]),
+    wTg: cast[ptr UncheckedArray[float64]](addr f.scratch.spallWallTg[0]),
+    wDvSoot: cast[ptr UncheckedArray[float64]](addr f.scratch.spallWallDvSoot[0]),
+    wDvPart: cast[ptr UncheckedArray[float64]](addr f.scratch.spallWallDvPart[0]),
+    fPhi: cast[ptr UncheckedArray[float64]](addr f.scratch.spallFluidPhi[0]),
+  )
+  if slabOk:
+    ctx.sbHasOv = f.scratch.sbSlab.hasOverflow
+    ctx.sbMax = f.scratch.sbSlab.maxSlab
+    ctx.sbCnt = cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.counts[0])
+    ctx.sbSlab = cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.slab[0])
+    ctx.sbOvOff = cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovOff[0])
+    ctx.sbOvIdx = if f.scratch.sbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovIdx[0]) else: nil
+  else:
+    ctx.sbOff = cast[ptr UncheckedArray[int32]](addr f.scratch.sbOff[0])
+    ctx.sbIdx = if f.scratch.sbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbIdx[0]) else: nil
+
+  for b in 0 ..< ns:
+    ctx.wWsum[b] = 0.0; ctx.wTau[b] = 0.0; ctx.wTg[b] = 0.0
+  for i in 0 ..< nf:
+    let tI = if hasTemp: float64(ctx.fTemp[i]) else: 0.0
+    template gather(bIdx: int32) =
+      let b = int(bIdx)
+      let w = spallWallKernelW(addr ctx, i, b)
+      if w > 0.0:
+        ctx.wWsum[b] += w
+        ctx.wTau[b] += w * spallLocalWallShear(addr ctx, i, b)
+        if hasTemp: ctx.wTg[b] += w * tI
+    if slabOk:
+      let cnt = int(ctx.sbCnt[i]); let base = i * int(ctx.sbMax); let lim = min(cnt, int(ctx.sbMax))
+      for k in 0 ..< lim: gather(ctx.sbSlab[base + k])
+      if ctx.sbHasOv and cnt > int(ctx.sbMax):
+        for e in int(ctx.sbOvOff[i]) ..< int(ctx.sbOvOff[i + 1]): gather(ctx.sbOvIdx[e])
+    else:
+      for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): gather(ctx.sbIdx[e])
+
+  if poolPtr != nil:
+    poolPtr[].parallelFor(ns, 16, spallSubstepPass1bWorker[T], addr ctx)
+    poolPtr[].parallelFor(nf, 16, spallSubstepPass1cWorker[T], addr ctx)
+    poolPtr[].parallelFor(nf, 16, spallSubstepPass2aWorker[T], addr ctx)
+  else:
+    spallSubstepPass1bWorker[T](0, ns, addr ctx)
+    spallSubstepPass1cWorker[T](0, nf, addr ctx)
+    spallSubstepPass2aWorker[T](0, nf, addr ctx)
+
+  for i in 0 ..< nf:
+    let phi = ctx.fPhi[i]
+    if phi <= 0.0: continue
+    template decW(bIdx: int32) =
+      let b = int(bIdx)
+      let ws = ctx.wWsum[b]
+      if ws > 1e-30:
+        let dvB = ctx.wDvSoot[b] + ctx.wDvPart[b]
+        if dvB > 0.0:
+          let w = spallWallKernelW(addr ctx, i, b)
+          if w > 0.0:
+            let acc = (w / ws) * phi * dvB
+            f.sbFoulVol[b] = T(max(0.0, float64(f.sbFoulVol[b]) - acc))
+    if slabOk:
+      let cnt = int(ctx.sbCnt[i]); let base = i * int(ctx.sbMax); let lim = min(cnt, int(ctx.sbMax))
+      for k in 0 ..< lim: decW(ctx.sbSlab[base + k])
+      if ctx.sbHasOv and cnt > int(ctx.sbMax):
+        for e in int(ctx.sbOvOff[i]) ..< int(ctx.sbOvOff[i + 1]): decW(ctx.sbOvIdx[e])
+    else:
+      for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): decW(ctx.sbIdx[e])
+
 type
   BjerknesSubstepCtx[T: SomeFloat] = object
     nf: int
@@ -7215,6 +7523,8 @@ proc stepSubstepSlab[T: SomeFloat](
       applySootThermophoresisSubstep(f, subDt, true, poolPtr)
     if f.hasActiveWallSootOxidation():
       applyWallSootBurnOffSubstep(f, subDt, true, poolPtr)
+    if f.hasActiveWallSootSpallation():
+      applyWallSootSpallationSubstep(f, subDt, true, poolPtr)
     if f.hasActiveThermal():
       f.lastThermalIters = applyThermalImplicitPcg(f, subDt, true, poolPtr)
     else:
@@ -7398,6 +7708,8 @@ proc stepSubstepSlab[T: SomeFloat](
       applySootThermophoresisSubstep(f, subDt, true, poolPtr)
     if f.hasActiveWallSootOxidation():
       applyWallSootBurnOffSubstep(f, subDt, true, poolPtr)
+    if f.hasActiveWallSootSpallation():
+      applyWallSootSpallationSubstep(f, subDt, true, poolPtr)
     if f.hasActiveThermal():
       f.lastThermalIters = applyThermalImplicitPcg(f, subDt, true, poolPtr)
     else:
@@ -7649,6 +7961,8 @@ proc stepSubstepCsr[T: SomeFloat](
     applySootThermophoresisSubstep(f, subDt, false, poolPtr)
   if f.hasActiveWallSootOxidation():
     applyWallSootBurnOffSubstep(f, subDt, false, poolPtr)
+  if f.hasActiveWallSootSpallation():
+    applyWallSootSpallationSubstep(f, subDt, false, poolPtr)
   if f.hasActiveThermal():
     f.lastThermalIters = applyThermalImplicitPcg(f, subDt, false, poolPtr)
   else:
@@ -7830,12 +8144,12 @@ func fluidStateHash*[T: SomeFloat](f: PbfFluidSystem[T]): uint64 =
   if f.hasActiveBoiling() and f.vaporFrac.len == f.pos.len:
     for i in 0 ..< f.pos.len:
       h.update(f.vaporFrac[i])
-  if f.hasActiveSoot() and f.sootFv.len == f.pos.len:
+  if (f.hasActiveSoot() or f.hasActiveWallSootSpallation()) and f.sootFv.len == f.pos.len:
     for i in 0 ..< f.pos.len:
       h.update(f.sootFv[i])
       if f.fuelFrac.len == f.pos.len: h.update(f.fuelFrac[i])
       if f.oxFrac.len == f.pos.len: h.update(f.oxFrac[i])
-  if f.hasActiveParticleCloud() and f.partFv.len == f.pos.len:
+  if (f.hasActiveParticleCloud() or f.hasActiveWallSootSpallation()) and f.partFv.len == f.pos.len:
     for i in 0 ..< f.pos.len:
       h.update(f.partFv[i])
   if f.hasActiveTwoStepCombustion() and f.coFrac.len == f.pos.len:
@@ -7843,7 +8157,7 @@ func fluidStateHash*[T: SomeFloat](f: PbfFluidSystem[T]): uint64 =
       h.update(f.coFrac[i])
       if f.co2Frac.len == f.pos.len: h.update(f.co2Frac[i])
       if f.h2oFrac.len == f.pos.len: h.update(f.h2oFrac[i])
-  if (f.hasActiveSootThermophoresis() or f.hasActiveWallSootOxidation() or f.hasActiveWallSootThermal()) and f.sbFoulVol.len > 0:
+  if (f.hasActiveSootThermophoresis() or f.hasActiveWallSootOxidation() or f.hasActiveWallSootThermal() or f.hasActiveWallSootSpallation()) and f.sbFoulVol.len > 0:
     for b in 0 ..< f.sbFoulVol.len:
       h.update(f.sbFoulVol[b])
   if f.hasActiveBjerknes() and f.cavVdotMean.len == f.pos.len and f.cavSMeanPrev.len == f.pos.len:

@@ -537,3 +537,25 @@ suite "Slice 33 Lazy Cavitation Acoustic Telemetry & Morton Permutation (v1.15.0
     check mCBurned > 0.0
     check fYO2[0] >= 0.0 and fYO2[1] >= 0.0
     check abs(mCO2Made - 3.664 * mCBurned) < 1e-12
+
+  test "Slice 36 (v1.18.0) wall-cake spallation volume & momentum conservation":
+    let fMass = @[1.0e-5, 1.0e-5]
+    let fVol = @[1.0e-5, 1.0e-5]
+    var fVel = @[pbfVec3(5.0, 0.0, 0.0), pbfVec3(5.0, 0.0, 0.0)]
+    var fSoot = @[0.0, 0.0]
+    var fPart = @[0.0, 0.0]
+    var wVol = @[2.0e-8]
+    let sbOff = @[0'i32, 1'i32, 2'i32]
+    let sbIdx = @[0'i32, 0'i32]
+    let sbW = @[1.0, 1.0]
+    let pInit = fMass[0] * fVel[0].x + fMass[1] * fVel[1].x
+    var sc: PbfWallSpallationScratch
+    applyPbfWallSpallationExchange(
+      fMass, fVol, fVel, fSoot, fPart, wVol, sbOff, sbIdx, sbW,
+      @[2.0e-9], @[6.0e-9], 1800.0, 0.25, true, sc,
+    )
+    let vFluid = (fSoot[0] + fPart[0]) * fVol[0] + (fSoot[1] + fPart[1]) * fVol[1]
+    check abs((wVol[0] + vFluid) - 2.0e-8) < 1e-20
+    let pAfter = (fMass[0] + 1800.0 * (fSoot[0] + fPart[0]) * fVol[0]) * fVel[0].x +
+                 (fMass[1] + 1800.0 * (fSoot[1] + fPart[1]) * fVol[1]) * fVel[1].x
+    check abs(pAfter - pInit) / pInit < 1e-14

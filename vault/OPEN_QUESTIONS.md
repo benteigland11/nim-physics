@@ -1,5 +1,15 @@
 # Open Research Questions
 
+## Done: Cycle 143 (Slot 3) — Build Slice 36 (Multi-Frequency Broadband Acoustics, ISO 18405 Welch PSD & Dynamic Wall-Cake Spallation)
+
+Implemented and verified in `144-slice36-build-results.md` (`tests/test_slice36_broadband_spallation.nim`, **37/37 `nimble test` suites / 592 `[OK]`, 0 `[FAILED]`**, `(0, 0)` steady-state allocs in ARC & ORC, bitwise-exact `S==T1==T4==T8==ARC SSE2==ARC AVX2==ORC SSE2` hashes `0xef919809419e00ea` f64 / `0xea5fe3e58271b120` f32; Cartograph NEW `universal-spectral-psd-nim` v1.0.0 + upgraded `universal-acoustic-probe3d-nim` v1.2.0, `universal-rheology3d-nim` v1.17.0, `universal-pbf-fluid3d-nim` v1.18.0, `universal-fluid-coupling3d-nim` v1.19.0 validated & checked in).
+
+## Next Queue (Cycles 144–146 -> Build Slice 37)
+
+1. **Reverberant Enclosure Acoustics & Multi-Bounce Specular–Diffuse Acoustic Reflections:** Image-source / ray-traced wall echoes and $RT_{60}$ coupling into `AcousticProbe3D` and `AcousticBandVoxelCache`.
+2. **Spalled Flake Transport, Slip Settling & Secondary Re-Deposition:** Size-resolved Stokes/Schiller–Naumann drift velocity for spalled `partFv` flakes with downstream re-deposition onto cold/quiescent walls.
+3. **Suite Runtime Hygiene:** Evaluate release-mode / fast-check options so full 37+ suite verification stays fast without dropping any numerical invariant gate.
+
 ## Done: Cycle 119 (Slot 3) — Build Slice 30 (WSGGM Non-Gray Radiation, Anisotropic Scattering & Specular–Diffuse Enclosures)
 
 Implemented and verified in `120-slice30-build-results.md` (`tests/test_slice30.nim`, 31/31 `nimble test` suites passing, `(0, 0)` steady-state allocs, bitwise-exact `S==T1==T4==T8==ARC==ORC==SSE2==AVX2`, Cartograph widgets `universal-rheology3d-nim` v1.11.0, `universal-view-factor3d-nim` v1.2.0, `universal-fluid-coupling3d-nim` v1.13.0 checked in).

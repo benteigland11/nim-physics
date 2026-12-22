@@ -88,3 +88,25 @@ suite "AcousticProbe3D":
     let mH = computeProbeMetrics(pAttHalf, 1024)
     check abs(mC.selDb - m0.selDb) < 1e-12
     check abs((mH.selDb - m0.selDb) - 20.0 * log10(0.5)) < 1e-12
+
+  test "v1.2.0 multi-band monopole deposition, waveform extraction & band SEL":
+    var pr = initAcousticProbe3D[float64](acousticVec3(1.0, 0.0, 0.0), 1e-4, 256)
+    let tauArr = [0.001, 0.002, 0.003]
+    let ampTrans = [1.0, 0.5, 0.1]
+    let zProbe = [1.5e6, 1.5e6, 1.5e6]
+    let weights = [0.5, 0.3, 0.2]
+    depositMultiBandMonopoleEvent(
+      pr, acousticVec3(0.0, 0.0, 0.0), 0.0, 3,
+      tauArr, ampTrans, zProbe, weights, 0.1, 1.0, 100.0,
+    )
+    check pr.nBands == 3
+    check pr.totalMultiBandDeposits == 1'i64
+    check pr.eSelBand[0] > pr.eSelBand[1]
+    check pr.eSelBand[1] > pr.eSelBand[2]
+    check computeProbeBandSelDb(pr, 0) > computeProbeBandSelDb(pr, 2)
+    var buf = newSeq[float64](64)
+    extractProbeWaveform(pr, 0, 64, buf)
+    check buf[10] > 0.0
+    resetAcousticProbe(pr)
+    check pr.eSelBand[0] == 0.0
+    check pr.totalMultiBandDeposits == 0'i64

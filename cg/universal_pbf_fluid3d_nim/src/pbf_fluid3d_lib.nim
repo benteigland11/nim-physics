@@ -4392,3 +4392,81 @@ proc stepPbfTwoPassWallBurnOff*[T: SomeFloat](
       fCo[i] = T(float64(fCo[i]) + dCo * invM)
       fCo2[i] = T(float64(fCo2[i]) + dCo2 * invM)
       fCombHeatJ[i] = T(float64(fCombHeatJ[i]) + qJ)
+
+# ============================================================================
+# Slice 36 (v1.18.0): Deterministic 2-Pass Wall-Cake Spallation & Re-Entrainment
+# ============================================================================
+
+type
+  PbfWallSpallationScratch* = object
+    wWsum*: seq[float64]
+    fPhi*: seq[float64]
+
+func applyPbfWallSpallationExchange*[T: SomeFloat](
+  fMass, fVol: openArray[T];
+  fVel: var openArray[PbfVec3[T]];
+  fSootFv, fPartFv: var openArray[T];
+  wFoulVol: var openArray[T];
+  sbOff, sbIdx: openArray[int32];
+  sbW: openArray[float64];
+  wDvSootReq, wDvPartReq: openArray[float64];
+  rhoCarbon, fvCap: float64;
+  applyDragImpulse: bool;
+  scratch: var PbfWallSpallationScratch;
+) =
+  ## Deterministic 2-pass i -> b wall-cake spallation re-entrainment with fvCap
+  ## capacity limiting, exact discrete solid-volume conservation, and full
+  ## pre-step inertial-mass entrainment drag (zero steady-state allocations).
+  let nf = fMass.len
+  let ns = wFoulVol.len
+  if nf == 0 or ns == 0: return
+  if scratch.wWsum.len != ns: scratch.wWsum.setLen(ns)
+  if scratch.fPhi.len != nf: scratch.fPhi.setLen(nf)
+  for b in 0 ..< ns: scratch.wWsum[b] = 0.0
+  for i in 0 ..< nf:
+    for e in int(sbOff[i]) ..< int(sbOff[i + 1]):
+      let b = int(sbIdx[e])
+      scratch.wWsum[b] += sbW[e]
+  let capClamped = clamp(fvCap, 1e-6, 0.999)
+  let hasPart = fPartFv.len == nf
+  for i in 0 ..< nf:
+    var inTot = 0.0
+    for e in int(sbOff[i]) ..< int(sbOff[i + 1]):
+      let b = int(sbIdx[e])
+      let ws = scratch.wWsum[b]
+      if ws > 1e-30:
+        inTot += (sbW[e] / ws) * (max(wDvSootReq[b], 0.0) + max(wDvPartReq[b], 0.0))
+    if inTot <= 0.0:
+      scratch.fPhi[i] = 1.0
+    else:
+      let curFv = float64(fSootFv[i]) + (if hasPart: float64(fPartFv[i]) else: 0.0)
+      let vi = max(float64(fVol[i]), 1e-18)
+      scratch.fPhi[i] = min(1.0, (vi * max(0.0, capClamped - curFv)) / inTot)
+  let rhoC = max(rhoCarbon, 1.0)
+  for i in 0 ..< nf:
+    let phi = scratch.fPhi[i]
+    if phi <= 0.0: continue
+    var dS = 0.0; var dP = 0.0
+    for e in int(sbOff[i]) ..< int(sbOff[i + 1]):
+      let b = int(sbIdx[e])
+      let ws = scratch.wWsum[b]
+      if ws > 1e-30:
+        let frac = (sbW[e] / ws) * phi
+        let dsB = frac * max(wDvSootReq[b], 0.0)
+        let dpB = frac * max(wDvPartReq[b], 0.0)
+        dS += dsB; dP += dpB
+        wFoulVol[b] = T(max(0.0, float64(wFoulVol[b]) - (dsB + dpB)))
+    let dTot = dS + dP
+    if dTot <= 0.0: continue
+    let vi = max(float64(fVol[i]), 1e-18)
+    let mi = max(float64(fMass[i]), 1e-18)
+    let curFv = float64(fSootFv[i]) + (if hasPart: float64(fPartFv[i]) else: 0.0)
+    let mOld = mi + rhoC * vi * curFv
+    fSootFv[i] = T(float64(fSootFv[i]) + dS / vi)
+    if hasPart:
+      fPartFv[i] = T(float64(fPartFv[i]) + dP / vi)
+    else:
+      fSootFv[i] = T(float64(fSootFv[i]) + dP / vi)
+    if applyDragImpulse:
+      let scale = T(mOld / (mOld + rhoC * dTot))
+      fVel[i] = fVel[i] * scale

@@ -557,3 +557,17 @@ suite "Slice 33 Cavitation Acoustic Telemetry & Franc Erosion (v1.14.0)":
       1e-4, 1e-4, 1e4, 2.0 * PI * 20000.0
     )
     check fSame.x > 0.0
+
+  test "Slice 36 wall-cake spallation, shear erosion & thermal-shock delamination":
+    var cfg = defaultWallSootSpallation[float64](true)
+    cfg.enableThermalShock = true
+    let rLow = evalWallSootSpallationStep(cfg, 1e-8, 4e-4, 0.1, 0.0, 0.01)
+    check rLow.dvTotal == 0.0
+    let rHigh = evalWallSootSpallationStep(cfg, 1e-8, 4e-4, 25.0, 400.0, 0.01)
+    check rHigh.dvTotal > 0.0 and rHigh.dvTotal <= 1e-8
+    check rHigh.xiThermal > 0.0
+    check rHigh.dvPart > 0.0
+    var ksCfg = defaultWallSootSpallation[float64](true)
+    ksCfg.mode = wseKernSeaton
+    let rKs = evalWallSootSpallationStep(ksCfg, 1e-8, 4e-4, 15.0, 0.0, 0.01)
+    check rKs.dvTotal > 0.0 and rKs.dvTotal <= 1e-8

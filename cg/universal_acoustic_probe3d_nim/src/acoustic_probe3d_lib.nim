@@ -11,9 +11,16 @@
 ##   into active bins and increments `overflowCount`).
 ## - ISO 18405 metrics: RMS pressure, peak pressure, Sound Exposure Level (SEL),
 ##   and Sound Pressure Level (SPL) in dB relative to `pRef`.
+## - v1.1.0: Dispersive/attenuated monopole deposition (`depositAttenuatedMonopoleEvent`).
+## - v1.2.0: Multi-band broadband monopole deposition (`depositMultiBandMonopoleEvent`),
+##   zero-alloc ring-buffer waveform extraction (`extractProbeWaveform`), per-band
+##   SEL in dB (`computeProbeBandSelDb`), and band total reset (`resetProbeBandTotals`).
 ## - Zero steady-state allocations during deposition, window advance, and reset.
 
 import std/math
+
+const
+  MaxAcousticProbeBands* = 24
 
 type
   AcousticVec3*[T: SomeFloat] = object
@@ -31,6 +38,10 @@ type
     pWave*: seq[float64]
     eSel*: seq[float64]
     pPeak*: seq[float64]
+    nBands*: int
+    eSelBand*: array[MaxAcousticProbeBands, float64]
+    pPeakBand*: array[MaxAcousticProbeBands, float64]
+    totalMultiBandDeposits*: int64
 
   AcousticProbeMetrics* = object
     pRms*: float64
@@ -68,7 +79,16 @@ func initAcousticProbe3D*[T: SomeFloat](
     pWave: newSeq[float64](cap),
     eSel: newSeq[float64](cap),
     pPeak: newSeq[float64](cap),
+    nBands: 0,
+    totalMultiBandDeposits: 0'i64,
   )
+
+func resetProbeBandTotals*[T: SomeFloat](pr: var AcousticProbe3D[T]) {.inline.} =
+  ## v1.2.0: Resets per-band cumulative SEL, peak pressure, and deposit counter.
+  for b in 0 ..< MaxAcousticProbeBands:
+    pr.eSelBand[b] = 0.0
+    pr.pPeakBand[b] = 0.0
+  pr.totalMultiBandDeposits = 0'i64
 
 func depositMonopoleEvent*[T: SomeFloat](
   pr: var AcousticProbe3D[T];
@@ -166,6 +186,7 @@ func resetAcousticProbe*[T: SomeFloat](
   pr.baseBin = newBaseBin
   pr.totalDeposited = 0'i64
   pr.overflowCount = 0'i64
+  resetProbeBandTotals(pr)
 
 func depositAttenuatedMonopoleEvent*[T: SomeFloat](
   pr: var AcousticProbe3D[T];
@@ -209,3 +230,91 @@ func depositAttenuatedMonopoleEvent*[T: SomeFloat](
   if alpha > 0.0 and pPk > pr.pPeak[idx1]:
     pr.pPeak[idx1] = pPk
   inc pr.totalDeposited
+
+func depositMultiBandMonopoleEvent*[T: SomeFloat](
+  pr: var AcousticProbe3D[T];
+  srcPos: AcousticVec3[T];
+  tEmit: float64;
+  nBands: int;
+  tauArr, ampTrans, zProbe, bandWeights: openArray[float64];
+  acImpulseSigned, eAcoustic, sPeakPos: float64;
+) {.inline.} =
+  ## v1.2.0: Broadband multi-band dispersive/attenuated retarded-time monopole
+  ## deposition across `nBands` spectral bands with per-band arrival delay
+  ## `tauArr[b]`, amplitude transmission `ampTrans[b]`, local impedance
+  ## `zProbe[b]`, and normalized spectral weight `bandWeights[b]`.
+  let nb = min(min(nBands, MaxAcousticProbeBands), min(min(tauArr.len, ampTrans.len), min(zProbe.len, bandWeights.len)))
+  if nb <= 0:
+    return
+  let dx = float64(pr.pos.x) - float64(srcPos.x)
+  let dy = float64(pr.pos.y) - float64(srcPos.y)
+  let dz = float64(pr.pos.z) - float64(srcPos.z)
+  let r = max(sqrt(dx * dx + dy * dy + dz * dz), pr.rMin)
+  let invFourPiR2 = 1.0 / (4.0 * PI * r * r)
+  let cap = int64(pr.mask + 1)
+  pr.nBands = nb
+  var anyDep = false
+  for b in 0 ..< nb:
+    let wb = bandWeights[b]
+    if wb <= 0.0:
+      continue
+    let tArr = tEmit + max(tauArr[b], 0.0)
+    let binF = tArr / pr.dtBin
+    let k0 = int64(floor(binF))
+    let alpha = binF - float64(k0)
+    let w0 = 1.0 - alpha
+    let w1 = alpha
+    if k0 < pr.baseBin or (k0 + 1 - pr.baseBin) >= cap:
+      inc pr.overflowCount
+      continue
+    let tr = clamp(ampTrans[b], 0.0, 1.0)
+    let idx0 = int(k0 and int64(pr.mask))
+    let idx1 = int((k0 + 1) and int64(pr.mask))
+    let dp = (wb * tr * acImpulseSigned) / (r * pr.dtBin)
+    pr.pWave[idx0] += w0 * dp
+    pr.pWave[idx1] += w1 * dp
+    let dSelB =
+      if eAcoustic > 0.0 and zProbe[b] > 0.0:
+        zProbe[b] * invFourPiR2 * tr * tr * (wb * eAcoustic)
+      else:
+        0.0
+    pr.eSel[idx0] += w0 * dSelB
+    pr.eSel[idx1] += w1 * dSelB
+    pr.eSelBand[b] += dSelB
+    let pPkB = (sqrt(wb) * tr * sPeakPos) / r
+    if pPkB > pr.pPeakBand[b]:
+      pr.pPeakBand[b] = pPkB
+    if pPkB > pr.pPeak[idx0]:
+      pr.pPeak[idx0] = pPkB
+    if alpha > 0.0 and pPkB > pr.pPeak[idx1]:
+      pr.pPeak[idx1] = pPkB
+    anyDep = true
+  if anyDep:
+    inc pr.totalDeposited
+    inc pr.totalMultiBandDeposits
+
+func extractProbeWaveform*[T: SomeFloat](
+  pr: AcousticProbe3D[T];
+  startOffset, nSamples: int;
+  dst: var openArray[float64];
+) {.inline.} =
+  ## v1.2.0: Zero-allocation chronological extraction of `pWave` samples from
+  ## the power-of-two ring buffer starting at `pr.baseBin + startOffset`.
+  let cap = pr.mask + 1
+  let n = min(min(max(nSamples, 0), cap), dst.len)
+  for i in 0 ..< n:
+    let idx = int((pr.baseBin + int64(startOffset + i)) and int64(pr.mask))
+    dst[i] = pr.pWave[idx]
+
+func computeProbeBandSelDb*[T: SomeFloat](
+  pr: AcousticProbe3D[T];
+  bandIdx: int;
+): float64 {.inline.} =
+  ## v1.2.0: Cumulative Sound Exposure Level (dB re pRef^2*s) in band `bandIdx`.
+  if bandIdx < 0 or bandIdx >= MaxAcousticProbeBands:
+    return -300.0
+  let e = pr.eSelBand[bandIdx]
+  if e > 1e-60:
+    10.0 * log10(e / (pr.pRef * pr.pRef))
+  else:
+    -300.0

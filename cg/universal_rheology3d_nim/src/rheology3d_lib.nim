@@ -4430,3 +4430,168 @@ func evalSecondaryBjerknesHarmonicPair*[T: SomeFloat](
   let fMag = (rhoL * w * w / (8.0 * PI * dEff2)) * reProd
   let invD = 1.0 / d
   RheoVec3[T](x: T(fMag * dx * invD), y: T(fMag * dy * invD), z: T(fMag * dz * invD))
+
+# ============================================================================
+# Slice 36: Dynamic Wall-Cake Spallation, Mechanical Shear Erosion &
+# Thermal-Shock Delamination (Partheniades 1965, Kern-Seaton 1959,
+# Sluder/Lance Mud-Cracking, Loo & Bridgwater 1985)
+# ============================================================================
+
+type
+  WallSootErosionMode* = enum
+    wsePartheniades       ## Surface shear attrition: dm/dt = M * (tau/tauCritEff - 1)^n
+    wseKernSeaton         ## First-order bulk removal: lam = betaKs * max(tau - tauCritEff, 0)
+    wseCombinedSpallation ## Surface attrition + flake spallation + thermal-shock delamination
+
+  WallSootSpallationDef*[T: SomeFloat] = object
+    enabled*: bool
+    mode*: WallSootErosionMode
+    rhoCarbon*: T         ## Solid carbon density [kg/m^3], default 1800
+    porosity*: T          ## Porous cake void fraction phi_s in [0, 0.995], default 0.96
+    tauCrit0*: T          ## Thin-film baseline critical shear stress [Pa], default 5.0
+    erodibilityM*: T      ## Partheniades erodibility coefficient M [kg/(m^2*s)], default 1e-4
+    erosionExp*: T        ## Partheniades exponent n >= 1.0, default 1.0
+    betaKs*: T            ## Kern-Seaton removal rate coefficient [1/(Pa*s)], default 1e-3
+    gammaSpall*: T        ## Flake-spallation threshold multiplier (> 1.0), default 2.0
+    kSpall*: T            ## Flake-spallation rate constant [1/s], default 0.5
+    deltaWeakRef*: T      ## Mud-cracking thickness-weakening scale [m], default 2e-4
+    enableThermalShock*: bool ## Enable Loo-Bridgwater thermal-shock delamination
+    eCakePa*: T           ## Cake effective Young's modulus [Pa], default 1e7
+    nuCake*: T            ## Cake Poisson's ratio in [0, 0.49], default 0.25
+    deltaAlphaTh*: T      ## Substrate-cake CTE mismatch [1/K], default 1e-5
+    gCritJm2*: T          ## Interfacial fracture energy G_c [J/m^2], default 0.02
+    kThermalDelam*: T     ## Super-critical thermal delamination rate [1/s], default 2.0
+    minTauCritFrac*: T    ## Floor fraction of tauCrit0 under thermal shock, default 0.05
+    yMinFracH*: T         ## Minimum wall-normal distance clamp y_min / h, default 0.25
+    cTurbFriction*: T     ## Optional turbulent skin-friction coefficient C_f, default 0.0
+    fineToPartFrac*: T    ## Fraction of surface-eroded fines routed to partFv [0..1], default 0.0
+    flakeToPartFrac*: T   ## Fraction of spalled flakes routed to partFv [0..1], default 1.0
+    fvCap*: T             ## Maximum total solid volume fraction (sootFv + partFv), default 0.25
+    applyDragImpulse*: bool ## Apply momentum-conserving entrainment drag on fluid, default true
+
+  WallSootSpallationStepResult* = object
+    dvSoot*: float64
+    dvPart*: float64
+    dvTotal*: float64
+    tauCritEff*: float64
+    xiThermal*: float64
+    deltaCake*: float64
+
+func defaultWallSootSpallation*[T: SomeFloat](enabled = false): WallSootSpallationDef[T] {.inline.} =
+  WallSootSpallationDef[T](
+    enabled: enabled,
+    mode: wseCombinedSpallation,
+    rhoCarbon: T(1800.0),
+    porosity: T(0.96),
+    tauCrit0: T(5.0),
+    erodibilityM: T(1.0e-4),
+    erosionExp: T(1.0),
+    betaKs: T(1.0e-3),
+    gammaSpall: T(2.0),
+    kSpall: T(0.5),
+    deltaWeakRef: T(2.0e-4),
+    enableThermalShock: false,
+    eCakePa: T(1.0e7),
+    nuCake: T(0.25),
+    deltaAlphaTh: T(1.0e-5),
+    gCritJm2: T(0.02),
+    kThermalDelam: T(2.0),
+    minTauCritFrac: T(0.05),
+    yMinFracH: T(0.25),
+    cTurbFriction: T(0.0),
+    fineToPartFrac: T(0.0),
+    flakeToPartFrac: T(1.0),
+    fvCap: T(0.25),
+    applyDragImpulse: true,
+  )
+
+func evalThermalShockRatio*[T: SomeFloat](
+  cfg: WallSootSpallationDef[T];
+  deltaCake, deltaTK: float64;
+): float64 {.inline.} =
+  ## Dimensionless Loo & Bridgwater (1985) thermal-shock delamination ratio
+  ## xi_th = G_th / G_c = E_cake * (deltaAlphaTh * |deltaTK|)^2 * deltaCake / (2*(1-nu)*G_c).
+  if not cfg.enableThermalShock or deltaCake <= 0.0 or deltaTK <= 0.0:
+    return 0.0
+  let eC = max(float64(cfg.eCakePa), 0.0)
+  let nuC = clamp(float64(cfg.nuCake), 0.0, 0.49)
+  let dAlpha = max(float64(cfg.deltaAlphaTh), 0.0)
+  let gC = max(float64(cfg.gCritJm2), 1e-12)
+  let epsTh = dAlpha * abs(deltaTK)
+  (eC * epsTh * epsTh * deltaCake) / (2.0 * (1.0 - nuC) * gC)
+
+func evalEffectiveCriticalShear*[T: SomeFloat](
+  cfg: WallSootSpallationDef[T];
+  deltaCake, xiTh: float64;
+): float64 {.inline.} =
+  ## Effective critical shear stress accounting for Sluder/Lance thickness
+  ## mud-cracking weakening and Loo-Bridgwater thermal-shock debonding.
+  let tau0 = max(float64(cfg.tauCrit0), 0.0)
+  if tau0 <= 0.0:
+    return 0.0
+  let dRef = float64(cfg.deltaWeakRef)
+  let fDelta = if dRef > 0.0 and deltaCake > 0.0: 1.0 / (1.0 + deltaCake / dRef) else: 1.0
+  let fTh =
+    if cfg.enableThermalShock:
+      max(clamp(float64(cfg.minTauCritFrac), 1e-4, 1.0), 1.0 - max(xiTh, 0.0))
+    else:
+      1.0
+  tau0 * fDelta * fTh
+
+func evalWallSootSpallationStep*[T: SomeFloat](
+  cfg: WallSootSpallationDef[T];
+  vSolid, aPatch, tauW, deltaTK, dt: float64;
+): WallSootSpallationStepResult {.inline.} =
+  ## Exact affine exponential-Euler step for wall-cake spallation & shear erosion:
+  ##   dV/dt = -lamFlake * V - vDotSurf
+  ## Unconditionally non-negative, bounded by `vSolid`, and exact for constant
+  ## `tauW`, `deltaTK`, and `aPatch` over `dt`.
+  if not cfg.enabled or vSolid <= 0.0 or aPatch <= 0.0 or dt <= 0.0:
+    return
+  let rhoC = max(float64(cfg.rhoCarbon), 1.0)
+  let deltaCake = float64(evalCakeThicknessFromSolidVol[T](T(vSolid), T(aPatch), cfg.porosity))
+  let xiTh = evalThermalShockRatio(cfg, deltaCake, deltaTK)
+  let tauCritEff = evalEffectiveCriticalShear(cfg, deltaCake, xiTh)
+  let tauPos = max(tauW, 0.0)
+  var vDotSurf = 0.0
+  var lamFlake = 0.0
+  case cfg.mode
+  of wsePartheniades:
+    if tauCritEff > 0.0 and tauPos > tauCritEff:
+      let mDot = max(float64(cfg.erodibilityM), 0.0) *
+        pow(tauPos / tauCritEff - 1.0, max(float64(cfg.erosionExp), 1.0))
+      vDotSurf = (mDot * aPatch) / rhoC
+  of wseKernSeaton:
+    if tauPos > tauCritEff:
+      lamFlake = max(float64(cfg.betaKs), 0.0) * (tauPos - tauCritEff)
+  of wseCombinedSpallation:
+    if tauCritEff > 0.0 and tauPos > tauCritEff:
+      let mDot = max(float64(cfg.erodibilityM), 0.0) *
+        pow(tauPos / tauCritEff - 1.0, max(float64(cfg.erosionExp), 1.0))
+      vDotSurf = (mDot * aPatch) / rhoC
+    let tauSpall = max(float64(cfg.gammaSpall), 1.01) * tauCritEff
+    if tauSpall > 0.0 and tauPos > tauSpall:
+      lamFlake += max(float64(cfg.kSpall), 0.0) * (tauPos / tauSpall - 1.0)
+    if cfg.enableThermalShock and xiTh > 1.0:
+      lamFlake += max(float64(cfg.kThermalDelam), 0.0) * (xiTh - 1.0)
+  let factor = evalOneMinusExpNegOverX(lamFlake * dt)
+  let dvFlakeRaw = (lamFlake * vSolid) * dt * factor
+  let dvSurfRaw = vDotSurf * dt * factor
+  let dvRaw = dvFlakeRaw + dvSurfRaw
+  let dvTot = clamp(dvRaw, 0.0, vSolid)
+  var dvSurf = 0.0
+  var dvFlake = 0.0
+  if dvRaw > 0.0 and dvTot > 0.0:
+    let scale = dvTot / dvRaw
+    dvSurf = dvSurfRaw * scale
+    dvFlake = dvFlakeRaw * scale
+  let dvPart = dvSurf * clamp(float64(cfg.fineToPartFrac), 0.0, 1.0) +
+               dvFlake * clamp(float64(cfg.flakeToPartFrac), 0.0, 1.0)
+  result = WallSootSpallationStepResult(
+    dvSoot: max(0.0, dvTot - dvPart),
+    dvPart: dvPart,
+    dvTotal: dvTot,
+    tauCritEff: tauCritEff,
+    xiThermal: xiTh,
+    deltaCake: deltaCake,
+  )

@@ -391,3 +391,21 @@ suite "Slice 33 Schenke Solid-Angle Cavitation Erosion Weights (v1.16.0)":
     check abs(tau - tauExp) < 1e-12
     check abs(tr - exp(-5.0 * 0.2)) < 1e-12
     check abs(zP - 998.2 * 1482.0) < 1e-9
+
+suite "Slice 36 Multi-Band Causal Acoustic DDA (v1.19.0)":
+  test "single-pass multi-band DDA matches per-band analytical attenuation":
+    var cache: FcAcousticBandVoxelCache[float64]
+    ensureFcAcousticBandVoxelCache(cache, 4, 4, 4, 3, FcVec3[float64](x: 0.0, y: 0.0, z: 0.0), FcVec3[float64](x: 1.0, y: 1.0, z: 1.0))
+    for cid in 0 ..< 64:
+      cache.cellActive[cid] = 1'u8
+      for b in 0 ..< 3:
+        cache.cArrBand[cid * 3 + b] = [1482.0, 500.0, 1482.0][b]
+        cache.alphaBand[cid * 3 + b] = [0.5, 10.0, 0.0][b]
+        cache.zBand[cid * 3 + b] = 1.48e6
+    var res: FcMultiBandPathResult
+    ddaFcAcousticPathMultiBand(cache, 1482.0, 998.2, FcVec3[float64](x: 0.0, y: 0.5, z: 0.5), FcVec3[float64](x: 1.0, y: 0.5, z: 0.5), res)
+    check res.nBands == 3
+    check abs(res.ampTrans[0] - exp(-0.5)) < 1e-12
+    check abs(res.ampTrans[1] - exp(-10.0)) < 1e-12
+    check abs(res.ampTrans[2] - 1.0) < 1e-12
+    check abs(res.tauArr[1] - 1.0 / 500.0) < 1e-12

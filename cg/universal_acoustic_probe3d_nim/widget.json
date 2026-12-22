@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-acoustic-probe3d-nim",
     "name": "AcousticProbe3D",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "domain": "universal",
     "tags": [
       "acoustics",
@@ -13,7 +13,7 @@
       "3d-simulation"
     ]
   },
-  "description": "Pure-Nim, zero-dependency generic 3D retarded-time monopole acoustic probe (ISO 18405 hydrophone) parameterized over float32 and float64. Provides power-of-two ring-buffered linear hat-kernel deposition for signed monopole impulse, sub-bin acoustic energy (SEL), and peak acoustic pressure, with horizon-overflow protection, sliding window advancement, and zero steady-state allocations. Adds depositAttenuatedMonopoleEvent for dispersive/attenuated bubble-cloud ray-marched deposition while preserving v1.0.0 struct layout and API compatibility (v1.1.0).",
+  "description": "Pure-Nim, zero-dependency generic 3D retarded-time monopole acoustic probe (ISO 18405 hydrophone) parameterized over float32 and float64. Provides power-of-two ring-buffered linear hat-kernel deposition for signed monopole impulse, sub-bin acoustic energy (SEL), and peak acoustic pressure, with horizon-overflow protection, sliding window advancement, and zero steady-state allocations. Adds depositAttenuatedMonopoleEvent for dispersive/attenuated bubble-cloud ray-marched deposition while preserving v1.0.0 struct layout and API compatibility (v1.1.0). Adds multi-band broadband monopole deposition, ring-buffer waveform extraction, and per-band ISO 18405 SEL tracking with zero widget imports (v1.2.0).",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -21,7 +21,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-22T15:50:28.176307+00:00",
+    "validated_at": "2026-12-22T19:38:42.398256+00:00",
     "runtime": "nim 2.4.4"
   }
 }

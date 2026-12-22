@@ -187,6 +187,21 @@ type
     cavErosionDef*: CavitationErosionDef[T]   ## Slice 33: Franc 2-stage cavitation erosion definition
     cavErosion*: CavitationErosionState[T]    ## Slice 33: cumulative cavitation pit damage & eroded volume
 
+  MultiBandPathResult* = object
+    nBands*: int
+    tauArr*: array[MaxAcousticBands, float64]
+    optDepth*: array[MaxAcousticBands, float64]
+    ampTrans*: array[MaxAcousticBands, float64]
+    zProbe*: array[MaxAcousticBands, float64]
+
+  AcousticBandVoxelCache*[T: SomeFloat] = object
+    nx*, ny*, nz*, nBands*: int
+    bMin*, bMax*, invDx*: Vec3[T]
+    cellActive*: seq[uint8]
+    cArrBand*: seq[T]
+    alphaBand*: seq[T]
+    zBand*: seq[T]
+
   AcousticVoxelGrid*[T: SomeFloat] = object
     nx*, ny*, nz*: int
     bMin*, bMax*, invDx*: Vec3[T]
@@ -250,6 +265,9 @@ type
     simTime*: float64
     acousticProbes*: seq[AcousticProbe3D[T]]
     acousticGrid*: AcousticVoxelGrid[T]
+    acousticBandBank*: AcousticBandBank[T]
+    acousticBandWeights*: array[MaxAcousticBands, float64]
+    acousticBandCache*: AcousticBandVoxelCache[T]
     rPcgX, rPcgB, rPcgR, rPcgZ, rPcgP, rPcgAp: seq[SpatialVec[T]]
     rChol6: seq[Cholesky6[T]]
     rA6Buf: seq[SpatialInertia[T]]
@@ -6758,14 +6776,209 @@ func ddaAcousticPath*[T: SomeFloat](
       zProbe = float64(evalBubbleCloudDispersion(cfg, g.alphaV[pcid], r0P, omega).zProbe)
   (tauEff, exp(-clamp(tauAtt, 0.0, 700.0)), zProbe)
 
+
+proc ensureAcousticBandVoxelCache*[T: SomeFloat](
+  cache: var AcousticBandVoxelCache[T];
+  nx, ny, nz, nBands: int;
+  bMin, bMax: Vec3[T];
+) =
+  ## Slice 36: Lazily allocates flat-SoA multi-band causal dispersion voxel cache
+  ## (0 B steady-state allocations once sized).
+  let nCells = max(nx, 0) * max(ny, 0) * max(nz, 0)
+  let nb = clamp(nBands, 0, MaxAcousticBands)
+  let total = nCells * nb
+  cache.nx = nx; cache.ny = ny; cache.nz = nz; cache.nBands = nb
+  cache.bMin = bMin; cache.bMax = bMax
+  cache.invDx = vec3(
+    T(max(nx, 1)) / max(bMax.x - bMin.x, T(1e-9)),
+    T(max(ny, 1)) / max(bMax.y - bMin.y, T(1e-9)),
+    T(max(nz, 1)) / max(bMax.z - bMin.z, T(1e-9)),
+  )
+  if cache.cellActive.len != nCells: cache.cellActive.setLen(nCells)
+  if cache.cArrBand.len != total: cache.cArrBand.setLen(total)
+  if cache.alphaBand.len != total: cache.alphaBand.setLen(total)
+  if cache.zBand.len != total: cache.zBand.setLen(total)
+
+proc precomputeAcousticBandCache*[T: SomeFloat](
+  cache: var AcousticBandVoxelCache[T];
+  alphaV, r0Mean: openArray[T];
+  bank: AcousticBandBank[T];
+  cfg: BubbleCloudAcousticsDef[T];
+) =
+  ## Slice 36: Evaluates causal Commander-Prosperetti dispersion (c_arr = min(c_ph, c_L))
+  ## across all active voxels & bands once per step before multi-band DDA.
+  let nCells = cache.nx * cache.ny * cache.nz
+  let nb = min(bank.nBands, cache.nBands)
+  if nCells <= 0 or nb <= 0: return
+  let cL = max(float64(cfg.cL), 1.0)
+  let rhoL = max(float64(cfg.rhoL), 1.0)
+  let zL = rhoL * cL
+  for cid in 0 ..< nCells:
+    let aV = alphaV[cid]
+    let base = cid * nb
+    if float64(aV) <= 1e-12:
+      cache.cellActive[cid] = 0'u8
+      for b in 0 ..< nb:
+        cache.cArrBand[base + b] = T(cL)
+        cache.alphaBand[base + b] = T(0)
+        cache.zBand[base + b] = T(zL)
+    else:
+      cache.cellActive[cid] = 1'u8
+      let r0 = if r0Mean[cid] > T(0): r0Mean[cid] else: T(1e-4)
+      for b in 0 ..< nb:
+        let d = evalBubbleCloudDispersion(cfg, aV, r0, bank.omegaRad[b])
+        let cArr = min(max(float64(d.cPhase), 1.0), cL)
+        cache.cArrBand[base + b] = T(cArr)
+        cache.alphaBand[base + b] = T(max(float64(d.alphaAtt), 0.0))
+        cache.zBand[base + b] = T(max(float64(d.zProbe), 1.0))
+
+proc ddaAcousticPathMultiBand*[T: SomeFloat](
+  cache: AcousticBandVoxelCache[T];
+  cfg: BubbleCloudAcousticsDef[T];
+  srcPos, probePos: Vec3[T];
+  res: var MultiBandPathResult;
+) =
+  ## Slice 36: Single-pass 3D Amanatides-Woo DDA accumulating causal arrival delay,
+  ## optical depth, amplitude transmission, and probe impedance across all bands.
+  let cL = max(float64(cfg.cL), 1.0)
+  let rhoL = max(float64(cfg.rhoL), 1.0)
+  let zL = rhoL * cL
+  let nb = cache.nBands
+  res.nBands = nb
+  let diff = probePos - srcPos
+  let dist = sqrt(float64(diff.x)*float64(diff.x) + float64(diff.y)*float64(diff.y) + float64(diff.z)*float64(diff.z))
+  let baseTau = dist / cL
+  if dist <= 1e-12 or cache.nx <= 0 or cache.ny <= 0 or cache.nz <= 0 or nb <= 0:
+    for b in 0 ..< nb:
+      res.tauArr[b] = baseTau; res.optDepth[b] = 0.0; res.ampTrans[b] = 1.0; res.zProbe[b] = zL
+    return
+  let dirX = float64(diff.x) / dist
+  let dirY = float64(diff.y) / dist
+  let dirZ = float64(diff.z) / dist
+  var tEnter = 0.0
+  var tExit = dist
+  template clipAxis(o, d, b0, b1: float64) =
+    if abs(d) < 1e-15:
+      if o < b0 or o > b1:
+        for b in 0 ..< nb:
+          res.tauArr[b] = baseTau; res.optDepth[b] = 0.0; res.ampTrans[b] = 1.0; res.zProbe[b] = zL
+        return
+    else:
+      var t0 = (b0 - o) / d
+      var t1 = (b1 - o) / d
+      if t0 > t1: swap(t0, t1)
+      if t0 > tEnter: tEnter = t0
+      if t1 < tExit: tExit = t1
+  clipAxis(float64(srcPos.x), dirX, float64(cache.bMin.x), float64(cache.bMax.x))
+  clipAxis(float64(srcPos.y), dirY, float64(cache.bMin.y), float64(cache.bMax.y))
+  clipAxis(float64(srcPos.z), dirZ, float64(cache.bMin.z), float64(cache.bMax.z))
+  if tExit <= tEnter:
+    for b in 0 ..< nb:
+      res.tauArr[b] = baseTau; res.optDepth[b] = 0.0; res.ampTrans[b] = 1.0; res.zProbe[b] = zL
+    return
+  let extTau = (tEnter + (dist - tExit)) / cL
+  for b in 0 ..< nb:
+    res.tauArr[b] = extTau; res.optDepth[b] = 0.0; res.zProbe[b] = zL
+  let dx = (float64(cache.bMax.x) - float64(cache.bMin.x)) / float64(cache.nx)
+  let dy = (float64(cache.bMax.y) - float64(cache.bMin.y)) / float64(cache.ny)
+  let dz = (float64(cache.bMax.z) - float64(cache.bMin.z)) / float64(cache.nz)
+  let pStartX = float64(srcPos.x) + dirX * (tEnter + 1e-9 * (tExit - tEnter))
+  let pStartY = float64(srcPos.y) + dirY * (tEnter + 1e-9 * (tExit - tEnter))
+  let pStartZ = float64(srcPos.z) + dirZ * (tEnter + 1e-9 * (tExit - tEnter))
+  var ix = clamp(int(floor((pStartX - float64(cache.bMin.x)) / dx)), 0, cache.nx - 1)
+  var iy = clamp(int(floor((pStartY - float64(cache.bMin.y)) / dy)), 0, cache.ny - 1)
+  var iz = clamp(int(floor((pStartZ - float64(cache.bMin.z)) / dz)), 0, cache.nz - 1)
+  let stepX = if dirX >= 0.0: 1 else: -1
+  let stepY = if dirY >= 0.0: 1 else: -1
+  let stepZ = if dirZ >= 0.0: 1 else: -1
+  let tDeltaX = if abs(dirX) > 1e-15: dx / abs(dirX) else: 1e30
+  let tDeltaY = if abs(dirY) > 1e-15: dy / abs(dirY) else: 1e30
+  let tDeltaZ = if abs(dirZ) > 1e-15: dz / abs(dirZ) else: 1e30
+  var tMaxX =
+    if abs(dirX) > 1e-15:
+      let nxt = float64(cache.bMin.x) + float64(if stepX > 0: ix + 1 else: ix) * dx
+      (nxt - float64(srcPos.x)) / dirX
+    else: 1e30
+  var tMaxY =
+    if abs(dirY) > 1e-15:
+      let nxt = float64(cache.bMin.y) + float64(if stepY > 0: iy + 1 else: iy) * dy
+      (nxt - float64(srcPos.y)) / dirY
+    else: 1e30
+  var tMaxZ =
+    if abs(dirZ) > 1e-15:
+      let nxt = float64(cache.bMin.z) + float64(if stepZ > 0: iz + 1 else: iz) * dz
+      (nxt - float64(srcPos.z)) / dirZ
+    else: 1e30
+  var tCurr = tEnter
+  let maxSteps = cache.nx + cache.ny + cache.nz + 4
+  for _ in 0 ..< maxSteps:
+    if tCurr >= tExit - 1e-12: break
+    let tNext = min(min(tMaxX, tMaxY), min(tMaxZ, tExit))
+    let ds = max(tNext - tCurr, 0.0)
+    let cid = (iz * cache.ny + iy) * cache.nx + ix
+    if cache.cellActive[cid] == 0'u8:
+      let dTau = ds / cL
+      for b in 0 ..< nb: res.tauArr[b] += dTau
+    else:
+      let base = cid * nb
+      for b in 0 ..< nb:
+        res.tauArr[b] += ds / max(float64(cache.cArrBand[base + b]), 1.0)
+        res.optDepth[b] += max(float64(cache.alphaBand[base + b]), 0.0) * ds
+    tCurr = tNext
+    if tMaxX <= tMaxY and tMaxX <= tMaxZ:
+      tMaxX += tDeltaX; ix += stepX
+      if ix < 0 or ix >= cache.nx: break
+    elif tMaxY <= tMaxZ:
+      tMaxY += tDeltaY; iy += stepY
+      if iy < 0 or iy >= cache.ny: break
+    else:
+      tMaxZ += tDeltaZ; iz += stepZ
+      if iz < 0 or iz >= cache.nz: break
+  if probePos.x >= cache.bMin.x and probePos.x <= cache.bMax.x and
+     probePos.y >= cache.bMin.y and probePos.y <= cache.bMax.y and
+     probePos.z >= cache.bMin.z and probePos.z <= cache.bMax.z:
+    let pix = clamp(int(floor((float64(probePos.x) - float64(cache.bMin.x)) / dx)), 0, cache.nx - 1)
+    let piy = clamp(int(floor((float64(probePos.y) - float64(cache.bMin.y)) / dy)), 0, cache.ny - 1)
+    let piz = clamp(int(floor((float64(probePos.z) - float64(cache.bMin.z)) / dz)), 0, cache.nz - 1)
+    let pcid = (piz * cache.ny + piy) * cache.nx + pix
+    if cache.cellActive[pcid] != 0'u8:
+      let pbase = pcid * nb
+      for b in 0 ..< nb: res.zProbe[b] = float64(cache.zBand[pbase + b])
+  for b in 0 ..< nb:
+    res.ampTrans[b] = exp(-min(res.optDepth[b], 700.0))
+
+proc setAcousticBandBank*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  bank: AcousticBandBank[T];
+  weights: openArray[float64] = [];
+) =
+  ## Configures broadband multi-band acoustic ray-marching on `MultiPhysicsCoupler`.
+  ## If `weights` is empty or sums to <= 0, per-particle Blake (1986) Minnaert
+  ## cavitation weights are computed automatically during probe deposition.
+  c.acousticBandBank = bank
+  for b in 0 ..< MaxAcousticBands: c.acousticBandWeights[b] = 0.0
+  let nb = clamp(bank.nBands, 0, MaxAcousticBands)
+  if weights.len > 0 and nb > 0:
+    var wSum = 0.0
+    let nCopy = min(nb, weights.len)
+    for b in 0 ..< nCopy:
+      let w = max(weights[b], 0.0)
+      c.acousticBandWeights[b] = w
+      wSum += w
+    if wSum > 1e-30:
+      let inv = 1.0 / wSum
+      for b in 0 ..< nCopy: c.acousticBandWeights[b] *= inv
+
 proc depositCavitationAcousticProbes*[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
   f: PbfFluidSystem[T];
 ) =
-  ## Slice 33/35: Dedicated acoustic probe deposition pass over ALL particles
+  ## Slice 33/35/36: Dedicated acoustic probe deposition pass over ALL particles
   ## with non-zero signed monopole impulse, acoustic energy, or peak source.
-  ## Routes through 3D Amanatides-Woo DDA + depositAttenuatedMonopoleEvent when
-  ## bubbleCloudAcoustics is enabled and c.acousticGrid is initialized.
+  ## - When c.acousticBandBank.nBands > 0: routes through broadband multi-band
+  ##   DDA (if bubbleCloudAcoustics + acousticGrid are active) or unattenuated
+  ##   multi-band spreading + depositMultiBandMonopoleEvent.
+  ## - Otherwise: preserves 100% existing Slice 33/35 single-carrier path.
   let nf = f.pos.len
   if nf == 0 or c.acousticProbes.len == 0 or not f.hasActiveCavitation():
     return
@@ -6773,8 +6986,29 @@ proc depositCavitationAcousticProbes*[T: SomeFloat](
     return
   let useCloud = f.hasActiveBubbleCloudAcoustics() and
     c.acousticGrid.nx > 0 and c.acousticGrid.ny > 0 and c.acousticGrid.nz > 0
+  let useBroadband = c.acousticBandBank.nBands > 0
+  var activeCloudCfg = f.cfg.bubbleCloudAcoustics
   if useCloud:
     rasterizeBubbleCloudToAcousticGrid(c.acousticGrid, f)
+    if useBroadband:
+      if not activeCloudCfg.enabled and f.isMultiphase and f.phases.len > 0:
+        for p in 0 ..< f.phases.len:
+          if f.phases[p].bubbleCloudAcoustics.enabled:
+            activeCloudCfg = f.phases[p].bubbleCloudAcoustics
+            break
+      ensureAcousticBandVoxelCache(
+        c.acousticBandCache, c.acousticGrid.nx, c.acousticGrid.ny, c.acousticGrid.nz,
+        c.acousticBandBank.nBands, c.acousticGrid.bMin, c.acousticGrid.bMax,
+      )
+      precomputeAcousticBandCache(
+        c.acousticBandCache, c.acousticGrid.alphaV, c.acousticGrid.r0Mean,
+        c.acousticBandBank, activeCloudCfg,
+      )
+  var hasUserWeights = false
+  if useBroadband:
+    var wSum = 0.0
+    for b in 0 ..< c.acousticBandBank.nBands: wSum += max(c.acousticBandWeights[b], 0.0)
+    hasUserWeights = wSum > 1e-30
   for i in 0 ..< nf:
     let impS = float64(f.cavAcImpulseSigned[i])
     let eAc = float64(f.cavEAcoustic[i])
@@ -6792,6 +7026,35 @@ proc depositCavitationAcousticProbes*[T: SomeFloat](
     let cSound = float64(cav.soundSpeedL)
     let rhoL = float64(cav.rhoL)
     let srcPos = f.pos[i]
+    if useBroadband:
+      var weights: array[MaxAcousticBands, float64]
+      if hasUserWeights:
+        for b in 0 ..< c.acousticBandBank.nBands: weights[b] = c.acousticBandWeights[b]
+      else:
+        let r0B =
+          if f.bubbleR0.len == nf and float64(f.bubbleR0[i]) > 1e-9: float64(f.bubbleR0[i])
+          else: 1e-4
+        evalCavitationBandWeights(c.acousticBandBank, r0B, float64(cav.pRef), rhoL, float64(cav.gammaGas), weights)
+      let cloudCfg = if useCloud: f.bubbleCloudAcousticsDefOf(i) else: activeCloudCfg
+      let useCloudForI = useCloud and cloudCfg.enabled
+      var pathRes: MultiBandPathResult
+      for pIdx in 0 ..< c.acousticProbes.len:
+        let pPos = vec3(c.acousticProbes[pIdx].pos.x, c.acousticProbes[pIdx].pos.y, c.acousticProbes[pIdx].pos.z)
+        if useCloudForI:
+          ddaAcousticPathMultiBand(c.acousticBandCache, cloudCfg, srcPos, pPos, pathRes)
+        else:
+          let dist = float64(length(pPos - srcPos))
+          let tau = if cSound > 0.0: dist / cSound else: 0.0
+          let z0 = rhoL * cSound
+          pathRes.nBands = c.acousticBandBank.nBands
+          for b in 0 ..< pathRes.nBands:
+            pathRes.tauArr[b] = tau; pathRes.optDepth[b] = 0.0
+            pathRes.ampTrans[b] = 1.0; pathRes.zProbe[b] = z0
+        depositMultiBandMonopoleEvent(
+          c.acousticProbes[pIdx], srcPos, tEmit, pathRes.nBands,
+          pathRes.tauArr, pathRes.ampTrans, pathRes.zProbe, weights, impS, eAc, sPk,
+        )
+      continue
     if useCloud:
       let cloudCfg = f.bubbleCloudAcousticsDefOf(i)
       if cloudCfg.enabled:

@@ -2018,3 +2018,137 @@ func ddaFcAcousticPath*[T: SomeFloat](
     if g.alphaV[pcid] > T(0):
       zProbe = evalCell(g.alphaV[pcid], if g.r0Mean[pcid] > T(0): g.r0Mean[pcid] else: T(1e-4)).zProbe
   (tauEff, exp(-clamp(tauAtt, 0.0, 700.0)), zProbe)
+
+# ============================================================================
+# Slice 36 (v1.19.0): Multi-Band Causal Acoustic Voxel Cache & Single-Pass DDA
+# ============================================================================
+
+const
+  FcMaxAcousticBands* = 24
+
+type
+  FcMultiBandPathResult* = object
+    nBands*: int
+    tauArr*: array[FcMaxAcousticBands, float64]
+    optDepth*: array[FcMaxAcousticBands, float64]
+    ampTrans*: array[FcMaxAcousticBands, float64]
+    zProbe*: array[FcMaxAcousticBands, float64]
+
+  FcAcousticBandVoxelCache*[T: SomeFloat] = object
+    nx*, ny*, nz*, nBands*: int
+    bMin*, bMax*: FcVec3[T]
+    cellActive*: seq[uint8]
+    cArrBand*: seq[T]
+    alphaBand*: seq[T]
+    zBand*: seq[T]
+
+func ensureFcAcousticBandVoxelCache*[T: SomeFloat](
+  cache: var FcAcousticBandVoxelCache[T];
+  nx, ny, nz, nBands: int;
+  bMin, bMax: FcVec3[T];
+) =
+  let nCells = max(nx, 0) * max(ny, 0) * max(nz, 0)
+  let nb = clamp(nBands, 0, FcMaxAcousticBands)
+  let total = nCells * nb
+  cache.nx = nx; cache.ny = ny; cache.nz = nz; cache.nBands = nb
+  cache.bMin = bMin; cache.bMax = bMax
+  if cache.cellActive.len != nCells: cache.cellActive.setLen(nCells)
+  if cache.cArrBand.len != total: cache.cArrBand.setLen(total)
+  if cache.alphaBand.len != total: cache.alphaBand.setLen(total)
+  if cache.zBand.len != total: cache.zBand.setLen(total)
+
+func ddaFcAcousticPathMultiBand*[T: SomeFloat](
+  cache: FcAcousticBandVoxelCache[T];
+  cL, rhoL: float64;
+  srcPos, probePos: FcVec3[T];
+  res: var FcMultiBandPathResult;
+) =
+  ## Single-pass 3D Amanatides-Woo DDA across all cached spectral bands.
+  let cLSafe = max(cL, 1.0)
+  let zL = max(rhoL, 1.0) * cLSafe
+  let nb = cache.nBands
+  res.nBands = nb
+  let dxP = float64(probePos.x) - float64(srcPos.x)
+  let dyP = float64(probePos.y) - float64(srcPos.y)
+  let dzP = float64(probePos.z) - float64(srcPos.z)
+  let dist = sqrt(dxP * dxP + dyP * dyP + dzP * dzP)
+  let baseTau = dist / cLSafe
+  if dist <= 1e-12 or cache.nx <= 0 or cache.ny <= 0 or cache.nz <= 0 or nb <= 0:
+    for b in 0 ..< nb:
+      res.tauArr[b] = baseTau; res.optDepth[b] = 0.0; res.ampTrans[b] = 1.0; res.zProbe[b] = zL
+    return
+  let dirX = dxP / dist; let dirY = dyP / dist; let dirZ = dzP / dist
+  var tEnter = 0.0; var tExit = dist
+  template clipAxis(o, d, b0, b1: float64) =
+    if abs(d) < 1e-15:
+      if o < b0 or o > b1:
+        for b in 0 ..< nb:
+          res.tauArr[b] = baseTau; res.optDepth[b] = 0.0; res.ampTrans[b] = 1.0; res.zProbe[b] = zL
+        return
+    else:
+      var t0 = (b0 - o) / d; var t1 = (b1 - o) / d
+      if t0 > t1: swap(t0, t1)
+      if t0 > tEnter: tEnter = t0
+      if t1 < tExit: tExit = t1
+  clipAxis(float64(srcPos.x), dirX, float64(cache.bMin.x), float64(cache.bMax.x))
+  clipAxis(float64(srcPos.y), dirY, float64(cache.bMin.y), float64(cache.bMax.y))
+  clipAxis(float64(srcPos.z), dirZ, float64(cache.bMin.z), float64(cache.bMax.z))
+  if tExit <= tEnter:
+    for b in 0 ..< nb:
+      res.tauArr[b] = baseTau; res.optDepth[b] = 0.0; res.ampTrans[b] = 1.0; res.zProbe[b] = zL
+    return
+  let extTau = (tEnter + (dist - tExit)) / cLSafe
+  for b in 0 ..< nb:
+    res.tauArr[b] = extTau; res.optDepth[b] = 0.0; res.zProbe[b] = zL
+  let dx = (float64(cache.bMax.x) - float64(cache.bMin.x)) / float64(cache.nx)
+  let dy = (float64(cache.bMax.y) - float64(cache.bMin.y)) / float64(cache.ny)
+  let dz = (float64(cache.bMax.z) - float64(cache.bMin.z)) / float64(cache.nz)
+  let pSX = float64(srcPos.x) + dirX * (tEnter + 1e-9 * (tExit - tEnter))
+  let pSY = float64(srcPos.y) + dirY * (tEnter + 1e-9 * (tExit - tEnter))
+  let pSZ = float64(srcPos.z) + dirZ * (tEnter + 1e-9 * (tExit - tEnter))
+  var ix = clamp(int(floor((pSX - float64(cache.bMin.x)) / dx)), 0, cache.nx - 1)
+  var iy = clamp(int(floor((pSY - float64(cache.bMin.y)) / dy)), 0, cache.ny - 1)
+  var iz = clamp(int(floor((pSZ - float64(cache.bMin.z)) / dz)), 0, cache.nz - 1)
+  let stepX = if dirX >= 0.0: 1 else: -1
+  let stepY = if dirY >= 0.0: 1 else: -1
+  let stepZ = if dirZ >= 0.0: 1 else: -1
+  let tDeltaX = if abs(dirX) > 1e-15: dx / abs(dirX) else: 1e30
+  let tDeltaY = if abs(dirY) > 1e-15: dy / abs(dirY) else: 1e30
+  let tDeltaZ = if abs(dirZ) > 1e-15: dz / abs(dirZ) else: 1e30
+  var tMaxX = if abs(dirX) > 1e-15: (float64(cache.bMin.x) + float64(if stepX > 0: ix + 1 else: ix) * dx - float64(srcPos.x)) / dirX else: 1e30
+  var tMaxY = if abs(dirY) > 1e-15: (float64(cache.bMin.y) + float64(if stepY > 0: iy + 1 else: iy) * dy - float64(srcPos.y)) / dirY else: 1e30
+  var tMaxZ = if abs(dirZ) > 1e-15: (float64(cache.bMin.z) + float64(if stepZ > 0: iz + 1 else: iz) * dz - float64(srcPos.z)) / dirZ else: 1e30
+  var tCurr = tEnter
+  for _ in 0 ..< (cache.nx + cache.ny + cache.nz + 4):
+    if tCurr >= tExit - 1e-12: break
+    let tNext = min(min(tMaxX, tMaxY), min(tMaxZ, tExit))
+    let ds = max(tNext - tCurr, 0.0)
+    let cid = (iz * cache.ny + iy) * cache.nx + ix
+    if cache.cellActive[cid] == 0'u8:
+      let dTau = ds / cLSafe
+      for b in 0 ..< nb: res.tauArr[b] += dTau
+    else:
+      let base = cid * nb
+      for b in 0 ..< nb:
+        res.tauArr[b] += ds / max(float64(cache.cArrBand[base + b]), 1.0)
+        res.optDepth[b] += max(float64(cache.alphaBand[base + b]), 0.0) * ds
+    tCurr = tNext
+    if tMaxX <= tMaxY and tMaxX <= tMaxZ:
+      tMaxX += tDeltaX; ix += stepX; if ix < 0 or ix >= cache.nx: break
+    elif tMaxY <= tMaxZ:
+      tMaxY += tDeltaY; iy += stepY; if iy < 0 or iy >= cache.ny: break
+    else:
+      tMaxZ += tDeltaZ; iz += stepZ; if iz < 0 or iz >= cache.nz: break
+  let px = float64(probePos.x); let py = float64(probePos.y); let pz = float64(probePos.z)
+  if px >= float64(cache.bMin.x) and px <= float64(cache.bMax.x) and
+     py >= float64(cache.bMin.y) and py <= float64(cache.bMax.y) and
+     pz >= float64(cache.bMin.z) and pz <= float64(cache.bMax.z):
+    let pix = clamp(int(floor((px - float64(cache.bMin.x)) / dx)), 0, cache.nx - 1)
+    let piy = clamp(int(floor((py - float64(cache.bMin.y)) / dy)), 0, cache.ny - 1)
+    let piz = clamp(int(floor((pz - float64(cache.bMin.z)) / dz)), 0, cache.nz - 1)
+    let pcid = (piz * cache.ny + piy) * cache.nx + pix
+    if cache.cellActive[pcid] != 0'u8:
+      let pbase = pcid * nb
+      for b in 0 ..< nb: res.zProbe[b] = float64(cache.zBand[pbase + b])
+  for b in 0 ..< nb:
+    res.ampTrans[b] = exp(-min(res.optDepth[b], 700.0))
