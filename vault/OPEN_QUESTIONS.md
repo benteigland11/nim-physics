@@ -12,17 +12,26 @@ Implemented and verified in `124-slice31-build-results.md` (`tests/test_slice31_
 
 Implemented and verified in `128-slice32-build-results.md` (`tests/test_slice32_soot_microfacet.nim`, 33/33 `nimble test` suites / 578 `[OK]` passing, `(0, 0)` steady-state allocs, bitwise-exact `S==T1==T4==T8==ARC SSE2==ARC AVX2==ORC SSE2`, Cartograph widgets `universal-rheology3d-nim` v1.13.0, `universal-view-factor3d-nim` v1.3.0, `universal-pbf-fluid3d-nim` v1.14.0, `universal-fluid-coupling3d-nim` v1.15.0 checked in).
 
-## In Progress: Cycles 128–131 (Build Slice 33 — Cavitation Erosion, Far-Field Acoustic Probes & Anisotropic Fresnel Microfacets)
+## Done: Cycle 131 (Slot 3) — Build Slice 33 (Cavitation Erosion, Far-Field Acoustic Probes & Anisotropic Fresnel Microfacets)
+
+Implemented and verified in `132-slice33-build-results.md` (Cartograph widgets `universal-acoustic-probe3d-nim` v1.0.0 extracted; `universal-rheology3d-nim` v1.14.0, `universal-view-factor3d-nim` v1.4.0, `universal-pbf-fluid3d-nim` v1.15.0, `universal-fluid-coupling3d-nim` v1.16.0 checked in).
+
+## In Progress: Cycles 132–135 (Build Slice 34 — Multi-Step Combustion, Soot Thermophoresis & Spectral Fresnel Selective Coatings)
+
+- **Done: Cycle 132 (Slot 0) — Multi-Step Hydrocarbon–CO–CO₂ Combustion Kinetics & Talbot (1980) Soot Thermophoresis:** Answered in `133-multistep-combustion-and-soot-thermophoresis.md` and verified in `vault/prototypes/cycle132_multistep_comb_thermophoresis_proto.nim`.
+- **Done: Cycle 133 (Slot 1) — Per-Band Spectral Complex Refractive Index $(\eta_b, k_b)$, Selective Coatings & Spectral Soot-Fouling Coupling:** Answered in `134-spectral-fresnel-selective-coatings.md` and verified in `vault/prototypes/cycle133_spectral_fresnel_selective_proto.nim`.
+- **Done: Cycle 134 (Slot 2) — Build Slice 34 Pre-Flight Spec Freeze & Live Combined Prototype:** Frozen in `135-slice34-preflight.md` and verified live in `vault/prototypes/cycle134_slice34_preflight.nim` (caught 10 live-code integration traps, verified live Sinkhorn + unified Hottel Cholesky `maxWCE=5.262e-14` / `maxRec=0.0` / `maxIsoQ=0.0 W`, `(0, 0)` steady-state allocs ARC & ORC, bitwise `S==T1==T4==T8==ARC SSE2==ARC AVX2==ORC SSE2` hashes `0x93b48600d25b57fc` f64 / `0x8282cefca995eeb0` f32; Cartograph plan: upgrade `rheology3d` v1.15.0, `view-factor3d` v1.5.0, `pbf-fluid3d` v1.16.0, `fluid-coupling3d` v1.17.0).
+- **Next: Cycle 135 (Slot 3) — Build Slice 34 Implementation & Verification.**
+
+## Archive: Cycles 128–131 (Build Slice 33 Research Notes)
 
 - **Done: Cycle 128 (Slot 0) — Cavitation Erosion Pit-Damage Accumulation & Far-Field Monopole Acoustic Probes:** Answered in `129-cavitation-erosion-and-acoustic-probes.md` and verified in `vault/prototypes/cycle128_cavitation_erosion_acoustics.nim` (substep-resolved Keller–Miksis $I_{\text{signed}}$/$E_{\text{ac}}$/$S_{\text{peak}}$ curing `1,130.6x` macro-$\Delta t$ aliasing & `381x` RP overshoot; retarded-time linear-hat ISO 18405 hydrophone probes with exact ToF, $1/r$ peak, $+6.0206$ dB coherent vs $+3.0103$ dB incoherent gain; Schenke-conservative solid-angle projection including static walls + exact work-conserving Franc 2-stage incubation; `0 B` steady-state allocs, bitwise `ARC SSE2 == ARC AVX2 == ORC SSE2` hashes `0x44fbdf9d9767f6f9` / `0xadbda390f0467066`; Cartograph plan: upgrade `universal-rheology3d-nim` v1.14.0 & `universal-fluid-coupling3d-nim` v1.16.0, extract `universal-acoustic-probe3d-nim` v1.0.0).
 - **Done: Cycle 129 (Slot 1) — Anisotropic Rough-Specular Microfacets ($\alpha_x \ne \alpha_y$) & Angle-Dependent Grazing Fresnel $F(\theta_i)$ Radiative Enclosures:** Answered in `130-anisotropic-fresnel-microfacet-enclosures.md` and verified in `vault/prototypes/cycle129_aniso_fresnel_microfacets.nim` (pole-safe anisotropic GGX/Beckmann Heitz micro-walk with 16:1 lobe stretching `32.90x`/`100.87x` & `0` cap hits, overflow-free dielectric/conductor/Schlick Fresnel matching Walsh/Stern to `7.91e-16` & `k=0` continuity `2.22e-16`, patch-anchored tangent frames curing `1.596e-01` Duff-ONB rotation error to `1.110e-16`, Kirchhoff emission `w0 = 1 - fWalk0` curing `24.08%` naive-Lambertian reciprocity loss & `28.62%` smooth-`c` Sinkhorn distortion on rough cavity-trapping surfaces, exact reuse of Weighted Sinkhorn–Knopp & SPD Hottel–Gebhart Cholesky with `maxWCE=5.218e-14`/`maxRec=0.0`/`maxIsoQ=0.0 W`, `0 B` steady-state allocs, bitwise `ARC SSE2 == ARC AVX2 == ORC SSE2` hashes `0x291ebc7d676c7d02` / `0xb02441c6a1911bb7`; Cartograph plan: upgrade `universal-view-factor3d-nim` v1.3.0 -> v1.4.0).
 - **Done: Cycle 130 (Slot 2) — Build Slice 33 Pre-Flight Spec Freeze & Live Combined Prototype:** Frozen in `131-slice33-preflight.md` and verified live in `vault/prototypes/cycle130_slice33_preflight.nim` (caught 11 live-code integration traps including multi-step `max(r0, rMax)` collapse reservoir cutting $8\times \Delta t$ `E_ac` error from `3.908e-02` to `8.202e-10`, participating WSGGM + soot + mixed Constant/Fresnel `cEff` post-pass normalization at `maxWce=4.041e-14` / `maxIsoQ=1.439e-09 W` / `rot37Diff=1.665e-16`, `0 B` steady-state allocs, bitwise `S==T4==T8==ARC SSE2==ARC AVX2==ORC SSE2` hash `0x0ba95df7ea8eaa2b`; Cartograph plan: extract `universal-acoustic-probe3d-nim` v1.0.0 and upgrade `rheology3d` v1.14.0, `view-factor3d` v1.4.0, `pbf-fluid3d` v1.15.0, `fluid-coupling3d` v1.16.0).
-- **Next: Cycle 131 (Slot 3) — Build Slice 33 Implementation & Verification.**
 
-## Open: Cycles 132+ (Future Slice Candidates)
+## Open: Cycles 136+ (Future Slice Candidates)
 
-1. **Multi-Step Flame Chemistry & Soot Thermophoresis:** Extend Slice 32's 1-step global fuel oxidation to 2-step hydrocarbon/CO kinetics and thermophoretic soot drift in steep thermal gradients.
-2. **Bubble-Cloud Acoustic Attenuation & Multi-Bubble Secondary Bjerknes Coupling:** Model sound-speed dispersion and acoustic attenuation through dense bubbly clouds ($\alpha_v > 10^{-3}$) alongside secondary Bjerknes inter-bubble forces.
+1. **Bubble-Cloud Acoustic Attenuation & Multi-Bubble Secondary Bjerknes Coupling:** Model sound-speed dispersion and acoustic attenuation through dense bubbly clouds ($\alpha_v > 10^{-3}$) alongside secondary Bjerknes inter-bubble forces.
 
 
 Prioritized queue mapped onto the hourly 3:1 loop (`slot = cycle mod 4`; slots 0–2 research, slot 3 build).
