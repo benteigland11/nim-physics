@@ -503,3 +503,31 @@ suite "Slice 33 Cavitation Acoustic Telemetry & Franc Erosion (v1.14.0)":
     check abs(st.incubationDamage - 1.0) < 1e-12
     let workRecon = st.incubationDamage * def.eIncubation + def.uErosion * st.erodedVolume
     check abs(st.eMatTotal - workRecon) < 1e-15
+
+  test "Slice 34: 2-step combustion Riccati conservation, quenching & dissociation":
+    let d = defaultMethaneTwoStep[float64]()
+    let e0 = evalElementalMassFractions(d, 0.055, 0.22, 0.0, 0.0, 0.0)
+    let r = stepTwoStepCombustionRiccati(d, 0.055, 0.22, 0.0, 0.0, 0.0, 1800.0, 1.0, 0.005)
+    let e1 = evalElementalMassFractions(d, r.yFuel, r.yO2, r.yCO, r.yCO2, r.yH2O)
+    check abs(e1.yC - e0.yC) < 1e-14
+    check abs(e1.yH - e0.yH) < 1e-14
+    check abs(e1.yO - e0.yO) < 1e-14
+    let rDiss = stepTwoStepCombustionRiccati(d, 0.0, 0.0, 0.0, 0.25, 0.10, 2600.0, 1.0, 0.05)
+    check rDiss.qCombJ < -1000.0
+    let rCold = stepTwoStepCombustionRiccati(d, 0.0, 0.15, 0.05, 0.05, 0.10, 950.0, 1.0, 0.02)
+    let rHot = stepTwoStepCombustionRiccati(d, 0.0, 0.15, 0.05, 0.05, 0.10, 1800.0, 1.0, 0.02)
+    check rCold.yCO > 10.0 * rHot.yCO
+
+  test "Slice 34: Talbot K_th, Planck band partition & Dirichlet diagonal tangent":
+    let kCont = evalTalbotKth(1e-4, 0.1)
+    let kFree = evalTalbotKth(1e4, 0.1)
+    check kCont > 0.05 and kFree > 0.50 and kFree < 0.60
+    check evalFouledEmissivity(0.05, 0.92, 1.0e6, 2.0e-6) > 0.75
+    let pm = initPlanckBandModel[float64]([1.5, 3.0, 8.0], [0.8, 2.2, 5.0, 12.0])
+    let a = evalWsggWeights(pm, 1500.0)
+    let da = evalWsggWeightDeriv(pm, 1500.0)
+    check abs(a[0] + a[1] + a[2] + a[3] - 1.0) < 1e-14
+    check abs(da[0] + da[1] + da[2] + da[3]) < 1e-14
+    var w: array[MaxWsggBands, float64] = [0.94, 0.85, 0.08, 0.05, 0.0]
+    let (gD, flx) = evalMultiBandDirichletFluxAndDiagTan(pm, w, 300.0, 5778.0)
+    check gD > 0.0 and flx < 0.0

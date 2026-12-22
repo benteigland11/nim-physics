@@ -50,6 +50,8 @@ type
     cavitation*: CavitationDef[T]                 ## Slice 31: default disabled (pressure-driven cavitation)
     sootOptical*: SootOpticalDef[T]               ## Slice 32: default disabled (soot kinetics & optics)
     particleCloud*: ParticleCloudOpticalDef[T]    ## Slice 32: default disabled (Rayleigh-Mie-Geometric cloud)
+    twoStepComb*: TwoStepCombustionDef[T]         ## Slice 34: default disabled (2-step hydrocarbon-CO-CO2 kinetics)
+    sootThermophoresis*: SootThermophoresisDef[T] ## Slice 34: default disabled (Talbot 1980 soot thermophoresis)
 
   PbfConfig*[T: SomeFloat] = object
     restDensity*: T           ## Default: 1000.0 kg/m^3
@@ -97,6 +99,8 @@ type
     cavitation*: CavitationDef[T]                 ## Slice 31: default disabled (pressure-driven cavitation)
     sootOptical*: SootOpticalDef[T]               ## Slice 32: default disabled (soot kinetics & optics)
     particleCloud*: ParticleCloudOpticalDef[T]    ## Slice 32: default disabled (Rayleigh-Mie-Geometric cloud)
+    twoStepComb*: TwoStepCombustionDef[T]         ## Slice 34: default disabled (2-step hydrocarbon-CO-CO2 kinetics)
+    sootThermophoresis*: SootThermophoresisDef[T] ## Slice 34: default disabled (Talbot 1980 soot thermophoresis)
 
   FluidHashGrid*[T: SomeFloat] = object
     invH*: T
@@ -184,6 +188,10 @@ type
     mortonTmpCavAcImpulseSigned*, mortonTmpCavEAcoustic*, mortonTmpCavSPeak*, mortonTmpCavTPeakRel*: seq[T]
     # Lazily reserved Slice 32 soot / particle-cloud / combustion Morton scratch
     mortonTmpSootFv*, mortonTmpPartFv*, mortonTmpFuelFrac*, mortonTmpOxFrac*, mortonTmpCombHeatJ*: seq[T]
+    # Lazily reserved Slice 34 2-step combustion Morton scratch & Talbot thermophoresis buffers
+    mortonTmpCoFrac*, mortonTmpCo2Frac*, mortonTmpH2oFrac*: seq[T]
+    sbMortonTmpFoulVol*: seq[T]
+    thPhiBuf*, thFvNextBuf*: seq[T]
 
   PbfFluidSystem*[T: SomeFloat] = object
     cfg*: PbfConfig[T]
@@ -233,6 +241,9 @@ type
     lastSpeciesIters*: int
     # Slice 32: lazily allocated soot, particle-cloud, and combustion state (len == 0 when disabled)
     sootFv*, partFv*, fuelFrac*, oxFrac*, combHeatJ*: seq[T]
+    # Lazily allocated Slice 34 2-step combustion species & cold-wall soot fouling volume
+    coFrac*, co2Frac*, h2oFrac*: seq[T]
+    sbFoulVol*: seq[T]
 
 func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T] =
   let eps = when T is float32: T(1e-6) else: T(1e-12)
@@ -283,6 +294,8 @@ func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T]
     cavitation: defaultCavitationWater[T](),
     sootOptical: defaultSootOptical[T](),
     particleCloud: defaultParticleCloudOptical[T](),
+    twoStepComb: defaultTwoStepCombustion[T](),
+    sootThermophoresis: defaultSootThermophoresis[T](),
   )
 
 func nextPow2Fluid(x: int): int {.inline.} =
@@ -1488,6 +1501,13 @@ proc addFluidParticle*[T: SomeFloat](
     while f.oxFrac.len < f.pos.len: f.oxFrac.add(T(0))
   if f.combHeatJ.len > 0:
     while f.combHeatJ.len < f.pos.len: f.combHeatJ.add(T(0))
+  # Slice 34 (Trap 7): keep lazily allocated 2-step combustion species synchronized with pos
+  if f.coFrac.len > 0:
+    while f.coFrac.len < f.pos.len: f.coFrac.add(T(0))
+  if f.co2Frac.len > 0:
+    while f.co2Frac.len < f.pos.len: f.co2Frac.add(T(0))
+  if f.h2oFrac.len > 0:
+    while f.h2oFrac.len < f.pos.len: f.h2oFrac.add(T(0))
 
 proc addFluidParticle*[T: SomeFloat](
   f: var PbfFluidSystem[T];
@@ -1545,6 +1565,13 @@ proc addFluidParticle*[T: SomeFloat](
     while f.oxFrac.len < f.pos.len: f.oxFrac.add(T(0))
   if f.combHeatJ.len > 0:
     while f.combHeatJ.len < f.pos.len: f.combHeatJ.add(T(0))
+  # Slice 34 (Trap 7): keep lazily allocated 2-step combustion species synchronized with pos
+  if f.coFrac.len > 0:
+    while f.coFrac.len < f.pos.len: f.coFrac.add(T(0))
+  if f.co2Frac.len > 0:
+    while f.co2Frac.len < f.pos.len: f.co2Frac.add(T(0))
+  if f.h2oFrac.len > 0:
+    while f.h2oFrac.len < f.pos.len: f.h2oFrac.add(T(0))
 
 proc addFluidBox*[T: SomeFloat](
   f: var PbfFluidSystem[T];
@@ -1841,6 +1868,10 @@ proc sortParticlesMorton*[T: SomeFloat](f: var PbfFluidSystem[T]) =
   permuteSlice31(fuelFrac, mortonTmpFuelFrac)
   permuteSlice31(oxFrac, mortonTmpOxFrac)
   permuteSlice31(combHeatJ, mortonTmpCombHeatJ)
+  # Slice 34 (Trap 7): permute lazily allocated 2-step combustion species arrays
+  permuteSlice31(coFrac, mortonTmpCoFrac)
+  permuteSlice31(co2Frac, mortonTmpCo2Frac)
+  permuteSlice31(h2oFrac, mortonTmpH2oFrac)
 
 proc sortStaticBoundariesMortonInternal[T: SomeFloat](f: var PbfFluidSystem[T]) =
   let n = f.staticBoundaryPos.len
@@ -1876,7 +1907,9 @@ proc sortStaticBoundariesMortonInternal[T: SomeFloat](f: var PbfFluidSystem[T]) 
   let hasRob = f.staticBoundaryRobinH.len == n
   let hasFlux = f.staticBoundaryImposedFlux.len == n
   let hasNorm = f.staticBoundaryNormal.len == n
+  let hasFoul = f.sbFoulVol.len == n
   if hasTemp and f.scratch.sbMortonTmpTemp.len != n: f.scratch.sbMortonTmpTemp.setLen(n)
+  if hasFoul and f.scratch.sbMortonTmpFoulVol.len != n: f.scratch.sbMortonTmpFoulVol.setLen(n)
   if hasCond and f.scratch.sbMortonTmpCond.len != n: f.scratch.sbMortonTmpCond.setLen(n)
   if hasRob and f.scratch.sbMortonTmpRobinH.len != n: f.scratch.sbMortonTmpRobinH.setLen(n)
   if hasFlux and f.scratch.sbMortonTmpImposedFlux.len != n: f.scratch.sbMortonTmpImposedFlux.setLen(n)
@@ -1891,6 +1924,7 @@ proc sortStaticBoundariesMortonInternal[T: SomeFloat](f: var PbfFluidSystem[T]) 
     if hasRob: f.scratch.sbMortonTmpRobinH[i] = f.staticBoundaryRobinH[src]
     if hasFlux: f.scratch.sbMortonTmpImposedFlux[i] = f.staticBoundaryImposedFlux[src]
     if hasNorm: f.scratch.sbMortonTmpNormal[i] = f.staticBoundaryNormal[src]
+    if hasFoul: f.scratch.sbMortonTmpFoulVol[i] = f.sbFoulVol[src]
   for i in 0 ..< n:
     f.staticBoundaryPos[i] = f.scratch.sbMortonTmpPos[i]
     f.staticBoundaryPsi[i] = f.scratch.sbMortonTmpPsi[i]
@@ -1899,6 +1933,7 @@ proc sortStaticBoundariesMortonInternal[T: SomeFloat](f: var PbfFluidSystem[T]) 
     if hasRob: f.staticBoundaryRobinH[i] = f.scratch.sbMortonTmpRobinH[i]
     if hasFlux: f.staticBoundaryImposedFlux[i] = f.scratch.sbMortonTmpImposedFlux[i]
     if hasNorm: f.staticBoundaryNormal[i] = f.scratch.sbMortonTmpNormal[i]
+    if hasFoul: f.sbFoulVol[i] = f.scratch.sbMortonTmpFoulVol[i]
 
 proc sortStaticBoundariesMorton*[T: SomeFloat](f: var PbfFluidSystem[T]) =
   ## Reorders static boundary particles (`staticBoundaryPos` and `staticBoundaryPsi`)
@@ -5204,7 +5239,7 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
     vel: if f.vel.len == nf: cast[ptr UncheckedArray[Vec3[T]]](addr f.vel[0]) else: nil,
     vaporFrac: if f.vaporFrac.len == nf: cast[ptr UncheckedArray[T]](addr f.vaporFrac[0]) else: nil,
     gasFrac: if f.hasActiveNcg() and f.gasFrac.len == nf: cast[ptr UncheckedArray[T]](addr f.gasFrac[0]) else: nil,
-    combHeatJ: if f.hasActiveSoot() and f.combHeatJ.len == nf: cast[ptr UncheckedArray[T]](addr f.combHeatJ[0]) else: nil,
+    combHeatJ: if (f.hasActiveSoot() or f.hasActiveTwoStepCombustion()) and f.combHeatJ.len == nf: cast[ptr UncheckedArray[T]](addr f.combHeatJ[0]) else: nil,
     singleNcg: f.cfg.ncg,
   )
 
@@ -6051,6 +6086,395 @@ proc applySootKineticsAndDiffusionSubstep*[T: SomeFloat](
   else:
     sootKineticsWorker[T](0, nf, addr kCtx)
 
+# ==============================================================================
+# Slice 34: Multi-Step Combustion Substep & Deterministic 2-Pass Parallel
+#           Talbot (1980) Soot Thermophoresis + Cold-Wall Fouling
+# ==============================================================================
+
+proc hasActiveTwoStepCombustion*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Slice 34: true when 2-step hydrocarbon-CO-CO2 combustion kinetics is enabled.
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].twoStepComb.enabled:
+        return true
+    return false
+  f.cfg.twoStepComb.enabled
+
+proc hasActiveSootThermophoresis*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  ## Slice 34: true when Talbot (1980) soot thermophoresis is enabled.
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].sootThermophoresis.enabled:
+        return true
+    return false
+  f.cfg.sootThermophoresis.enabled
+
+func twoStepCombDefOf*[T: SomeFloat](f: PbfFluidSystem[T]; i: int): TwoStepCombustionDef[T] {.inline.} =
+  if f.isMultiphase and f.phases.len > 0 and f.phaseId.len == f.pos.len:
+    f.phases[int(f.phaseId[i])].twoStepComb
+  else:
+    f.cfg.twoStepComb
+
+func sootThermophoresisDefOf*[T: SomeFloat](f: PbfFluidSystem[T]; i: int): SootThermophoresisDef[T] {.inline.} =
+  if f.isMultiphase and f.phases.len > 0 and f.phaseId.len == f.pos.len:
+    f.phases[int(f.phaseId[i])].sootThermophoresis
+  else:
+    f.cfg.sootThermophoresis
+
+proc ensureSlice34TwoStepState*[T: SomeFloat](f: var PbfFluidSystem[T]) =
+  let n = f.pos.len
+  if f.fuelFrac.len != n:
+    let old = f.fuelFrac.len; f.fuelFrac.setLen(n)
+    for i in old ..< n: f.fuelFrac[i] = T(0)
+  if f.oxFrac.len != n:
+    let old = f.oxFrac.len; f.oxFrac.setLen(n)
+    for i in old ..< n: f.oxFrac[i] = T(0)
+  if f.coFrac.len != n:
+    let old = f.coFrac.len; f.coFrac.setLen(n)
+    for i in old ..< n: f.coFrac[i] = T(0)
+  if f.co2Frac.len != n:
+    let old = f.co2Frac.len; f.co2Frac.setLen(n)
+    for i in old ..< n: f.co2Frac[i] = T(0)
+  if f.h2oFrac.len != n:
+    let old = f.h2oFrac.len; f.h2oFrac.setLen(n)
+    for i in old ..< n: f.h2oFrac[i] = T(0)
+  if f.combHeatJ.len != n:
+    let old = f.combHeatJ.len; f.combHeatJ.setLen(n)
+    for i in old ..< n: f.combHeatJ[i] = T(0)
+
+proc setParticleTwoStepSpecies*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; idx: int; yFuel, yO2, yCO, yCO2, yH2O: T
+) =
+  ## Slice 34: sets particle 2-step combustion species mass fractions (allocates lazily).
+  let n = f.pos.len
+  if idx < 0 or idx >= n: return
+  f.ensureSlice34TwoStepState()
+  f.fuelFrac[idx] = max(T(0), yFuel)
+  f.oxFrac[idx] = max(T(0), yO2)
+  f.coFrac[idx] = max(T(0), yCO)
+  f.co2Frac[idx] = max(T(0), yCO2)
+  f.h2oFrac[idx] = max(T(0), yH2O)
+
+type
+  TwoStepCombCtx[T: SomeFloat] = object
+    nf: int
+    dt, mSingle, singleTref: T
+    isMultiphase, hasTemp: bool
+    singleDef: TwoStepCombustionDef[T]
+    pMass, temp, yFuel, yO2, yCO, yCO2, yH2O, combHeatJ: ptr UncheckedArray[T]
+    phaseId: ptr UncheckedArray[uint16]
+    phases: ptr UncheckedArray[FluidPhaseDef[T]]
+
+proc twoStepCombWorker[T: SomeFloat](startIdx, endIdx: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr TwoStepCombCtx[T]](user)
+  for i in startIdx ..< endIdx:
+    let d = if c.isMultiphase: c.phases[int(c.phaseId[i])].twoStepComb else: c.singleDef
+    if not d.enabled:
+      continue
+    let mi = if c.isMultiphase: c.pMass[i] else: c.mSingle
+    let tk =
+      if c.hasTemp: c.temp[i]
+      elif c.isMultiphase: c.phases[int(c.phaseId[i])].thermal.tRef
+      else: c.singleTref
+    let r = stepTwoStepCombustionRiccati(
+      d, c.yFuel[i], c.yO2[i], c.yCO[i], c.yCO2[i], c.yH2O[i], tk, mi, c.dt
+    )
+    c.yFuel[i] = r.yFuel
+    c.yO2[i] = r.yO2
+    c.yCO[i] = r.yCO
+    c.yCO2[i] = r.yCO2
+    c.yH2O[i] = r.yH2O
+    c.combHeatJ[i] = r.qCombJ
+
+proc applyTwoStepCombustionSubstep*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; dt: T; poolPtr: ptr ForkJoinPool = nil
+) =
+  ## Slice 34: Exact Citardauq Riccati 2-step combustion substep (zero steady-state allocs).
+  let nf = f.pos.len
+  if nf == 0 or dt <= T(0) or not f.hasActiveTwoStepCombustion():
+    return
+  f.ensureSlice34TwoStepState()
+  let isMulti = f.isMultiphase and f.pMass.len == nf and f.phaseId.len == nf and f.phases.len > 0
+  var ctx = TwoStepCombCtx[T](
+    nf: nf,
+    dt: dt,
+    mSingle: f.particleMass,
+    singleTref: f.cfg.thermal.tRef,
+    isMultiphase: isMulti,
+    hasTemp: f.temp.len == nf,
+    singleDef: f.cfg.twoStepComb,
+    pMass: if isMulti: cast[ptr UncheckedArray[T]](addr f.pMass[0]) else: nil,
+    temp: if f.temp.len == nf: cast[ptr UncheckedArray[T]](addr f.temp[0]) else: nil,
+    yFuel: cast[ptr UncheckedArray[T]](addr f.fuelFrac[0]),
+    yO2: cast[ptr UncheckedArray[T]](addr f.oxFrac[0]),
+    yCO: cast[ptr UncheckedArray[T]](addr f.coFrac[0]),
+    yCO2: cast[ptr UncheckedArray[T]](addr f.co2Frac[0]),
+    yH2O: cast[ptr UncheckedArray[T]](addr f.h2oFrac[0]),
+    combHeatJ: cast[ptr UncheckedArray[T]](addr f.combHeatJ[0]),
+    phaseId: if isMulti: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
+    phases: if isMulti: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
+  )
+  if poolPtr != nil:
+    poolPtr[].parallelFor(nf, 64, twoStepCombWorker[T], addr ctx)
+  else:
+    twoStepCombWorker[T](0, nf, addr ctx)
+
+type
+  SootThermophoresisCtx[T: SomeFloat] = object
+    nf, ns: int
+    dt64: float64
+    h, h2, eps2: T
+    mSingle, rho0Single, muSingle: T
+    isMultiphase, useSlab, hasPred, hasRho, hasStatic: bool
+    singleTh: SootThermophoresisDef[T]
+    pos: ptr UncheckedArray[Vec3[T]]
+    px, py, pz, rho, temp: ptr UncheckedArray[T]
+    fvIn, fvOut, phi: ptr UncheckedArray[T]
+    pMass: ptr UncheckedArray[T]
+    phaseId: ptr UncheckedArray[uint16]
+    phases: ptr UncheckedArray[FluidPhaseDef[T]]
+    ffHasOv: bool
+    ffMax: int32
+    ffCnt, ffSlab, ffOvOff, ffOvIdx: ptr UncheckedArray[int32]
+    ffOff, ffIdx: ptr UncheckedArray[int32]
+    sbPos: ptr UncheckedArray[Vec3[T]]
+    sbPsi, sbTemp: ptr UncheckedArray[T]
+    sbHasOv: bool
+    sbMax: int32
+    sbCnt, sbSlab, sbOvOff, sbOvIdx: ptr UncheckedArray[int32]
+    sbOff, sbIdx: ptr UncheckedArray[int32]
+
+func thParticleVol[T: SomeFloat](c: ptr SootThermophoresisCtx[T]; i: int): float64 {.inline.} =
+  let mi = if c.isMultiphase: float64(c.pMass[i]) else: float64(c.mSingle)
+  let rho0 = if c.isMultiphase: float64(c.phases[int(c.phaseId[i])].restDensity) else: float64(c.rho0Single)
+  let rhoI = if c.hasRho: max(float64(c.rho[i]), 0.25 * rho0) else: max(rho0, 1e-6)
+  mi / rhoI
+
+func thParticleMu[T: SomeFloat](c: ptr SootThermophoresisCtx[T]; i: int): T {.inline.} =
+  let raw = if c.isMultiphase: c.phases[int(c.phaseId[i])].rheology.viscosity else: c.muSingle
+  if raw > T(0): raw else: T(4e-5)
+
+func thPairRate[T: SomeFloat](c: ptr SootThermophoresisCtx[T]; i, j: int; thI: SootThermophoresisDef[T]): float64 {.inline.} =
+  let ti = float64(c.temp[i]); let tj = float64(c.temp[j])
+  if ti == tj: return 0.0
+  let dx = if c.hasPred: c.px[i] - c.px[j] else: c.pos[i].x - c.pos[j].x
+  let dy = if c.hasPred: c.py[i] - c.py[j] else: c.pos[i].y - c.pos[j].y
+  let dz = if c.hasPred: c.pz[i] - c.pz[j] else: c.pos[i].z - c.pos[j].z
+  let r2 = dx * dx + dy * dy + dz * dz
+  if r2 >= c.h2 or r2 <= T(1e-24): return 0.0
+  let thJ = if c.isMultiphase: c.phases[int(c.phaseId[j])].sootThermophoresis else: c.singleTh
+  let muI = thParticleMu(c, i); let muJ = thParticleMu(c, j)
+  let kI = evalSootThermophoreticCoeff(thI, T(ti), muI)
+  let kJ = evalSootThermophoreticCoeff(thJ, T(tj), muJ)
+  let kIJ = 0.5 * (kI + kJ)
+  let rho0I = if c.isMultiphase: float64(c.phases[int(c.phaseId[i])].restDensity) else: float64(c.rho0Single)
+  let rho0J = if c.isMultiphase: float64(c.phases[int(c.phaseId[j])].restDensity) else: float64(c.rho0Single)
+  let rhoI = if c.hasRho: max(float64(c.rho[i]), 0.25 * rho0I) else: max(rho0I, 1e-6)
+  let rhoJ = if c.hasRho: max(float64(c.rho[j]), 0.25 * rho0J) else: max(rho0J, 1e-6)
+  let nuIJ = 0.5 * (float64(muI) / rhoI + float64(muJ) / rhoJ)
+  let tIJ = (2.0 * ti * tj) / max(ti + tj, 1e-12)
+  let vi = thParticleVol(c, i); let vj = thParticleVol(c, j)
+  let gIJ = 2.0 * vi * vj * float64(-speciesWendlandGradOverR(r2, c.h)) * (float64(r2) / float64(r2 + c.eps2))
+  kIJ * (nuIJ / tIJ) * (ti - tj) * gIJ
+
+func thWallRate[T: SomeFloat](c: ptr SootThermophoresisCtx[T]; i, b: int; thI: SootThermophoresisDef[T]): float64 {.inline.} =
+  let ti = float64(c.temp[i]); let tw = float64(c.sbTemp[b])
+  if ti <= tw: return 0.0
+  let xi = if c.hasPred: c.px[i] else: c.pos[i].x
+  let yi = if c.hasPred: c.py[i] else: c.pos[i].y
+  let zi = if c.hasPred: c.pz[i] else: c.pos[i].z
+  let dx = xi - c.sbPos[b].x; let dy = yi - c.sbPos[b].y; let dz = zi - c.sbPos[b].z
+  let r2 = dx * dx + dy * dy + dz * dz
+  if r2 >= c.h2 or r2 <= T(1e-24): return 0.0
+  let gapMin = max(float64(thI.wallGapMin), 1e-6)
+  let rEff2 = max(float64(r2), gapMin * gapMin)
+  let vi = thParticleVol(c, i)
+  let vw = float64(c.sbPsi[b]) / max(float64(c.rho0Single), 1e-6)
+  let muI = thParticleMu(c, i)
+  let rho0I = if c.isMultiphase: float64(c.phases[int(c.phaseId[i])].restDensity) else: float64(c.rho0Single)
+  let rhoI = if c.hasRho: max(float64(c.rho[i]), 0.25 * rho0I) else: max(rho0I, 1e-6)
+  let nuI = float64(muI) / rhoI
+  let tAvg = 0.5 * (ti + tw)
+  let kW = evalSootThermophoreticCoeff(thI, T(tAvg), muI)
+  let gIW = float64(thI.wallDepositCoeff) * 2.0 * vi * vw * float64(-speciesWendlandGradOverR(r2, c.h)) * (float64(r2) / (rEff2 + float64(c.eps2)))
+  kW * (nuI / max(tAvg, 1e-12)) * (ti - tw) * gIW
+
+proc thSphPass1Worker[T: SomeFloat](startIdx, endIdx: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr SootThermophoresisCtx[T]](user)
+  for i in startIdx ..< endIdx:
+    let thI = if c.isMultiphase: c.phases[int(c.phaseId[i])].sootThermophoresis else: c.singleTh
+    if not thI.enabled:
+      c.phi[i] = T(1)
+      continue
+    var outRate = 0.0
+    template accF(jIdx: int32) =
+      let j = int(jIdx)
+      if j != i:
+        let u = thPairRate(c, i, j, thI)
+        if u > 0.0: outRate += u
+    if c.useSlab:
+      let cnt = int(c.ffCnt[i]); let base = i * int(c.ffMax); let lim = min(cnt, int(c.ffMax))
+      for k in 0 ..< lim: accF(c.ffSlab[base + k])
+      if c.ffHasOv and cnt > int(c.ffMax):
+        for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): accF(c.ffOvIdx[e])
+    else:
+      for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): accF(c.ffIdx[e])
+    if c.hasStatic:
+      template accW(bIdx: int32) =
+        let u = thWallRate(c, i, int(bIdx), thI)
+        if u > 0.0: outRate += u
+      if c.useSlab:
+        let cnt = int(c.sbCnt[i]); let base = i * int(c.sbMax); let lim = min(cnt, int(c.sbMax))
+        for k in 0 ..< lim: accW(c.sbSlab[base + k])
+        if c.sbHasOv and cnt > int(c.sbMax):
+          for e in int(c.sbOvOff[i]) ..< int(c.sbOvOff[i + 1]): accW(c.sbOvIdx[e])
+      else:
+        for e in int(c.sbOff[i]) ..< int(c.sbOff[i + 1]): accW(c.sbIdx[e])
+    let vi = thParticleVol(c, i)
+    let denom = c.dt64 * outRate
+    c.phi[i] = if denom > vi: T(vi / denom) else: T(1)
+
+proc thSphPass2Worker[T: SomeFloat](startIdx, endIdx: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr SootThermophoresisCtx[T]](user)
+  for i in startIdx ..< endIdx:
+    let thI = if c.isMultiphase: c.phases[int(c.phaseId[i])].sootThermophoresis else: c.singleTh
+    if not thI.enabled:
+      c.fvOut[i] = c.fvIn[i]
+      continue
+    var netVol = 0.0
+    template accF(jIdx: int32) =
+      let j = int(jIdx)
+      if j != i:
+        let u = thPairRate(c, i, j, thI)
+        if u > 0.0:
+          netVol -= c.dt64 * float64(c.phi[i]) * u * float64(c.fvIn[i])
+        elif u < 0.0:
+          netVol -= c.dt64 * float64(c.phi[j]) * u * float64(c.fvIn[j])
+    if c.useSlab:
+      let cnt = int(c.ffCnt[i]); let base = i * int(c.ffMax); let lim = min(cnt, int(c.ffMax))
+      for k in 0 ..< lim: accF(c.ffSlab[base + k])
+      if c.ffHasOv and cnt > int(c.ffMax):
+        for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): accF(c.ffOvIdx[e])
+    else:
+      for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): accF(c.ffIdx[e])
+    if c.hasStatic:
+      template accW(bIdx: int32) =
+        let u = thWallRate(c, i, int(bIdx), thI)
+        if u > 0.0:
+          netVol -= c.dt64 * float64(c.phi[i]) * u * float64(c.fvIn[i])
+      if c.useSlab:
+        let cnt = int(c.sbCnt[i]); let base = i * int(c.sbMax); let lim = min(cnt, int(c.sbMax))
+        for k in 0 ..< lim: accW(c.sbSlab[base + k])
+        if c.sbHasOv and cnt > int(c.sbMax):
+          for e in int(c.sbOvOff[i]) ..< int(c.sbOvOff[i + 1]): accW(c.sbOvIdx[e])
+      else:
+        for e in int(c.sbOff[i]) ..< int(c.sbOff[i + 1]): accW(c.sbIdx[e])
+    let vi = thParticleVol(c, i)
+    c.fvOut[i] = T(max(0.0, float64(c.fvIn[i]) + netVol / max(vi, 1e-30)))
+
+proc applySootThermophoresisSubstep*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; dt: T; useSlab: bool; poolPtr: ptr ForkJoinPool = nil
+) =
+  ## Slice 34 (Trap 8): Deterministic 2-pass parallel flux-limited upwind SPH soot thermophoresis.
+  ## Guarantees unconditional fv >= 0, exact discrete soot volume conservation, cold-wall fouling
+  ## (Tw < Tg -> sbFoulVol > 0), hot-wall dust-free repulsion (Tw >= Tg -> 0), and bit-exact S==T1==T4==T8.
+  let nf = f.pos.len
+  if nf == 0 or dt <= T(0) or not f.hasActiveSootThermophoresis() or f.temp.len != nf:
+    return
+  if f.sootFv.len != nf:
+    f.ensureSlice32SootState()
+  let slabOk = useSlab and f.scratch.ffSlab.active and f.scratch.ffSlab.counts.len >= nf
+  let csrOk = (not slabOk) and f.scratch.ffOff.len == nf + 1
+  if not slabOk and not csrOk:
+    return
+  if f.scratch.thPhiBuf.len != nf: f.scratch.thPhiBuf.setLen(nf)
+  if f.scratch.thFvNextBuf.len != nf: f.scratch.thFvNextBuf.setLen(nf)
+  let ns = f.staticBoundaryPos.len
+  let hasStatic = ns > 0 and f.staticBoundaryPsi.len == ns and f.staticBoundaryTemp.len == ns and
+    ((slabOk and f.scratch.sbSlab.active and f.scratch.sbSlab.counts.len >= nf) or
+     ((not slabOk) and f.scratch.sbOff.len == nf + 1))
+  if hasStatic and f.sbFoulVol.len != ns:
+    let old = f.sbFoulVol.len
+    f.sbFoulVol.setLen(ns)
+    for b in old ..< ns: f.sbFoulVol[b] = T(0)
+  let isMulti = f.isMultiphase and f.pMass.len == nf and f.phaseId.len == nf and f.phases.len > 0
+  let hasPred = f.scratch.predX.len >= nf and f.scratch.predY.len >= nf and f.scratch.predZ.len >= nf
+  let hasRho = f.scratch.rho.len >= nf
+  var ctx = SootThermophoresisCtx[T](
+    nf: nf, ns: ns, dt64: float64(dt),
+    h: f.kernel.h, h2: f.kernel.h * f.kernel.h, eps2: T(0.01) * f.kernel.h * f.kernel.h,
+    mSingle: f.particleMass, rho0Single: f.cfg.restDensity, muSingle: f.cfg.rheology.viscosity,
+    isMultiphase: isMulti, useSlab: slabOk, hasPred: hasPred, hasRho: hasRho, hasStatic: hasStatic,
+    singleTh: f.cfg.sootThermophoresis,
+    pos: cast[ptr UncheckedArray[Vec3[T]]](addr f.pos[0]),
+    px: if hasPred: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]) else: nil,
+    py: if hasPred: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]) else: nil,
+    pz: if hasPred: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]) else: nil,
+    rho: if hasRho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]) else: nil,
+    temp: cast[ptr UncheckedArray[T]](addr f.temp[0]),
+    fvIn: cast[ptr UncheckedArray[T]](addr f.sootFv[0]),
+    fvOut: cast[ptr UncheckedArray[T]](addr f.scratch.thFvNextBuf[0]),
+    phi: cast[ptr UncheckedArray[T]](addr f.scratch.thPhiBuf[0]),
+    pMass: if isMulti: cast[ptr UncheckedArray[T]](addr f.pMass[0]) else: nil,
+    phaseId: if isMulti: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
+    phases: if isMulti: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
+  )
+  if slabOk:
+    ctx.ffHasOv = f.scratch.ffSlab.hasOverflow
+    ctx.ffMax = f.scratch.ffSlab.maxSlab
+    ctx.ffCnt = cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0])
+    ctx.ffSlab = cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0])
+    ctx.ffOvOff = cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0])
+    ctx.ffOvIdx = if f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil
+  else:
+    ctx.ffOff = cast[ptr UncheckedArray[int32]](addr f.scratch.ffOff[0])
+    ctx.ffIdx = if f.scratch.ffIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffIdx[0]) else: nil
+  if hasStatic:
+    ctx.sbPos = cast[ptr UncheckedArray[Vec3[T]]](addr f.staticBoundaryPos[0])
+    ctx.sbPsi = cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0])
+    ctx.sbTemp = cast[ptr UncheckedArray[T]](addr f.staticBoundaryTemp[0])
+    if slabOk:
+      ctx.sbHasOv = f.scratch.sbSlab.hasOverflow
+      ctx.sbMax = f.scratch.sbSlab.maxSlab
+      ctx.sbCnt = cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.counts[0])
+      ctx.sbSlab = cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.slab[0])
+      ctx.sbOvOff = cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovOff[0])
+      ctx.sbOvIdx = if f.scratch.sbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovIdx[0]) else: nil
+    else:
+      ctx.sbOff = cast[ptr UncheckedArray[int32]](addr f.scratch.sbOff[0])
+      ctx.sbIdx = if f.scratch.sbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbIdx[0]) else: nil
+
+  if poolPtr != nil:
+    poolPtr[].parallelFor(nf, 64, thSphPass1Worker[T], addr ctx)
+    poolPtr[].parallelFor(nf, 64, thSphPass2Worker[T], addr ctx)
+  else:
+    thSphPass1Worker[T](0, nf, addr ctx)
+    thSphPass2Worker[T](0, nf, addr ctx)
+
+  # Deterministic canonical-order cold-wall fouling accumulation (zero races, S==T1==T4==T8)
+  if hasStatic:
+    for i in 0 ..< nf:
+      let thI = if isMulti: f.phases[int(f.phaseId[i])].sootThermophoresis else: f.cfg.sootThermophoresis
+      if not thI.enabled: continue
+      let phiI = float64(f.scratch.thPhiBuf[i])
+      let fvI = float64(f.sootFv[i])
+      if fvI <= 0.0: continue
+      template depW(bIdx: int32) =
+        let b = int(bIdx)
+        let u = thWallRate(addr ctx, i, b, thI)
+        if u > 0.0:
+          f.sbFoulVol[b] = f.sbFoulVol[b] + T(ctx.dt64 * phiI * u * fvI)
+      if slabOk:
+        let cnt = int(ctx.sbCnt[i]); let base = i * int(ctx.sbMax); let lim = min(cnt, int(ctx.sbMax))
+        for k in 0 ..< lim: depW(ctx.sbSlab[base + k])
+        if ctx.sbHasOv and cnt > int(ctx.sbMax):
+          for e in int(ctx.sbOvOff[i]) ..< int(ctx.sbOvOff[i + 1]): depW(ctx.sbOvIdx[e])
+      else:
+        for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): depW(ctx.sbIdx[e])
+
+  for i in 0 ..< nf:
+    f.sootFv[i] = f.scratch.thFvNextBuf[i]
+
 proc stepSubstepSlab[T: SomeFloat](
   f: var PbfFluidSystem[T];
   subDt: T;
@@ -6266,6 +6690,10 @@ proc stepSubstepSlab[T: SomeFloat](
       computeSurfaceUnityGrad(f, true, poolPtr, computeWallGrad = useWet)
     if f.hasActiveSoot():
       discard applySootKineticsAndDiffusionSubstep(f, subDt, true, poolPtr)
+    if f.hasActiveTwoStepCombustion():
+      applyTwoStepCombustionSubstep(f, subDt, poolPtr)
+    if f.hasActiveSootThermophoresis():
+      applySootThermophoresisSubstep(f, subDt, true, poolPtr)
     if f.hasActiveThermal():
       f.lastThermalIters = applyThermalImplicitPcg(f, subDt, true, poolPtr)
     else:
@@ -6441,6 +6869,10 @@ proc stepSubstepSlab[T: SomeFloat](
       computeSurfaceUnityGrad(f, true, poolPtr, computeWallGrad = useWet)
     if f.hasActiveSoot():
       discard applySootKineticsAndDiffusionSubstep(f, subDt, true, poolPtr)
+    if f.hasActiveTwoStepCombustion():
+      applyTwoStepCombustionSubstep(f, subDt, poolPtr)
+    if f.hasActiveSootThermophoresis():
+      applySootThermophoresisSubstep(f, subDt, true, poolPtr)
     if f.hasActiveThermal():
       f.lastThermalIters = applyThermalImplicitPcg(f, subDt, true, poolPtr)
     else:
@@ -6684,6 +7116,10 @@ proc stepSubstepCsr[T: SomeFloat](
     computeSurfaceUnityGrad(f, false, poolPtr, computeWallGrad = useWet)
   if f.hasActiveSoot():
     discard applySootKineticsAndDiffusionSubstep(f, subDt, false, poolPtr)
+  if f.hasActiveTwoStepCombustion():
+    applyTwoStepCombustionSubstep(f, subDt, poolPtr)
+  if f.hasActiveSootThermophoresis():
+    applySootThermophoresisSubstep(f, subDt, false, poolPtr)
   if f.hasActiveThermal():
     f.lastThermalIters = applyThermalImplicitPcg(f, subDt, false, poolPtr)
   else:
@@ -6871,6 +7307,14 @@ func fluidStateHash*[T: SomeFloat](f: PbfFluidSystem[T]): uint64 =
   if f.hasActiveParticleCloud() and f.partFv.len == f.pos.len:
     for i in 0 ..< f.pos.len:
       h.update(f.partFv[i])
+  if f.hasActiveTwoStepCombustion() and f.coFrac.len == f.pos.len:
+    for i in 0 ..< f.pos.len:
+      h.update(f.coFrac[i])
+      if f.co2Frac.len == f.pos.len: h.update(f.co2Frac[i])
+      if f.h2oFrac.len == f.pos.len: h.update(f.h2oFrac[i])
+  if f.hasActiveSootThermophoresis() and f.sbFoulVol.len > 0:
+    for b in 0 ..< f.sbFoulVol.len:
+      h.update(f.sbFoulVol[b])
   h.finish()
 
 proc applyPairwiseLiquidVaporDrag*[T: SomeFloat](

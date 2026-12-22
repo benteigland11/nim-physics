@@ -1040,39 +1040,50 @@ func sampleHeitzMicroWalkLocal*(
   (d, bounces)
 
 
-func evalFresnelF64*(kind: FresnelModelKind; mu, f0, eta, k: float64): float64 {.inline.} =
-  ## Overflow-free unpolarized physical Fresnel reflectance in [0, 1].
-  let c = clamp(mu, 0.0, 1.0)
+func evalFresnelExact*[T: SomeFloat](
+  kind: FresnelModelKind; mu, f0, eta, k: T
+): tuple[refl, eps: T] {.inline.} =
+  ## Kahan sign-branched + strictly positive-numerator cancellation-free Fresnel.
+  let c = clamp(mu, T(0), T(1))
   case kind
   of fmkConstant:
-    return clamp(f0, 0.0, 1.0)
+    let r = clamp(f0, T(0), T(1))
+    return (r, T(1) - r)
   of fmkSchlick:
-    let om = 1.0 - c
+    let om = T(1) - c
     let om2 = om * om
-    return clamp(f0 + (1.0 - f0) * om2 * om2 * om, 0.0, 1.0)
-  of fmkDielectric:
-    let n = max(eta, 1e-6)
-    let sin2I = max(0.0, 1.0 - c * c)
-    let sin2T = sin2I / (n * n)
-    if sin2T >= 1.0: return 1.0
-    let cosT = sqrt(max(0.0, 1.0 - sin2T))
-    let rs = (c - n * cosT) / max(c + n * cosT, 1e-30)
-    let rp = (n * c - cosT) / max(n * c + cosT, 1e-30)
-    return clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0)
-  of fmkConductor:
-    let n = max(eta, 1e-6)
-    let kk = max(k, 0.0)
+    let r = clamp(f0 + (T(1) - f0) * om2 * om2 * om, T(0), T(1))
+    return (r, T(1) - r)
+  of fmkDielectric, fmkConductor:
+    let n = max(eta, T(1e-6))
+    let kk = if kind == fmkDielectric: T(0) else: max(k, T(0))
     let c2 = c * c
-    let s2 = max(0.0, 1.0 - c2)
-    let n2mk2 = n * n - kk * kk - s2
-    let a2pb2 = sqrt(n2mk2 * n2mk2 + 4.0 * n * n * kk * kk)
-    let a = sqrt(max(0.0, 0.5 * (a2pb2 + n2mk2)))
-    let rsNum = a2pb2 - 2.0 * a * c + c2
-    let rsDen = max(a2pb2 + 2.0 * a * c + c2, 1e-30)
-    let rs = rsNum / rsDen
-    let rpNum = c2 * a2pb2 - 2.0 * a * c * s2 + s2 * s2
-    let rpDen = max(c2 * a2pb2 + 2.0 * a * c * s2 + s2 * s2, 1e-30)
-    return clamp(0.5 * rs * (1.0 + rpNum / rpDen), 0.0, 1.0)
+    let s2 = max(T(0), T(1) - c2)
+    let u = n * n - kk * kk - s2
+    let v = T(2) * n * kk
+    let r = hypot(u, v)
+    var p: T
+    if u >= T(0):
+      p = sqrt(max(T(0), T(0.5) * (r + u)))
+    else:
+      let q = sqrt(max(T(0), T(0.5) * (r - u)))
+      p = if q > T(0): v / (T(2) * q) else: T(0)
+    if p <= T(0) or c <= T(0):
+      return (T(1), T(0))
+    let twoPc = T(2) * p * c
+    let epsS = (T(2) * twoPc) / max(r + twoPc + c2, T(1e-30))
+    let m2 = n * n + kk * kk
+    let scale = max(T(1), m2)
+    let rPlusS2 = (r + s2) / scale
+    let m4OverS = m2 * (m2 / scale)
+    let twoPcRp = twoPc * rPlusS2
+    let epsP = (T(2) * twoPcRp) / max(m4OverS * c2 + r / scale + twoPcRp, T(1e-30))
+    let eps = clamp(T(0.5) * (epsS + epsP), T(0), T(1))
+    (T(1) - eps, eps)
+
+func evalFresnelF64*(kind: FresnelModelKind; mu, f0, eta, k: float64): float64 {.inline.} =
+  ## Overflow-free, cancellation-free unpolarized physical Fresnel reflectance in [0, 1].
+  evalFresnelExact[float64](kind, mu, f0, eta, k).refl
 
 func smithLambdaAniso*(w: VfVec3[float64]; ax, ay: float64; ndf: MicrofacetNdfKind): float64 {.inline.} =
   let axSafe = max(1e-6, ax)
@@ -1213,3 +1224,85 @@ func patchAnchoredFrame*[T: SomeFloat](
     let uRot = normalize(uAx * ca + vAx * sa)
     return (uRot, cross(nrm, uRot))
   (uAx, vAx)
+
+
+# ==============================================================================
+# Slice 34: Per-Band Spectral Fresnel, Soot Fouling & Multi-Band Micro-Walk
+# ==============================================================================
+
+const MaxSpectralBands* = 5
+
+type
+  SpectralBandOptics*[T: SomeFloat] = object
+    fresnelKind*: FresnelModelKind
+    eta*, k*, rho0*, epsBase*: T
+
+  SootFoulingOptics*[T: SomeFloat] = object
+    kappaRef*, lambdaRefUm*, alphaDisp*, sootEta*, sootK*: T
+
+func defaultSootFoulingOptics*[T: SomeFloat](): SootFoulingOptics[T] {.inline.} =
+  SootFoulingOptics[T](
+    kappaRef: T(1.0e6),
+    lambdaRefUm: T(1.0),
+    alphaDisp: T(1.0),
+    sootEta: T(1.75),
+    sootK: T(0.65),
+  )
+
+func evalSootFouledOptics*(
+  rSub, rSoot, mu, kappaFoul, deltaS: float64
+): tuple[refl, eps: float64] {.inline.} =
+  ## Beer-Lambert spectral soot-fouling optics with exact Kirchhoff preservation.
+  if deltaS <= 0.0 or kappaFoul <= 0.0:
+    let r = clamp(rSub, 0.0, 1.0)
+    return (r, 1.0 - r)
+  let beta = exp(-2.0 * kappaFoul * deltaS / max(mu, 0.15))
+  let rEff = clamp(rSoot + (rSub - rSoot) * beta, 0.0, 1.0)
+  (rEff, 1.0 - rEff)
+
+proc sampleAnisoSpectralMicroWalkLocal*[T: SomeFloat](
+  woLocal: VfVec3[float64];
+  ax, ay: float64;
+  ndf: MicrofacetNdfKind;
+  bands: openArray[SpectralBandOptics[T]];
+  rng: var uint64;
+  maxMicroBounces: int = 32;
+): tuple[wiLocal: VfVec3[float64], fresnelWeights: array[MaxSpectralBands, float64], bounces: int] {.inline.} =
+  ## Shared-geometry single-pass multi-band anisotropic GGX/Beckmann micro-walk.
+  let nB = min(MaxSpectralBands, bands.len)
+  let axSafe = max(1e-6, ax)
+  let aySafe = max(1e-6, ay)
+  var wo = woLocal
+  if wo.z <= 1e-12:
+    wo = normalize(vfVec3(wo.x, wo.y, 1e-12))
+  var d = vfVec3(-wo.x, -wo.y, -wo.z)
+  var c = 1.0
+  var fWeights: array[MaxSpectralBands, float64]
+  for b in 0 ..< nB: fWeights[b] = 1.0
+  var bounces = 0
+  for _ in 0 ..< maxMicroBounces:
+    let uH = vfRoughU01(rng)
+    if d.z > 0.0:
+      let lam = smithLambdaAniso(d, axSafe, aySafe, ndf)
+      if lam <= 1e-15:
+        return (normalize(d), fWeights, bounces)
+      let pEsc = if lam > 1e11: 0.0 else: pow(c, lam)
+      if uH < pEsc:
+        return (normalize(d), fWeights, bounces)
+      c = if lam > 1e11: c else: min(1.0, c / pow(max(uH, 1e-300), 1.0 / lam))
+    else:
+      let lam = smithLambdaAniso(vfVec3(-d.x, -d.y, -d.z), axSafe, aySafe, ndf)
+      c = if lam > 1e11: 0.0 else: max(1e-300, c * pow(uH, 1.0 / (1.0 + lam)))
+    let u1 = vfRoughU01(rng)
+    let u2 = vfRoughU01(rng)
+    let v = vfVec3(-d.x, -d.y, -d.z)
+    let h = sampleVndfAnisoLocal(v, axSafe, aySafe, ndf, u1, u2)
+    let cosM = max(0.0, dot(v, h))
+    for b in 0 ..< nB:
+      let bo = bands[b]
+      fWeights[b] *= evalFresnelExact[float64](bo.fresnelKind, cosM, float64(bo.rho0), float64(bo.eta), float64(bo.k)).refl
+    let dh = dot(d, h)
+    d = normalize(d - h * (2.0 * dh))
+    inc bounces
+  if d.z <= 1e-9: d = normalize(vfVec3(d.x, d.y, max(1e-6, abs(d.z))))
+  (d, fWeights, bounces)

@@ -1,5 +1,5 @@
 # Package
-version = "1.4.0"
+version = "1.5.0"
 author = "Widget Author"
 description = "View Factor3D"
 license = "MIT"

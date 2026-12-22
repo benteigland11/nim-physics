@@ -41,6 +41,13 @@ type
     rpkSphere,    ## Sphere of radius (inwardFacing = false: exterior; true: concave inner wall)
     rpkTriangle   ## Slice 28: deformable CCW world-space triangle patch (v0, v1, v2)
 
+  SpectralBandOptics*[T: SomeFloat] = object
+    fresnelKind*: FresnelModelKind
+    eta*, k*, rho0*, epsBase*: T
+
+  SootFoulingOptics*[T: SomeFloat] = object
+    kappaRef*, lambdaRefUm*, alphaDisp*, sootEta*, sootK*: T
+
   RadiativePatch*[T: SomeFloat] = object
     kind*: RadiativePatchKind
     thermalKind*: uint8
@@ -65,6 +72,11 @@ type
     fresnelKind*: FresnelModelKind = fmkConstant ## Slice 33: physical Fresnel model
     fresnelEta*: T             ## Slice 33: real refractive index n
     fresnelK*: T               ## Slice 33: extinction coefficient k (for fmkConductor)
+    # Slice 34: per-band spectral Fresnel & Beer-Lambert soot fouling optics
+    hasSpectralOptics*: bool
+    spectralBands*: array[MaxWsggBands, SpectralBandOptics[T]]
+    sootFoulThickness*, lastSootFoulThickness*: T
+    sootFoulOptics*: SootFoulingOptics[T]
 
   DynamicRadiativeEnclosure*[T: SomeFloat] = object
     patches*: seq[RadiativePatch[T]]
@@ -97,6 +109,9 @@ type
     rhoSBuf*, rawSsBands*, rawSgBands*, rawScatBands*, rawSaBands*, remRBuf*, saPlusScatBuf*: seq[T]
     symSsBand*, bandW*, bandWa*, bandSG*, bandGG*, bandGA*, bandSelf*: seq[T]
     cEffBuf*: seq[T]  ## Slice 33: per-patch Kirchhoff hemispherical effective non-specular factor (1 - rho_eff)
+    # Slice 34: fouling dirty threshold & per-band spectral Kirchhoff/Fresnel buffers
+    foulDirtyEps*: T
+    cEffBandsBuf*, epsBandsBuf*, rhoSBandsBuf*: seq[T]
 
   VoxelMediaGrid*[T: SomeFloat] = object
     nx*, ny*, nz*, mZones*: int
@@ -590,10 +605,27 @@ func enclosureHasAniso*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bool {
       return true
   false
 
-func enclosureHasSpecular*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bool {.inline.} =
-  ## Slice 30/33: true if any patch has non-zero specular reflectivity rho_s or a Fresnel model.
+func defaultSootFoulingOptics*[T: SomeFloat](): SootFoulingOptics[T] {.inline.} =
+  SootFoulingOptics[T](
+    kappaRef: T(1.0e6),
+    lambdaRefUm: T(1.0),
+    alphaDisp: T(1.0),
+    sootEta: T(1.75),
+    sootK: T(0.65),
+  )
+
+func enclosureHasSpectral*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bool {.inline.} =
+  ## Slice 34: true if any patch has per-band spectral optics or active soot fouling thickness.
   for p in enc.patches:
-    if p.specularReflectivity > T(0) or p.fresnelKind != fmkConstant: return true
+    if p.hasSpectralOptics or p.sootFoulThickness > T(0): return true
+  false
+
+func enclosureHasSpecular*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bool {.inline.} =
+  ## Slice 30/33/34: true if any patch has non-zero specular reflectivity, Fresnel, or spectral/fouling optics.
+  for p in enc.patches:
+    if p.specularReflectivity > T(0) or p.fresnelKind != fmkConstant or
+       p.hasSpectralOptics or p.sootFoulThickness > T(0):
+      return true
   false
 
 func enclosureIsMultiBand*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bool {.inline.} =
@@ -841,39 +873,87 @@ func sampleHeitzMicroWalkLocal*(
 # Slice 33: Overflow-Free Physical Fresnel, Anisotropic Micro-Walk & Covariant Tangent Frames
 # ---------------------------------------------------------------------------
 
-func evalFresnelF64*(kind: FresnelModelKind; mu, f0, eta, k: float64): float64 {.inline.} =
-  ## Overflow-free unpolarized physical Fresnel reflectance in [0, 1].
-  let c = clamp(mu, 0.0, 1.0)
+func evalFresnelExact*[T: SomeFloat](
+  kind: FresnelModelKind; mu, f0, eta, k: T
+): tuple[refl, eps: T] {.inline.} =
+  ## Slice 34 (Trap 5): Kahan sign-branched + strictly positive-numerator cancellation-free Fresnel.
+  ## Preserves full float32/float64 precision for far-IR metals (k >> eta) and exact eps + refl == 1.
+  let c = clamp(mu, T(0), T(1))
   case kind
   of fmkConstant:
-    return clamp(f0, 0.0, 1.0)
+    let r = clamp(f0, T(0), T(1))
+    return (r, T(1) - r)
   of fmkSchlick:
-    let om = 1.0 - c
+    let om = T(1) - c
     let om2 = om * om
-    return clamp(f0 + (1.0 - f0) * om2 * om2 * om, 0.0, 1.0)
-  of fmkDielectric:
-    let n = max(eta, 1e-6)
-    let sin2I = max(0.0, 1.0 - c * c)
-    let sin2T = sin2I / (n * n)
-    if sin2T >= 1.0: return 1.0
-    let cosT = sqrt(max(0.0, 1.0 - sin2T))
-    let rs = (c - n * cosT) / max(c + n * cosT, 1e-30)
-    let rp = (n * c - cosT) / max(n * c + cosT, 1e-30)
-    return clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0)
-  of fmkConductor:
-    let n = max(eta, 1e-6)
-    let kk = max(k, 0.0)
+    let r = clamp(f0 + (T(1) - f0) * om2 * om2 * om, T(0), T(1))
+    return (r, T(1) - r)
+  of fmkDielectric, fmkConductor:
+    let n = max(eta, T(1e-6))
+    let kk = if kind == fmkDielectric: T(0) else: max(k, T(0))
     let c2 = c * c
-    let s2 = max(0.0, 1.0 - c2)
-    let n2mk2 = n * n - kk * kk - s2
-    let a2pb2 = sqrt(n2mk2 * n2mk2 + 4.0 * n * n * kk * kk)
-    let a = sqrt(max(0.0, 0.5 * (a2pb2 + n2mk2)))
-    let rsNum = a2pb2 - 2.0 * a * c + c2
-    let rsDen = max(a2pb2 + 2.0 * a * c + c2, 1e-30)
-    let rs = rsNum / rsDen
-    let rpNum = c2 * a2pb2 - 2.0 * a * c * s2 + s2 * s2
-    let rpDen = max(c2 * a2pb2 + 2.0 * a * c * s2 + s2 * s2, 1e-30)
-    return clamp(0.5 * rs * (1.0 + rpNum / rpDen), 0.0, 1.0)
+    let s2 = max(T(0), T(1) - c2)
+    let u = n * n - kk * kk - s2
+    let v = T(2) * n * kk
+    let r = hypot(u, v)
+    var p: T
+    if u >= T(0):
+      p = sqrt(max(T(0), T(0.5) * (r + u)))
+    else:
+      let q = sqrt(max(T(0), T(0.5) * (r - u)))
+      p = if q > T(0): v / (T(2) * q) else: T(0)
+    if p <= T(0) or c <= T(0):
+      return (T(1), T(0))
+    let twoPc = T(2) * p * c
+    let epsS = (T(2) * twoPc) / max(r + twoPc + c2, T(1e-30))
+    let m2 = n * n + kk * kk
+    let scale = max(T(1), m2)
+    let rPlusS2 = (r + s2) / scale
+    let m4OverS = m2 * (m2 / scale)
+    let twoPcRp = twoPc * rPlusS2
+    let epsP = (T(2) * twoPcRp) / max(m4OverS * c2 + r / scale + twoPcRp, T(1e-30))
+    let eps = clamp(T(0.5) * (epsS + epsP), T(0), T(1))
+    (T(1) - eps, eps)
+
+func evalFresnelF64*(kind: FresnelModelKind; mu, f0, eta, k: float64): float64 {.inline.} =
+  ## Overflow-free, cancellation-free unpolarized physical Fresnel reflectance in [0, 1].
+  evalFresnelExact[float64](kind, mu, f0, eta, k).refl
+
+func evalSootFouledOptics*(
+  rSub, rSoot, mu, kappaFoul, deltaS: float64
+): tuple[refl, eps: float64] {.inline.} =
+  ## Slice 34 (Trap 10): Beer-Lambert spectral soot-fouling optics with exact Kirchhoff preservation.
+  if deltaS <= 0.0 or kappaFoul <= 0.0:
+    let r = clamp(rSub, 0.0, 1.0)
+    return (r, 1.0 - r)
+  let beta = exp(-2.0 * kappaFoul * deltaS / max(mu, 0.15))
+  let rEff = clamp(rSoot + (rSub - rSoot) * beta, 0.0, 1.0)
+  (rEff, 1.0 - rEff)
+
+func evalPatchBandKappaFoul[T: SomeFloat](p: RadiativePatch[T]; repLambdaUm: float64): float64 {.inline.} =
+  let kRef = float64(p.sootFoulOptics.kappaRef)
+  if kRef <= 0.0: return 0.0
+  let lRef = if float64(p.sootFoulOptics.lambdaRefUm) > 0.0: float64(p.sootFoulOptics.lambdaRefUm) else: 1.0
+  let lam = if repLambdaUm > 0.0: repLambdaUm else: lRef
+  let alpha = if float64(p.sootFoulOptics.alphaDisp) > 0.0: float64(p.sootFoulOptics.alphaDisp) else: 1.0
+  kRef * pow(lRef / lam, alpha)
+
+func evalPatchBandFresnelF64[T: SomeFloat](
+  p: RadiativePatch[T]; b: int; mu, repLambdaUm: float64
+): float64 {.inline.} =
+  let rSub =
+    if p.hasSpectralOptics:
+      let bo = p.spectralBands[b]
+      evalFresnelExact[float64](bo.fresnelKind, mu, float64(bo.rho0), float64(bo.eta), float64(bo.k)).refl
+    else:
+      evalFresnelExact[float64](p.fresnelKind, mu, float64(p.specularReflectivity), float64(p.fresnelEta), float64(p.fresnelK)).refl
+  if p.sootFoulThickness > T(0) and p.sootFoulOptics.kappaRef > T(0):
+    let sEta = if float64(p.sootFoulOptics.sootEta) > 0.0: float64(p.sootFoulOptics.sootEta) else: 1.75
+    let sK = if float64(p.sootFoulOptics.sootK) >= 0.0: float64(p.sootFoulOptics.sootK) else: 0.65
+    let rSoot = evalFresnelExact[float64](fmkConductor, mu, 0.0, sEta, sK).refl
+    let kappaB = evalPatchBandKappaFoul(p, repLambdaUm)
+    return evalSootFouledOptics(rSub, rSoot, mu, kappaB, float64(p.sootFoulThickness)).refl
+  rSub
 
 func smithLambdaAniso*(w: Vec3[float64]; ax, ay: float64; ndf: MicrofacetNdfKind): float64 {.inline.} =
   ## Exact pole-safe anisotropic Smith masking-shadowing Lambda(w, ax, ay).
@@ -990,6 +1070,53 @@ func sampleAnisoFresnelMicroWalkLocal*(
   if d.z <= 1e-9: d = normalize(vec3(d.x, d.y, max(1e-6, abs(d.z))))
   (d, fWeight, bounces)
 
+proc sampleAnisoSpectralMicroWalkLocal[T: SomeFloat](
+  woLocal: Vec3[float64];
+  ax, ay: float64;
+  ndf: MicrofacetNdfKind;
+  p: RadiativePatch[T];
+  nB: int;
+  repLambdaUm: array[MaxWsggBands, float64];
+  rng: var uint64;
+  maxMicroBounces: int = 32;
+): tuple[wiLocal: Vec3[float64], fresnelWeights: array[MaxWsggBands, float64], bounces: int] {.inline.} =
+  ## Slice 34: Shared-geometry single-pass multi-band anisotropic GGX/Beckmann micro-walk.
+  let axSafe = max(1e-6, ax)
+  let aySafe = max(1e-6, ay)
+  var wo = woLocal
+  if wo.z <= 1e-12:
+    wo = normalize(vec3(wo.x, wo.y, 1e-12))
+  var d = vec3(-wo.x, -wo.y, -wo.z)
+  var c = 1.0
+  var fWeights: array[MaxWsggBands, float64]
+  for b in 0 ..< nB: fWeights[b] = 1.0
+  var bounces = 0
+  for _ in 0 ..< maxMicroBounces:
+    let uH = vfRoughU01(rng)
+    if d.z > 0.0:
+      let lam = smithLambdaAniso(d, axSafe, aySafe, ndf)
+      if lam <= 1e-15:
+        return (normalize(d), fWeights, bounces)
+      let pEsc = if lam > 1e11: 0.0 else: pow(c, lam)
+      if uH < pEsc:
+        return (normalize(d), fWeights, bounces)
+      c = if lam > 1e11: c else: min(1.0, c / pow(max(uH, 1e-300), 1.0 / lam))
+    else:
+      let lam = smithLambdaAniso(vec3(-d.x, -d.y, -d.z), axSafe, aySafe, ndf)
+      c = if lam > 1e11: 0.0 else: max(1e-300, c * pow(uH, 1.0 / (1.0 + lam)))
+    let u1 = vfRoughU01(rng)
+    let u2 = vfRoughU01(rng)
+    let v = vec3(-d.x, -d.y, -d.z)
+    let h = sampleVndfAnisoLocal(v, axSafe, aySafe, ndf, u1, u2)
+    let cosM = max(0.0, dot(v, h))
+    for b in 0 ..< nB:
+      fWeights[b] *= evalPatchBandFresnelF64(p, b, cosM, repLambdaUm[b])
+    let dh = dot(d, h)
+    d = normalize(d - h * (2.0 * dh))
+    inc bounces
+  if d.z <= 1e-9: d = normalize(vec3(d.x, d.y, max(1e-6, abs(d.z))))
+  (d, fWeights, bounces)
+
 func patchAnchoredFrame*[T: SomeFloat](
   p: RadiativePatch[T];
   nrm: Vec3[T];
@@ -1042,6 +1169,8 @@ type
     maxBounces: int
     hasFresnel: bool
     hasAniso: bool
+    hasSpectral: bool
+    repLambdaUm: array[MaxWsggBands, float64]
     teleErr: ptr UncheckedArray[float64]
 
 proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: pointer) {.nimcall, gcsafe.} =
@@ -1076,6 +1205,7 @@ proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: poin
     let sh3 = vfU64ToUnit(vfSplitMix64(shSeed))
     var locTele = 0.0
     var cSum = 0.0
+    var cSumBands: array[MaxWsggBands, float64]
 
     for r in 0 ..< nRays:
       var u0, u1, u2, u3: float64
@@ -1130,7 +1260,7 @@ proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: poin
       let ly = rad * sin(ang)
       let lz = sqrt(max(0.0, 1.0 - u2))
       var t1, t2: Vec3[T]
-      if tc.hasFresnel or tc.hasAniso:
+      if tc.hasFresnel or tc.hasAniso or tc.hasSpectral:
         let fr = patchAnchoredFrame(pi, nrm)
         t1 = fr.uAx; t2 = fr.vAx
       else:
@@ -1148,23 +1278,46 @@ proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: poin
       var bandAmb: array[MaxWsggBands, float64]
       var roughRng = 0'u64
       var w0 = 1.0
-      if tc.hasFresnel:
-        if pi.fresnelKind == fmkConstant:
-          w0 = clamp(1.0 - float64(pi.specularReflectivity), 0.0, 1.0)
+      var w0Bands: array[MaxWsggBands, float64]
+      if tc.hasSpectral:
+        let axI = float64(pi.specularRoughness)
+        let ayI = if pi.specularRoughnessY > T(0): float64(pi.specularRoughnessY) else: axI
+        if max(axI, ayI) <= 1e-4:
+          let mu0 = max(1e-12, lz)
+          for b in 0 ..< nB:
+            let r0b = evalPatchBandFresnelF64(pi, b, mu0, tc.repLambdaUm[b])
+            w0Bands[b] = clamp(1.0 - r0b, 0.0, 1.0)
         else:
-          let axI = float64(pi.specularRoughness)
-          let ayI = if pi.specularRoughnessY > T(0): float64(pi.specularRoughnessY) else: axI
-          if max(axI, ayI) <= 1e-4:
-            w0 = 1.0 - evalFresnelF64(pi.fresnelKind, max(1e-12, lz), float64(pi.specularReflectivity), float64(pi.fresnelEta), float64(pi.fresnelK))
+          roughRng = (uint64(i + 1) * 0x9e3779b97f4a7c15'u64) xor (uint64(r + 1) * 0xbf58476d1ce4e5b9'u64)
+          let mw0 = sampleAnisoSpectralMicroWalkLocal(
+            vec3(lx, ly, max(1e-12, lz)), axI, ayI, pi.microfacetNdf,
+            pi, nB, tc.repLambdaUm, roughRng
+          )
+          for b in 0 ..< nB:
+            w0Bands[b] = clamp(1.0 - mw0.fresnelWeights[b], 0.0, 1.0)
+        for b in 0 ..< nB:
+          cSumBands[b] += w0Bands[b]
+          bandTrans[b] = w0Bands[b]
+      else:
+        if tc.hasFresnel:
+          if pi.fresnelKind == fmkConstant:
+            w0 = clamp(1.0 - float64(pi.specularReflectivity), 0.0, 1.0)
           else:
-            roughRng = (uint64(i + 1) * 0x9e3779b97f4a7c15'u64) xor (uint64(r + 1) * 0xbf58476d1ce4e5b9'u64)
-            let mw0 = sampleAnisoFresnelMicroWalkLocal(
-              vec3(lx, ly, max(1e-12, lz)), axI, ayI, pi.microfacetNdf,
-              pi.fresnelKind, float64(pi.specularReflectivity), float64(pi.fresnelEta), float64(pi.fresnelK), roughRng
-            )
-            w0 = clamp(1.0 - mw0.fresnelWeight, 0.0, 1.0)
-        cSum += w0
-      for b in 0 ..< nB: bandTrans[b] = w0
+            let axI = float64(pi.specularRoughness)
+            let ayI = if pi.specularRoughnessY > T(0): float64(pi.specularRoughnessY) else: axI
+            if max(axI, ayI) <= 1e-4:
+              w0 = 1.0 - evalFresnelF64(pi.fresnelKind, max(1e-12, lz), float64(pi.specularReflectivity), float64(pi.fresnelEta), float64(pi.fresnelK))
+            else:
+              roughRng = (uint64(i + 1) * 0x9e3779b97f4a7c15'u64) xor (uint64(r + 1) * 0xbf58476d1ce4e5b9'u64)
+              let mw0 = sampleAnisoFresnelMicroWalkLocal(
+                vec3(lx, ly, max(1e-12, lz)), axI, ayI, pi.microfacetNdf,
+                pi.fresnelKind, float64(pi.specularReflectivity), float64(pi.fresnelEta), float64(pi.fresnelK), roughRng
+              )
+              w0 = clamp(1.0 - mw0.fresnelWeight, 0.0, 1.0)
+          cSum += w0
+        for b in 0 ..< nB:
+          w0Bands[b] = w0
+          bandTrans[b] = w0
 
       for bounce in 0 ..< tc.maxBounces:
         var maxW = 0.0
@@ -1205,7 +1358,51 @@ proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: poin
           break
 
         let j = int(hitCtx.bestHit)
-        if not tc.hasFresnel and not tc.hasAniso:
+        if tc.hasSpectral:
+          # Slice 34: Shared-geometry multi-band spectral Fresnel & soot-fouled microfacet bounce
+          let pj = enc[].patches[j]
+          let hitPt = curOrig + curDir * hitCtx.bestT
+          let nrmJ = patchHitNormal(pj, hitPt)
+          let (uAx, vAx) = patchAnchoredFrame(pj, nrmJ)
+          let woW = -curDir
+          let woL = vec3(
+            float64(dot(woW, uAx)),
+            float64(dot(woW, vAx)),
+            max(1e-12, float64(dot(woW, nrmJ)))
+          )
+          let axJ = float64(pj.specularRoughness)
+          let ayJ = if pj.specularRoughnessY > T(0): float64(pj.specularRoughnessY) else: axJ
+          var rsBand: array[MaxWsggBands, float64]
+          var nextDir: Vec3[T]
+          if max(axJ, ayJ) <= 1e-4:
+            for b in 0 ..< nB:
+              rsBand[b] = evalPatchBandFresnelF64(pj, b, woL.z, tc.repLambdaUm[b])
+            nextDir = normalize(curDir - nrmJ * (T(2) * dot(curDir, nrmJ)))
+          else:
+            if roughRng == 0'u64:
+              roughRng = (uint64(i + 1) * 0x9e3779b97f4a7c15'u64) xor (uint64(r + 1) * 0xbf58476d1ce4e5b9'u64)
+            let mw = sampleAnisoSpectralMicroWalkLocal(
+              woL, axJ, ayJ, pj.microfacetNdf, pj, nB, tc.repLambdaUm, roughRng
+            )
+            rsBand = mw.fresnelWeights
+            nextDir = normalize(uAx * T(mw.wiLocal.x) + vAx * T(mw.wiLocal.y) + nrmJ * T(mw.wiLocal.z))
+          var maxRs = 0.0
+          for b in 0 ..< nB:
+            let rsB = clamp(rsBand[b], 0.0, 1.0)
+            if rsB > maxRs: maxRs = rsB
+            let tr = bandTrans[b]
+            if tr > 0.0:
+              let cJb = max(0.0, 1.0 - rsB)
+              let dep = tr * cJb
+              enc[].rawSsBands[b * n * n + i * n + j] += T(wRay * dep)
+              bandSurfTerm[b] += dep
+              bandTrans[b] = tr * rsB
+          if maxRs <= 0.0: break
+          curDir = nextDir
+          curOrig = hitPt + nrmJ * epsOrg
+          curSelfIdx = hitCtx.bestHit
+          curSelfCanHit = pj.kind == rpkSphere and pj.inwardFacing
+        elif not tc.hasFresnel and not tc.hasAniso:
           # Untouched Slice 30/32 path for 100% bit-exact regression
           let rsJ = clamp(float64(enc[].patches[j].specularReflectivity), 0.0, 1.0)
           let cJ = max(0.0, 1.0 - rsJ)
@@ -1290,9 +1487,12 @@ proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: poin
           zSum += bandZoneAbs[b][z]
         enc[].rawScatBands[b * n + i] += T(wRay * bandScat[b])
         enc[].rawSaBands[b * n + i] += T(wRay * bandAmb[b])
-        let tele = abs(bandSurfTerm[b] + zSum + bandScat[b] + bandAmb[b] + bandTrans[b] - w0)
+        let tele = abs(bandSurfTerm[b] + zSum + bandScat[b] + bandAmb[b] + bandTrans[b] - w0Bands[b])
         if tele > locTele: locTele = tele
-    if tc.hasFresnel:
+    if tc.hasSpectral:
+      for b in 0 ..< nB:
+        enc[].cEffBandsBuf[b * n + i] = T(cSumBands[b] * invN)
+    elif tc.hasFresnel:
       enc[].cEffBuf[i] = T(cSum * invN)
     if tc.teleErr != nil:
       tc.teleErr[i] = locTele
@@ -1440,7 +1640,8 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
   let hasSpec = enclosureHasSpecular(enc)
   let hasFresnel = enclosureHasFresnel(enc)
   let hasAniso = enclosureHasAniso(enc)
-  let useSlice30 = isMultiBand or hasSpec
+  let hasSpectral = enclosureHasSpectral(enc)
+  let useSlice30 = isMultiBand or hasSpec or hasSpectral
   if not hasTris and not participating and not useSlice30:
     # Slice 27 vacuum pose-dirty path (bit-identical)
     for i in 0 ..< n:
@@ -1466,6 +1667,9 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
         let dq = abs(dot(p.worldXform.rotation, p.lastXform.rotation))
         if dp > posEps2 or (T(1) - dq) > enc.rotEps:
           dirty = true
+      let fEps = if enc.foulDirtyEps > T(0): enc.foulDirtyEps else: T(1e-7)
+      if abs(p.sootFoulThickness - p.lastSootFoulThickness) > fEps:
+        dirty = true
   if not dirty:
     inc enc.cacheHitCount
     return false
@@ -1480,6 +1684,7 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
         enc.patches[i].lastV1 = enc.patches[i].v1
         enc.patches[i].lastV2 = enc.patches[i].v2
         enc.patches[i].lastArea = enc.patches[i].area
+      enc.patches[i].lastSootFoulThickness = enc.patches[i].sootFoulThickness
     enc.mediaDirty = false
 
   inc enc.refreshCount
@@ -1518,8 +1723,13 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
     if enc.outGABands.len < nB * mz: enc.outGABands.setLen(nB * mz)
     if enc.selfAbsBands.len < nB * n: enc.selfAbsBands.setLen(nB * n)
     if enc.teleErrBuf.len < n: enc.teleErrBuf.setLen(n)
-    if hasFresnel and enc.cEffBuf.len < n: enc.cEffBuf.setLen(n)
-    if hasFresnel:
+    if hasSpectral:
+      if enc.cEffBandsBuf.len < nB * n: enc.cEffBandsBuf.setLen(nB * n)
+      if enc.epsBandsBuf.len < nB * n: enc.epsBandsBuf.setLen(nB * n)
+      if enc.rhoSBandsBuf.len < nB * n: enc.rhoSBandsBuf.setLen(nB * n)
+      for k in 0 ..< nB * n: enc.cEffBandsBuf[k] = T(0)
+    elif hasFresnel:
+      if enc.cEffBuf.len < n: enc.cEffBuf.setLen(n)
       for i in 0 ..< n: enc.cEffBuf[i] = T(0)
     for k in 0 ..< nB * n * n: enc.rawSsBands[k] = T(0)
     for k in 0 ..< nB * n * mz: enc.rawSgBands[k] = T(0)
@@ -1558,6 +1768,8 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
       maxBounces: if enc.maxSpecularBounces > 0: enc.maxSpecularBounces else: 10000,
       hasFresnel: hasFresnel,
       hasAniso: hasAniso,
+      hasSpectral: hasSpectral,
+      repLambdaUm: enc.wsgg.repLambdaUm,
       teleErr: cast[ptr UncheckedArray[float64]](addr enc.teleErrBuf[0]),
     )
     if pool != nil and pool[].threadCount() > 1 and n > 1:
@@ -1568,7 +1780,11 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
     enc.maxTelescopingErr = 0.0
     for i in 0 ..< n:
       enc.areasBuf[i] = enc.patches[i].area
-      if hasFresnel:
+      if hasSpectral:
+        let cI = clamp(float64(enc.cEffBandsBuf[i]), 0.0, 1.0)
+        enc.rhoSBuf[i] = T(clamp(1.0 - cI, 0.0, 1.0))
+        enc.epsBuf[i] = enc.patches[i].emissivity
+      elif hasFresnel:
         let cI = clamp(float64(enc.cEffBuf[i]), 0.0, 1.0)
         enc.rhoSBuf[i] = T(clamp(1.0 - cI, 0.0, 1.0))
         if enc.patches[i].fresnelKind == fmkConstant:
@@ -1581,7 +1797,49 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
       if enc.teleErrBuf[i] > enc.maxTelescopingErr:
         enc.maxTelescopingErr = enc.teleErrBuf[i]
 
-    if hasFresnel:
+    if hasSpectral:
+      # Slice 34 (Trap 4): per-band cEffBandsBuf normalization & per-band eps/rhoS buffers
+      for b in 0 ..< nB:
+        let ssOff = b * n * n
+        let sgOff = b * n * mz
+        let saOff = b * n
+        for i in 0 ..< n:
+          let cI = clamp(float64(enc.cEffBandsBuf[saOff + i]), 0.0, 1.0)
+          enc.rhoSBandsBuf[saOff + i] = T(clamp(1.0 - cI, 0.0, 1.0))
+          let fouled = enc.patches[i].sootFoulThickness > T(0) and enc.patches[i].sootFoulOptics.kappaRef > T(0)
+          if enc.patches[i].hasSpectralOptics:
+            let bo = enc.patches[i].spectralBands[b]
+            if fouled:
+              enc.epsBandsBuf[saOff + i] = T(cI)
+            elif bo.fresnelKind == fmkConstant:
+              enc.epsBandsBuf[saOff + i] = T(min(float64(bo.epsBase), cI))
+            else:
+              enc.epsBandsBuf[saOff + i] = T(clamp(float64(bo.epsBase), 0.0, 1.0) * cI)
+          else:
+            if fouled:
+              enc.epsBandsBuf[saOff + i] = T(cI)
+            elif enc.patches[i].fresnelKind == fmkConstant:
+              enc.epsBandsBuf[saOff + i] = T(min(float64(enc.patches[i].emissivity), cI))
+            else:
+              enc.epsBandsBuf[saOff + i] = T(clamp(float64(enc.patches[i].emissivity), 0.0, 1.0) * cI)
+          for j in 0 ..< n:
+            let cJ = clamp(float64(enc.cEffBandsBuf[saOff + j]), 0.0, 1.0)
+            let idx = ssOff + i * n + j
+            if cI > 1e-12 and cJ > 1e-12:
+              enc.rawSsBands[idx] = T(float64(enc.rawSsBands[idx]) / (cI * cJ))
+            else:
+              enc.rawSsBands[idx] = T(0)
+          if cI > 1e-12:
+            for z in 0 ..< mz:
+              enc.rawSgBands[sgOff + i * mz + z] = T(float64(enc.rawSgBands[sgOff + i * mz + z]) / cI)
+            enc.rawScatBands[saOff + i] = T(float64(enc.rawScatBands[saOff + i]) / cI)
+            enc.rawSaBands[saOff + i] = T(float64(enc.rawSaBands[saOff + i]) / cI)
+          else:
+            for z in 0 ..< mz:
+              enc.rawSgBands[sgOff + i * mz + z] = T(0)
+            enc.rawScatBands[saOff + i] = T(0)
+            enc.rawSaBands[saOff + i] = T(0)
+    elif hasFresnel:
       # Trap 6 deterministic post-pass: normalize Kirchhoff-weighted raw arrays by cEff
       for b in 0 ..< nB:
         let ssOff = b * n * n
@@ -1618,25 +1876,46 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
         let saScat = float64(enc.rawSaBands[saOff + i]) + float64(enc.rawScatBands[saOff + i])
         enc.saPlusScatBuf[i] = T(saScat)
         enc.remRBuf[i] = T(sgSum + saScat)
-      discard projectSpecularWeightedSinkhornZeroAlloc(
-        enc.areasBuf.toOpenArray(0, n - 1),
-        enc.rhoSBuf.toOpenArray(0, n - 1),
-        enc.rawSsBands.toOpenArray(ssOff, ssOff + n * n - 1),
-        enc.remRBuf.toOpenArray(0, n - 1),
-        n, enc.closedEnclosure, enc.symSsBand, enc.hottelScratch,
-        maxSinkhornIters, sinkhornTol,
-      )
-      discard buildSpecularHottelExchangeZeroAlloc(
-        enc.areasBuf.toOpenArray(0, n - 1),
-        enc.epsBuf.toOpenArray(0, n - 1),
-        enc.rhoSBuf.toOpenArray(0, n - 1),
-        enc.symSsBand.toOpenArray(0, n * n - 1),
-        enc.rawSgBands.toOpenArray(sgOff, sgOff + n * mz - 1),
-        enc.rawSaBands.toOpenArray(saOff, saOff + n - 1),
-        n, mz,
-        enc.bandW, enc.bandWa, enc.bandSG, enc.bandGG, enc.bandGA, enc.bandSelf,
-        enc.hottelScratch,
-      )
+      if hasSpectral:
+        discard projectSpecularWeightedSinkhornZeroAlloc(
+          enc.areasBuf.toOpenArray(0, n - 1),
+          enc.rhoSBandsBuf.toOpenArray(saOff, saOff + n - 1),
+          enc.rawSsBands.toOpenArray(ssOff, ssOff + n * n - 1),
+          enc.remRBuf.toOpenArray(0, n - 1),
+          n, enc.closedEnclosure, enc.symSsBand, enc.hottelScratch,
+          maxSinkhornIters, sinkhornTol,
+        )
+        discard buildSpecularHottelExchangeZeroAlloc(
+          enc.areasBuf.toOpenArray(0, n - 1),
+          enc.epsBandsBuf.toOpenArray(saOff, saOff + n - 1),
+          enc.rhoSBandsBuf.toOpenArray(saOff, saOff + n - 1),
+          enc.symSsBand.toOpenArray(0, n * n - 1),
+          enc.rawSgBands.toOpenArray(sgOff, sgOff + n * mz - 1),
+          enc.rawSaBands.toOpenArray(saOff, saOff + n - 1),
+          n, mz,
+          enc.bandW, enc.bandWa, enc.bandSG, enc.bandGG, enc.bandGA, enc.bandSelf,
+          enc.hottelScratch,
+        )
+      else:
+        discard projectSpecularWeightedSinkhornZeroAlloc(
+          enc.areasBuf.toOpenArray(0, n - 1),
+          enc.rhoSBuf.toOpenArray(0, n - 1),
+          enc.rawSsBands.toOpenArray(ssOff, ssOff + n * n - 1),
+          enc.remRBuf.toOpenArray(0, n - 1),
+          n, enc.closedEnclosure, enc.symSsBand, enc.hottelScratch,
+          maxSinkhornIters, sinkhornTol,
+        )
+        discard buildSpecularHottelExchangeZeroAlloc(
+          enc.areasBuf.toOpenArray(0, n - 1),
+          enc.epsBuf.toOpenArray(0, n - 1),
+          enc.rhoSBuf.toOpenArray(0, n - 1),
+          enc.symSsBand.toOpenArray(0, n * n - 1),
+          enc.rawSgBands.toOpenArray(sgOff, sgOff + n * mz - 1),
+          enc.rawSaBands.toOpenArray(saOff, saOff + n - 1),
+          n, mz,
+          enc.bandW, enc.bandWa, enc.bandSG, enc.bandGG, enc.bandGA, enc.bandSelf,
+          enc.hottelScratch,
+        )
       for k in 0 ..< n * n: enc.wMatBands[ssOff + k] = enc.bandW[k]
       for k in 0 ..< n:
         enc.wAmbBands[saOff + k] = enc.bandWa[k]

@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-view-factor3d-nim",
     "name": "View Factor3D",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "domain": "universal",
     "tags": [
       "view-factors",
@@ -13,7 +13,7 @@
       "3d-simulation"
     ]
   },
-  "description": "Pure-Nim, zero-dependency 4D QMC (Halton4D, Roberts R4, PRNG) + fixed-stack BVH dynamic radiative view-factor engine over float32/float64 with quad, disc, exterior/inward sphere patches, pose-dirty caching, Sinkhorn-Knopp projection, and Gebhart-Oppenheim gray-body exchange matrices. Adds deformable CCW triangle patches (Woop-Benthin-Wald watertight intersection, Heitz/Turk QMC sampling, vertex/area dirty cache) and 3D Amanatides-Woo DDA heterogeneous participating-media ray march (v1.1.0). Adds per-patch specularReflectivity, VoxelMediaGrid.sigmaScat transport scattering, zero-alloc single-pass multi-band scattering DDA (ddaAccumulateRayMultiBandScatter), enclosureHasSpecular, and mirror reflection helpers (v1.2.0). Adds rough-specular GGX & Beckmann VNDF microfacet bounce via Heitz (2016) exact Smith multiple-scattering micro-walk, per-patch specularRoughness/microfacetNdf, and band-0-inclusive continuum absorption kappaCont in multi-band DDA (v1.3.0). Adds overflow-free physical Fresnel models (fmkConstant, fmkDielectric, fmkConductor, fmkSchlick), pole-safe anisotropic (alpha_x, alpha_y) GGX & Beckmann Heitz multiple-scattering micro-walk, and rigid-body-covariant patch-anchored tangent frames across all 4 patch kinds (v1.4.0).",
+  "description": "Pure-Nim, zero-dependency 4D QMC (Halton4D, Roberts R4, PRNG) + fixed-stack BVH dynamic radiative view-factor engine over float32/float64 with quad, disc, exterior/inward sphere patches, pose-dirty caching, Sinkhorn-Knopp projection, and Gebhart-Oppenheim gray-body exchange matrices. Adds deformable CCW triangle patches (Woop-Benthin-Wald watertight intersection, Heitz/Turk QMC sampling, vertex/area dirty cache) and 3D Amanatides-Woo DDA heterogeneous participating-media ray march (v1.1.0). Adds per-patch specularReflectivity, VoxelMediaGrid.sigmaScat transport scattering, zero-alloc single-pass multi-band scattering DDA (ddaAccumulateRayMultiBandScatter), enclosureHasSpecular, and mirror reflection helpers (v1.2.0). Adds rough-specular GGX & Beckmann VNDF microfacet bounce via Heitz (2016) exact Smith multiple-scattering micro-walk, per-patch specularRoughness/microfacetNdf, and band-0-inclusive continuum absorption kappaCont in multi-band DDA (v1.3.0). Adds overflow-free physical Fresnel models (fmkConstant, fmkDielectric, fmkConductor, fmkSchlick), pole-safe anisotropic (alpha_x, alpha_y) GGX & Beckmann Heitz multiple-scattering micro-walk, and rigid-body-covariant patch-anchored tangent frames across all 4 patch kinds (v1.4.0). Adds Slice 34 cancellation-free complex Fresnel (evalFresnelExact), Beer-Lambert spectral soot-fouling optics, and shared-geometry multi-band anisotropic micro-walk.",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -21,7 +21,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-22T07:54:40.806328+00:00",
+    "validated_at": "2026-12-22T12:05:52.592489+00:00",
     "runtime": "nim 2.4.4"
   }
 }

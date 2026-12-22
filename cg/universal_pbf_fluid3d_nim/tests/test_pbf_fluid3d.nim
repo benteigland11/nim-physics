@@ -486,3 +486,28 @@ suite "Slice 33 Lazy Cavitation Acoustic Telemetry & Morton Permutation (v1.15.0
     check tel.sPeak == @[40.0, 20.0, 10.0, 30.0]
     clearPbfCavitationTelemetry(tel)
     check tel.acImpulseSigned == @[0.0, 0.0, 0.0, 0.0]
+
+  test "Slice 34: 2-step species Morton permutation & 2-pass flux-limited upwind thermophoresis":
+    var sp: PbfTwoStepSpeciesSoa[float64]
+    ensurePbfTwoStepSpecies(sp, 3)
+    sp.coFrac = @[0.01, 0.02, 0.03]
+    sp.co2Frac = @[0.10, 0.20, 0.30]
+    permutePbfTwoStepSpecies(sp, [2, 0, 1])
+    check sp.coFrac == @[0.03, 0.01, 0.02]
+    check sp.co2Frac == @[0.30, 0.10, 0.20]
+
+    # 2-cell stiff 50x-CFL volume conservation + positivity + cold-wall deposition
+    var fv = @[5e-5, 5e-5]
+    let vol = @[1e-4, 1e-4]
+    let csrOff = @[0'i32, 1'i32, 2'i32]
+    let csrIdx = @[1'i32, 0'i32]
+    let uRates = @[-2e-3, 2e-3]
+    let wRates = @[1e-3, 0.0]
+    var wFoul = @[0.0, 0.0]
+    var sc: PbfThermophoresisScratch[float64]
+    let v0 = vol[0] * fv[0] + vol[1] * fv[1]
+    stepPbfFluxLimitedUpwindThermophoresis(fv, vol, csrOff, csrIdx, uRates, wRates, 5.0, sc, wFoul)
+    let v1 = vol[0] * fv[0] + vol[1] * fv[1] + wFoul[0] + wFoul[1]
+    check fv[0] >= 0.0 and fv[1] >= 0.0
+    check wFoul[0] > 0.0 and wFoul[1] == 0.0
+    check abs(v1 - v0) / v0 < 1e-14

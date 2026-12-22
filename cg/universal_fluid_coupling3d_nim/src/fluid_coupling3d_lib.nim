@@ -1839,3 +1839,45 @@ func computeFcSchenkeSolidAngleWeights*[T: SomeFloat](
       outPhi[k] = T(p)
       phiSum += p
   T(phiSum)
+
+
+# ==============================================================================
+# Slice 34: Cold-Wall Soot Fouling Projection & Radiative Emissivity Sync
+# ==============================================================================
+
+type
+  FcWallFoulPatch*[T: SomeFloat] = object
+    center*: FcVec3[T]
+    area*: T
+    sootFoulThickness*: T
+
+proc syncFcWallSootFouling*[T: SomeFloat](
+  sbPos: openArray[FcVec3[T]];
+  sbFoulVol: openArray[T];
+  patches: var openArray[FcWallFoulPatch[T]];
+) =
+  ## Zero-alloc deterministic projection of deposited static-boundary soot volume
+  ## onto nearest wall/radiative patches (sootFoulThickness = sum(V_foul) / area).
+  let nP = patches.len
+  let nB = min(sbPos.len, sbFoulVol.len)
+  if nP == 0: return
+  for pi in 0 ..< nP:
+    patches[pi].sootFoulThickness = T(0)
+  for b in 0 ..< nB:
+    let vol = sbFoulVol[b]
+    if vol <= T(0): continue
+    let bp = sbPos[b]
+    var bestP = -1
+    var bestD2 = Inf
+    for pi in 0 ..< nP:
+      if patches[pi].area <= T(1e-12): continue
+      let dx = float64(bp.x - patches[pi].center.x)
+      let dy = float64(bp.y - patches[pi].center.y)
+      let dz = float64(bp.z - patches[pi].center.z)
+      let d2 = dx * dx + dy * dy + dz * dz
+      if d2 < bestD2:
+        bestD2 = d2
+        bestP = pi
+    if bestP >= 0:
+      patches[bestP].sootFoulThickness =
+        patches[bestP].sootFoulThickness + vol / max(patches[bestP].area, T(1e-12))

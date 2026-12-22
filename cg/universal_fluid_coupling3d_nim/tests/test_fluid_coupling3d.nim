@@ -357,3 +357,17 @@ suite "Slice 33 Schenke Solid-Angle Cavitation Erosion Weights (v1.16.0)":
     check tot > 0.99
     for p in phi:
       check abs(p - tot / 6.0) < 1e-12
+
+  test "Slice 34: cold-wall soot fouling volume projection onto radiative patches":
+    var patches = @[
+      FcWallFoulPatch[float64](center: FcVec3[float64](x: 0.0, y: 0.0, z: 0.0), area: 0.04, sootFoulThickness: 0.0),
+      FcWallFoulPatch[float64](center: FcVec3[float64](x: 0.2, y: 0.0, z: 0.0), area: 0.04, sootFoulThickness: 0.0),
+    ]
+    let sbPos = @[
+      FcVec3[float64](x: 0.01, y: 0.0, z: 0.0),
+      FcVec3[float64](x: 0.19, y: 0.0, z: 0.0),
+    ]
+    let sbFoulVol = @[8.0e-8, 0.0]
+    syncFcWallSootFouling(sbPos, sbFoulVol, patches)
+    check abs(patches[0].sootFoulThickness - 2.0e-6) < 1e-15
+    check patches[1].sootFoulThickness == 0.0

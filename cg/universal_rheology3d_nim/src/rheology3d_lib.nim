@@ -2487,12 +2487,19 @@ type
     wpkSmithRatio1,
     wpkSmithRatio2
 
+  WsggWeightKind* = enum
+    wwkPolynomial,
+    wwkPlanckBands
+
   WsggModel*[T: SomeFloat] = object
     nAbsBands*: int
     kBand*: array[MaxWsggBands, T]
     bPoly*: array[MaxWsggBands, array[4, float64]]
     tMin*, tMax*: float64
     pWcDefault*: T
+    weightKind*: WsggWeightKind
+    planckCutoffsUm*: array[MaxWsggBands, float64]
+    repLambdaUm*: array[MaxWsggBands, float64]
 
 # ==============================================================================
 # Build Slice 30 (Notes 117, 118, 119): WSGGM Non-Gray Participating Radiation,
@@ -2608,10 +2615,99 @@ func initWsggSmithInterpolated*[T: SomeFloat](pH2O, pCO2: T): WsggModel[T] =
     for c in 0 ..< 4:
       result.bPoly[b][c] = omt * m0.bPoly[b][c] + alpha * m1.bPoly[b][c]
 
+const
+  PlanckC2Um* = 14387.76877'f64  ## h * c_0 / k_B [um * K]
+  PlanckGauss16X: array[16, float64] = [
+    -0.98940093499164993260, -0.94457502307323257608, -0.86563120238783174388, -0.75540440835500303390,
+    -0.61787624440264374845, -0.45801677765722738634, -0.28160355077925891323, -0.09501250983763744019,
+     0.09501250983763744019,  0.28160355077925891323,  0.45801677765722738634,  0.61787624440264374845,
+     0.75540440835500303390,  0.86563120238783174388,  0.94457502307323257608,  0.98940093499164993260
+  ]
+  PlanckGauss16W: array[16, float64] = [
+    0.02715245941175409485, 0.06225352393864789286, 0.09515851168249278481, 0.12462897125553387205,
+    0.14959598881657673208, 0.16915651939500253819, 0.18260341504492358887, 0.18945061045506849629,
+    0.18945061045506849629, 0.18260341504492358887, 0.16915651939500253819, 0.14959598881657673208,
+    0.12462897125553387205, 0.09515851168249278481, 0.06225352393864789286, 0.02715245941175409485
+  ]
+
+func planckFraction*(lambdaUm, tempK: float64): float64 {.inline.} =
+  ## Exact blackbody fractional emissive power F(0 -> lambdaUm * tempK) in [0, 1].
+  ## Uses 16-term Chang-Rhee series for zeta >= 2 and 16-pt Gauss-Legendre for zeta < 2.
+  if lambdaUm <= 0.0 or tempK <= 0.0: return 0.0
+  let lt = lambdaUm * tempK
+  if lt >= 1e9: return 1.0
+  let zeta = PlanckC2Um / lt
+  if zeta >= 100.0: return 0.0
+  const C15Pi4 = 15.0 / (PI * PI * PI * PI)
+  if zeta >= 2.0:
+    var s = 0.0
+    for m in 1 .. 16:
+      let mf = float64(m)
+      let mz = mf * zeta
+      if mz > 700.0: break
+      let invM = 1.0 / mf
+      let invM2 = invM * invM
+      s += (exp(-mz) * invM) * (zeta * zeta * zeta + 3.0 * zeta * zeta * invM +
+           6.0 * zeta * invM2 + 6.0 * invM2 * invM)
+    clamp(C15Pi4 * s, 0.0, 1.0)
+  else:
+    let halfZ = 0.5 * zeta
+    var integral = 0.0
+    for k in 0 ..< 16:
+      let x = halfZ * (1.0 + PlanckGauss16X[k])
+      if x > 1e-12:
+        let exm1 = if x < 1e-5: x * (1.0 + 0.5 * x + x * x / 6.0) else: exp(x) - 1.0
+        integral += PlanckGauss16W[k] * (x * x * x / exm1)
+    clamp(1.0 - C15Pi4 * halfZ * integral, 0.0, 1.0)
+
+func planckFractionDerivT*(lambdaUm, tempK: float64): float64 {.inline.} =
+  ## Exact temperature derivative dF/dT of the Planck fractional blackbody function [1/K].
+  if lambdaUm <= 0.0 or tempK <= 0.0: return 0.0
+  let lt = lambdaUm * tempK
+  if lt >= 1e9: return 0.0
+  let zeta = PlanckC2Um / lt
+  if zeta >= 100.0: return 0.0
+  const C15Pi4 = 15.0 / (PI * PI * PI * PI)
+  let exm1 = if zeta < 1e-5: zeta * (1.0 + 0.5 * zeta + zeta * zeta / 6.0) else: exp(zeta) - 1.0
+  let z2 = zeta * zeta
+  C15Pi4 * (z2 * z2) / (tempK * exm1)
+
+func initPlanckBandModel*[T: SomeFloat](
+  cutoffsUm, repLambdaUm: openArray[float64];
+  kBand: openArray[T] = @[];
+): WsggModel[T] =
+  ## Slice 34: Constructs a WsggModel using exact Planck fractional blackbody band weights.
+  ## For N bands (up to MaxWsggBands), pass N-1 interior cutoffs in cutoffsUm and N representative
+  ## wavelengths in repLambdaUm. Sets nAbsBands = N - 1 so vacuum selective enclosures enter
+  ## the multi-band path cleanly.
+  let nCut = min(MaxWsggBands - 1, cutoffsUm.len)
+  let nBands = nCut + 1
+  result = WsggModel[T](
+    nAbsBands: nCut,
+    tMin: 1.0,
+    tMax: 1e6,
+    pWcDefault: T(0),
+    weightKind: wwkPlanckBands,
+  )
+  for b in 0 ..< nCut:
+    result.planckCutoffsUm[b] = cutoffsUm[b]
+  for b in 0 ..< min(nBands, repLambdaUm.len):
+    result.repLambdaUm[b] = repLambdaUm[b]
+  for b in 0 ..< min(nBands, kBand.len):
+    result.kBand[b] = kBand[b]
+
 func evalWsggWeights*[T: SomeFloat](m: WsggModel[T]; tempK: float64): array[MaxWsggBands, float64] {.inline.} =
-  ## Evaluates non-negative WSGGM band weights a_0..a_J summing identically to 1.0.
+  ## Evaluates non-negative WSGGM/Planck band weights a_0..a_J summing identically to 1.0.
   if m.nAbsBands <= 0:
     result[0] = 1.0
+    return
+  if m.weightKind == wwkPlanckBands:
+    let nBands = min(MaxWsggBands, m.nAbsBands + 1)
+    var prev = 0.0
+    for b in 0 ..< nBands:
+      let cur = if b == nBands - 1: 1.0 else: planckFraction(m.planckCutoffsUm[b], tempK)
+      result[b] = max(0.0, cur - prev)
+      prev = cur
     return
   let tc = clamp(tempK, m.tMin, m.tMax)
   var sumAbs = 0.0
@@ -2629,8 +2725,16 @@ func evalWsggWeights*[T: SomeFloat](m: WsggModel[T]; tempK: float64): array[MaxW
     result[0] = 1.0 - sumAbs
 
 func evalWsggWeightDeriv*[T: SomeFloat](m: WsggModel[T]; tempK: float64): array[MaxWsggBands, float64] {.inline.} =
-  ## Evaluates temperature derivatives da_b/dT (0 outside [tMin, tMax] clamp).
+  ## Evaluates temperature derivatives da_b/dT (0 outside [tMin, tMax] clamp for polynomial WSGGM).
   if m.nAbsBands <= 0: return
+  if m.weightKind == wwkPlanckBands:
+    let nBands = min(MaxWsggBands, m.nAbsBands + 1)
+    var prev = 0.0
+    for b in 0 ..< nBands:
+      let cur = if b == nBands - 1: 0.0 else: planckFractionDerivT(m.planckCutoffsUm[b], tempK)
+      result[b] = cur - prev
+      prev = cur
+    return
   if tempK <= m.tMin or tempK >= m.tMax: return
   let tc = tempK
   var sumAbs = 0.0
@@ -2704,6 +2808,31 @@ func evalWsggEdgeLinearization*[T: SomeFloat](
       gEff += w * hPos
       flux += w * dE
   (gEff, flux)
+
+func evalMultiBandDirichletFluxAndDiagTan*[T: SomeFloat](
+  m: WsggModel[T];
+  wBands: array[MaxWsggBands, float64];
+  tNode, tDir: float64;
+): tuple[gDiag, flux: float64] {.inline.} =
+  ## Slice 34 (Trap 1): Multi-band Dirichlet/ambient radiative flux and local diagonal tangent
+  ## dE_b/dT(tNode). Avoids 300x secant over-damping under high-temperature irradiation (e.g. 5778 K solar)
+  ## while preserving strict SPD diagonal dominance.
+  let aN = evalWsggWeights(m, tNode)
+  let daN = evalWsggWeightDeriv(m, tNode)
+  let aD = evalWsggWeights(m, tDir)
+  let eN = StefanBoltzmannSigma * (tNode * tNode) * (tNode * tNode)
+  let eD = StefanBoltzmannSigma * (tDir * tDir) * (tDir * tDir)
+  let tN3 = tNode * tNode * tNode
+  let nBands = min(MaxWsggBands, max(0, m.nAbsBands) + 1)
+  var gDiag = 0.0
+  var flux = 0.0
+  for b in 0 ..< nBands:
+    let w = wBands[b]
+    if w <= 0.0: continue
+    flux += w * (aN[b] * eN - aD[b] * eD)
+    let dEN = StefanBoltzmannSigma * (4.0 * aN[b] * tN3 + daN[b] * tN3 * tNode)
+    gDiag += w * max(0.0, dEN)
+  (gDiag, flux)
 
 func evalWsggFluxLimitedP1Edge*[T: SomeFloat](
   m: WsggModel[T];
@@ -3690,3 +3819,210 @@ func stepSootAndCombustionKinetics*[T: SomeFloat](
       let eFac = exp(-rTot * dtF)
       clamp(fvEq + (fv0 - fvEq) * eFac, 0.0, fvMax)
   (T(fv1), T(yf1), T(yo1), T(qComb))
+
+
+# ==============================================================================
+# Slice 34: Multi-Step Hydrocarbon-CO-CO2 Combustion Kinetics & Talbot (1980)
+#           Soot Thermophoresis + Beer-Lambert Fouled Emissivity
+# ==============================================================================
+
+const
+  AtomicMassC* = 12.011'f64
+  AtomicMassH* = 1.008'f64
+  AtomicMassO* = 15.9994'f64
+  MolMassO2*   = 2.0 * AtomicMassO
+  MolMassCO*   = AtomicMassC + AtomicMassO
+  MolMassCO2*  = AtomicMassC + 2.0 * AtomicMassO
+  MolMassH2O*  = 2.0 * AtomicMassH + AtomicMassO
+
+type
+  TwoStepCombustionDef*[T: SomeFloat] = object
+    enabled*: bool
+    nCarbon*, mHydrogen*: float64
+    a1*, ta1*: T          ## Step 1: C_n H_m + (n/2+m/4) O2 -> n CO + (m/2) H2O
+    a2f*, ta2f*: T        ## Step 2 fwd: CO + 0.5 O2 -> CO2
+    a2b*, ta2b*: T        ## Step 2 rev: CO2 -> CO + 0.5 O2
+    dhTot*: T             ## Total LHV [J/kg_fuel]
+    dh2*: T               ## CO oxidation enthalpy [J/kg_CO]
+
+  TwoStepStoich* = object
+    mFuel*, s1O2*, nu1CO*, nu1H2O*, s2O2*, nu2CO2*, dh1*: float64
+
+  TwoStepStepResult*[T: SomeFloat] = object
+    yFuel*, yO2*, yCO*, yCO2*, yH2O*: T
+    qCombJ*: T
+
+  SootThermophoresisDef*[T: SomeFloat] = object
+    enabled*: bool
+    dpSoot*: T            ## Primary soot particle diameter [m] (e.g. 30e-9)
+    kGas*, kSoot*: T      ## Thermal conductivities [W/(m*K)]
+    gasR*, gasPressure*: T ## Specific gas constant [J/(kg*K)], pressure [Pa]
+    wallDepositCoeff*: T  ## Wall thermophoretic deposition prefactor (default 1.0)
+    wallGapMin*: T        ## Min boundary gap [m]
+
+func defaultTwoStepCombustion*[T: SomeFloat](): TwoStepCombustionDef[T] {.inline.} =
+  ## Disabled default 2-step combustion configuration (methane stoichiometry ready when enabled).
+  TwoStepCombustionDef[T](
+    enabled: false,
+    nCarbon: 1.0,
+    mHydrogen: 4.0,
+    a1: T(1.5e7),
+    ta1: T(15098.0),
+    a2f: T(2.0e8),
+    ta2f: T(19000.0),
+    a2b: T(8.0e11),
+    ta2b: T(53037.0),
+    dhTot: T(5.00e7),
+    dh2: T(1.010e7),
+  )
+
+func defaultMethaneTwoStep*[T: SomeFloat](): TwoStepCombustionDef[T] {.inline.} =
+  ## Enabled Westbrook-Dryer 2-step methane combustion with van 't Hoff CO2 dissociation.
+  result = defaultTwoStepCombustion[T]()
+  result.enabled = true
+
+func evalTwoStepStoich*[T: SomeFloat](d: TwoStepCombustionDef[T]): TwoStepStoich {.inline.} =
+  let mf = d.nCarbon * AtomicMassC + d.mHydrogen * AtomicMassH
+  let s1 = (0.5 * d.nCarbon + 0.25 * d.mHydrogen) * MolMassO2 / mf
+  let n1co = d.nCarbon * MolMassCO / mf
+  let n1h2o = 0.5 * d.mHydrogen * MolMassH2O / mf
+  let s2 = 0.5 * MolMassO2 / MolMassCO
+  let n2co2 = MolMassCO2 / MolMassCO
+  let dh1 = float64(d.dhTot) - n1co * float64(d.dh2)
+  TwoStepStoich(mFuel: mf, s1O2: s1, nu1CO: n1co, nu1H2O: n1h2o,
+                s2O2: s2, nu2CO2: n2co2, dh1: dh1)
+
+func evalChemicalEnthalpyJ*[T: SomeFloat](
+  d: TwoStepCombustionDef[T]; yFuel, yCO, mass: T
+): float64 {.inline.} =
+  float64(mass) * (float64(yFuel) * float64(d.dhTot) + float64(yCO) * float64(d.dh2))
+
+func evalElementalMassFractions*[T: SomeFloat](
+  d: TwoStepCombustionDef[T]; yFuel, yO2, yCO, yCO2, yH2O: T
+): tuple[yC, yH, yO, yTot: float64] {.inline.} =
+  let mf = d.nCarbon * AtomicMassC + d.mHydrogen * AtomicMassH
+  let yf = float64(yFuel); let yo2 = float64(yO2); let yco = float64(yCO)
+  let yco2 = float64(yCO2); let yh2o = float64(yH2O)
+  let yC = yf * (d.nCarbon * AtomicMassC / mf) +
+           yco * (AtomicMassC / MolMassCO) +
+           yco2 * (AtomicMassC / MolMassCO2)
+  let yH = yf * (d.mHydrogen * AtomicMassH / mf) +
+           yh2o * (2.0 * AtomicMassH / MolMassH2O)
+  let yO = yo2 +
+           yco * (AtomicMassO / MolMassCO) +
+           yco2 * (2.0 * AtomicMassO / MolMassCO2) +
+           yh2o * (AtomicMassO / MolMassH2O)
+  (yC, yH, yO, yf + yo2 + yco + yco2 + yh2o)
+
+func oneMinusExpNegRiccati(x: float64): float64 {.inline.} =
+  if x <= 0.0: return 0.0
+  if x < 1e-5:
+    return x * (1.0 - 0.5 * x * (1.0 - x / 3.0))
+  1.0 - exp(-x)
+
+func stepTwoStepCombustionRiccati*[T: SomeFloat](
+  d: TwoStepCombustionDef[T];
+  yFuel0, yO20, yCO0, yCO20, yH2O0, tempK, mass, dt: T;
+): TwoStepStepResult[T] {.inline.} =
+  ## Exact cancellation-free Citardauq Riccati integration for 2-step hydrocarbon-CO-CO2 kinetics.
+  ## Preserves IUPAC C/H/O elemental conservation, unconditional species positivity, cold-wall CO
+  ## quenching, and endothermic high-T CO2 dissociation (qCombJ < 0).
+  if not d.enabled or dt <= T(0) or mass <= T(0):
+    return TwoStepStepResult[T](
+      yFuel: yFuel0, yO2: yO20, yCO: yCO0, yCO2: yCO20, yH2O: yH2O0, qCombJ: T(0)
+    )
+  let st = evalTwoStepStoich(d)
+  let tSafe = max(float64(tempK), 200.0)
+  let dt64 = float64(dt)
+  let m64 = float64(mass)
+
+  # Stage 1: Exact Riccati for irreversible C_n H_m + s1 O2 -> nu1CO CO + nu1H2O H2O
+  let k1 = float64(d.a1) * exp(-clamp(float64(d.ta1) / tSafe, 0.0, 80.0))
+  let yf0 = max(0.0, float64(yFuel0))
+  let yo0 = max(0.0, float64(yO20))
+  let xi1Max = min(yf0, yo0 / st.s1O2)
+  var xi1 = 0.0
+  if k1 > 0.0 and xi1Max > 0.0:
+    let a1 = k1 * st.s1O2
+    let b1 = -k1 * (yo0 + st.s1O2 * yf0)
+    let c1 = k1 * yf0 * yo0
+    let disc1 = max(0.0, b1 * b1 - 4.0 * a1 * c1)
+    let s1 = sqrt(disc1)
+    let q1 = 0.5 * (-b1 + s1)
+    let omE1 = oneMinusExpNegRiccati(s1 * dt64)
+    let e1 = 1.0 - omE1
+    let den1 = s1 * e1 + q1 * omE1
+    if den1 > 1e-300:
+      xi1 = clamp(c1 * omE1 / den1, 0.0, xi1Max)
+
+  let yf1 = max(0.0, yf0 - xi1)
+  let yo1 = max(0.0, yo0 - st.s1O2 * xi1)
+  let yco1 = max(0.0, float64(yCO0) + st.nu1CO * xi1)
+  let yh2o1 = max(0.0, float64(yH2O0) + st.nu1H2O * xi1)
+  let yco21 = max(0.0, float64(yCO20))
+
+  # Stage 2: Exact cancellation-free Citardauq Riccati for CO + 0.5 O2 <-> CO2
+  let k2f = float64(d.a2f) * exp(-clamp(float64(d.ta2f) / tSafe, 0.0, 80.0))
+  let k2b = float64(d.a2b) * exp(-clamp(float64(d.ta2b) / tSafe, 0.0, 80.0))
+  let xi2MaxPos = min(yco1, yo1 / st.s2O2)
+  let xi2MaxNeg = yco21 / st.nu2CO2
+  let a2 = k2f * st.s2O2
+  let b2 = -(k2f * (yo1 + st.s2O2 * yco1) + k2b)
+  let c2 = k2f * yco1 * yo1 - k2b * xi2MaxNeg
+  var xi2 = 0.0
+  let disc2 = max(0.0, b2 * b2 - 4.0 * a2 * c2)
+  let s2 = sqrt(disc2)
+  let q2 = 0.5 * (-b2 + s2)
+  let omE2 = oneMinusExpNegRiccati(s2 * dt64)
+  let e2 = 1.0 - omE2
+  let den2 = s2 * e2 + q2 * omE2
+  if den2 > 1e-300:
+    xi2 = clamp(c2 * omE2 / den2, -xi2MaxNeg, xi2MaxPos)
+
+  let yco2 = max(0.0, yco1 - xi2)
+  let yo2 = max(0.0, yo1 - st.s2O2 * xi2)
+  let yco22 = max(0.0, yco21 + st.nu2CO2 * xi2)
+  let qTot = m64 * (xi1 * st.dh1 + xi2 * float64(d.dh2))
+  TwoStepStepResult[T](
+    yFuel: T(yf1), yO2: T(yo2), yCO: T(yco2), yCO2: T(yco22), yH2O: T(yh2o1),
+    qCombJ: T(qTot),
+  )
+
+func defaultSootThermophoresis*[T: SomeFloat](): SootThermophoresisDef[T] {.inline.} =
+  ## Disabled default Talbot (1980) soot thermophoresis configuration.
+  SootThermophoresisDef[T](
+    enabled: false,
+    dpSoot: T(30e-9),
+    kGas: T(0.055),
+    kSoot: T(0.55),
+    gasR: T(287.05),
+    gasPressure: T(101325.0),
+    wallDepositCoeff: T(1.0),
+    wallGapMin: T(5e-4),
+  )
+
+func evalTalbotKth*(kn, kRatio: float64): float64 {.inline.} =
+  ## Talbot et al. (1980) full-Knudsen thermophoretic coefficient K_th(Kn, k_g/k_p).
+  const Cs = 1.17; const Ct = 2.18; const Cm = 1.14
+  let knSafe = max(kn, 1e-12)
+  let cc = 1.0 + knSafe * (1.20 + 0.41 * exp(-0.88 / knSafe))
+  let num = 2.0 * Cs * (kRatio + Ct * knSafe) * cc
+  let den = (1.0 + 3.0 * Cm * knSafe) * (1.0 + 2.0 * kRatio + 2.0 * Ct * knSafe)
+  num / max(den, 1e-30)
+
+func evalSootThermophoreticCoeff*[T: SomeFloat](
+  th: SootThermophoresisDef[T]; tempK, muGas: T
+): float64 {.inline.} =
+  let tSafe = max(float64(tempK), 100.0)
+  let pSafe = max(float64(th.gasPressure), 100.0)
+  let lam = (float64(muGas) / pSafe) * sqrt(0.5 * PI * float64(th.gasR) * tSafe)
+  let kn = 2.0 * lam / max(float64(th.dpSoot), 1e-12)
+  let kRatio = float64(th.kGas) / max(float64(th.kSoot), 1e-12)
+  evalTalbotKth(kn, kRatio)
+
+func evalFouledEmissivity*(epsClean, epsSoot, kappaFoul, deltaS: float64): float64 {.inline.} =
+  ## Beer-Lambert radiative emissivity darkening for a soot layer of thickness deltaS [m].
+  if deltaS <= 0.0 or kappaFoul <= 0.0:
+    return clamp(epsClean, 0.0, 1.0)
+  let beta = exp(-kappaFoul * deltaS)
+  clamp(epsSoot + (epsClean - epsSoot) * beta, 0.0, 1.0)

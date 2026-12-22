@@ -157,3 +157,19 @@ suite "Slice 33 Anisotropic Fresnel Microfacets (v1.4.0)":
       sy2 += res.wiLocal.y * res.wiLocal.y
       check res.fresnelWeight >= 0.0 and res.fresnelWeight <= 1.0
     check sy2 / max(sx2, 1e-30) > 20.0
+
+  test "Slice 34: cancellation-free Fresnel far-IR metal, soot fouling & spectral micro-walk":
+    let (r32, e32) = evalFresnelExact[float32](fmkConductor, 0.7'f32, 0.0'f32, 0.05'f32, 80.0'f32)
+    let (_, e64) = evalFresnelExact[float64](fmkConductor, 0.7, 0.0, 0.05, 80.0)
+    check abs(float64(e32) - e64) / e64 < 1e-6
+    check abs(float64(r32) + float64(e32) - 1.0) < 1e-6
+    let (rFoul, eFoul) = evalSootFouledOptics(0.98, 0.08, 0.8, 1.0e6, 2.0e-6)
+    check abs(rFoul + eFoul - 1.0) < 1e-14
+    check eFoul > 0.80
+    var rng = 42'u64
+    let bands = [
+      SpectralBandOptics[float64](fresnelKind: fmkConductor, eta: 0.47, k: 2.83, rho0: 0.0, epsBase: 1.0),
+      SpectralBandOptics[float64](fresnelKind: fmkConductor, eta: 14.0, k: 75.0, rho0: 0.0, epsBase: 1.0),
+    ]
+    let res = sampleAnisoSpectralMicroWalkLocal(vfVec3(0.0, 0.0, 1.0), 0.15, 0.35, mnkGgx, bands, rng)
+    check res.fresnelWeights[1] > res.fresnelWeights[0]

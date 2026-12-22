@@ -4207,3 +4207,87 @@ func permutePbfCavitationTelemetry*[T: SomeFloat](
     tel.eAcoustic[i] = tel.tmpEAcoustic[i]
     tel.sPeak[i] = tel.tmpSPeak[i]
     tel.tPeakRel[i] = tel.tmpTPeakRel[i]
+
+
+# ==============================================================================
+# Slice 34: Lazy Morton-Permuted 2-Step Species SoA & Deterministic 2-Pass
+#           Flux-Limited Upwind Soot Thermophoresis Kernel
+# ==============================================================================
+
+type
+  PbfTwoStepSpeciesSoa*[T: SomeFloat] = object
+    fuelFrac*, oxFrac*, coFrac*, co2Frac*, h2oFrac*, combHeatJ*: seq[T]
+    tmpFuel*, tmpOx*, tmpCo*, tmpCo2*, tmpH2o*, tmpCombHeatJ*: seq[T]
+
+  PbfThermophoresisScratch*[T: SomeFloat] = object
+    phi*, fvNext*: seq[T]
+
+proc ensurePbfTwoStepSpecies*[T: SomeFloat](s: var PbfTwoStepSpeciesSoa[T]; n: int) =
+  template growZero(a: var seq[T]) =
+    if a.len != n:
+      let old = a.len
+      a.setLen(n)
+      for i in old ..< n: a[i] = T(0)
+  growZero(s.fuelFrac); growZero(s.oxFrac)
+  growZero(s.coFrac); growZero(s.co2Frac); growZero(s.h2oFrac)
+  growZero(s.combHeatJ)
+
+proc permutePbfTwoStepSpecies*[T: SomeFloat](s: var PbfTwoStepSpeciesSoa[T]; order: openArray[int]) =
+  let n = order.len
+  if s.coFrac.len != n: return
+  template perm(a, tmp: var seq[T]) =
+    if tmp.len < n: tmp.setLen(n)
+    for i in 0 ..< n: tmp[i] = a[order[i]]
+    for i in 0 ..< n: a[i] = tmp[i]
+  perm(s.fuelFrac, s.tmpFuel)
+  perm(s.oxFrac, s.tmpOx)
+  perm(s.coFrac, s.tmpCo)
+  perm(s.co2Frac, s.tmpCo2)
+  perm(s.h2oFrac, s.tmpH2o)
+  perm(s.combHeatJ, s.tmpCombHeatJ)
+
+proc stepPbfFluxLimitedUpwindThermophoresis*[T: SomeFloat](
+  fv: var openArray[T];
+  vol: openArray[T];
+  csrOff, csrIdx: openArray[int32];
+  pairRateU: openArray[T];
+  wallOutRate: openArray[T];
+  dt: T;
+  scratch: var PbfThermophoresisScratch[T];
+  wallFoulVol: var openArray[T];
+) =
+  ## Deterministic 2-pass flux-limited upwind update guaranteeing unconditional fv >= 0
+  ## and exact discrete soot volume conservation: sum(vol * fv) + sum(wallFoulVol) == const.
+  let n = fv.len
+  if n == 0 or dt <= T(0): return
+  if scratch.phi.len < n: scratch.phi.setLen(n)
+  if scratch.fvNext.len < n: scratch.fvNext.setLen(n)
+  let dt64 = float64(dt)
+  for i in 0 ..< n:
+    var outRate = 0.0
+    for e in int(csrOff[i]) ..< int(csrOff[i + 1]):
+      let u = float64(pairRateU[e])
+      if u > 0.0: outRate += u
+    if i < wallOutRate.len and wallOutRate[i] > T(0):
+      outRate += float64(wallOutRate[i])
+    let denom = dt64 * outRate
+    let vi = max(float64(vol[i]), 1e-30)
+    scratch.phi[i] = if denom > vi: T(vi / denom) else: T(1)
+  for i in 0 ..< n:
+    var netVol = 0.0
+    for e in int(csrOff[i]) ..< int(csrOff[i + 1]):
+      let j = int(csrIdx[e])
+      let u = float64(pairRateU[e])
+      if u > 0.0:
+        netVol -= dt64 * float64(scratch.phi[i]) * u * float64(fv[i])
+      elif u < 0.0:
+        netVol -= dt64 * float64(scratch.phi[j]) * u * float64(fv[j])
+    if i < wallOutRate.len and wallOutRate[i] > T(0):
+      let dep = dt64 * float64(scratch.phi[i]) * float64(wallOutRate[i]) * float64(fv[i])
+      netVol -= dep
+      if i < wallFoulVol.len:
+        wallFoulVol[i] = wallFoulVol[i] + T(dep)
+    let vi = max(float64(vol[i]), 1e-30)
+    scratch.fvNext[i] = T(max(0.0, float64(fv[i]) + netVol / vi))
+  for i in 0 ..< n:
+    fv[i] = scratch.fvNext[i]

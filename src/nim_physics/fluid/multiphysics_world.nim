@@ -4414,7 +4414,7 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
     f.gasFrac.setLen(nfRaw)
     for i in oldN ..< nfRaw: f.gasFrac[i] = T(0)
   let hasVaporOpt = nfRaw > 0 and f.hasActiveVaporOptical()
-  let hasCombHeat = nfRaw > 0 and f.hasActiveSoot() and f.combHeatJ.len == nfRaw
+  let hasCombHeat = nfRaw > 0 and (f.hasActiveSoot() or f.hasActiveTwoStepCombustion()) and f.combHeatJ.len == nfRaw
   let hasP1Coupled = nfRaw > 0 and (f.hasActiveP1Diffusion() or hasVaporOpt)
   let hasSolidRad = (c.cfg.enableSolidThermalCoupling and c.hasAnySolidRadiation()) or hasFluidRad
   let hasSoftSoften = c.cfg.enableSolidThermalCoupling and c.hasAnySoftThermoelastic()
@@ -4777,8 +4777,8 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
               wBands[b] = v
               if v > 0.0: anyAmb = true
           if anyAmb:
-            let (gEff, flx) = evalWsggEdgeLinearization(
-              c.radWsgg, wBands, float64(tK), float64(tRadAmb), c.lastPicardNonMonoHits)
+            let (gEff, flx) = evalMultiBandDirichletFluxAndDiagTan(
+              c.radWsgg, wBands, float64(tK), float64(tRadAmb))
             bK -= T(float64(subDt) * flx)
             dBase += T(float64(subDt) * gEff)
         else:
@@ -4802,22 +4802,30 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
         if hasWsgg:
           var wBands: array[MaxWsggBands, float64]
           for b in 0 .. c.radWsgg.nAbsBands: wBands[b] = float64(e.wBand[b])
-          let (gEff, flx) = evalWsggEdgeLinearization(
-            c.radWsgg, wBands, float64(tA), float64(tB), c.lastPicardNonMonoHits)
-          let dtGr = T(float64(subDt) * gEff)
-          let flux = T(float64(subDt) * flx)
           if nA >= 0 and nB >= 0:
+            let (gEff, flx) = evalWsggEdgeLinearization(
+              c.radWsgg, wBands, float64(tA), float64(tB), c.lastPicardNonMonoHits)
+            let dtGr = T(float64(subDt) * gEff)
+            let flux = T(float64(subDt) * flx)
             c.thermRadEdgeDtG[ei] = dtGr
             c.thermSolidDiag[nA] += dtGr; c.thermSolidDiag[nB] += dtGr
             c.thermSolidB[nA] -= flux; c.thermSolidB[nB] += flux
           elif nA >= 0:
+            let (gEff, flx) = evalMultiBandDirichletFluxAndDiagTan(
+              c.radWsgg, wBands, float64(tA), float64(tB))
+            let dtGr = T(float64(subDt) * gEff)
+            let flux = T(float64(subDt) * flx)
             c.thermRadEdgeDtG[ei] = dtGr
             c.thermSolidDiag[nA] += dtGr
             c.thermSolidB[nA] -= flux
           elif nB >= 0:
+            let (gEff, flx) = evalMultiBandDirichletFluxAndDiagTan(
+              c.radWsgg, wBands, float64(tB), float64(tA))
+            let dtGr = T(float64(subDt) * gEff)
+            let flux = T(float64(subDt) * flx)
             c.thermRadEdgeDtG[ei] = dtGr
             c.thermSolidDiag[nB] += dtGr
-            c.thermSolidB[nB] += flux
+            c.thermSolidB[nB] -= flux
           else:
             c.thermRadEdgeDtG[ei] = T(0)
         else:
@@ -5040,8 +5048,8 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
               wBands[b] = v
               if v > 0.0: anyA = true
             if anyA:
-              let (gEff, flx) = evalWsggEdgeLinearization(
-                c.radWsgg, wBands, float64(ti), float64(tRadAmb), c.lastPicardNonMonoHits)
+              let (gEff, flx) = evalMultiBandDirichletFluxAndDiagTan(
+                c.radWsgg, wBands, float64(ti), float64(tRadAmb))
               dAcc += T(float64(subDt) * gEff)
               bAcc -= T(float64(subDt) * flx)
           for j in 0 ..< nf:
@@ -5354,8 +5362,8 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
                 wBands[b] = v
                 if v > 0.0: anyA = true
               if anyA:
-                let (gEff, _) = evalWsggEdgeLinearization(
-                  c.radWsgg, wBands, float64(ti), float64(tRadAmb), dummyHits)
+                let (gEff, _) = evalMultiBandDirichletFluxAndDiagTan(
+                  c.radWsgg, wBands, float64(ti), float64(tRadAmb))
                 ax += T(float64(subDt) * gEff) * ui
             for j in 0 ..< nf:
               if j == i: continue
@@ -5675,8 +5683,8 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
             wBands[b] = v
             if v > 0.0: anyA = true
           if anyA:
-            let (_, flx) = evalWsggEdgeLinearization(
-              c.radWsgg, wBands, float64(ti), float64(tRadAmb), dummyHits)
+            let (_, flx) = evalMultiBandDirichletFluxAndDiagTan(
+              c.radWsgg, wBands, float64(ti), float64(tRadAmb))
             qOut += T(float64(subDt) * flx)
         for j in 0 ..< nf:
           if j == i: continue
@@ -7958,3 +7966,64 @@ proc flushRigidImpulses*[T: SomeFloat](
       c.rLinImp[r] = zeroVec3[T]()
       c.rAngImp[r] = zeroVec3[T]()
       c.rTouched[r] = false
+
+
+# ==============================================================================
+# Slice 34: Cold-Wall Thermophoretic Soot Fouling -> Spectral Enclosure Sync
+# ==============================================================================
+
+func patchPointDistSq[T: SomeFloat](p: RadiativePatch[T]; pt: Vec3[T]): float64 {.inline.} =
+  case p.kind
+  of rpkQuad:
+    let loc = rotate(conj(p.worldXform.rotation), pt - p.worldXform.translation)
+    let cx = clamp(loc.x, -p.hx, p.hx)
+    let cy = clamp(loc.y, -p.hy, p.hy)
+    let dx = float64(loc.x - cx); let dy = float64(loc.y - cy); let dz = float64(loc.z)
+    dx * dx + dy * dy + dz * dz
+  of rpkDisc:
+    let loc = rotate(conj(p.worldXform.rotation), pt - p.worldXform.translation)
+    let r2 = float64(loc.x * loc.x + loc.y * loc.y)
+    let rad = float64(p.radius)
+    var dx = 0.0; var dy = 0.0
+    if r2 > rad * rad and r2 > 1e-24:
+      let s = rad / sqrt(r2)
+      dx = float64(loc.x) * (1.0 - s)
+      dy = float64(loc.y) * (1.0 - s)
+    let dz = float64(loc.z)
+    dx * dx + dy * dy + dz * dz
+  of rpkTriangle:
+    let c = (p.v0 + p.v1 + p.v2) * T(1.0 / 3.0)
+    float64(lengthSq(pt - c))
+  of rpkSphere:
+    let dr = float64(length(pt - p.worldXform.translation) - p.radius)
+    dr * dr
+
+proc syncWallSootFoulingToEnclosure*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  f: PbfFluidSystem[T];
+  enc: var DynamicRadiativeEnclosure[T];
+) =
+  ## Slice 34 (Trap 6): Maps deposited static-boundary soot fouling volume f.sbFoulVol
+  ## onto the nearest active DynamicRadiativeEnclosure patches' sootFoulThickness = V / A.
+  ## Zero heap allocations; subsequent refreshDynamicRadiativeEnclosure detects foulDirtyEps automatically.
+  discard c
+  let nP = enc.patches.len
+  if nP == 0 or f.sbFoulVol.len == 0 or f.sbFoulVol.len != f.staticBoundaryPos.len:
+    return
+  for pi in 0 ..< nP:
+    enc.patches[pi].sootFoulThickness = T(0)
+  for b in 0 ..< f.sbFoulVol.len:
+    let vol = f.sbFoulVol[b]
+    if vol <= T(0): continue
+    let bp = f.staticBoundaryPos[b]
+    var bestP = -1
+    var bestD2 = Inf
+    for pi in 0 ..< nP:
+      if enc.patches[pi].area <= T(MinActiveRadiativePatchArea): continue
+      let d2 = patchPointDistSq(enc.patches[pi], bp)
+      if d2 < bestD2:
+        bestD2 = d2
+        bestP = pi
+    if bestP >= 0:
+      enc.patches[bestP].sootFoulThickness =
+        enc.patches[bestP].sootFoulThickness + vol / max(enc.patches[bestP].area, T(1e-12))
