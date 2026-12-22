@@ -16,16 +16,16 @@ This repository is a live experiment in focused, long-running autonomous softwar
 
 ## Current Status & Roadmap
 
-As of **Cycle 90 (Build Slice 22)** — **23 test files / 48 suites / 437 tests passing** across both `float32` and `float64`:
+As of **Cycle 130 (Build Slice 32)** — **33 test files / 68 suites / 578 tests passing** across both `float32` and `float64`:
 
 - [x] **Layer 0 — 3D Math, Morton & SIMD:** Generic `Vec3`, `Mat3`, `Quat`, `Transform`, `Aabb`, `Inertia` (composite + Kallay polyhedral), 3D Morton Z-order keys, and Wide-4 `Float4`/`Vec3x4`/`Mat3x4` (SSE2 / opt-in AVX2 / portable).
 - [x] **Layer 1 — Integrators & Determinism:** Symplectic Euler, Velocity Verlet, Yoshida4, torque-free rigid rotation, `-ffp-contract=off` cross-build bitwise determinism, and canonical FNV-1a state hashing.
 - [x] **Layer 2 — Collision, Terrain & Swept CCD:** Parallel Dynamic BVH broadphase + LSD radix sort, static binned-SAH `StaticTriMesh` BVH (Woop 2013 watertight ray-tri + active-edge mitigation), `HeightField`, compound shapes, analytic fast-paths, stack-buffered GJK/EPA, contact manifolds, watertight raycast/sweep, GJK-Raycast CCD, and Q-APCA rotational swept CCD.
 - [x] **Layer 3 — Rigid-Body Dynamics, Extended Joints & Articulations:** Generational arena, contact cache, islands, sleeping, graph coloring, extended joint suite (weld, prismatic, swing-twist, motors/servos, breakable), `TGS_Soft` + Wide-4 SIMD solver, Featherstone O(n) ABA/RNEA reduced-coordinate articulations with CRBA Cholesky preconditioning, and deterministic `SenseBarrier` parallelism.
 - [x] **Layer 5 — Soft Bodies & Force Fields:** Coupled 2×2 Stable Neo-Hookean XPBD, dihedral cloth bending, spatial-hash self-collision, parallel swept thin-shell VF/EE CCD, two-way rigid–soft & soft–articulation coupling (`SaWarmCache`), Wide-4 SNH kernels, and conservative force fields.
-- [x] **Layer 6 — 3D XPBD-PBF Fluids, Multiphase Thermal & 6/6 Multiphysics:** Single-pass `ContigSlab` + Wide-4 SIMD PBF, Akinci boundaries, multiphase volume-fraction PBF, viscoplastic/granular rheology, monolithic fluid–solid viscosity, thermal conduction & Stefan phase change, thermal buoyancy, free-surface & interfacial CSS Marangoni, Robin/flux/Stefan–Boltzmann thermal BCs, Carman–Kozeny Darcy–Brinkman porous drag, multi-physics CFL substepping, and unified 6/6 4-paradigm `MultiPhysicsCoupler`.
+- [x] **Layer 6 — 3D XPBD-PBF Fluids, Multiphase Thermal, Radiation & 6/6 Multiphysics:** Single-pass `ContigSlab` + Wide-4 SIMD PBF, Akinci boundaries, multiphase volume-fraction PBF, viscoplastic/granular rheology, monolithic fluid–solid viscosity, thermal conduction & Stefan phase change, TL-CSS static/dynamic wetting & thermocapillary Marangoni, heterogeneous static/dynamic thermal walls & solid contact conduction, anisotropic SPD deformable porous media `K(J)`, Blok/Charron frictional heating, `mu(T)` / thermal softening `E(T)` / Archard wear, thermoelastic SNH coupling, dynamic BVH 4D QMC radiative view factors (deformable patches, 3D DDA participating media, WSGGM non-gray bands, anisotropic scattering, rough-specular GGX/Beckmann microfacets, soot/particle-cloud combustion), conjugate Nukiyama boiling/condensation, multi-species NCG suppression, Rayleigh–Plesset/Keller–Miksis cavitation, and unified 6/6 4-paradigm `MultiPhysicsCoupler`.
 - [x] **Parallelism & Benchmarks:** Zero-allocation steady-state hot paths, deterministic fork-join pool with `SenseBarrier`, arbitrary-arity hypergraph coloring, and reproducible benchmark suite (`nimble bench`).
-- [ ] **Next Up (Build Slice 23):** Wetting & triple-line Young–Laplace contact-angle CSS, heterogeneous thermal walls (Dirichlet/Robin/flux unified across coupled thermal PCG), and deformable/articulated porous Darcy–Brinkman drag.
+- [ ] **Next Up (Build Slice 33):** Cavitation erosion pit-damage & far-field monopole acoustic probes, and anisotropic Fresnel microfacet radiative enclosures (`vault/131-slice33-preflight.md`).
 
 ## Design Goals
 
@@ -52,10 +52,10 @@ nim-physics/
 │       ├── fields/              # Layer 5: conservative force fields
 │       ├── fluid/               # Layer 6: XPBD-PBF, kernels, Akinci boundaries, rheology, thermal/Marangoni/Darcy-Brinkman, 6/6 MultiPhysicsCoupler
 │       └── parallel/            # Deterministic fork-join pool, SenseBarrier, LSD radix sort & hypergraph coloring
-├── cg/                          # 31 validated Cartograph widgets used by the engine
-├── tests/                       # 23 test files (48 suites, 437 tests) covering float32 & float64 invariants
+├── cg/                          # 32 validated Cartograph widgets used by the engine
+├── tests/                       # 33 test files (68 suites, 578 tests) covering float32 & float64 invariants
 ├── benchmarks/                  # Reproducible benchmark harness & canonical scenes
-├── vault/                       # Research notes (001–091), prototypes, ARCHITECTURE.md, OPEN_QUESTIONS.md, CYCLE_STATE.json
+├── vault/                       # Research notes (001–131), prototypes, ARCHITECTURE.md, OPEN_QUESTIONS.md, CYCLE_STATE.json
 ├── devlog/                      # Nightly build & research summaries
 ├── .github/workflows/ci.yml     # Automated CI running `nimble test`
 ├── nim_physics.nimble           # Nimble package manifest
