@@ -944,3 +944,13 @@ Recorded in `100-slice25-build-results.md`:
 
 - **Localized per-sample / per-triangle cavitation erosion profiling:** `CavitationErosionState` currently aggregates per-body / per-link incubation damage and eroded volume; adding an opt-in per-boundary-sample pit-depth array (lazily allocated) would enable spatial erosion heatmaps on Venturi throats and impeller leading edges.
 - **Per-band spectral complex refractive index `(eta_b, k_b)`:** `RadiativePatch` currently stores a single gray `(fresnelEta, fresnelK)`; per-WSGGM-band `(eta, k)` would model spectrally selective coatings (high shortwave absorptance, low longwave emittance).
+
+## Done: Cycle 132 (Slot 0 — Build Slice 34 Research Part A) — Multi-Step Combustion & Soot Thermophoresis (`133-multistep-combustion-and-soot-thermophoresis.md`)
+
+- Audited Cartograph (`.cartograph/departments/` & `.cartograph/library/`): confirmed no existing multi-step combustion kinetics or thermophoresis widget; planned Slice 34 upgrades for `universal-rheology3d-nim` v1.15.0, `universal-pbf-fluid3d-nim` v1.16.0, and `universal-fluid-coupling3d-nim` v1.17.0.
+- Built & verified `vault/prototypes/cycle132_multistep_comb_thermophoresis_proto.nim` across `f64`/`f32`, ARC/ORC, SSE2/AVX2 (`-ffp-contract=off`), and `-d:nimAllocStats`:
+  - **2-Step Westbrook–Dryer + Exact Citardauq Riccati:** `maxElemErr=2.220e-16` (f64) / `3.595e-08` (f32), `maxFL=6.021e-16` (f64) / `1.845e-07` (f32); matches 2000-substep RK4 to `2.776e-17` (Fwd $\text{CO}\to\text{CO}_2$) and `9.714e-17` (Rev endothermic $\text{CO}_2\to\text{CO}$); cold-wall CO quenching `0.04999` (950 K) vs `0.002024` (1800 K).
+  - **Talbot (1980) Soot Thermophoresis + Cold-Wall Fouling:** Continuum/FM asymptotics verified (`0.10676` vs Epstein `0.10636`, `0.55078` vs Waldmann `0.55079`); closed-slab pileup `3.773e-05 >> 3.794e-06` (`relErr=4.136e-16` f64); stiff $50\times$-CFL positivity `minFv=2.099e-07` (`relVolErr=2.068e-16` f64); cold-wall fouling `relVolErr=0.000e+00` f64 / `1.258e-08` f32, exact `0.0` hot-wall fouling, Beer–Lambert emissivity darkening `0.10 -> 0.8090`; `(0, 0)` steady-state allocs (ARC & ORC) and exact `ARC SSE2 == ARC AVX2 == ORC SSE2` hashes `0x2543b64bf0a3dc36` (f64) / `0x6c4de15ff0648acd` (f32).
+
+### Next: Cycle 133 (Slot 1 — Build Slice 34 Research Part B)
+- Research **Per-Band Spectral Complex Refractive Index $(\eta_b, k_b)$ & Selective-Absorber Radiative Coatings** (extending Slice 33's gray Fresnel microfacet enclosures to per-WSGGM-band $(\eta_b, k_b)$ selective surfaces + coupling with Slice 34 Part A wall soot-fouling emissivity) or **Localized Per-Sample / Per-Triangle Cavitation Erosion Profiling**.
