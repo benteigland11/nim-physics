@@ -6,7 +6,7 @@ Implemented and verified in `144-slice36-build-results.md` (`tests/test_slice36_
 
 ## Next Queue (Cycles 144–146 -> Build Slice 37)
 
-1. **Reverberant Enclosure Acoustics & Multi-Bounce Specular–Diffuse Acoustic Reflections:** Image-source / ray-traced wall echoes and $RT_{60}$ coupling into `AcousticProbe3D` and `AcousticBandVoxelCache`.
+1. **Done (Cycle 144, Slot 0 — Note 145): Reverberant Enclosure Acoustics & Multi-Bounce Specular–Diffuse Acoustic Reflections:** Researched, derived, and live-prototyped (`cycle144_reverberant_enclosure_acoustics_proto.nim`) hybrid Allen–Berkley/Borish ISM + locally-reacting impedance/Lloyd's mirror + Eyring–Norris $RT_{60}$ + impulse-invariant 1-pole `DiffuseReverbTank` + ISO 3382-1 Schroeder EDC + `AcousticBandVoxelCache` coupling; planned NEW `universal-reverb-enclosure3d-nim` v1.0.0 + upgrades to `universal-acoustic-probe3d-nim` v1.3.0 & `universal-fluid-coupling3d-nim` v1.20.0.
 2. **Spalled Flake Transport, Slip Settling & Secondary Re-Deposition:** Size-resolved Stokes/Schiller–Naumann drift velocity for spalled `partFv` flakes with downstream re-deposition onto cold/quiescent walls.
 3. **Suite Runtime Hygiene:** Evaluate release-mode / fast-check options so full 37+ suite verification stays fast without dropping any numerical invariant gate.
 
