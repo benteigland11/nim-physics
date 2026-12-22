@@ -1,5 +1,5 @@
 ## Retarded-Time Far-Field Monopole Acoustic Probes (ISO 18405)
-## Re-exported from Cartograph widget `universal-acoustic-probe3d-nim` (v1.0.0)
+## Re-exported from Cartograph widget `universal-acoustic-probe3d-nim` (v1.1.0)
 ## with `Vec3[T]` overloads for seamless integration with `nim_physics`.
 
 import ../math/vec3
@@ -27,4 +27,15 @@ func depositMonopoleEvent*[T: SomeFloat](
   acoustic_probe3d_lib.depositMonopoleEvent(
     pr, acousticVec3(srcPos.x, srcPos.y, srcPos.z),
     tEmit, cSound, rhoL, acImpulseSigned, eAcoustic, sPeakPos
+  )
+
+func depositAttenuatedMonopoleEvent*[T: SomeFloat](
+  pr: var AcousticProbe3D[T];
+  srcPos: Vec3[T];
+  tEmit, tauEff, ampTrans, zProbe: float64;
+  acImpulseSigned, eAcoustic, sPeakPos: float64;
+) {.inline.} =
+  acoustic_probe3d_lib.depositAttenuatedMonopoleEvent(
+    pr, acousticVec3(srcPos.x, srcPos.y, srcPos.z),
+    tEmit, tauEff, ampTrans, zProbe, acImpulseSigned, eAcoustic, sPeakPos
   )

@@ -511,3 +511,29 @@ suite "Slice 33 Lazy Cavitation Acoustic Telemetry & Morton Permutation (v1.15.0
     check fv[0] >= 0.0 and fv[1] >= 0.0
     check wFoul[0] > 0.0 and wFoul[1] == 0.0
     check abs(v1 - v0) / v0 < 1e-14
+
+  test "Slice 35 (v1.17.0): Bjerknes Morton permutation & 2-pass wall soot burn-off conservation":
+    var bj: PbfBjerknesSoa[float64]
+    ensurePbfBjerknesSoa(bj, 3)
+    bj.cavVdotMean = @[1.0, 2.0, 3.0]
+    bj.cavSMeanPrev = @[-0.5, 0.25, 0.75]
+    permutePbfBjerknesSoa(bj, [2, 0, 1])
+    check bj.cavVdotMean == @[3.0, 1.0, 2.0]
+    check bj.cavSMeanPrev == @[0.75, -0.5, 0.25]
+    let fMass = @[0.01, 0.01]
+    var fYO2 = @[0.20, 0.20]
+    var fCo = @[0.0, 0.0]
+    var fCo2 = @[0.0, 0.0]
+    var fQ = @[0.0, 0.0]
+    var wVol = @[1e-6]
+    let sbOff = @[0'i32, 1'i32, 2'i32]
+    let sbIdx = @[0'i32, 0'i32]
+    let sbW = @[0.6, 0.4]
+    var sc: PbfWallBurnOffScratch
+    let mC0 = 1800.0 * wVol[0]
+    stepPbfTwoPassWallBurnOff(fMass, fYO2, fCo, fCo2, fQ, sbOff, sbIdx, sbW, wVol, @[5e-4], @[2.664], @[0.0], @[3.664], @[3.276e7], 1800.0, 10.0, sc)
+    let mCBurned = mC0 - 1800.0 * wVol[0]
+    let mCO2Made = fMass[0] * fCo2[0] + fMass[1] * fCo2[1]
+    check mCBurned > 0.0
+    check fYO2[0] >= 0.0 and fYO2[1] >= 0.0
+    check abs(mCO2Made - 3.664 * mCBurned) < 1e-12

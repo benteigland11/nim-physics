@@ -187,6 +187,13 @@ type
     cavErosionDef*: CavitationErosionDef[T]   ## Slice 33: Franc 2-stage cavitation erosion definition
     cavErosion*: CavitationErosionState[T]    ## Slice 33: cumulative cavitation pit damage & eroded volume
 
+  AcousticVoxelGrid*[T: SomeFloat] = object
+    nx*, ny*, nz*: int
+    bMin*, bMax*, invDx*: Vec3[T]
+    alphaV*: seq[T]
+    r0Mean*: seq[T]
+    weightSum*: seq[T]
+
   MultiPhysicsCoupler*[T: SomeFloat] = object
     cfg*: MultiPhysicsConfig[T]
     rigidBinds*: seq[FluidRigidBinding[T]]
@@ -242,6 +249,7 @@ type
     # Slice 33: monotonic simulation clock & far-field monopole acoustic probes (zero steady-state allocs)
     simTime*: float64
     acousticProbes*: seq[AcousticProbe3D[T]]
+    acousticGrid*: AcousticVoxelGrid[T]
     rPcgX, rPcgB, rPcgR, rPcgZ, rPcgP, rPcgAp: seq[SpatialVec[T]]
     rChol6: seq[Cholesky6[T]]
     rA6Buf: seq[SpatialInertia[T]]
@@ -4414,7 +4422,8 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
     f.gasFrac.setLen(nfRaw)
     for i in oldN ..< nfRaw: f.gasFrac[i] = T(0)
   let hasVaporOpt = nfRaw > 0 and f.hasActiveVaporOptical()
-  let hasCombHeat = nfRaw > 0 and (f.hasActiveSoot() or f.hasActiveTwoStepCombustion()) and f.combHeatJ.len == nfRaw
+  let hasCombHeat = nfRaw > 0 and (f.hasActiveSoot() or f.hasActiveTwoStepCombustion() or f.hasActiveWallSootOxidation()) and f.combHeatJ.len == nfRaw
+  let hasWallSootThermal = nfRaw > 0 and f.hasActiveWallSootThermal() and f.sbFoulVol.len == f.staticBoundaryPos.len and f.sbFoulVol.len > 0
   let hasP1Coupled = nfRaw > 0 and (f.hasActiveP1Diffusion() or hasVaporOpt)
   let hasSolidRad = (c.cfg.enableSolidThermalCoupling and c.hasAnySolidRadiation()) or hasFluidRad
   let hasSoftSoften = c.cfg.enableSolidThermalCoupling and c.hasAnySoftThermoelastic()
@@ -4988,10 +4997,19 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
             let kb = if hasSbCondPer: f.staticBoundaryConductivityPerParticle[b] else: f.staticBoundaryConductivity
             let hb = if hasSbRobin: f.staticBoundaryRobinH[b] else: T(0)
             let qb = if hasSbFlux: f.staticBoundaryImposedFlux[b] else: T(0)
-            let aEff = if hb > T(0) or qb != T(0): coupledSbAreaEff(b, vi, vb, diff, r2, negWpor) else: T(0)
+            let hasFoulB = hasWallSootThermal and f.sbFoulVol[b] > T(0)
+            let aEff = if hb > T(0) or qb != T(0) or hasFoulB: coupledSbAreaEff(b, vi, vb, diff, r2, negWpor) else: T(0)
             if hasSbTemp and ki > T(0) and (kb > T(0) or hb > T(0)):
               let gBase = vi * vb * negWpor * r2 / (r2 + eps2)
-              let gEff = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+              let gClean = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+              var gEff = gClean
+              if hasFoulB and aEff > T(0):
+                let sfCfg = if f.isMultiphase and f.phases.len > 0: f.phases[int(f.phaseId[i])].wallSootThermal else: f.cfg.wallSootThermal
+                if sfCfg.enabled:
+                  let aPatch = T(pow(max(float64(vb), 1e-18), 2.0 / 3.0))
+                  let deltaCake = evalCakeThicknessFromSolidVol(f.sbFoulVol[b], aPatch, sfCfg.porosity)
+                  let kSoot = evalSootDepositConductivity(sfCfg, T(0.5) * (ti + f.staticBoundaryTemp[b]))
+                  gEff = evalFouledRobinWallConductance(gClean, aEff, deltaCake / kSoot)
               let dtG = subDt * gEff
               dAcc += dtG
               bAcc -= dtG * (ti - f.staticBoundaryTemp[b])
@@ -5309,9 +5327,18 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
                 if r2 < h2 and r2 > T(1e-24):
                   let vb = f.staticBoundaryPsi[b] * invRho0Ref
                   let negWpor = -mpWPrimeOverR(f.kernel, r2)
-                  let aEff = if hb > T(0): coupledSbAreaEff(b, vi, vb, diff, r2, negWpor) else: T(0)
+                  let hasFoulB = hasWallSootThermal and f.sbFoulVol[b] > T(0)
+                  let aEff = if hb > T(0) or hasFoulB: coupledSbAreaEff(b, vi, vb, diff, r2, negWpor) else: T(0)
                   let gBase = vi * vb * negWpor * r2 / (r2 + eps2)
-                  let gEff = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+                  let gClean = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+                  var gEff = gClean
+                  if hasFoulB and aEff > T(0):
+                    let sfCfg = if f.isMultiphase and f.phases.len > 0: f.phases[int(f.phaseId[i])].wallSootThermal else: f.cfg.wallSootThermal
+                    if sfCfg.enabled:
+                      let aPatch = T(pow(max(float64(vb), 1e-18), 2.0 / 3.0))
+                      let deltaCake = evalCakeThicknessFromSolidVol(f.sbFoulVol[b], aPatch, sfCfg.porosity)
+                      let kSoot = evalSootDepositConductivity(sfCfg, T(0.5) * (f.scratch.thermTStar[i] + f.staticBoundaryTemp[b]))
+                      gEff = evalFouledRobinWallConductance(gClean, aEff, deltaCake / kSoot)
                   ax += subDt * gEff * ui
             if useSlab:
               let sCnt = int(f.scratch.sbSlab.counts[i])
@@ -5629,10 +5656,19 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
           let kb = if hasSbCondPer: f.staticBoundaryConductivityPerParticle[b] else: f.staticBoundaryConductivity
           let hb = if hasSbRobin: f.staticBoundaryRobinH[b] else: T(0)
           let qb = if hasSbFlux: f.staticBoundaryImposedFlux[b] else: T(0)
-          let aEff = if hb > T(0) or qb != T(0): coupledSbAreaEff(b, vi, vb, diff, r2, negWpor) else: T(0)
+          let hasFoulB = hasWallSootThermal and f.sbFoulVol[b] > T(0)
+          let aEff = if hb > T(0) or qb != T(0) or hasFoulB: coupledSbAreaEff(b, vi, vb, diff, r2, negWpor) else: T(0)
           if hasSbTemp and ki > T(0) and (kb > T(0) or hb > T(0)):
             let gBase = vi * vb * negWpor * r2 / (r2 + eps2)
-            let gEff = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+            let gClean = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+            var gEff = gClean
+            if hasFoulB and aEff > T(0):
+              let sfCfg = if f.isMultiphase and f.phases.len > 0: f.phases[int(f.phaseId[i])].wallSootThermal else: f.cfg.wallSootThermal
+              if sfCfg.enabled:
+                let aPatch = T(pow(max(float64(vb), 1e-18), 2.0 / 3.0))
+                let deltaCake = evalCakeThicknessFromSolidVol(f.sbFoulVol[b], aPatch, sfCfg.porosity)
+                let kSoot = evalSootDepositConductivity(sfCfg, T(0.5) * (ti + f.staticBoundaryTemp[b]))
+                gEff = evalFouledRobinWallConductance(gClean, aEff, deltaCake / kSoot)
             qOut += subDt * gEff * (ti - f.staticBoundaryTemp[b])
           if qb != T(0) and aEff > T(0):
             qOut -= subDt * evalWallImposedFluxPower(qb, aEff)
@@ -6570,18 +6606,175 @@ proc addAcousticProbe*[T: SomeFloat](
   result = c.acousticProbes.len
   c.acousticProbes.add(probe)
 
+
+func initAcousticVoxelGrid*[T: SomeFloat](
+  nx, ny, nz: int; bMin, bMax: Vec3[T]
+): AcousticVoxelGrid[T] =
+  let n = max(nx, 0) * max(ny, 0) * max(nz, 0)
+  let invDx = vec3(
+    T(max(nx, 1)) / max(bMax.x - bMin.x, T(1e-9)),
+    T(max(ny, 1)) / max(bMax.y - bMin.y, T(1e-9)),
+    T(max(nz, 1)) / max(bMax.z - bMin.z, T(1e-9)),
+  )
+  AcousticVoxelGrid[T](
+    nx: nx, ny: ny, nz: nz, bMin: bMin, bMax: bMax, invDx: invDx,
+    alphaV: newSeq[T](n), r0Mean: newSeq[T](n), weightSum: newSeq[T](n),
+  )
+
+proc rasterizeBubbleCloudToAcousticGrid*[T: SomeFloat](
+  g: var AcousticVoxelGrid[T]; f: PbfFluidSystem[T]
+) =
+  ## Zero-allocation rasterization of fluid vaporFrac & bubbleR0 onto AcousticVoxelGrid[T].
+  let nCells = g.nx * g.ny * g.nz
+  if nCells <= 0 or g.alphaV.len != nCells: return
+  for cid in 0 ..< nCells:
+    g.alphaV[cid] = T(0); g.r0Mean[cid] = T(0); g.weightSum[cid] = T(0)
+  let nf = f.pos.len
+  if nf == 0 or f.vaporFrac.len != nf: return
+  let hasR0 = f.bubbleR0.len == nf
+  for i in 0 ..< nf:
+    let p = f.pos[i]
+    if p.x < g.bMin.x or p.x > g.bMax.x or
+       p.y < g.bMin.y or p.y > g.bMax.y or
+       p.z < g.bMin.z or p.z > g.bMax.z:
+      continue
+    let ix = clamp(int(floor(float64(p.x - g.bMin.x) * float64(g.invDx.x))), 0, g.nx - 1)
+    let iy = clamp(int(floor(float64(p.y - g.bMin.y) * float64(g.invDx.y))), 0, g.ny - 1)
+    let iz = clamp(int(floor(float64(p.z - g.bMin.z) * float64(g.invDx.z))), 0, g.nz - 1)
+    let cid = (iz * g.ny + iy) * g.nx + ix
+    let aV = max(f.vaporFrac[i], T(0))
+    let r0 = if hasR0 and f.bubbleR0[i] > T(0): f.bubbleR0[i] else: T(1e-4)
+    g.alphaV[cid] = g.alphaV[cid] + aV
+    g.r0Mean[cid] = g.r0Mean[cid] + aV * r0
+    g.weightSum[cid] = g.weightSum[cid] + T(1)
+  for cid in 0 ..< nCells:
+    if g.weightSum[cid] > T(0):
+      let aSum = g.alphaV[cid]
+      let aMean = aSum / g.weightSum[cid]
+      g.r0Mean[cid] = if aSum > T(1e-18): g.r0Mean[cid] / aSum else: T(1e-4)
+      g.alphaV[cid] = aMean
+
+func ddaAcousticPath*[T: SomeFloat](
+  g: AcousticVoxelGrid[T];
+  cfg: BubbleCloudAcousticsDef[T];
+  srcPos, probePos: Vec3[T];
+  omega: T;
+): tuple[tauEff, ampTrans, zProbe: float64] =
+  ## Zero-allocation 3D Amanatides-Woo DDA acoustic ray-marching from srcPos to probePos.
+  let cL = max(float64(cfg.cL), 1.0)
+  let rhoL = max(float64(cfg.rhoL), 1.0)
+  let diff = probePos - srcPos
+  let dist = sqrt(float64(diff.x)*float64(diff.x) + float64(diff.y)*float64(diff.y) + float64(diff.z)*float64(diff.z))
+  if dist <= 1e-12 or g.nx <= 0 or g.ny <= 0 or g.nz <= 0 or g.alphaV.len != g.nx * g.ny * g.nz:
+    return (dist / cL, 1.0, rhoL * cL)
+  let dirX = float64(diff.x) / dist
+  let dirY = float64(diff.y) / dist
+  let dirZ = float64(diff.z) / dist
+  var tEnter = 0.0
+  var tExit = dist
+  template clipAxis(o, d, b0, b1: float64) =
+    if abs(d) < 1e-15:
+      if o < b0 or o > b1: return (dist / cL, 1.0, rhoL * cL)
+    else:
+      var t0 = (b0 - o) / d
+      var t1 = (b1 - o) / d
+      if t0 > t1: swap(t0, t1)
+      if t0 > tEnter: tEnter = t0
+      if t1 < tExit: tExit = t1
+  clipAxis(float64(srcPos.x), dirX, float64(g.bMin.x), float64(g.bMax.x))
+  clipAxis(float64(srcPos.y), dirY, float64(g.bMin.y), float64(g.bMax.y))
+  clipAxis(float64(srcPos.z), dirZ, float64(g.bMin.z), float64(g.bMax.z))
+  if tExit <= tEnter:
+    return (dist / cL, 1.0, rhoL * cL)
+  var tauEff = (tEnter + (dist - tExit)) / cL
+  var tauAtt = 0.0
+  let pStartX = float64(srcPos.x) + dirX * (tEnter + 1e-9 * (tExit - tEnter))
+  let pStartY = float64(srcPos.y) + dirY * (tEnter + 1e-9 * (tExit - tEnter))
+  let pStartZ = float64(srcPos.z) + dirZ * (tEnter + 1e-9 * (tExit - tEnter))
+  let dx = (float64(g.bMax.x) - float64(g.bMin.x)) / float64(g.nx)
+  let dy = (float64(g.bMax.y) - float64(g.bMin.y)) / float64(g.ny)
+  let dz = (float64(g.bMax.z) - float64(g.bMin.z)) / float64(g.nz)
+  var ix = clamp(int(floor((pStartX - float64(g.bMin.x)) / dx)), 0, g.nx - 1)
+  var iy = clamp(int(floor((pStartY - float64(g.bMin.y)) / dy)), 0, g.ny - 1)
+  var iz = clamp(int(floor((pStartZ - float64(g.bMin.z)) / dz)), 0, g.nz - 1)
+  let stepX = if dirX >= 0.0: 1 else: -1
+  let stepY = if dirY >= 0.0: 1 else: -1
+  let stepZ = if dirZ >= 0.0: 1 else: -1
+  let tDeltaX = if abs(dirX) > 1e-15: dx / abs(dirX) else: 1e30
+  let tDeltaY = if abs(dirY) > 1e-15: dy / abs(dirY) else: 1e30
+  let tDeltaZ = if abs(dirZ) > 1e-15: dz / abs(dirZ) else: 1e30
+  var tMaxX =
+    if abs(dirX) > 1e-15:
+      let nextB = float64(g.bMin.x) + float64(if stepX > 0: ix + 1 else: ix) * dx
+      (nextB - float64(srcPos.x)) / dirX
+    else: 1e30
+  var tMaxY =
+    if abs(dirY) > 1e-15:
+      let nextB = float64(g.bMin.y) + float64(if stepY > 0: iy + 1 else: iy) * dy
+      (nextB - float64(srcPos.y)) / dirY
+    else: 1e30
+  var tMaxZ =
+    if abs(dirZ) > 1e-15:
+      let nextB = float64(g.bMin.z) + float64(if stepZ > 0: iz + 1 else: iz) * dz
+      (nextB - float64(srcPos.z)) / dirZ
+    else: 1e30
+  var tCur = tEnter
+  let maxSteps = g.nx + g.ny + g.nz + 4
+  for _ in 0 ..< maxSteps:
+    if tCur >= tExit - 1e-12: break
+    let tNext = min(min(tMaxX, tMaxY), min(tMaxZ, tExit))
+    let ds = max(tNext - tCur, 0.0)
+    if ds > 0.0:
+      let cid = (iz * g.ny + iy) * g.nx + ix
+      let aV = g.alphaV[cid]
+      if aV > T(0):
+        let r0C = if g.r0Mean[cid] > T(0): g.r0Mean[cid] else: T(1e-4)
+        let disp = evalBubbleCloudDispersion(cfg, aV, r0C, omega)
+        tauEff += ds / max(float64(disp.cPhase), 1.0)
+        tauAtt += float64(disp.alphaAtt) * ds
+      else:
+        tauEff += ds / cL
+    tCur = tNext
+    if tMaxX <= tMaxY and tMaxX <= tMaxZ:
+      ix += stepX; tMaxX += tDeltaX
+      if ix < 0 or ix >= g.nx: break
+    elif tMaxY <= tMaxZ:
+      iy += stepY; tMaxY += tDeltaY
+      if iy < 0 or iy >= g.ny: break
+    else:
+      iz += stepZ; tMaxZ += tDeltaZ
+      if iz < 0 or iz >= g.nz: break
+  var zProbe = rhoL * cL
+  let px = float64(probePos.x); let py = float64(probePos.y); let pz = float64(probePos.z)
+  if px >= float64(g.bMin.x) and px <= float64(g.bMax.x) and
+     py >= float64(g.bMin.y) and py <= float64(g.bMax.y) and
+     pz >= float64(g.bMin.z) and pz <= float64(g.bMax.z):
+    let pix = clamp(int(floor((px - float64(g.bMin.x)) / dx)), 0, g.nx - 1)
+    let piy = clamp(int(floor((py - float64(g.bMin.y)) / dy)), 0, g.ny - 1)
+    let piz = clamp(int(floor((pz - float64(g.bMin.z)) / dz)), 0, g.nz - 1)
+    let pcid = (piz * g.ny + piy) * g.nx + pix
+    if g.alphaV[pcid] > T(0):
+      let r0P = if g.r0Mean[pcid] > T(0): g.r0Mean[pcid] else: T(1e-4)
+      zProbe = float64(evalBubbleCloudDispersion(cfg, g.alphaV[pcid], r0P, omega).zProbe)
+  (tauEff, exp(-clamp(tauAtt, 0.0, 700.0)), zProbe)
+
 proc depositCavitationAcousticProbes*[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
   f: PbfFluidSystem[T];
 ) =
-  ## Slice 33 (Trap 2): Dedicated acoustic probe deposition pass over ALL particles
-  ## with non-zero signed monopole impulse, acoustic energy, or peak source (including
-  ## negative expansion/rebound phases so telescoping has zero DC ramp).
+  ## Slice 33/35: Dedicated acoustic probe deposition pass over ALL particles
+  ## with non-zero signed monopole impulse, acoustic energy, or peak source.
+  ## Routes through 3D Amanatides-Woo DDA + depositAttenuatedMonopoleEvent when
+  ## bubbleCloudAcoustics is enabled and c.acousticGrid is initialized.
   let nf = f.pos.len
   if nf == 0 or c.acousticProbes.len == 0 or not f.hasActiveCavitation():
     return
   if f.cavAcImpulseSigned.len != nf or f.cavEAcoustic.len != nf or f.cavSPeak.len != nf or f.cavTPeakRel.len != nf:
     return
+  let useCloud = f.hasActiveBubbleCloudAcoustics() and
+    c.acousticGrid.nx > 0 and c.acousticGrid.ny > 0 and c.acousticGrid.nz > 0
+  if useCloud:
+    rasterizeBubbleCloudToAcousticGrid(c.acousticGrid, f)
   for i in 0 ..< nf:
     let impS = float64(f.cavAcImpulseSigned[i])
     let eAc = float64(f.cavEAcoustic[i])
@@ -6599,6 +6792,15 @@ proc depositCavitationAcousticProbes*[T: SomeFloat](
     let cSound = float64(cav.soundSpeedL)
     let rhoL = float64(cav.rhoL)
     let srcPos = f.pos[i]
+    if useCloud:
+      let cloudCfg = f.bubbleCloudAcousticsDefOf(i)
+      if cloudCfg.enabled:
+        let omega = T(2.0 * PI * float64(cloudCfg.fCenterHz))
+        for pIdx in 0 ..< c.acousticProbes.len:
+          let pPos = vec3(c.acousticProbes[pIdx].pos.x, c.acousticProbes[pIdx].pos.y, c.acousticProbes[pIdx].pos.z)
+          let (tauEff, ampTrans, zProbe) = ddaAcousticPath(c.acousticGrid, cloudCfg, srcPos, pPos, omega)
+          depositAttenuatedMonopoleEvent(c.acousticProbes[pIdx], srcPos, tEmit, tauEff, ampTrans, zProbe, impS, eAc, sPk)
+        continue
     for pIdx in 0 ..< c.acousticProbes.len:
       depositMonopoleEvent(c.acousticProbes[pIdx], srcPos, tEmit, cSound, rhoL, impS, eAc, sPk)
 
@@ -7561,6 +7763,8 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
     # Slice 31: multi-species NCG diffusion & pressure-driven cavitation (no-op when disabled)
     if nf > 0 and f.hasActiveNcg():
       f.lastSpeciesIters = applySpeciesDiffusionImplicitPcg(f, subDt, useSlab, pool)
+    if nf > 0 and f.hasActiveBjerknes():
+      applySecondaryBjerknesSubstep(f, subDt, useSlab, pool)
     if nf > 0 and f.hasActiveCavitation():
       applyCavitationSubstep(f, subDt, zeroVec3[T](), pool)
     else:

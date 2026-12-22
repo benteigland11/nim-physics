@@ -371,3 +371,23 @@ suite "Slice 33 Schenke Solid-Angle Cavitation Erosion Weights (v1.16.0)":
     syncFcWallSootFouling(sbPos, sbFoulVol, patches)
     check abs(patches[0].sootFoulThickness - 2.0e-6) < 1e-15
     check patches[1].sootFoulThickness == 0.0
+
+  test "Slice 35 (v1.18.0): 3D Amanatides-Woo DDA bubble-cloud acoustic voxel grid":
+    var g = initFcAcousticVoxelGrid[float64](
+      10, 2, 2, FcVec3[float64](x: 0.0, y: 0.0, z: 0.0), FcVec3[float64](x: 1.0, y: 0.2, z: 0.2)
+    )
+    rasterizeFcBubbleCloudToAcousticGrid(
+      g,
+      @[FcVec3[float64](x: 0.45, y: 0.05, z: 0.05), FcVec3[float64](x: 0.55, y: 0.05, z: 0.05)],
+      @[0.01, 0.01], @[1e-4, 1e-4]
+    )
+    let (tau, tr, zP) = ddaFcAcousticPath(
+      g, FcVec3[float64](x: 0.0, y: 0.05, z: 0.05), FcVec3[float64](x: 1.0, y: 0.05, z: 0.05),
+      1482.0, 998.2,
+      proc(aV, r0: float64): tuple[cPhase, alphaAtt, zProbe: float64] {.noSideEffect, gcsafe.} =
+        (200.0, 5.0, 998.2 * 200.0)
+    )
+    let tauExp = 0.8 / 1482.0 + 0.2 / 200.0
+    check abs(tau - tauExp) < 1e-12
+    check abs(tr - exp(-5.0 * 0.2)) < 1e-12
+    check abs(zP - 998.2 * 1482.0) < 1e-9

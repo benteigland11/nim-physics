@@ -531,3 +531,29 @@ suite "Slice 33 Cavitation Acoustic Telemetry & Franc Erosion (v1.14.0)":
     var w: array[MaxWsggBands, float64] = [0.94, 0.85, 0.08, 0.05, 0.0]
     let (gD, flx) = evalMultiBandDirichletFluxAndDiagTan(pm, w, 300.0, 5778.0)
     check gD > 0.0 and flx < 0.0
+
+  test "Slice 35: soot fouling thermal resistance, Arthur/NSC burn-off, bubble dispersion & Bjerknes (v1.16.0)":
+    let sf = defaultSootFoulingThermal[float64](enabled = true)
+    check abs(evalSootDepositConductivity(sf, 600.0) - 0.041) < 1e-12
+    var sfP = sf; sfP.kind = sfkPorousEffective
+    check evalSootDepositConductivity(sfP, 300.0) < evalSootDepositConductivity(sfP, 900.0)
+    check evalSootDepositConductivity(sfP, 900.0) < evalSootDepositConductivity(sfP, 1200.0)
+    let gClean = 5.0
+    check evalFouledRobinWallConductance(gClean, 0.01, 0.0) == gClean
+    let gFoul = evalFouledRobinWallConductance(gClean, 0.01, 0.01)
+    check gFoul > 0.0 and gFoul < gClean
+    let br = evalArthurCoCo2Branching(1000.0)
+    check abs((br.nuCo + br.nuCo2) - (1.0 + br.nuO2)) < 1e-14
+    let ox = defaultWallSootOxidation[float64](enabled = true)
+    check evalWallSootOxidationRate(ox, 1200.0, 0.21, 0.35, br) > evalWallSootOxidationRate(ox, 700.0, 0.21, 0.35, br)
+    let cloud = defaultBubbleCloudWater[float64](enabled = true)
+    let dWood = evalBubbleCloudDispersion(cloud, 0.01, 1e-4, 0.0)
+    check dWood.cPhase < 150.0 and dWood.alphaAtt == 0.0
+    let dStop = evalBubbleCloudDispersion(cloud, 0.01, 1e-4, dWood.omega0 * 1.1)
+    check dStop.alphaAtt > 0.0
+    let bj = defaultBjerknesWater[float64](enabled = true)
+    let fSame = evalSecondaryBjerknesHarmonicPair(
+      cloud, bj, RheoVec3[float64](x: 0, y: 0, z: 0), RheoVec3[float64](x: 0.005, y: 0, z: 0),
+      1e-4, 1e-4, 1e4, 2.0 * PI * 20000.0
+    )
+    check fSame.x > 0.0

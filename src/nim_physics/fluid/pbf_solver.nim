@@ -52,6 +52,10 @@ type
     particleCloud*: ParticleCloudOpticalDef[T]    ## Slice 32: default disabled (Rayleigh-Mie-Geometric cloud)
     twoStepComb*: TwoStepCombustionDef[T]         ## Slice 34: default disabled (2-step hydrocarbon-CO-CO2 kinetics)
     sootThermophoresis*: SootThermophoresisDef[T] ## Slice 34: default disabled (Talbot 1980 soot thermophoresis)
+    wallSootThermal*: SootFoulingThermalDef[T]    ## Slice 35: default disabled (porous soot deposit thermal resistance)
+    wallSootOxidation*: WallSootOxidationDef[T]   ## Slice 35: default disabled (hot-wall oxidative soot burn-off)
+    bubbleCloudAcoustics*: BubbleCloudAcousticsDef[T] ## Slice 35: default disabled (Commander-Prosperetti/Wood bubble cloud)
+    bjerknes*: BjerknesDef[T]                     ## Slice 35: default disabled (Secondary Bjerknes inter-bubble coupling)
 
   PbfConfig*[T: SomeFloat] = object
     restDensity*: T           ## Default: 1000.0 kg/m^3
@@ -101,6 +105,10 @@ type
     particleCloud*: ParticleCloudOpticalDef[T]    ## Slice 32: default disabled (Rayleigh-Mie-Geometric cloud)
     twoStepComb*: TwoStepCombustionDef[T]         ## Slice 34: default disabled (2-step hydrocarbon-CO-CO2 kinetics)
     sootThermophoresis*: SootThermophoresisDef[T] ## Slice 34: default disabled (Talbot 1980 soot thermophoresis)
+    wallSootThermal*: SootFoulingThermalDef[T]    ## Slice 35: default disabled (porous soot deposit thermal resistance)
+    wallSootOxidation*: WallSootOxidationDef[T]   ## Slice 35: default disabled (hot-wall oxidative soot burn-off)
+    bubbleCloudAcoustics*: BubbleCloudAcousticsDef[T] ## Slice 35: default disabled (Commander-Prosperetti/Wood bubble cloud)
+    bjerknes*: BjerknesDef[T]                     ## Slice 35: default disabled (Secondary Bjerknes inter-bubble coupling)
 
   FluidHashGrid*[T: SomeFloat] = object
     invH*: T
@@ -192,6 +200,13 @@ type
     mortonTmpCoFrac*, mortonTmpCo2Frac*, mortonTmpH2oFrac*: seq[T]
     sbMortonTmpFoulVol*: seq[T]
     thPhiBuf*, thFvNextBuf*: seq[T]
+    # Lazily reserved Slice 35 burn-off & Secondary Bjerknes buffers
+    burnWallWsum*, burnWallYO2*, burnWallRho*, burnWallMO2Avail*: seq[float64]
+    burnWallDmReq*, burnWallNuO2*, burnWallNuCo*, burnWallNuCo2*, burnWallDhOx*: seq[float64]
+    burnFluidPhi*: seq[float64]
+    bjForceBuf*: seq[Vec3[T]]
+    bjDpRadBuf*: seq[T]
+    mortonTmpCavVdotMean*, mortonTmpCavSMeanPrev*: seq[T]
 
   PbfFluidSystem*[T: SomeFloat] = object
     cfg*: PbfConfig[T]
@@ -244,6 +259,8 @@ type
     # Lazily allocated Slice 34 2-step combustion species & cold-wall soot fouling volume
     coFrac*, co2Frac*, h2oFrac*: seq[T]
     sbFoulVol*: seq[T]
+    # Lazily allocated Slice 35 Secondary Bjerknes per-particle mean volume-rate & acoustic source
+    cavVdotMean*, cavSMeanPrev*: seq[T]
 
 func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T] =
   let eps = when T is float32: T(1e-6) else: T(1e-12)
@@ -296,6 +313,10 @@ func defaultPbfConfig*[T: SomeFloat](particleSpacing: T = T(0.05)): PbfConfig[T]
     particleCloud: defaultParticleCloudOptical[T](),
     twoStepComb: defaultTwoStepCombustion[T](),
     sootThermophoresis: defaultSootThermophoresis[T](),
+    wallSootThermal: defaultSootFoulingThermal[T](),
+    wallSootOxidation: defaultWallSootOxidation[T](),
+    bubbleCloudAcoustics: defaultBubbleCloudWater[T](),
+    bjerknes: defaultBjerknesWater[T](),
   )
 
 func nextPow2Fluid(x: int): int {.inline.} =
@@ -1488,6 +1509,10 @@ proc addFluidParticle*[T: SomeFloat](
       f.bubblePGas0.add(T(0)); f.cavAcImpulse.add(T(0)); f.cavEAvail.add(T(0))
       f.cavAcImpulseSigned.add(T(0)); f.cavEAcoustic.add(T(0))
       f.cavSPeak.add(T(0)); f.cavTPeakRel.add(T(0))
+  if f.cavVdotMean.len > 0:
+    while f.cavVdotMean.len < f.pos.len: f.cavVdotMean.add(T(0))
+  if f.cavSMeanPrev.len > 0:
+    while f.cavSMeanPrev.len < f.pos.len: f.cavSMeanPrev.add(T(0))
   if f.hasActiveCavitation():
     while f.vaporFrac.len < f.pos.len: f.vaporFrac.add(T(0))
   # Slice 32: keep lazily allocated soot / particle-cloud / combustion arrays synchronized with pos
@@ -1552,6 +1577,10 @@ proc addFluidParticle*[T: SomeFloat](
       f.bubblePGas0.add(T(0)); f.cavAcImpulse.add(T(0)); f.cavEAvail.add(T(0))
       f.cavAcImpulseSigned.add(T(0)); f.cavEAcoustic.add(T(0))
       f.cavSPeak.add(T(0)); f.cavTPeakRel.add(T(0))
+  if f.cavVdotMean.len > 0:
+    while f.cavVdotMean.len < f.pos.len: f.cavVdotMean.add(T(0))
+  if f.cavSMeanPrev.len > 0:
+    while f.cavSMeanPrev.len < f.pos.len: f.cavSMeanPrev.add(T(0))
   if f.hasActiveCavitation():
     while f.vaporFrac.len < f.pos.len: f.vaporFrac.add(T(0))
   # Slice 32: keep lazily allocated soot / particle-cloud / combustion arrays synchronized with pos
@@ -1872,6 +1901,9 @@ proc sortParticlesMorton*[T: SomeFloat](f: var PbfFluidSystem[T]) =
   permuteSlice31(coFrac, mortonTmpCoFrac)
   permuteSlice31(co2Frac, mortonTmpCo2Frac)
   permuteSlice31(h2oFrac, mortonTmpH2oFrac)
+  # Slice 35 (Trap 8): permute lazily allocated Secondary Bjerknes arrays
+  permuteSlice31(cavVdotMean, mortonTmpCavVdotMean)
+  permuteSlice31(cavSMeanPrev, mortonTmpCavSMeanPrev)
 
 proc sortStaticBoundariesMortonInternal[T: SomeFloat](f: var PbfFluidSystem[T]) =
   let n = f.staticBoundaryPos.len
@@ -4603,6 +4635,10 @@ type
     gasFrac: ptr UncheckedArray[T]
     combHeatJ: ptr UncheckedArray[T]
     singleNcg: NcgMixtureDef[T]
+    # Slice 35: porous soot-fouling wall conductive thermal resistance
+    hasWallSootThermal: bool
+    singleWallSootTh: SootFoulingThermalDef[T]
+    sbFoulVol: ptr UncheckedArray[T]
 
   ThermDotCtx[T: SomeFloat] = object
     a, b: ptr UncheckedArray[T]
@@ -4793,14 +4829,23 @@ proc thermBuildRhsDiagWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointe
           let qb = if ctx.hasSbFlux: ctx.sbImposedFlux[b] else: T(0)
           let boilI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].boiling else: ctx.singleBoil
           let useWallBoil = ctx.hasBoiling and boilI.enabled and ctx.hasSbTemp and ctx.sbTemp[b] > boilI.tSat
-          let aEff = if hb > T(0) or qb != T(0) or useWallBoil: thermWallAreaEff(ctx, b, vi, vb, dx, dy, dz, r2, negWpor) else: T(0)
+          let hasFoulB = ctx.hasWallSootThermal and ctx.sbFoulVol != nil and ctx.sbFoulVol[b] > T(0)
+          let aEff = if hb > T(0) or qb != T(0) or useWallBoil or hasFoulB: thermWallAreaEff(ctx, b, vi, vb, dx, dy, dz, r2, negWpor) else: T(0)
           if useWallBoil and aEff > T(0):
             let (qBoil, hMaj, _) = evalNukiyamaFluxAndMajorant(boilI, ctx.sbTemp[b])
             dAcc += dt * aEff * hMaj
             bAcc += dt * aEff * qBoil
           elif ctx.hasSbTemp and ki > T(0) and (kb > T(0) or hb > T(0)):
             let gBase = vi * vb * negWpor * r2 / (r2 + eps2)
-            let gEff = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+            let gClean = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+            var gEff = gClean
+            if hasFoulB and aEff > T(0):
+              let sfCfg = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].wallSootThermal else: ctx.singleWallSootTh
+              if sfCfg.enabled:
+                let aPatch = T(pow(max(float64(vb), 1e-18), 2.0 / 3.0))
+                let deltaCake = evalCakeThicknessFromSolidVol(ctx.sbFoulVol[b], aPatch, sfCfg.porosity)
+                let kSoot = evalSootDepositConductivity(sfCfg, T(0.5) * (ti + ctx.sbTemp[b]))
+                gEff = evalFouledRobinWallConductance(gClean, aEff, deltaCake / kSoot)
             let dtG = dt * gEff
             dAcc += dtG
             bAcc -= dtG * (ti - ctx.sbTemp[b])
@@ -4895,13 +4940,22 @@ proc thermSpmvWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer) {.nim
             if r2 < h2 and r2 > T(1e-24):
               let vb = ctx.sbPsi[b] * ctx.invRho0Ref
               let negWpor = -thermWPrimeOverR(ctx, r2)
-              let aEff = if hb > T(0) or useWallBoil: thermWallAreaEff(ctx, b, vi, vb, dx, dy, dz, r2, negWpor) else: T(0)
+              let hasFoulB = ctx.hasWallSootThermal and ctx.sbFoulVol != nil and ctx.sbFoulVol[b] > T(0)
+              let aEff = if hb > T(0) or useWallBoil or hasFoulB: thermWallAreaEff(ctx, b, vi, vb, dx, dy, dz, r2, negWpor) else: T(0)
               if useWallBoil and aEff > T(0):
                 let (_, hMaj, _) = evalNukiyamaFluxAndMajorant(boilI, ctx.sbTemp[b])
                 ax += dt * aEff * hMaj * ui
               elif ki > T(0) and (kb > T(0) or hb > T(0)):
                 let gBase = vi * vb * negWpor * r2 / (r2 + eps2)
-                let gEff = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+                let gClean = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+                var gEff = gClean
+                if hasFoulB and aEff > T(0):
+                  let sfCfg = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].wallSootThermal else: ctx.singleWallSootTh
+                  if sfCfg.enabled:
+                    let aPatch = T(pow(max(float64(vb), 1e-18), 2.0 / 3.0))
+                    let deltaCake = evalCakeThicknessFromSolidVol(ctx.sbFoulVol[b], aPatch, sfCfg.porosity)
+                    let kSoot = evalSootDepositConductivity(sfCfg, T(0.5) * (ctx.tStar[i] + ctx.sbTemp[b]))
+                    gEff = evalFouledRobinWallConductance(gClean, aEff, deltaCake / kSoot)
                 ax += dt * gEff * ui
         if ctx.useSlab:
           let scnt = int(ctx.sbCnt[i])
@@ -5051,13 +5105,22 @@ proc thermConservFluxWorker[T: SomeFloat](startIdx, endIdx: int; rawCtx: pointer
           let qb = if ctx.hasSbFlux: ctx.sbImposedFlux[b] else: T(0)
           let boilI = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].boiling else: ctx.singleBoil
           let useWallBoil = ctx.hasBoiling and boilI.enabled and ctx.hasSbTemp and ctx.sbTemp[b] > boilI.tSat
-          let aEff = if hb > T(0) or qb != T(0) or useWallBoil: thermWallAreaEff(ctx, b, vi, vb, dx, dy, dz, r2, negWpor) else: T(0)
+          let hasFoulB = ctx.hasWallSootThermal and ctx.sbFoulVol != nil and ctx.sbFoulVol[b] > T(0)
+          let aEff = if hb > T(0) or qb != T(0) or useWallBoil or hasFoulB: thermWallAreaEff(ctx, b, vi, vb, dx, dy, dz, r2, negWpor) else: T(0)
           if useWallBoil and aEff > T(0):
             let (qBoil, _, _) = evalNukiyamaFluxAndMajorant(boilI, ctx.sbTemp[b])
             qOut -= dt * aEff * qBoil
           elif ctx.hasSbTemp and ki > T(0) and (kb > T(0) or hb > T(0)):
             let gBase = vi * vb * negWpor * r2 / (r2 + eps2)
-            let gEff = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+            let gClean = evalRobinWallConductance(ki, kb, hb, aEff, gBase)
+            var gEff = gClean
+            if hasFoulB and aEff > T(0):
+              let sfCfg = if ctx.isMultiphase: ctx.phases[int(ctx.phaseId[i])].wallSootThermal else: ctx.singleWallSootTh
+              if sfCfg.enabled:
+                let aPatch = T(pow(max(float64(vb), 1e-18), 2.0 / 3.0))
+                let deltaCake = evalCakeThicknessFromSolidVol(ctx.sbFoulVol[b], aPatch, sfCfg.porosity)
+                let kSoot = evalSootDepositConductivity(sfCfg, T(0.5) * (ti + ctx.sbTemp[b]))
+                gEff = evalFouledRobinWallConductance(gClean, aEff, deltaCake / kSoot)
             qOut += dt * gEff * (ti - ctx.sbTemp[b])
           if qb != T(0) and aEff > T(0):
             qOut -= dt * evalWallImposedFluxPower(qb, aEff)
@@ -5239,8 +5302,11 @@ proc applyThermalImplicitPcg*[T: SomeFloat](
     vel: if f.vel.len == nf: cast[ptr UncheckedArray[Vec3[T]]](addr f.vel[0]) else: nil,
     vaporFrac: if f.vaporFrac.len == nf: cast[ptr UncheckedArray[T]](addr f.vaporFrac[0]) else: nil,
     gasFrac: if f.hasActiveNcg() and f.gasFrac.len == nf: cast[ptr UncheckedArray[T]](addr f.gasFrac[0]) else: nil,
-    combHeatJ: if (f.hasActiveSoot() or f.hasActiveTwoStepCombustion()) and f.combHeatJ.len == nf: cast[ptr UncheckedArray[T]](addr f.combHeatJ[0]) else: nil,
+    combHeatJ: if (f.hasActiveSoot() or f.hasActiveTwoStepCombustion() or f.hasActiveWallSootOxidation()) and f.combHeatJ.len == nf: cast[ptr UncheckedArray[T]](addr f.combHeatJ[0]) else: nil,
     singleNcg: f.cfg.ncg,
+    hasWallSootThermal: f.hasActiveWallSootThermal() and f.sbFoulVol.len == f.staticBoundaryPos.len and f.sbFoulVol.len > 0,
+    singleWallSootTh: f.cfg.wallSootThermal,
+    sbFoulVol: if f.hasActiveWallSootThermal() and f.sbFoulVol.len == f.staticBoundaryPos.len and f.sbFoulVol.len > 0: cast[ptr UncheckedArray[T]](addr f.sbFoulVol[0]) else: nil,
   )
 
   var totalIters = 0
@@ -5802,11 +5868,16 @@ proc applyCavitationSubstep*[T: SomeFloat](
   if nf == 0 or subDt <= T(0) or not f.hasActiveCavitation():
     return
   f.ensureSlice31CavState()
+  let useBj = f.hasActiveBjerknes()
+  if useBj:
+    f.ensureSlice35BjerknesState()
+  let hasBjDp = useBj and f.scratch.bjDpRadBuf.len == nf
   let sp = f.cfg.particleSpacing
   let vol0 = sp * sp * sp
   let hasLam = f.scratch.lam.len >= nf
   let syncEnthalpy = f.hasActiveThermal() and f.hasActiveBoiling() and
     f.enthalpy.len == nf and f.temp.len == nf
+  let invSubDt64 = 1.0 / max(float64(subDt), 1e-30)
   for i in 0 ..< nf:
     let cav = f.cavDefOf(i)
     if not cav.enabled:
@@ -5816,9 +5887,14 @@ proc applyCavitationSubstep*[T: SomeFloat](
       f.cavEAcoustic[i] = T(0)
       f.cavSPeak[i] = T(0)
       f.cavTPeakRel[i] = T(0)
+      if useBj:
+        f.cavVdotMean[i] = T(0)
+        f.cavSMeanPrev[i] = T(0)
       continue
     let lamI = if hasLam: f.scratch.lam[i] else: T(0)
-    let pLoc = evalLocalFluidPressure(cav, lamI, vol0, subDt, f.vel[i], uFrame)
+    var pLoc = evalLocalFluidPressure(cav, lamI, vol0, subDt, f.vel[i], uFrame)
+    if hasBjDp:
+      pLoc = max(pLoc + f.scratch.bjDpRadBuf[i], cav.pMin)
     let ncg = f.ncgDefOf(i)
     let tLoc = if f.temp.len == nf: f.temp[i] else: T(293.15)
     let pV = if ncg.enabled: evalPSat(ncg, tLoc) else: T(2338.0)
@@ -5833,6 +5909,11 @@ proc applyCavitationSubstep*[T: SomeFloat](
     f.cavEAcoustic[i] = res.eAcousticCapped
     f.cavSPeak[i] = res.sPeakPos
     f.cavTPeakRel[i] = res.tPeakRel
+    if useBj:
+      let rStart = float64(st.r)
+      let rEnd = float64(res.state.r)
+      f.cavVdotMean[i] = T(((4.0 * PI) / 3.0) * (rEnd * rEnd * rEnd - rStart * rStart * rStart) * invSubDt64)
+      f.cavSMeanPrev[i] = T(float64(res.acImpulseSigned) * invSubDt64)
     # Logistic Schnerr-Sauer mass transfer
     let fvOld = f.vaporFrac[i]
     let (fvNew, _) = stepSchnerrSauerLogistic(cav, fvOld, pLoc, pV, cav.alphaNucMin, subDt)
@@ -6475,6 +6556,444 @@ proc applySootThermophoresisSubstep*[T: SomeFloat](
   for i in 0 ..< nf:
     f.sootFv[i] = f.scratch.thFvNextBuf[i]
 
+# ==============================================================================
+# Slice 35: Wall Soot Thermal/Burn-Off, Bubble-Cloud Acoustics & Secondary Bjerknes
+# ==============================================================================
+
+proc hasActiveWallSootThermal*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].wallSootThermal.enabled: return true
+    return false
+  f.cfg.wallSootThermal.enabled
+
+proc hasActiveWallSootOxidation*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].wallSootOxidation.enabled: return true
+    return false
+  f.cfg.wallSootOxidation.enabled
+
+proc hasActiveBubbleCloudAcoustics*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].bubbleCloudAcoustics.enabled: return true
+    return false
+  f.cfg.bubbleCloudAcoustics.enabled
+
+proc hasActiveBjerknes*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].bjerknes.enabled: return true
+    return false
+  f.cfg.bjerknes.enabled
+
+func bubbleCloudAcousticsDefOf*[T: SomeFloat](f: PbfFluidSystem[T]; i: int): BubbleCloudAcousticsDef[T] {.inline.} =
+  if f.isMultiphase and f.phases.len > 0 and i < f.phaseId.len:
+    f.phases[int(f.phaseId[i])].bubbleCloudAcoustics
+  else:
+    f.cfg.bubbleCloudAcoustics
+
+func bjerknesDefOf*[T: SomeFloat](f: PbfFluidSystem[T]; i: int): BjerknesDef[T] {.inline.} =
+  if f.isMultiphase and f.phases.len > 0 and i < f.phaseId.len:
+    f.phases[int(f.phaseId[i])].bjerknes
+  else:
+    f.cfg.bjerknes
+
+proc ensureSlice35BjerknesState*[T: SomeFloat](f: var PbfFluidSystem[T]) =
+  let n = f.pos.len
+  if f.cavVdotMean.len != n:
+    let old = f.cavVdotMean.len
+    f.cavVdotMean.setLen(n)
+    for i in old ..< n: f.cavVdotMean[i] = T(0)
+  if f.cavSMeanPrev.len != n:
+    let old = f.cavSMeanPrev.len
+    f.cavSMeanPrev.setLen(n)
+    for i in old ..< n: f.cavSMeanPrev[i] = T(0)
+
+type
+  BurnOffSubstepCtx[T: SomeFloat] = object
+    nf, ns: int
+    dt64: float64
+    h2, invRho0Ref, mSingle, rho0Single: T
+    kernel: FluidKernel[T]
+    isMultiphase, useSlab, sbHasOv, hasPred, hasRho: bool
+    sbMax: int32
+    oxCfg: WallSootOxidationDef[T]
+    pos: ptr UncheckedArray[Vec3[T]]
+    px, py, pz, rho, pMass: ptr UncheckedArray[T]
+    phaseId: ptr UncheckedArray[uint16]
+    phases: ptr UncheckedArray[FluidPhaseDef[T]]
+    sbPos: ptr UncheckedArray[Vec3[T]]
+    sbPsi, sbTemp, sbFoulVol: ptr UncheckedArray[T]
+    sbCnt, sbSlab, sbOvOff, sbOvIdx: ptr UncheckedArray[int32]
+    sbOff, sbIdx: ptr UncheckedArray[int32]
+    fYO2, fCo, fCo2, fCombHeatJ: ptr UncheckedArray[T]
+    wWsum, wYO2, wRho, wMO2Avail: ptr UncheckedArray[float64]
+    wDmReq, wNuO2, wNuCo, wNuCo2, wDhOx: ptr UncheckedArray[float64]
+    fPhi: ptr UncheckedArray[float64]
+
+func burnWallKernelW[T: SomeFloat](c: ptr BurnOffSubstepCtx[T]; i, b: int): float64 {.inline.} =
+  let xi = if c.hasPred: c.px[i] else: c.pos[i].x
+  let yi = if c.hasPred: c.py[i] else: c.pos[i].y
+  let zi = if c.hasPred: c.pz[i] else: c.pos[i].z
+  let dx = xi - c.sbPos[b].x
+  let dy = yi - c.sbPos[b].y
+  let dz = zi - c.sbPos[b].z
+  let r2 = dx * dx + dy * dy + dz * dz
+  if r2 >= c.h2: return 0.0
+  max(float64(c.kernel.evalW(sqrt(r2))), 0.0)
+
+proc burnSubstepPass1bWorker[T: SomeFloat](startB, endB: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr BurnOffSubstepCtx[T]](user)
+  let rhoC = max(float64(c.oxCfg.rhoCarbon), 1.0)
+  for b in startB ..< endB:
+    let vSolid = float64(c.sbFoulVol[b])
+    let wSum = c.wWsum[b]
+    if vSolid <= 0.0 or wSum <= 1e-30:
+      c.wDmReq[b] = 0.0
+      c.wNuO2[b] = 0.0; c.wNuCo[b] = 0.0; c.wNuCo2[b] = 0.0; c.wDhOx[b] = 0.0
+      continue
+    let yO2 = c.wYO2[b] / wSum
+    let rhoG = c.wRho[b] / wSum
+    let mO2Avail = c.wMO2Avail[b]
+    let vb = max(float64(c.sbPsi[b]) * float64(c.invRho0Ref), 1e-18)
+    let aPatch = pow(vb, 2.0 / 3.0)
+    let br = evalArthurCoCo2Branching(float64(c.sbTemp[b]))
+    let mDotAreal = float64(evalWallSootOxidationRate(c.oxCfg, c.sbTemp[b], T(yO2), T(rhoG), br))
+    let mDotRaw = mDotAreal * aPatch
+    if mDotRaw <= 0.0 or mO2Avail <= 1e-30:
+      c.wDmReq[b] = 0.0
+      c.wNuO2[b] = br.nuO2; c.wNuCo[b] = br.nuCo; c.wNuCo2[b] = br.nuCo2; c.wDhOx[b] = br.dhOx
+      continue
+    let lam = (br.nuO2 * mDotRaw) / mO2Avail
+    let dmExp = mDotRaw * c.dt64 * evalOneMinusExpNegOverX(lam * c.dt64)
+    c.wDmReq[b] = min(rhoC * vSolid, max(dmExp, 0.0))
+    c.wNuO2[b] = br.nuO2; c.wNuCo[b] = br.nuCo; c.wNuCo2[b] = br.nuCo2; c.wDhOx[b] = br.dhOx
+
+proc burnSubstepPass1cWorker[T: SomeFloat](startI, endI: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr BurnOffSubstepCtx[T]](user)
+  for i in startI ..< endI:
+    var drawO2 = 0.0
+    template acc(bIdx: int32) =
+      let b = int(bIdx)
+      let wSum = c.wWsum[b]
+      if wSum > 1e-30 and c.wDmReq[b] > 0.0:
+        let w = burnWallKernelW(c, i, b)
+        if w > 0.0:
+          drawO2 += (w / wSum) * c.wDmReq[b] * c.wNuO2[b]
+    if c.useSlab:
+      let cnt = int(c.sbCnt[i]); let base = i * int(c.sbMax); let lim = min(cnt, int(c.sbMax))
+      for k in 0 ..< lim: acc(c.sbSlab[base + k])
+      if c.sbHasOv and cnt > int(c.sbMax):
+        for e in int(c.sbOvOff[i]) ..< int(c.sbOvOff[i + 1]): acc(c.sbOvIdx[e])
+    else:
+      for e in int(c.sbOff[i]) ..< int(c.sbOff[i + 1]): acc(c.sbIdx[e])
+    let mi = float64(if c.isMultiphase: c.pMass[i] else: c.mSingle)
+    let mO2I = mi * max(float64(c.fYO2[i]), 0.0)
+    c.fPhi[i] = if drawO2 > mO2I and drawO2 > 1e-30: mO2I / drawO2 else: 1.0
+
+proc burnSubstepPass2aWorker[T: SomeFloat](startI, endI: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr BurnOffSubstepCtx[T]](user)
+  for i in startI ..< endI:
+    let phiI = c.fPhi[i]
+    let mi = float64(if c.isMultiphase: c.pMass[i] else: c.mSingle)
+    let invM = 1.0 / max(mi, 1e-30)
+    var dO2 = 0.0; var dCo = 0.0; var dCo2 = 0.0; var qJ = 0.0
+    template acc(bIdx: int32) =
+      let b = int(bIdx)
+      let wSum = c.wWsum[b]
+      if wSum > 1e-30 and c.wDmReq[b] > 0.0:
+        let w = burnWallKernelW(c, i, b)
+        if w > 0.0:
+          let dmC = (w / wSum) * c.wDmReq[b] * phiI
+          dO2 += dmC * c.wNuO2[b]
+          dCo += dmC * c.wNuCo[b]
+          dCo2 += dmC * c.wNuCo2[b]
+          qJ += dmC * c.wDhOx[b]
+    if c.useSlab:
+      let cnt = int(c.sbCnt[i]); let base = i * int(c.sbMax); let lim = min(cnt, int(c.sbMax))
+      for k in 0 ..< lim: acc(c.sbSlab[base + k])
+      if c.sbHasOv and cnt > int(c.sbMax):
+        for e in int(c.sbOvOff[i]) ..< int(c.sbOvOff[i + 1]): acc(c.sbOvIdx[e])
+    else:
+      for e in int(c.sbOff[i]) ..< int(c.sbOff[i + 1]): acc(c.sbIdx[e])
+    if dO2 > 0.0 or qJ > 0.0:
+      c.fYO2[i] = T(max(0.0, float64(c.fYO2[i]) - dO2 * invM))
+      c.fCo[i] = T(float64(c.fCo[i]) + dCo * invM)
+      c.fCo2[i] = T(float64(c.fCo2[i]) + dCo2 * invM)
+      c.fCombHeatJ[i] = T(float64(c.fCombHeatJ[i]) + qJ)
+
+proc applyWallSootBurnOffSubstep*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; dt: T; useSlab: bool; poolPtr: ptr ForkJoinPool = nil
+) =
+  ## Slice 35 (Trap 3 & 4): Deterministic 2-pass parallel hot-wall oxidative soot burn-off
+  ## over existing i -> b static-boundary neighbors (zero new neighbor lists, 0 B steady-state allocs).
+  let nf = f.pos.len
+  let ns = f.staticBoundaryPos.len
+  if nf == 0 or ns == 0 or dt <= T(0) or not f.hasActiveWallSootOxidation():
+    return
+  if f.sbFoulVol.len != ns or f.staticBoundaryTemp.len != ns or f.staticBoundaryPsi.len != ns:
+    return
+  let slabOk = useSlab and f.scratch.sbSlab.active and f.scratch.sbSlab.counts.len >= nf
+  let csrOk = (not slabOk) and f.scratch.sbOff.len == nf + 1
+  if not slabOk and not csrOk:
+    return
+  # Ensure species & combHeatJ arrays
+  template ensureZeroT(a: var seq[T]; n: int) =
+    if a.len != n:
+      let old = a.len
+      a.setLen(n)
+      for i in old ..< n: a[i] = T(0)
+  ensureZeroT(f.oxFrac, nf)
+  ensureZeroT(f.coFrac, nf)
+  ensureZeroT(f.co2Frac, nf)
+  ensureZeroT(f.combHeatJ, nf)
+  # Trap 3: zero combHeatJ ONLY when gas-phase combustion did not already write it this substep
+  if not (f.hasActiveSoot() or f.hasActiveTwoStepCombustion()):
+    for i in 0 ..< nf: f.combHeatJ[i] = T(0)
+  # Pre-allocate scratch buffers
+  template ensureF64(a: var seq[float64]; n: int) =
+    if a.len != n: a.setLen(n)
+  ensureF64(f.scratch.burnWallWsum, ns)
+  ensureF64(f.scratch.burnWallYO2, ns)
+  ensureF64(f.scratch.burnWallRho, ns)
+  ensureF64(f.scratch.burnWallMO2Avail, ns)
+  ensureF64(f.scratch.burnWallDmReq, ns)
+  ensureF64(f.scratch.burnWallNuO2, ns)
+  ensureF64(f.scratch.burnWallNuCo, ns)
+  ensureF64(f.scratch.burnWallNuCo2, ns)
+  ensureF64(f.scratch.burnWallDhOx, ns)
+  ensureF64(f.scratch.burnFluidPhi, nf)
+
+  var oxCfg = f.cfg.wallSootOxidation
+  if not oxCfg.enabled and f.isMultiphase and f.phases.len > 0:
+    for p in 0 ..< f.phases.len:
+      if f.phases[p].wallSootOxidation.enabled:
+        oxCfg = f.phases[p].wallSootOxidation
+        break
+  if not oxCfg.enabled: return
+
+  let isMulti = f.isMultiphase and f.pMass.len == nf and f.phaseId.len == nf and f.phases.len > 0
+  let hasPred = f.scratch.predX.len >= nf and f.scratch.predY.len >= nf and f.scratch.predZ.len >= nf
+  let hasRho = f.scratch.rho.len >= nf
+  var ctx = BurnOffSubstepCtx[T](
+    nf: nf, ns: ns, dt64: float64(dt),
+    h2: f.kernel.h2,
+    invRho0Ref: T(1) / max(f.cfg.restDensity, T(1e-12)),
+    mSingle: f.particleMass, rho0Single: f.cfg.restDensity,
+    kernel: f.kernel,
+    isMultiphase: isMulti, useSlab: slabOk, hasPred: hasPred, hasRho: hasRho,
+    oxCfg: oxCfg,
+    pos: cast[ptr UncheckedArray[Vec3[T]]](addr f.pos[0]),
+    px: if hasPred: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]) else: nil,
+    py: if hasPred: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]) else: nil,
+    pz: if hasPred: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]) else: nil,
+    rho: if hasRho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]) else: nil,
+    pMass: if isMulti: cast[ptr UncheckedArray[T]](addr f.pMass[0]) else: nil,
+    phaseId: if isMulti: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
+    phases: if isMulti: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
+    sbPos: cast[ptr UncheckedArray[Vec3[T]]](addr f.staticBoundaryPos[0]),
+    sbPsi: cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0]),
+    sbTemp: cast[ptr UncheckedArray[T]](addr f.staticBoundaryTemp[0]),
+    sbFoulVol: cast[ptr UncheckedArray[T]](addr f.sbFoulVol[0]),
+    fYO2: cast[ptr UncheckedArray[T]](addr f.oxFrac[0]),
+    fCo: cast[ptr UncheckedArray[T]](addr f.coFrac[0]),
+    fCo2: cast[ptr UncheckedArray[T]](addr f.co2Frac[0]),
+    fCombHeatJ: cast[ptr UncheckedArray[T]](addr f.combHeatJ[0]),
+    wWsum: cast[ptr UncheckedArray[float64]](addr f.scratch.burnWallWsum[0]),
+    wYO2: cast[ptr UncheckedArray[float64]](addr f.scratch.burnWallYO2[0]),
+    wRho: cast[ptr UncheckedArray[float64]](addr f.scratch.burnWallRho[0]),
+    wMO2Avail: cast[ptr UncheckedArray[float64]](addr f.scratch.burnWallMO2Avail[0]),
+    wDmReq: cast[ptr UncheckedArray[float64]](addr f.scratch.burnWallDmReq[0]),
+    wNuO2: cast[ptr UncheckedArray[float64]](addr f.scratch.burnWallNuO2[0]),
+    wNuCo: cast[ptr UncheckedArray[float64]](addr f.scratch.burnWallNuCo[0]),
+    wNuCo2: cast[ptr UncheckedArray[float64]](addr f.scratch.burnWallNuCo2[0]),
+    wDhOx: cast[ptr UncheckedArray[float64]](addr f.scratch.burnWallDhOx[0]),
+    fPhi: cast[ptr UncheckedArray[float64]](addr f.scratch.burnFluidPhi[0]),
+  )
+  if slabOk:
+    ctx.sbHasOv = f.scratch.sbSlab.hasOverflow
+    ctx.sbMax = f.scratch.sbSlab.maxSlab
+    ctx.sbCnt = cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.counts[0])
+    ctx.sbSlab = cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.slab[0])
+    ctx.sbOvOff = cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovOff[0])
+    ctx.sbOvIdx = if f.scratch.sbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovIdx[0]) else: nil
+  else:
+    ctx.sbOff = cast[ptr UncheckedArray[int32]](addr f.scratch.sbOff[0])
+    ctx.sbIdx = if f.scratch.sbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbIdx[0]) else: nil
+
+  # Pass 1a: canonical i = 0..<nf gather into per-wall scratch (zero races, S==T1==T4==T8)
+  for b in 0 ..< ns:
+    ctx.wWsum[b] = 0.0; ctx.wYO2[b] = 0.0; ctx.wRho[b] = 0.0; ctx.wMO2Avail[b] = 0.0
+  for i in 0 ..< nf:
+    let yO = max(float64(ctx.fYO2[i]), 0.0)
+    let rho0i = if isMulti: float64(f.phases[int(f.phaseId[i])].restDensity) else: float64(f.cfg.restDensity)
+    let rG = if hasRho and ctx.rho[i] > T(0): float64(ctx.rho[i]) else: rho0i
+    let mi = float64(if isMulti: f.pMass[i] else: f.particleMass)
+    let mO = mi * yO
+    template gather(bIdx: int32) =
+      let b = int(bIdx)
+      let w = burnWallKernelW(addr ctx, i, b)
+      if w > 0.0:
+        ctx.wWsum[b] += w
+        ctx.wYO2[b] += w * yO
+        ctx.wRho[b] += w * rG
+        ctx.wMO2Avail[b] += mO
+    if slabOk:
+      let cnt = int(ctx.sbCnt[i]); let base = i * int(ctx.sbMax); let lim = min(cnt, int(ctx.sbMax))
+      for k in 0 ..< lim: gather(ctx.sbSlab[base + k])
+      if ctx.sbHasOv and cnt > int(ctx.sbMax):
+        for e in int(ctx.sbOvOff[i]) ..< int(ctx.sbOvOff[i + 1]): gather(ctx.sbOvIdx[e])
+    else:
+      for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): gather(ctx.sbIdx[e])
+
+  # Pass 1b, 1c, 2a (parallel)
+  if poolPtr != nil:
+    poolPtr[].parallelFor(ns, 16, burnSubstepPass1bWorker[T], addr ctx)
+    poolPtr[].parallelFor(nf, 16, burnSubstepPass1cWorker[T], addr ctx)
+    poolPtr[].parallelFor(nf, 16, burnSubstepPass2aWorker[T], addr ctx)
+  else:
+    burnSubstepPass1bWorker[T](0, ns, addr ctx)
+    burnSubstepPass1cWorker[T](0, nf, addr ctx)
+    burnSubstepPass2aWorker[T](0, nf, addr ctx)
+
+  # Pass 2b: canonical i -> b wall volume decrement (zero races, S==T1==T4==T8)
+  let invRhoC = 1.0 / max(float64(oxCfg.rhoCarbon), 1.0)
+  for i in 0 ..< nf:
+    let phiI = ctx.fPhi[i]
+    template decW(bIdx: int32) =
+      let b = int(bIdx)
+      let wSum = ctx.wWsum[b]
+      if wSum > 1e-30 and ctx.wDmReq[b] > 0.0:
+        let w = burnWallKernelW(addr ctx, i, b)
+        if w > 0.0:
+          let dmC = (w / wSum) * ctx.wDmReq[b] * phiI
+          f.sbFoulVol[b] = T(max(0.0, float64(f.sbFoulVol[b]) - dmC * invRhoC))
+    if slabOk:
+      let cnt = int(ctx.sbCnt[i]); let base = i * int(ctx.sbMax); let lim = min(cnt, int(ctx.sbMax))
+      for k in 0 ..< lim: decW(ctx.sbSlab[base + k])
+      if ctx.sbHasOv and cnt > int(ctx.sbMax):
+        for e in int(ctx.sbOvOff[i]) ..< int(ctx.sbOvOff[i + 1]): decW(ctx.sbOvIdx[e])
+    else:
+      for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): decW(ctx.sbIdx[e])
+
+type
+  BjerknesSubstepCtx[T: SomeFloat] = object
+    nf: int
+    dt, vol0: T
+    isMultiphase, useSlab, ffHasOv, hasLam: bool
+    ffMax: int32
+    singleBj: BjerknesDef[T]
+    singleCav: CavitationDef[T]
+    pos, vel: ptr UncheckedArray[Vec3[T]]
+    lam, bubbleR, vDot, sMean: ptr UncheckedArray[T]
+    phaseId: ptr UncheckedArray[uint16]
+    phases: ptr UncheckedArray[FluidPhaseDef[T]]
+    ffCnt, ffSlab, ffOvOff, ffOvIdx: ptr UncheckedArray[int32]
+    ffOff, ffIdx: ptr UncheckedArray[int32]
+    fOut: ptr UncheckedArray[Vec3[T]]
+    dpRadOut: ptr UncheckedArray[T]
+
+proc bjerknesSubstepWorker[T: SomeFloat](startI, endI: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr BjerknesSubstepCtx[T]](user)
+  for i in startI ..< endI:
+    let bj = if c.isMultiphase: c.phases[int(c.phaseId[i])].bjerknes else: c.singleBj
+    if not bj.enabled:
+      c.fOut[i] = zeroVec3[T]()
+      c.dpRadOut[i] = T(0)
+      continue
+    let rCut = float64(bj.rCutoff)
+    let beta = clamp(float64(bj.betaRadMax), 0.0, 1.0)
+    let pi = c.pos[i]; let ri = c.bubbleR[i]; let vi = c.vDot[i]
+    var fx = 0.0; var fy = 0.0; var fz = 0.0
+    var dpSum = 0.0
+    template accNb(jIdx: int32) =
+      let j = int(jIdx)
+      if j != i:
+        let f = evalSecondaryBjerknesTransientPair(bj, pi, c.pos[j], ri, c.bubbleR[j], vi, c.vDot[j])
+        fx += float64(f.x); fy += float64(f.y); fz += float64(f.z)
+        if bj.radialCoupling:
+          let dx = float64(c.pos[j].x) - float64(pi.x)
+          let dy = float64(c.pos[j].y) - float64(pi.y)
+          let dz = float64(c.pos[j].z) - float64(pi.z)
+          let d2 = dx * dx + dy * dy + dz * dz
+          if rCut <= 0.0 or d2 <= rCut * rCut:
+            let soft = max(float64(bj.cSoft) * (float64(ri) + float64(c.bubbleR[j])), float64(bj.dMin))
+            let dEff = sqrt(d2 + soft * soft)
+            dpSum += float64(c.sMean[j]) / dEff
+    if c.useSlab:
+      let cnt = int(c.ffCnt[i]); let base = i * int(c.ffMax); let lim = min(cnt, int(c.ffMax))
+      for k in 0 ..< lim: accNb(c.ffSlab[base + k])
+      if c.ffHasOv and cnt > int(c.ffMax):
+        for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): accNb(c.ffOvIdx[e])
+    else:
+      for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): accNb(c.ffIdx[e])
+    c.fOut[i] = vec3(T(fx), T(fy), T(fz))
+    let cav = if c.isMultiphase: c.phases[int(c.phaseId[i])].cavitation else: c.singleCav
+    let lamI = if c.hasLam: c.lam[i] else: T(0)
+    let pLoc = evalLocalFluidPressure(cav, lamI, c.vol0, c.dt, c.vel[i], zeroVec3[T]())
+    let lim = beta * max(float64(pLoc), 0.0)
+    c.dpRadOut[i] = T(clamp(dpSum, -lim, lim))
+
+proc applySecondaryBjerknesSubstep*[T: SomeFloat](
+  f: var PbfFluidSystem[T]; dt: T; useSlab: bool; poolPtr: ptr ForkJoinPool = nil
+) =
+  ## Slice 35: Read-only parallel gather over Morton-sorted ffSlab/ffOff neighbors
+  ## computing momentum-conserving Secondary Bjerknes translational impulses &
+  ## beta_rad-clamped radial acoustic pressure focusing dpRad fed into cavitation.
+  let nf = f.pos.len
+  if nf <= 1 or dt <= T(0) or not f.hasActiveBjerknes() or f.bubbleR.len != nf:
+    return
+  f.ensureSlice35BjerknesState()
+  let slabOk = useSlab and f.scratch.ffSlab.active and f.scratch.ffSlab.counts.len >= nf
+  let csrOk = (not slabOk) and f.scratch.ffOff.len == nf + 1
+  if not slabOk and not csrOk:
+    return
+  if f.scratch.bjForceBuf.len != nf: f.scratch.bjForceBuf.setLen(nf)
+  if f.scratch.bjDpRadBuf.len != nf: f.scratch.bjDpRadBuf.setLen(nf)
+  let isMulti = f.isMultiphase and f.pMass.len == nf and f.phaseId.len == nf and f.phases.len > 0
+  let sp = f.cfg.particleSpacing
+  var ctx = BjerknesSubstepCtx[T](
+    nf: nf, dt: dt, vol0: sp * sp * sp,
+    isMultiphase: isMulti, useSlab: slabOk, hasLam: f.scratch.lam.len >= nf,
+    singleBj: f.cfg.bjerknes, singleCav: f.cfg.cavitation,
+    pos: cast[ptr UncheckedArray[Vec3[T]]](addr f.pos[0]),
+    vel: cast[ptr UncheckedArray[Vec3[T]]](addr f.vel[0]),
+    lam: if f.scratch.lam.len >= nf: cast[ptr UncheckedArray[T]](addr f.scratch.lam[0]) else: nil,
+    bubbleR: cast[ptr UncheckedArray[T]](addr f.bubbleR[0]),
+    vDot: cast[ptr UncheckedArray[T]](addr f.cavVdotMean[0]),
+    sMean: cast[ptr UncheckedArray[T]](addr f.cavSMeanPrev[0]),
+    phaseId: if isMulti: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
+    phases: if isMulti: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
+    fOut: cast[ptr UncheckedArray[Vec3[T]]](addr f.scratch.bjForceBuf[0]),
+    dpRadOut: cast[ptr UncheckedArray[T]](addr f.scratch.bjDpRadBuf[0]),
+  )
+  if slabOk:
+    ctx.ffHasOv = f.scratch.ffSlab.hasOverflow
+    ctx.ffMax = f.scratch.ffSlab.maxSlab
+    ctx.ffCnt = cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0])
+    ctx.ffSlab = cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0])
+    ctx.ffOvOff = cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0])
+    ctx.ffOvIdx = if f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil
+  else:
+    ctx.ffOff = cast[ptr UncheckedArray[int32]](addr f.scratch.ffOff[0])
+    ctx.ffIdx = if f.scratch.ffIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffIdx[0]) else: nil
+  if poolPtr != nil:
+    poolPtr[].parallelFor(nf, 32, bjerknesSubstepWorker[T], addr ctx)
+  else:
+    bjerknesSubstepWorker[T](0, nf, addr ctx)
+  let syncVelSoa = slabOk and f.scratch.velX.len >= nf
+  for i in 0 ..< nf:
+    let mi = if isMulti: f.pMass[i] else: f.particleMass
+    let invM = dt / max(mi, T(1e-30))
+    let dv = f.scratch.bjForceBuf[i] * invM
+    f.vel[i] = f.vel[i] + dv
+    if syncVelSoa:
+      f.scratch.velX[i] = f.vel[i].x
+      f.scratch.velY[i] = f.vel[i].y
+      f.scratch.velZ[i] = f.vel[i].z
+
 proc stepSubstepSlab[T: SomeFloat](
   f: var PbfFluidSystem[T];
   subDt: T;
@@ -6694,6 +7213,8 @@ proc stepSubstepSlab[T: SomeFloat](
       applyTwoStepCombustionSubstep(f, subDt, poolPtr)
     if f.hasActiveSootThermophoresis():
       applySootThermophoresisSubstep(f, subDt, true, poolPtr)
+    if f.hasActiveWallSootOxidation():
+      applyWallSootBurnOffSubstep(f, subDt, true, poolPtr)
     if f.hasActiveThermal():
       f.lastThermalIters = applyThermalImplicitPcg(f, subDt, true, poolPtr)
     else:
@@ -6701,6 +7222,8 @@ proc stepSubstepSlab[T: SomeFloat](
       # Slice 31: multi-species NCG diffusion & pressure-driven cavitation (no-op when disabled)
       if f.hasActiveNcg():
         f.lastSpeciesIters = applySpeciesDiffusionImplicitPcg(f, subDt, true, poolPtr)
+      if f.hasActiveBjerknes():
+        applySecondaryBjerknesSubstep(f, subDt, true, poolPtr)
       if f.hasActiveCavitation():
         applyCavitationSubstep(f, subDt, zeroVec3[T](), poolPtr)
     if f.hasActiveDarcy():
@@ -6873,6 +7396,8 @@ proc stepSubstepSlab[T: SomeFloat](
       applyTwoStepCombustionSubstep(f, subDt, poolPtr)
     if f.hasActiveSootThermophoresis():
       applySootThermophoresisSubstep(f, subDt, true, poolPtr)
+    if f.hasActiveWallSootOxidation():
+      applyWallSootBurnOffSubstep(f, subDt, true, poolPtr)
     if f.hasActiveThermal():
       f.lastThermalIters = applyThermalImplicitPcg(f, subDt, true, poolPtr)
     else:
@@ -6880,6 +7405,8 @@ proc stepSubstepSlab[T: SomeFloat](
       # Slice 31: multi-species NCG diffusion & pressure-driven cavitation (no-op when disabled)
       if f.hasActiveNcg():
         f.lastSpeciesIters = applySpeciesDiffusionImplicitPcg(f, subDt, true, poolPtr)
+      if f.hasActiveBjerknes():
+        applySecondaryBjerknesSubstep(f, subDt, true, poolPtr)
       if f.hasActiveCavitation():
         applyCavitationSubstep(f, subDt, zeroVec3[T](), poolPtr)
     if f.hasActiveDarcy():
@@ -7120,6 +7647,8 @@ proc stepSubstepCsr[T: SomeFloat](
     applyTwoStepCombustionSubstep(f, subDt, poolPtr)
   if f.hasActiveSootThermophoresis():
     applySootThermophoresisSubstep(f, subDt, false, poolPtr)
+  if f.hasActiveWallSootOxidation():
+    applyWallSootBurnOffSubstep(f, subDt, false, poolPtr)
   if f.hasActiveThermal():
     f.lastThermalIters = applyThermalImplicitPcg(f, subDt, false, poolPtr)
   else:
@@ -7127,6 +7656,8 @@ proc stepSubstepCsr[T: SomeFloat](
     # Slice 31: multi-species NCG diffusion & pressure-driven cavitation (no-op when disabled)
     if f.hasActiveNcg():
       f.lastSpeciesIters = applySpeciesDiffusionImplicitPcg(f, subDt, false, poolPtr)
+    if f.hasActiveBjerknes():
+      applySecondaryBjerknesSubstep(f, subDt, false, poolPtr)
     if f.hasActiveCavitation():
       applyCavitationSubstep(f, subDt, zeroVec3[T](), poolPtr)
   if f.hasActiveDarcy():
@@ -7312,9 +7843,13 @@ func fluidStateHash*[T: SomeFloat](f: PbfFluidSystem[T]): uint64 =
       h.update(f.coFrac[i])
       if f.co2Frac.len == f.pos.len: h.update(f.co2Frac[i])
       if f.h2oFrac.len == f.pos.len: h.update(f.h2oFrac[i])
-  if f.hasActiveSootThermophoresis() and f.sbFoulVol.len > 0:
+  if (f.hasActiveSootThermophoresis() or f.hasActiveWallSootOxidation() or f.hasActiveWallSootThermal()) and f.sbFoulVol.len > 0:
     for b in 0 ..< f.sbFoulVol.len:
       h.update(f.sbFoulVol[b])
+  if f.hasActiveBjerknes() and f.cavVdotMean.len == f.pos.len and f.cavSMeanPrev.len == f.pos.len:
+    for i in 0 ..< f.pos.len:
+      h.update(f.cavVdotMean[i])
+      h.update(f.cavSMeanPrev[i])
   h.finish()
 
 proc applyPairwiseLiquidVaporDrag*[T: SomeFloat](

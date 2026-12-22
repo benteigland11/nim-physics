@@ -1881,3 +1881,140 @@ proc syncFcWallSootFouling*[T: SomeFloat](
     if bestP >= 0:
       patches[bestP].sootFoulThickness =
         patches[bestP].sootFoulThickness + vol / max(patches[bestP].area, T(1e-12))
+
+
+# ==============================================================================
+# Slice 35 (v1.18.0): 3D Amanatides-Woo DDA Bubble-Cloud Acoustic Voxel Grid
+# ==============================================================================
+
+type
+  FcAcousticVoxelGrid*[T: SomeFloat] = object
+    nx*, ny*, nz*: int
+    bMin*, bMax*, invDx*: FcVec3[T]
+    alphaV*, r0Mean*, weightSum*: seq[T]
+
+func initFcAcousticVoxelGrid*[T: SomeFloat](
+  nx, ny, nz: int; bMin, bMax: FcVec3[T]
+): FcAcousticVoxelGrid[T] =
+  let n = max(nx, 0) * max(ny, 0) * max(nz, 0)
+  FcAcousticVoxelGrid[T](
+    nx: nx, ny: ny, nz: nz, bMin: bMin, bMax: bMax,
+    invDx: FcVec3[T](
+      x: T(max(nx, 1)) / max(bMax.x - bMin.x, T(1e-9)),
+      y: T(max(ny, 1)) / max(bMax.y - bMin.y, T(1e-9)),
+      z: T(max(nz, 1)) / max(bMax.z - bMin.z, T(1e-9)),
+    ),
+    alphaV: newSeq[T](n), r0Mean: newSeq[T](n), weightSum: newSeq[T](n),
+  )
+
+proc rasterizeFcBubbleCloudToAcousticGrid*[T: SomeFloat](
+  g: var FcAcousticVoxelGrid[T];
+  pos: openArray[FcVec3[T]];
+  vaporFrac, bubbleR0: openArray[T];
+) =
+  let nCells = g.nx * g.ny * g.nz
+  if nCells <= 0 or g.alphaV.len != nCells: return
+  for cid in 0 ..< nCells:
+    g.alphaV[cid] = T(0); g.r0Mean[cid] = T(0); g.weightSum[cid] = T(0)
+  let nf = min(pos.len, vaporFrac.len)
+  for i in 0 ..< nf:
+    let p = pos[i]
+    if p.x < g.bMin.x or p.x > g.bMax.x or p.y < g.bMin.y or p.y > g.bMax.y or p.z < g.bMin.z or p.z > g.bMax.z:
+      continue
+    let ix = clamp(int(floor(float64(p.x - g.bMin.x) * float64(g.invDx.x))), 0, g.nx - 1)
+    let iy = clamp(int(floor(float64(p.y - g.bMin.y) * float64(g.invDx.y))), 0, g.ny - 1)
+    let iz = clamp(int(floor(float64(p.z - g.bMin.z) * float64(g.invDx.z))), 0, g.nz - 1)
+    let cid = (iz * g.ny + iy) * g.nx + ix
+    let aV = max(vaporFrac[i], T(0))
+    let r0 = if i < bubbleR0.len and bubbleR0[i] > T(0): bubbleR0[i] else: T(1e-4)
+    g.alphaV[cid] = g.alphaV[cid] + aV
+    g.r0Mean[cid] = g.r0Mean[cid] + aV * r0
+    g.weightSum[cid] = g.weightSum[cid] + T(1)
+  for cid in 0 ..< nCells:
+    if g.weightSum[cid] > T(0):
+      let aSum = g.alphaV[cid]
+      g.r0Mean[cid] = if aSum > T(1e-18): g.r0Mean[cid] / aSum else: T(1e-4)
+      g.alphaV[cid] = aSum / g.weightSum[cid]
+
+func ddaFcAcousticPath*[T: SomeFloat](
+  g: FcAcousticVoxelGrid[T];
+  srcPos, probePos: FcVec3[T];
+  cClean, rhoClean: float64;
+  evalCell: proc(alphaV, r0: T): tuple[cPhase, alphaAtt, zProbe: float64] {.noSideEffect, gcsafe.};
+): tuple[tauEff, ampTrans, zProbe: float64] =
+  ## Zero-allocation 3D Amanatides-Woo DDA acoustic ray-marcher over FcAcousticVoxelGrid[T].
+  let cL = max(cClean, 1.0)
+  let rhoL = max(rhoClean, 1.0)
+  let dx0 = float64(probePos.x) - float64(srcPos.x)
+  let dy0 = float64(probePos.y) - float64(srcPos.y)
+  let dz0 = float64(probePos.z) - float64(srcPos.z)
+  let dist = sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0)
+  if dist <= 1e-12 or g.nx <= 0 or g.ny <= 0 or g.nz <= 0:
+    return (dist / cL, 1.0, rhoL * cL)
+  let dirX = dx0 / dist; let dirY = dy0 / dist; let dirZ = dz0 / dist
+  var tEnter = 0.0; var tExit = dist
+  template clipAxis(o, d, b0, b1: float64) =
+    if abs(d) < 1e-15:
+      if o < b0 or o > b1: return (dist / cL, 1.0, rhoL * cL)
+    else:
+      var t0 = (b0 - o) / d; var t1 = (b1 - o) / d
+      if t0 > t1: swap(t0, t1)
+      if t0 > tEnter: tEnter = t0
+      if t1 < tExit: tExit = t1
+  clipAxis(float64(srcPos.x), dirX, float64(g.bMin.x), float64(g.bMax.x))
+  clipAxis(float64(srcPos.y), dirY, float64(g.bMin.y), float64(g.bMax.y))
+  clipAxis(float64(srcPos.z), dirZ, float64(g.bMin.z), float64(g.bMax.z))
+  if tExit <= tEnter:
+    return (dist / cL, 1.0, rhoL * cL)
+  var tauEff = (tEnter + (dist - tExit)) / cL
+  var tauAtt = 0.0
+  let pSX = float64(srcPos.x) + dirX * (tEnter + 1e-9 * (tExit - tEnter))
+  let pSY = float64(srcPos.y) + dirY * (tEnter + 1e-9 * (tExit - tEnter))
+  let pSZ = float64(srcPos.z) + dirZ * (tEnter + 1e-9 * (tExit - tEnter))
+  let dx = (float64(g.bMax.x) - float64(g.bMin.x)) / float64(g.nx)
+  let dy = (float64(g.bMax.y) - float64(g.bMin.y)) / float64(g.ny)
+  let dz = (float64(g.bMax.z) - float64(g.bMin.z)) / float64(g.nz)
+  var ix = clamp(int(floor((pSX - float64(g.bMin.x)) / dx)), 0, g.nx - 1)
+  var iy = clamp(int(floor((pSY - float64(g.bMin.y)) / dy)), 0, g.ny - 1)
+  var iz = clamp(int(floor((pSZ - float64(g.bMin.z)) / dz)), 0, g.nz - 1)
+  let stepX = if dirX >= 0.0: 1 else: -1
+  let stepY = if dirY >= 0.0: 1 else: -1
+  let stepZ = if dirZ >= 0.0: 1 else: -1
+  let tDeltaX = if abs(dirX) > 1e-15: dx / abs(dirX) else: 1e30
+  let tDeltaY = if abs(dirY) > 1e-15: dy / abs(dirY) else: 1e30
+  let tDeltaZ = if abs(dirZ) > 1e-15: dz / abs(dirZ) else: 1e30
+  var tMaxX = if abs(dirX) > 1e-15: (float64(g.bMin.x) + float64(if stepX > 0: ix + 1 else: ix) * dx - float64(srcPos.x)) / dirX else: 1e30
+  var tMaxY = if abs(dirY) > 1e-15: (float64(g.bMin.y) + float64(if stepY > 0: iy + 1 else: iy) * dy - float64(srcPos.y)) / dirY else: 1e30
+  var tMaxZ = if abs(dirZ) > 1e-15: (float64(g.bMin.z) + float64(if stepZ > 0: iz + 1 else: iz) * dz - float64(srcPos.z)) / dirZ else: 1e30
+  var tCur = tEnter
+  for _ in 0 ..< (g.nx + g.ny + g.nz + 4):
+    if tCur >= tExit - 1e-12: break
+    let tNext = min(min(tMaxX, tMaxY), min(tMaxZ, tExit))
+    let ds = max(tNext - tCur, 0.0)
+    if ds > 0.0:
+      let cid = (iz * g.ny + iy) * g.nx + ix
+      if g.alphaV[cid] > T(0):
+        let d = evalCell(g.alphaV[cid], if g.r0Mean[cid] > T(0): g.r0Mean[cid] else: T(1e-4))
+        tauEff += ds / max(d.cPhase, 1.0)
+        tauAtt += max(d.alphaAtt, 0.0) * ds
+      else:
+        tauEff += ds / cL
+    tCur = tNext
+    if tMaxX <= tMaxY and tMaxX <= tMaxZ:
+      ix += stepX; tMaxX += tDeltaX; if ix < 0 or ix >= g.nx: break
+    elif tMaxY <= tMaxZ:
+      iy += stepY; tMaxY += tDeltaY; if iy < 0 or iy >= g.ny: break
+    else:
+      iz += stepZ; tMaxZ += tDeltaZ; if iz < 0 or iz >= g.nz: break
+  var zProbe = rhoL * cL
+  let px = float64(probePos.x); let py = float64(probePos.y); let pz = float64(probePos.z)
+  if px >= float64(g.bMin.x) and px <= float64(g.bMax.x) and
+     py >= float64(g.bMin.y) and py <= float64(g.bMax.y) and
+     pz >= float64(g.bMin.z) and pz <= float64(g.bMax.z):
+    let pix = clamp(int(floor((px - float64(g.bMin.x)) / dx)), 0, g.nx - 1)
+    let piy = clamp(int(floor((py - float64(g.bMin.y)) / dy)), 0, g.ny - 1)
+    let piz = clamp(int(floor((pz - float64(g.bMin.z)) / dz)), 0, g.nz - 1)
+    let pcid = (piz * g.ny + piy) * g.nx + pix
+    if g.alphaV[pcid] > T(0):
+      zProbe = evalCell(g.alphaV[pcid], if g.r0Mean[pcid] > T(0): g.r0Mean[pcid] else: T(1e-4)).zProbe
+  (tauEff, exp(-clamp(tauAtt, 0.0, 700.0)), zProbe)

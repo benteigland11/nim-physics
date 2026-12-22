@@ -4291,3 +4291,104 @@ proc stepPbfFluxLimitedUpwindThermophoresis*[T: SomeFloat](
     scratch.fvNext[i] = T(max(0.0, float64(fv[i]) + netVol / vi))
   for i in 0 ..< n:
     fv[i] = scratch.fvNext[i]
+
+# ==============================================================================
+# Slice 35 (v1.17.0): Bjerknes Lazy Morton-Permuted SoA & 2-Pass Wall Burn-Off
+# ==============================================================================
+
+type
+  PbfBjerknesSoa*[T: SomeFloat] = object
+    cavVdotMean*, cavSMeanPrev*: seq[T]
+    tmpVdot*, tmpSMean*: seq[T]
+
+  PbfWallBurnOffScratch* = object
+    wWsum*, wYO2*, wMO2Avail*, wDmReq*, fPhi*: seq[float64]
+
+proc ensurePbfBjerknesSoa*[T: SomeFloat](s: var PbfBjerknesSoa[T]; n: int) =
+  template growZero(a: var seq[T]) =
+    if a.len != n:
+      let old = a.len
+      a.setLen(n)
+      for i in old ..< n: a[i] = T(0)
+  growZero(s.cavVdotMean)
+  growZero(s.cavSMeanPrev)
+
+proc permutePbfBjerknesSoa*[T: SomeFloat](s: var PbfBjerknesSoa[T]; order: openArray[int]) =
+  let n = order.len
+  if s.cavVdotMean.len != n: return
+  template perm(a, tmp: var seq[T]) =
+    if tmp.len < n: tmp.setLen(n)
+    for i in 0 ..< n: tmp[i] = a[order[i]]
+    for i in 0 ..< n: a[i] = tmp[i]
+  perm(s.cavVdotMean, s.tmpVdot)
+  perm(s.cavSMeanPrev, s.tmpSMean)
+
+proc stepPbfTwoPassWallBurnOff*[T: SomeFloat](
+  fMass: openArray[T];
+  fYO2: var openArray[T];
+  fCo: var openArray[T];
+  fCo2: var openArray[T];
+  fCombHeatJ: var openArray[T];
+  sbOff, sbIdx: openArray[int32];
+  sbW: openArray[float64];
+  wFoulVol: var openArray[T];
+  wMDotRaw: openArray[float64];
+  wNuO2, wNuCo, wNuCo2, wDhOx: openArray[float64];
+  rhoCarbon, dt: float64;
+  scratch: var PbfWallBurnOffScratch;
+) =
+  ## Deterministic 2-pass i -> b wall soot burn-off with exact C/O/energy conservation
+  ## and unconditional O2 & soot positivity (zero steady-state allocations).
+  let nf = fMass.len
+  let ns = wFoulVol.len
+  if nf == 0 or ns == 0 or dt <= 0.0: return
+  template ensureLen(a: var seq[float64]; n: int) =
+    if a.len != n: a.setLen(n)
+  ensureLen(scratch.wWsum, ns)
+  ensureLen(scratch.wYO2, ns)
+  ensureLen(scratch.wMO2Avail, ns)
+  ensureLen(scratch.wDmReq, ns)
+  ensureLen(scratch.fPhi, nf)
+  for b in 0 ..< ns:
+    scratch.wWsum[b] = 0.0; scratch.wYO2[b] = 0.0; scratch.wMO2Avail[b] = 0.0
+  for i in 0 ..< nf:
+    let yO = max(float64(fYO2[i]), 0.0)
+    let mO = float64(fMass[i]) * yO
+    for e in int(sbOff[i]) ..< int(sbOff[i + 1]):
+      let b = int(sbIdx[e])
+      scratch.wWsum[b] += sbW[e]
+      scratch.wYO2[b] += sbW[e] * yO
+      scratch.wMO2Avail[b] += mO
+  let rhoC = max(rhoCarbon, 1.0)
+  for b in 0 ..< ns:
+    let vS = float64(wFoulVol[b])
+    if vS <= 0.0 or scratch.wWsum[b] <= 1e-30 or wMDotRaw[b] <= 0.0 or scratch.wMO2Avail[b] <= 1e-30:
+      scratch.wDmReq[b] = 0.0
+    else:
+      let x = (wNuO2[b] * wMDotRaw[b] / scratch.wMO2Avail[b]) * dt
+      let fac = if x < 1e-6: 1.0 - 0.5 * x else: (if x > 700.0: 1.0 / x else: (1.0 - exp(-x)) / x)
+      scratch.wDmReq[b] = min(rhoC * vS, max(wMDotRaw[b] * dt * fac, 0.0))
+  for i in 0 ..< nf:
+    var drawO2 = 0.0
+    for e in int(sbOff[i]) ..< int(sbOff[i + 1]):
+      let b = int(sbIdx[e])
+      if scratch.wWsum[b] > 1e-30 and scratch.wDmReq[b] > 0.0:
+        drawO2 += (sbW[e] / scratch.wWsum[b]) * scratch.wDmReq[b] * wNuO2[b]
+    let mO2I = float64(fMass[i]) * max(float64(fYO2[i]), 0.0)
+    scratch.fPhi[i] = if drawO2 > mO2I and drawO2 > 1e-30: mO2I / drawO2 else: 1.0
+  let invRhoC = 1.0 / rhoC
+  for i in 0 ..< nf:
+    let phiI = scratch.fPhi[i]
+    let invM = 1.0 / max(float64(fMass[i]), 1e-30)
+    var dO2 = 0.0; var dCo = 0.0; var dCo2 = 0.0; var qJ = 0.0
+    for e in int(sbOff[i]) ..< int(sbOff[i + 1]):
+      let b = int(sbIdx[e])
+      if scratch.wWsum[b] > 1e-30 and scratch.wDmReq[b] > 0.0:
+        let dmC = (sbW[e] / scratch.wWsum[b]) * scratch.wDmReq[b] * phiI
+        dO2 += dmC * wNuO2[b]; dCo += dmC * wNuCo[b]; dCo2 += dmC * wNuCo2[b]; qJ += dmC * wDhOx[b]
+        wFoulVol[b] = T(max(0.0, float64(wFoulVol[b]) - dmC * invRhoC))
+    if dO2 > 0.0 or qJ > 0.0:
+      fYO2[i] = T(max(0.0, float64(fYO2[i]) - dO2 * invM))
+      fCo[i] = T(float64(fCo[i]) + dCo * invM)
+      fCo2[i] = T(float64(fCo2[i]) + dCo2 * invM)
+      fCombHeatJ[i] = T(float64(fCombHeatJ[i]) + qJ)

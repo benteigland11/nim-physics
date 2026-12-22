@@ -166,3 +166,46 @@ func resetAcousticProbe*[T: SomeFloat](
   pr.baseBin = newBaseBin
   pr.totalDeposited = 0'i64
   pr.overflowCount = 0'i64
+
+func depositAttenuatedMonopoleEvent*[T: SomeFloat](
+  pr: var AcousticProbe3D[T];
+  srcPos: AcousticVec3[T];
+  tEmit, tauEff, ampTrans, zProbe: float64;
+  acImpulseSigned, eAcoustic, sPeakPos: float64;
+) {.inline.} =
+  ## v1.1.0: Dispersive/attenuated retarded-time monopole deposition along an
+  ## inhomogeneous bubble-cloud path with effective delay tauEff [s], amplitude
+  ## transmission ampTrans in [0, 1], and local probe acoustic impedance zProbe [Pa*s/m].
+  let dx = float64(pr.pos.x) - float64(srcPos.x)
+  let dy = float64(pr.pos.y) - float64(srcPos.y)
+  let dz = float64(pr.pos.z) - float64(srcPos.z)
+  let r = max(sqrt(dx * dx + dy * dy + dz * dz), pr.rMin)
+  let tArr = tEmit + max(tauEff, 0.0)
+  let binF = tArr / pr.dtBin
+  let k0 = int64(floor(binF))
+  let alpha = binF - float64(k0)
+  let w0 = 1.0 - alpha
+  let w1 = alpha
+  let cap = int64(pr.mask + 1)
+  if k0 < pr.baseBin or (k0 + 1 - pr.baseBin) >= cap:
+    inc pr.overflowCount
+    return
+  let tr = clamp(ampTrans, 0.0, 1.0)
+  let idx0 = int(k0 and int64(pr.mask))
+  let idx1 = int((k0 + 1) and int64(pr.mask))
+  let dp = (tr * acImpulseSigned) / (r * pr.dtBin)
+  pr.pWave[idx0] += w0 * dp
+  pr.pWave[idx1] += w1 * dp
+  let dSel =
+    if eAcoustic > 0.0 and zProbe > 0.0:
+      (zProbe / (4.0 * PI * r * r)) * tr * tr * eAcoustic
+    else:
+      0.0
+  pr.eSel[idx0] += w0 * dSel
+  pr.eSel[idx1] += w1 * dSel
+  let pPk = (tr * sPeakPos) / r
+  if pPk > pr.pPeak[idx0]:
+    pr.pPeak[idx0] = pPk
+  if alpha > 0.0 and pPk > pr.pPeak[idx1]:
+    pr.pPeak[idx1] = pPk
+  inc pr.totalDeposited

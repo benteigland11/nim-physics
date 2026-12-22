@@ -4321,3 +4321,407 @@ func evalFouledEmissivity*(epsClean, epsSoot, kappaFoul, deltaS: float64): float
     return clamp(epsClean, 0.0, 1.0)
   let beta = exp(-kappaFoul * deltaS)
   clamp(epsSoot + (epsClean - epsSoot) * beta, 0.0, 1.0)
+
+# ============================================================================
+# Slice 35 Part A: Coupled Soot-Fouling Thermal Resistance & Wall Burn-Off
+# ============================================================================
+
+type
+  SootConductivityKind* = enum
+    sfkConstant
+    sfkPorousEffective
+
+  SootFoulingThermalDef*[T: SomeFloat] = object
+    enabled*: bool
+    kind*: SootConductivityKind
+    kConst*: T          ## Constant deposit conductivity [W/(m*K)] (ORNL Lance 2009: 0.041)
+    porosity*: T        ## Cake void fraction phi_s in [0, 0.999) (default 0.96)
+    kSolidCarbon*: T    ## Dense carbon skeleton conductivity [W/(m*K)] (default 1.6)
+    kGasRef*: T         ## Reference gas conductivity at tRef [W/(m*K)] (default 0.0263)
+    tRef*: T            ## Reference gas temperature [K] (default 300.0)
+    fBridge*: T         ## Solid-skeleton percolation bridge factor (default 0.175)
+    betaPore*: T        ## Rosseland pore extinction coeff [1/m] (default 1e5)
+
+  WallSootOxidationMode* = enum
+    wsoNagleStricklandConstable
+    wsoArrhenius
+
+  WallSootOxidationDef*[T: SomeFloat] = object
+    enabled*: bool
+    mode*: WallSootOxidationMode
+    rhoCarbon*: T       ## Solid carbon density [kg/m^3] (default 1800.0)
+    aOx*: T             ## Arrhenius pre-exponential [kg_C/(m^2*s*atm^nO2)]
+    taOx*: T            ## Arrhenius activation temp E_a/R [K] (default 18040.9 -> 150 kJ/mol)
+    nO2*: T             ## O2 reaction order (default 1.0)
+    kMassTransfer*: T   ## External O2 mass-transfer coeff k_m [m/s] (default 0.05)
+    pGasPa*: T          ## Operating gas pressure [Pa] (default 101325.0)
+    molMassGas*: T      ## Mean bulk gas molar mass [kg/mol] (default 0.02897)
+
+  SootOxBranching* = object
+    fCo*, fCo2*: float64
+    nuO2*, nuCo*, nuCo2*: float64
+    dhOx*: float64
+
+func defaultSootFoulingThermal*[T: SomeFloat](enabled = false): SootFoulingThermalDef[T] {.inline.} =
+  SootFoulingThermalDef[T](
+    enabled: enabled,
+    kind: sfkConstant,
+    kConst: T(0.041),
+    porosity: T(0.96),
+    kSolidCarbon: T(1.6),
+    kGasRef: T(0.0263),
+    tRef: T(300.0),
+    fBridge: T(0.175),
+    betaPore: T(1.0e5),
+  )
+
+func defaultWallSootOxidation*[T: SomeFloat](enabled = false): WallSootOxidationDef[T] {.inline.} =
+  WallSootOxidationDef[T](
+    enabled: enabled,
+    mode: wsoNagleStricklandConstable,
+    rhoCarbon: T(1800.0),
+    aOx: T(1.2e3),
+    taOx: T(18040.9),
+    nO2: T(1.0),
+    kMassTransfer: T(0.05),
+    pGasPa: T(101325.0),
+    molMassGas: T(0.02897),
+  )
+
+func evalOneMinusExpNegOverX*(x: float64): float64 {.inline.} =
+  ## Cancellation-free (1 - exp(-x)) / x for exponential-Euler burn-off integration.
+  if x <= 0.0: return 1.0
+  if x < 1e-6:
+    return 1.0 - 0.5 * x + (x * x) / 6.0 - (x * x * x) / 24.0
+  if x > 700.0:
+    return 1.0 / x
+  (1.0 - exp(-x)) / x
+
+func evalSootDepositConductivity*[T: SomeFloat](
+  cfg: SootFoulingThermalDef[T]; tCakeK: T
+): T {.inline.} =
+  if cfg.kind == sfkConstant:
+    return max(cfg.kConst, T(1e-6))
+  let tK = max(float64(tCakeK), 50.0)
+  let phi = clamp(float64(cfg.porosity), 0.0, 0.999)
+  let solidFrac = 1.0 - phi
+  let tRef = max(float64(cfg.tRef), 1.0)
+  let kg = max(float64(cfg.kGasRef), 1e-6) * pow(tK / tRef, 0.81)
+  let kc = max(float64(cfg.kSolidCarbon), 1e-6)
+  let num = kc + 2.0 * kg + 2.0 * solidFrac * (kc - kg)
+  let den = max(kc + 2.0 * kg - solidFrac * (kc - kg), 1e-12)
+  let kMe = kg * (num / den)
+  let kBridge = max(float64(cfg.fBridge), 0.0) * solidFrac * kc
+  let betaP = max(float64(cfg.betaPore), 1.0)
+  let kRad = (16.0 * StefanBoltzmannSigma * tK * tK * tK) / (3.0 * betaP)
+  T(max(kMe + kBridge + kRad, 1e-6))
+
+func evalCakeThicknessFromSolidVol*[T: SomeFloat](
+  solidVol, patchArea, porosity: T
+): T {.inline.} =
+  if solidVol <= T(0) or patchArea <= T(0):
+    return T(0)
+  let solidFrac = max(1.0 - clamp(float64(porosity), 0.0, 0.999), 1e-3)
+  T(float64(solidVol) / (solidFrac * max(float64(patchArea), 1e-18)))
+
+func evalFouledRobinWallConductance*[T: SomeFloat](
+  gClean, aEff, rFoulAreal: T
+): T {.inline.} =
+  ## Cancellation-free series resistance: G_eff = (G_clean * A_eff) / (A_eff + G_clean * R''_foul).
+  ## Bit-exact G_clean when rFoulAreal <= 0. Preserves 0 <= G_eff <= G_clean (SPD M-matrix).
+  if rFoulAreal <= T(0) or gClean <= T(0) or aEff <= T(0):
+    return gClean
+  let gC = float64(gClean)
+  let aE = float64(aEff)
+  let rF = float64(rFoulAreal)
+  let den = aE + gC * rF
+  if den <= 1e-30: return gClean
+  T((gC * aE) / den)
+
+func evalFouledWallSurfaceTemp*[T: SomeFloat](
+  tWall, tGas, gEff, aEff, rFoulAreal: T
+): T {.inline.} =
+  if rFoulAreal <= T(0) or gEff <= T(0) or aEff <= T(0):
+    return tWall
+  let frac = clamp((float64(gEff) / float64(aEff)) * float64(rFoulAreal), 0.0, 1.0)
+  T(float64(tWall) + frac * (float64(tGas) - float64(tWall)))
+
+func evalArthurCoCo2Branching*(tSurfK: float64): SootOxBranching {.inline.} =
+  const
+    RCalMolK = 1.98720425864083
+    MolMassC = 12.011e-3
+    MolMassO2Kg = 31.9988e-3
+    MolMassCOKg = 28.0104e-3
+    MolMassCO2Kg = 44.0098e-3
+    DhCtoCO = 9.20198e6
+    DhCtoCO2 = 32.76238e6
+  let tK = max(tSurfK, 200.0)
+  let arg = clamp(-12400.0 / (RCalMolK * tK), -700.0, 700.0)
+  let psi = pow(10.0, 3.4) * exp(arg)
+  let fCo = psi / (1.0 + psi)
+  let fCo2 = 1.0 - fCo
+  let nuO2 = (1.0 - 0.5 * fCo) * (MolMassO2Kg / MolMassC)
+  let nuCo = fCo * (MolMassCOKg / MolMassC)
+  let nuCo2 = fCo2 * (MolMassCO2Kg / MolMassC)
+  let dhOx = fCo * DhCtoCO + fCo2 * DhCtoCO2
+  SootOxBranching(fCo: fCo, fCo2: fCo2, nuO2: nuO2, nuCo: nuCo, nuCo2: nuCo2, dhOx: dhOx)
+
+func evalWallSootOxidationRate*[T: SomeFloat](
+  cfg: WallSootOxidationDef[T];
+  tSurfK, yO2, rhoGas: T;
+  branching: SootOxBranching;
+): T {.inline.} =
+  const
+    RCalMolK = 1.98720425864083
+    MolMassC = 12.011e-3
+    MolMassO2Kg = 31.9988e-3
+    AtmPa = 101325.0
+  if not cfg.enabled or yO2 <= T(0) or rhoGas <= T(0):
+    return T(0)
+  let tK = max(float64(tSurfK), 200.0)
+  let yO = clamp(float64(yO2), 0.0, 1.0)
+  let mGas = max(float64(cfg.molMassGas), 1e-4)
+  let xO2 = clamp(yO * (mGas / MolMassO2Kg), 0.0, 1.0)
+  let pO2Atm = max(xO2 * (float64(cfg.pGasPa) / AtmPa), 0.0)
+  if pO2Atm <= 0.0:
+    return T(0)
+  var mDotKin = 0.0
+  if cfg.mode == wsoNagleStricklandConstable:
+    let kA = 20.0 * exp(clamp(-30000.0 / (RCalMolK * tK), -700.0, 700.0))
+    let kB = 4.46e-3 * exp(clamp(-15200.0 / (RCalMolK * tK), -700.0, 700.0))
+    let kT = 1.51e5 * exp(clamp(-97000.0 / (RCalMolK * tK), -700.0, 700.0))
+    let kZ = 21.3 * exp(clamp(4100.0 / (RCalMolK * tK), -700.0, 700.0))
+    let denomXa = kB * pO2Atm + kT
+    let xA = if denomXa > 1e-300: (kB * pO2Atm) / denomXa else: 0.0
+    let molRateCm2 = (kA * pO2Atm / (1.0 + kZ * pO2Atm)) * xA + kB * pO2Atm * (1.0 - xA)
+    mDotKin = 1.0e4 * MolMassC * molRateCm2
+  else:
+    let nExp = max(float64(cfg.nO2), 0.0)
+    let arg = clamp(-float64(cfg.taOx) / tK, -700.0, 700.0)
+    mDotKin = max(float64(cfg.aOx), 0.0) * pow(pO2Atm, nExp) * exp(arg)
+  if mDotKin <= 0.0:
+    return T(0)
+  let km = max(float64(cfg.kMassTransfer), 0.0)
+  if km <= 0.0:
+    return T(mDotKin)
+  let mDotDiff = (km * float64(rhoGas) * yO) / max(branching.nuO2, 1e-12)
+  if mDotDiff <= 0.0:
+    return T(0)
+  T((mDotKin * mDotDiff) / (mDotKin + mDotDiff))
+
+# ============================================================================
+# Slice 35 Part B: Bubble-Cloud Acoustic Dispersion & Secondary Bjerknes
+# ============================================================================
+
+type
+  BubbleCloudAcousticsDef*[T: SomeFloat] = object
+    enabled*: bool
+    rhoL*: T            ## Liquid density [kg/m^3] (default 998.2)
+    cL*: T              ## Pure-liquid sound speed [m/s] (default 1482.0)
+    muL*: T             ## Liquid dynamic viscosity [Pa*s] (default 1.002e-3)
+    sigma*: T           ## Surface tension [N/m] (default 0.0728)
+    pAmbient*: T        ## Ambient pressure [Pa] (default 101325.0)
+    pVapor*: T          ## Vapor pressure [Pa] (default 2338.0)
+    rhoGas*: T          ## Gas density [kg/m^3] (default 1.2)
+    gammaGas*: T        ## Gas specific heat ratio (default 1.4)
+    diffThermalG*: T    ## Gas thermal diffusivity D_g [m^2/s] (default 2.1e-5)
+    fCenterHz*: T       ## Carrier acoustic frequency [Hz] (0 -> Wood's law limit; default 20000.0)
+    alphaMax*: T        ## Max void fraction clamp (default 0.5)
+
+  BubbleDispersionResult*[T: SomeFloat] = object
+    cPhase*: T          ## Phase speed c_ph [m/s]
+    alphaAtt*: T        ## Amplitude attenuation coeff [Np/m] (>= 0)
+    omega0*: T          ## Bubble natural angular frequency [rad/s]
+    bTotal*: T          ## Total linear damping rate [1/s]
+    kappaEff*: T        ## Effective polytropic exponent [1..gamma]
+    zProbe*: T          ## Local acoustic impedance rho_m * c_ph [Pa*s/m]
+
+  BjerknesDef*[T: SomeFloat] = object
+    enabled*: bool
+    radialCoupling*: bool
+    rhoL*: T            ## Liquid density [kg/m^3] (default 998.2)
+    cSoft*: T           ## Softening factor multiplying (R_i + R_j) (default 1.5)
+    dMin*: T            ## Absolute softening floor [m] (default 1e-4)
+    betaRadMax*: T      ## Max fractional radial pressure perturbation (default 0.5)
+    rCutoff*: T         ## Max interaction distance [m] (default 0.05)
+
+func defaultBubbleCloudWater*[T: SomeFloat](enabled = false): BubbleCloudAcousticsDef[T] {.inline.} =
+  BubbleCloudAcousticsDef[T](
+    enabled: enabled,
+    rhoL: T(998.2),
+    cL: T(1482.0),
+    muL: T(1.002e-3),
+    sigma: T(0.0728),
+    pAmbient: T(101325.0),
+    pVapor: T(2338.0),
+    rhoGas: T(1.2),
+    gammaGas: T(1.4),
+    diffThermalG: T(2.1e-5),
+    fCenterHz: T(20000.0),
+    alphaMax: T(0.5),
+  )
+
+func defaultBjerknesWater*[T: SomeFloat](enabled = false): BjerknesDef[T] {.inline.} =
+  BjerknesDef[T](
+    enabled: enabled,
+    radialCoupling: true,
+    rhoL: T(998.2),
+    cSoft: T(1.5),
+    dMin: T(1e-4),
+    betaRadMax: T(0.5),
+    rCutoff: T(0.05),
+  )
+
+func evalProsperettiPhi*(
+  omega, r0, gammaGas, diffThermalG: float64
+): tuple[phiRe, phiImOverOmega: float64] {.inline.} =
+  ## 3-regime overflow- & cancellation-free Prosperetti (1977, Eq. 25) complex polytropic index.
+  ## Returns Re(Phi) and Im(Phi)/omega (finite at omega -> 0 with zero 0/0 division).
+  let g = max(gammaGas, 1.0)
+  let dg = max(diffThermalG, 1e-12)
+  let r0Sq = max(r0 * r0, 1e-24)
+  let w = max(omega, 0.0)
+  let s = w * r0Sq / dg
+  if s < 0.05:
+    let s2 = s * s
+    let s3 = s2 * s
+    let denRe = 1.0 - (g - 1.0) * (-1.0 + (2.0 / 315.0) * s2)
+    let denIm = -(g - 1.0) * (s / 15.0 - s3 / 1575.0)
+    let den2 = denRe * denRe + denIm * denIm
+    let phiRe = (3.0 * g * denRe) / den2
+    let phiImOverW = (3.0 * g * (g - 1.0) * (1.0 / 15.0 - s2 / 1575.0) / den2) * (r0Sq / dg)
+    return (phiRe, max(phiImOverW, 0.0))
+  let a = sqrt(0.5 * s)
+  var cothRe, cothIm: float64
+  if a > 20.0:
+    cothRe = 1.0
+    cothIm = 0.0
+  else:
+    let e = exp(-2.0 * a)
+    let c2 = cos(2.0 * a)
+    let s2 = sin(2.0 * a)
+    let numRe = 1.0 + e * c2
+    let numIm = -e * s2
+    let dRe = 1.0 - e * c2
+    let dIm = e * s2
+    if abs(dRe) >= abs(dIm):
+      let r = dIm / dRe
+      let den = dRe + dIm * r
+      cothRe = (numRe + numIm * r) / den
+      cothIm = (numIm - numRe * r) / den
+    else:
+      let r = dRe / dIm
+      let den = dIm + dRe * r
+      cothRe = (numRe * r + numIm) / den
+      cothIm = (numIm * r - numRe) / den
+  let zcRe = a * (cothRe - cothIm) - 1.0
+  let zcIm = a * (cothRe + cothIm)
+  let coef = 3.0 * (g - 1.0) / s
+  let denRe = 1.0 + coef * zcIm
+  let denIm = -coef * zcRe
+  let den2 = denRe * denRe + denIm * denIm
+  let phiRe = (3.0 * g * denRe) / den2
+  let phiIm = (-3.0 * g * denIm) / den2
+  (phiRe, max(phiIm / w, 0.0))
+
+func evalBubbleCloudDispersion*[T: SomeFloat](
+  cfg: BubbleCloudAcousticsDef[T]; alphaV, r0, omega: T
+): BubbleDispersionResult[T] {.inline.} =
+  let rhoL = max(float64(cfg.rhoL), 1.0)
+  let cL = max(float64(cfg.cL), 1.0)
+  let aV = clamp(float64(alphaV), 0.0, clamp(float64(cfg.alphaMax), 0.0, 0.9))
+  let rB = max(float64(r0), 1e-7)
+  let w = max(float64(omega), 0.0)
+  let pG0 = max(float64(cfg.pAmbient) + 2.0 * float64(cfg.sigma) / rB - float64(cfg.pVapor), 1.0)
+  let (phiRe, phiImOverW) = evalProsperettiPhi(w, rB, float64(cfg.gammaGas), float64(cfg.diffThermalG))
+  let kappaEff = clamp(phiRe / 3.0, 1.0, max(float64(cfg.gammaGas), 1.0))
+  let kGEff = max(kappaEff * pG0 - (2.0 * float64(cfg.sigma)) / (3.0 * rB), 1.0)
+  let w0Sq = (3.0 * kGEff) / (rhoL * rB * rB)
+  let w0 = sqrt(max(w0Sq, 0.0))
+  let bVis = (2.0 * float64(cfg.muL)) / (rhoL * rB * rB)
+  let bTh = (pG0 / (2.0 * rhoL * rB * rB)) * phiImOverW
+  let wrOverC = (w * rB) / cL
+  let bAc = (w * w * rB) / (2.0 * cL * (1.0 + wrOverC * wrOverC))
+  let bTot = max(bVis + bTh + bAc, 0.0)
+  if aV <= 0.0:
+    return BubbleDispersionResult[T](
+      cPhase: T(cL), alphaAtt: T(0), omega0: T(w0), bTotal: T(bTot),
+      kappaEff: T(kappaEff), zProbe: T(rhoL * cL)
+    )
+  let rhoM = (1.0 - aV) * rhoL + aV * max(float64(cfg.rhoGas), 0.0)
+  let rhoRatio = rhoM / rhoL
+  let dRe = w0Sq - w * w
+  let dIm = -2.0 * bTot * w
+  let d2 = max(dRe * dRe + dIm * dIm, 1e-30)
+  let numBub = (3.0 * aV * cL * cL) / (rB * rB)
+  let x = rhoRatio * ((1.0 - aV) + numBub * (dRe / d2))
+  let y = max(rhoRatio * numBub * (-dIm / d2), 0.0)
+  let rMag = hypot(x, y)
+  var u, v: float64
+  if x >= 0.0:
+    u = sqrt(0.5 * (rMag + x))
+    v = if u > 1e-30: y / (2.0 * u) else: 0.0
+  else:
+    v = sqrt(0.5 * (rMag - x))
+    u = if v > 1e-30: y / (2.0 * v) else: 0.0
+  let cPh = if u > 1e-30: cL / u else: cL * 1e6
+  let alphaAtt = max((w / cL) * v, 0.0)
+  BubbleDispersionResult[T](
+    cPhase: T(cPh), alphaAtt: T(alphaAtt), omega0: T(w0), bTotal: T(bTot),
+    kappaEff: T(kappaEff), zProbe: T(rhoM * cPh)
+  )
+
+func evalSecondaryBjerknesTransientPair*[T: SomeFloat](
+  cfg: BjerknesDef[T];
+  posI, posJ: Vec3[T];
+  rI, rJ, vDotI, vDotJ: T;
+): Vec3[T] {.inline.} =
+  let dx = float64(posJ.x) - float64(posI.x)
+  let dy = float64(posJ.y) - float64(posI.y)
+  let dz = float64(posJ.z) - float64(posI.z)
+  let d2 = dx * dx + dy * dy + dz * dz
+  if d2 <= 1e-30:
+    return vec3(T(0), T(0), T(0))
+  let d = sqrt(d2)
+  if cfg.rCutoff > T(0) and d > float64(cfg.rCutoff):
+    return vec3(T(0), T(0), T(0))
+  let soft = max(float64(cfg.cSoft) * (float64(rI) + float64(rJ)), float64(cfg.dMin))
+  let dEff2 = d2 + soft * soft
+  let fMag = (float64(cfg.rhoL) / (4.0 * PI * dEff2)) * float64(vDotI) * float64(vDotJ)
+  let invD = 1.0 / d
+  vec3(T(fMag * dx * invD), T(fMag * dy * invD), T(fMag * dz * invD))
+
+func evalSecondaryBjerknesHarmonicPair*[T: SomeFloat](
+  cloudCfg: BubbleCloudAcousticsDef[T];
+  bjCfg: BjerknesDef[T];
+  posI, posJ: Vec3[T];
+  r0I, r0J, pDriveAmp, omegaDrive: T;
+): Vec3[T] {.inline.} =
+  let dx = float64(posJ.x) - float64(posI.x)
+  let dy = float64(posJ.y) - float64(posI.y)
+  let dz = float64(posJ.z) - float64(posI.z)
+  let d2 = dx * dx + dy * dy + dz * dz
+  if d2 <= 1e-30:
+    return vec3(T(0), T(0), T(0))
+  let d = sqrt(d2)
+  let dispI = evalBubbleCloudDispersion(cloudCfg, T(0), r0I, omegaDrive)
+  let dispJ = evalBubbleCloudDispersion(cloudCfg, T(0), r0J, omegaDrive)
+  let w = float64(omegaDrive)
+  let rhoL = max(float64(bjCfg.rhoL), 1.0)
+  let pA = float64(pDriveAmp)
+  let aI = float64(dispI.omega0) * float64(dispI.omega0) - w * w
+  let bI = -2.0 * float64(dispI.bTotal) * w
+  let dI2 = max(aI * aI + bI * bI, 1e-30)
+  let aJ = float64(dispJ.omega0) * float64(dispJ.omega0) - w * w
+  let bJ = -2.0 * float64(dispJ.bTotal) * w
+  let dJ2 = max(aJ * aJ + bJ * bJ, 1e-30)
+  let cI = (-4.0 * PI * float64(r0I) * pA) / rhoL
+  let cJ = (-4.0 * PI * float64(r0J) * pA) / rhoL
+  let vIRe = cI * (aI / dI2); let vIIm = cI * (-bI / dI2)
+  let vJRe = cJ * (aJ / dJ2); let vJIm = cJ * (-bJ / dJ2)
+  let reProd = vIRe * vJRe + vIIm * vJIm
+  let soft = max(float64(bjCfg.cSoft) * (float64(r0I) + float64(r0J)), float64(bjCfg.dMin))
+  let dEff2 = d2 + soft * soft
+  let fMag = (rhoL * w * w / (8.0 * PI * dEff2)) * reProd
+  let invD = 1.0 / d
+  vec3(T(fMag * dx * invD), T(fMag * dy * invD), T(fMag * dz * invD))

@@ -71,3 +71,20 @@ suite "AcousticProbe3D":
 
   test "float32 retarded-time 1/r, coherence, telescoping, overflow":
     runProbeChecks[float32](1e-5)
+
+  test "v1.1.0 attenuated monopole deposition matches clean limit & scales SEL by T^2":
+    let cSound = 1482.0
+    let rhoL = 998.2
+    let zClean = rhoL * cSound
+    var pClean = initAcousticProbe3D(acousticVec3(1.0, 0.0, 0.0), 1e-5, 1024)
+    var pAtt0 = initAcousticProbe3D(acousticVec3(1.0, 0.0, 0.0), 1e-5, 1024)
+    var pAttHalf = initAcousticProbe3D(acousticVec3(1.0, 0.0, 0.0), 1e-5, 1024)
+    let src = acousticVec3(0.0, 0.0, 0.0)
+    depositMonopoleEvent(pClean, src, 0.001, cSound, rhoL, 0.05, 1e-3, 500.0)
+    depositAttenuatedMonopoleEvent(pAtt0, src, 0.001, 1.0 / cSound, 1.0, zClean, 0.05, 1e-3, 500.0)
+    depositAttenuatedMonopoleEvent(pAttHalf, src, 0.001, 1.0 / cSound, 0.5, zClean, 0.05, 1e-3, 500.0)
+    let mC = computeProbeMetrics(pClean, 1024)
+    let m0 = computeProbeMetrics(pAtt0, 1024)
+    let mH = computeProbeMetrics(pAttHalf, 1024)
+    check abs(mC.selDb - m0.selDb) < 1e-12
+    check abs((mH.selDb - m0.selDb) - 20.0 * log10(0.5)) < 1e-12

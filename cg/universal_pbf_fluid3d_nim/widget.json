@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-pbf-fluid3d-nim",
     "name": "Pbf Fluid3D",
-    "version": "1.16.0",
+    "version": "1.17.0",
     "domain": "universal",
     "tags": [
       "fluid",
@@ -12,7 +12,7 @@
       "3d-simulation"
     ]
   },
-  "description": "Pure-Nim, zero-dependency generic 3D XPBD Position-Based Fluids (PBF) solver over float32/float64: Wendland C2/Cubic Spline/Poly6-Spiky kernels, Morton Z-order sort, ContigSlab+SIMD4 neighbor search, Akinci boundaries, multiphase volume fractions, Boussinesq/non-Boussinesq thermal buoyancy, Conservative CSS Marangoni & liquid-liquid Hu-Adams interfacial CSS, free-surface thermal BCs, Darcy-Brinkman arrest, multi-physics CFL, TL-CSS wetting, heterogeneous Robin/Neumann thermal walls, lockstep static-boundary Morton sorting, and anisotropic SPD Knupp-Lage Darcy-Forchheimer arrest. Adds conservative P1/Rosseland T^4 participating-media fluid-fluid radiative diffusion pair conductance and Symmetric Max-Tangent Majorant kernels (v1.11.0). Adds void-fraction vapor-plume buoyancy, semi-implicit Harmathy/Schiller-Naumann drag, symmetric Ranz-Marshall condensation conductance, and Levermore-Pomraning flux-limited P1 weights (v1.12.0). Adds unconditionally bounded exponential-Euler soot formation/oxidation kinetics and 1-step exothermic combustion heat release (v1.14.0). Adds lazy per-particle cavitation acoustic telemetry SoA (acImpulseSigned, eAcoustic, sPeak, tPeakRel) with zero-alloc Morton Z-order permutation (v1.15.0). Adds Slice 34 lazy Morton-permuted 2-step combustion species SoA and deterministic 2-pass flux-limited upwind soot thermophoresis.",
+  "description": "Pure-Nim, zero-dependency generic 3D XPBD Position-Based Fluids (PBF) solver over float32/float64: Wendland C2/Cubic Spline/Poly6-Spiky kernels, Morton Z-order sort, ContigSlab+SIMD4 neighbor search, Akinci boundaries, multiphase volume fractions, Boussinesq/non-Boussinesq thermal buoyancy, Conservative CSS Marangoni & liquid-liquid Hu-Adams interfacial CSS, free-surface thermal BCs, Darcy-Brinkman arrest, multi-physics CFL, TL-CSS wetting, heterogeneous Robin/Neumann thermal walls, lockstep static-boundary Morton sorting, and anisotropic SPD Knupp-Lage Darcy-Forchheimer arrest. Adds conservative P1/Rosseland T^4 participating-media fluid-fluid radiative diffusion pair conductance and Symmetric Max-Tangent Majorant kernels (v1.11.0). Adds void-fraction vapor-plume buoyancy, semi-implicit Harmathy/Schiller-Naumann drag, symmetric Ranz-Marshall condensation conductance, and Levermore-Pomraning flux-limited P1 weights (v1.12.0). Adds unconditionally bounded exponential-Euler soot formation/oxidation kinetics and 1-step exothermic combustion heat release (v1.14.0). Adds lazy per-particle cavitation acoustic telemetry SoA (acImpulseSigned, eAcoustic, sPeak, tPeakRel) with zero-alloc Morton Z-order permutation (v1.15.0). Adds Slice 34 lazy Morton-permuted 2-step combustion species SoA and deterministic 2-pass flux-limited upwind soot thermophoresis. Adds Slice 35 Morton-permuted Secondary Bjerknes SoA (cavVdotMean, cavSMeanPrev) and deterministic 2-pass wall soot burn-off over i->b neighbors (v1.17.0).",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -20,7 +20,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-22T12:05:53.852649+00:00",
+    "validated_at": "2026-12-22T15:50:29.540561+00:00",
     "runtime": "nim 2.4.4"
   }
 }
