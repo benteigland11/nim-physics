@@ -1766,3 +1766,32 @@ proc distributeFcCentralCavitationImpulse*[T: SomeFloat](
         outBoundaryImps[k] = jv
         outFluidImp = FcVec3[T](x: outFluidImp.x - jv.x, y: outFluidImp.y - jv.y, z: outFluidImp.z - jv.z)
   jTot
+
+
+# ==============================================================================
+# v1.15.0: Slice 32 Dual-Channel Soot/Cloud Dirty Gating & SPD Combustion Dual-Commit
+# ==============================================================================
+
+func checkFcDualChannelMediaDirty*[T: SomeFloat](
+  kContNew, kContPrev, sigTrNew, sigTrPrev: openArray[T];
+  dirtyEps: T;
+  prevValid: bool;
+): bool {.inline.} =
+  ## Dual-channel dirty gate for soot + particle-cloud voxel rasterization:
+  ## returns true on first rasterization or when max |dKappaCont| > dirtyEps or max |dSigmaScat| > dirtyEps.
+  if not prevValid: return true
+  let n = min(min(kContNew.len, kContPrev.len), min(sigTrNew.len, sigTrPrev.len))
+  for c in 0 ..< n:
+    if abs(kContNew[c] - kContPrev[c]) > dirtyEps or abs(sigTrNew[c] - sigTrPrev[c]) > dirtyEps:
+      return true
+  false
+
+func commitFcCombustionHeatDual*[T: SomeFloat](
+  bPicard: var T; qOutCommit: var T; combHeatJ: T
+) {.inline.} =
+  ## SPD-safe dual-commit of exothermic combustion heat Q_comb [J]:
+  ## adds +Q_comb to Picard RHS bAcc and subtracts -Q_comb from post-Picard qOut,
+  ## preserving matrix SPD and exact First-Law enthalpy conservation.
+  if combHeatJ > T(0):
+    bPicard += combHeatJ
+    qOutCommit -= combHeatJ

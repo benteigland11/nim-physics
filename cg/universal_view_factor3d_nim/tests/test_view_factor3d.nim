@@ -107,6 +107,27 @@ proc runSuite[T: SomeFloat]() =
     let r = reflectSpecularDir(vfVec3(T(0), T(0), T(-1)), vfVec3(T(0), T(0), T(1)))
     check abs(float64(r.z) - 1.0) < 1e-6
 
+
+  test "v1.3.0: Rough-specular GGX/Beckmann Heitz micro-walk & band-0-inclusive continuum DDA":
+    check abs(erf(erfinvApprox(0.75)) - 0.75) < 1e-14
+    check smithLambdaBeckmann(0.25, 0.6) >= 0.0 and smithLambdaGgx(0.25, 0.6) >= 0.0
+    var rng = 0x123456789abcdef0'u64
+    let wo = vfVec3(0.5, 0.0, 0.8660254037844386)
+    let rG = sampleHeitzMicroWalkLocal(wo, 0.6, mnkGgx, rng)
+    let rB = sampleHeitzMicroWalkLocal(wo, 0.6, mnkBeckmann, rng)
+    check rG.wiLocal.z > 0.0 and rB.wiLocal.z > 0.0
+    var g = initVoxelMediaGrid[T](2, 2, 2, 1, vfVec3(T(0), T(0), T(0)), vfVec3(T(1), T(1), T(1)))
+    g.kappaCont = newSeq[T](8)
+    for k in 0 ..< 8: g.kappaCont[k] = T(0.8)
+    var kB: array[VfMaxWsggBands, float64]
+    kB[0] = 0.0; kB[1] = 0.45
+    var bT: array[VfMaxWsggBands, float64]
+    var bZ: array[VfMaxWsggBands, array[VfMaxParticipatingZones, float64]]
+    var bS: array[VfMaxWsggBands, float64]
+    bT[0] = 1.0; bT[1] = 1.0
+    ddaAccumulateRayMultiBandScatter(g, vfVec3(T(0.5), T(0.5), T(0.01)), vfVec3(T(0), T(0), T(1)), T(0.98), kB, 1, bT, bZ, bS)
+    check abs(bZ[0][0] - (1.0 - exp(-0.8 * 0.98))) < (when T is float32: 1e-5 else: 1e-11)
+
 suite "ViewFactor3D float64":
   runSuite[float64]()
 

@@ -462,3 +462,12 @@ suite "v1.10.0 Anisotropic SPD Darcy-Forchheimer Arrest":
     check ssGrow.fv > 0.0 and ssGrow.alphaV > 0.0 and ssGrow.alphaV < 1.0
     let ssCond = evalPbfSchnerrSauerLogistic(ssGrow.fv, 101325.0, 2338.0, 1e-4, 998.0, 0.02, 1.0, 0.2, 1e11, 1e-2)
     check ssCond.alphaV < ssGrow.alphaV
+
+  test "v1.14.0: Bounded exponential-Euler soot kinetics & exothermic combustion heat release":
+    var so = defaultPbfSootKinetics[float64]()
+    so.enabled = true
+    let st = stepPbfSootAndCombustion(so, 1e-6, 0.05, 0.23, 1400.0, 0.01, 0.01)
+    check st.fvNew >= 0.0 and st.fvNew <= so.fvMax
+    check st.yFuelNew >= 0.0 and st.yFuelNew < 0.05
+    check st.yOxNew >= 0.0 and st.yOxNew < 0.23
+    check st.qCombJ > 0.0

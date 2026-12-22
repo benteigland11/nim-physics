@@ -25,6 +25,10 @@ type
     qskHalton4D,  ## 4D Halton (bases 2, 3, 5, 7) with per-patch Cranley-Patterson shift
     qskRobertsR4  ## 4D Roberts (2018) generalized golden ratio Kronecker lattice
 
+  MicrofacetNdfKind* = enum
+    mnkGgx,       ## Slice 32: isotropic GGX (Trowbridge-Reitz) microfacet NDF
+    mnkBeckmann   ## Slice 32: isotropic Beckmann microfacet NDF
+
   RadiativePatchKind* = enum
     rpkQuad,      ## Planar rectangle in local XY ([-hx, hx] x [-hy, hy]), emitting normal +Z
     rpkDisc,      ## Planar disc in local XY (radius), emitting normal +Z
@@ -47,6 +51,8 @@ type
     vertIdx*: array[3, int32]  ## [-1, -1, -1] unless bound to SoftBody vertices
     active*: bool              ## false when area <= MinActiveRadiativePatchArea
     specularReflectivity*: T  ## Slice 30: mirror reflectivity rho_s in [0, 1 - eps]
+    specularRoughness*: T             ## Slice 32: microfacet roughness alpha in [0, 1] (<= 1e-4 = exact mirror)
+    microfacetNdf*: MicrofacetNdfKind = mnkGgx ## Slice 32: GGX or Beckmann microfacet NDF
 
   DynamicRadiativeEnclosure*[T: SomeFloat] = object
     patches*: seq[RadiativePatch[T]]
@@ -61,6 +67,7 @@ type
     # Slice 28: deformable triangles & participating media
     areaEps*: T                ## Relative area dirty threshold (default 1e-2)
     mediaKappa*: T             ## Uniform gray kappa_a (0 = vacuum)
+    mediaKappaCont*: T  ## Slice 32: uniform band-0-inclusive continuum absorption kappa_cont [1/m]
     mZones*: int               ## Fluid zone count (default 1 when participating)
     voxelGrid*: ptr VoxelMediaGrid[T]
     mediaDirty*: bool
@@ -88,6 +95,14 @@ type
     prevKappaBuf*: seq[T]
     prevKappaValid*: bool
     sigmaScat*: seq[T]  ## Slice 30: transport scattering sigma_s*(1-g) (1/m); empty means 0
+    # Slice 32: lazily allocated continuum absorption (soot + particle cloud) & dual-channel dirty raster buffers
+    kappaCont*: seq[T]
+    prevKappaContBuf*: seq[T]
+    prevSigmaScatBuf*: seq[T]
+    sootSumBuf*: seq[T]
+    partSumBuf*: seq[T]
+    tempSumBuf*: seq[T]
+    prevContValid*: bool
 
 # Roberts (2018) R4 Kronecker lattice constants: phi_4^5 = phi_4 + 1
 const
@@ -505,6 +520,8 @@ proc ddaAccumulateRay*[T: SomeFloat](
   let tDeltaX = if abs(dir.x) > T(1e-12): cellX * abs(invDx) else: T(1e30)
   let tDeltaY = if abs(dir.y) > T(1e-12): cellY * abs(invDy) else: T(1e30)
   let tDeltaZ = if abs(dir.z) > T(1e-12): cellZ * abs(invDz) else: T(1e30)
+  let nCells = g.nx * g.ny * g.nz
+  let hasCont = g.kappaCont.len >= nCells
   var tCur = t0
   var tauCum = 0.0
   var alphaSum = 0.0
@@ -513,7 +530,7 @@ proc ddaAccumulateRay*[T: SomeFloat](
     let ds = tNext - tCur
     if ds > T(0):
       let cIdx = (iz * g.ny + iy) * g.nx + ix
-      let kap = g.kappa[cIdx]
+      let kap = if hasCont: g.kappa[cIdx] + g.kappaCont[cIdx] else: g.kappa[cIdx]
       if kap > T(0):
         let dTau = float64(kap) * float64(ds)
         let segAbs = exp(-tauCum) * float64(absorptanceSafe(dTau))
@@ -539,8 +556,8 @@ proc ddaAccumulateRay*[T: SomeFloat](
   (exp(-tauCum), alphaSum, tauCum)
 
 func enclosureParticipating*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bool {.inline.} =
-  ## True if the enclosure carries participating media (uniform kappa or voxel grid).
-  enc.mediaKappa > T(0) or enc.voxelGrid != nil
+  ## True if the enclosure carries participating media (uniform kappa, continuum kappaCont, or voxel grid).
+  enc.mediaKappa > T(0) or enc.mediaKappaCont > T(0) or enc.voxelGrid != nil
 
 func enclosureHasTriangles*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bool {.inline.} =
   for p in enc.patches:
@@ -621,6 +638,7 @@ proc ddaAccumulateRayMultiBandScatter*[T: SomeFloat](
   let tDeltaY = if stepY != 0: abs(cellY / dy) else: Inf
   let tDeltaZ = if stepZ != 0: abs(cellZ / dz) else: Inf
   let nCells = g.nx * g.ny * g.nz
+  let hasCont = g.kappaCont.len >= nCells
   let hasScat = g.sigmaScat.len >= nCells
   var tCur = tEnter
   let maxSteps = g.nx + g.ny + g.nz + 8
@@ -630,13 +648,14 @@ proc ddaAccumulateRayMultiBandScatter*[T: SomeFloat](
     if ds > 0.0:
       let cIdx = (iz * g.ny + iy) * g.nx + ix
       let pWc = max(0.0, float64(g.kappa[cIdx]))
+      let kCont = if hasCont: max(0.0, float64(g.kappaCont[cIdx])) else: 0.0
       let sigTr = if hasScat: max(0.0, float64(g.sigmaScat[cIdx])) else: 0.0
-      if pWc > 0.0 or sigTr > 0.0:
+      if pWc > 0.0 or kCont > 0.0 or sigTr > 0.0:
         let z = clamp(int(g.zoneId[cIdx]), 0, MaxParticipatingZones - 1)
         for b in 0 ..< nB:
           let tr = bandTrans[b]
           if tr <= 0.0: continue
-          let ka = kBands[b] * pWc
+          let ka = if hasCont: kBands[b] * pWc + kCont else: kBands[b] * pWc
           let ke = ka + sigTr
           if ke <= 0.0: continue
           let aSeg = absorptanceSafe(ke * ds)
@@ -662,6 +681,136 @@ proc ddaAccumulateRayMultiBandScatter*[T: SomeFloat](
       iz += stepZ; tMaxZ += tDeltaZ
       if iz < 0 or iz >= g.nz: break
 
+
+# ==============================================================================
+# Slice 32: Rough-Specular GGX & Beckmann VNDF + Heitz (2016) Multi-Scat Walk
+# ==============================================================================
+
+func vfRoughU01(state: var uint64): float64 {.inline.} =
+  ## Open interval (0, 1) uniform variate to avoid log(0) / erfinv(+-1).
+  (float64(vfSplitMix64(state) shr 11) + 0.5) * (1.0 / 9007199254740992.0)
+
+func smithLambdaGgx*(mu, alpha: float64): float64 {.inline.} =
+  ## Smith masking-shadowing Lambda(mu, alpha) for isotropic GGX microfacets.
+  let a = max(1e-6, alpha)
+  let m = max(1e-12, abs(mu))
+  let m2 = m * m
+  let t2 = (1.0 - m2) / m2
+  0.5 * (sqrt(1.0 + a * a * t2) - 1.0)
+
+func smithLambdaBeckmann*(mu, alpha: float64): float64 {.inline.} =
+  ## Exact non-negative Smith masking-shadowing Lambda(mu, alpha) for isotropic Beckmann microfacets.
+  let a = max(1e-6, alpha)
+  let m = max(1e-12, abs(mu))
+  let sinT = sqrt(max(0.0, 1.0 - m * m))
+  let aParam = m / (a * max(sinT, 1e-12))
+  if aParam >= 6.0: return 0.0
+  let invA = 1.0 / aParam
+  let e = exp(-aParam * aParam)
+  max(0.0, 0.5 * (e * invA / sqrt(PI) - erfc(aParam)))
+
+func erfinvApprox*(xIn: float64): float64 {.inline.} =
+  ## Winitzki (2008) + 2 Halley refinements -> < 1e-15 accuracy over (-1, 1).
+  let x = clamp(xIn, -0.999999999999999, 0.999999999999999)
+  let s = if x < 0.0: -1.0 else: 1.0
+  let ax = abs(x)
+  let ln1 = ln(1.0 - ax * ax)
+  const aW = 0.147
+  let t = 2.0 / (PI * aW) + 0.5 * ln1
+  var y = s * sqrt(max(0.0, sqrt(t * t - ln1 / aW) - t))
+  const c = 2.0 / sqrt(PI)
+  for _ in 0 ..< 2:
+    let f = erf(y) - x
+    let fp = c * exp(-y * y)
+    let u = f / max(fp, 1e-300)
+    y -= u / (1.0 + y * u)
+  y
+
+func sampleGgxVndfLocal*(woLocal: Vec3[float64]; alpha, u1, u2: float64): Vec3[float64] {.inline.} =
+  ## Dupuy & Benyoub (2023) spherical-cap GGX VNDF — accepts true signed woLocal.z in (-1, 1].
+  let a = max(1e-6, alpha)
+  let vh = normalize(vec3(a * woLocal.x, a * woLocal.y, woLocal.z))
+  let phi = 2.0 * PI * u1
+  let z = (1.0 - u2) * (1.0 + vh.z) - vh.z
+  let sinT = sqrt(clamp(1.0 - z * z, 0.0, 1.0))
+  let c = vec3(sinT * cos(phi), sinT * sin(phi), z)
+  let h = c + vh
+  normalize(vec3(a * h.x, a * h.y, max(0.0, h.z)))
+
+func sampleBeckmannVndfLocal*(woLocal: Vec3[float64]; alpha, u1, u2: float64): Vec3[float64] {.inline.} =
+  ## Horizon-singularity-free Beckmann slope VNDF (Heitz 2014/2016) — accepts signed woLocal.z.
+  let a = max(1e-6, alpha)
+  let vh = normalize(vec3(a * woLocal.x, a * woLocal.y, woLocal.z))
+  let cosT = vh.z
+  let sinT = sqrt(max(0.0, 1.0 - cosT * cosT))
+  let phiV = if sinT > 1e-12: arctan2(vh.y, vh.x) else: 0.0
+  const sqrtPi = sqrt(PI)
+  let tMax = if sinT > 1e-12: cosT / sinT else: 1e12
+  let iMax =
+    if sinT <= 1e-12: sqrtPi * max(0.0, cosT)
+    else: 0.5 * sqrtPi * cosT * (1.0 + erf(tMax)) + 0.5 * sinT * exp(-tMax * tMax)
+  let target = clamp(u1, 1e-15, 1.0 - 1e-15) * max(iMax, 1e-30)
+  var sx: float64
+  if sinT <= 1e-12:
+    sx = erfinvApprox(2.0 * u1 - 1.0)
+  else:
+    var lo = -6.0
+    var hi = min(6.0, tMax)
+    if lo > hi: lo = hi - 12.0
+    for _ in 0 ..< 16:
+      let mid = 0.5 * (lo + hi)
+      let val = 0.5 * sqrtPi * cosT * (1.0 + erf(mid)) + 0.5 * sinT * exp(-mid * mid)
+      if val < target: lo = mid else: hi = mid
+    var t = 0.5 * (lo + hi)
+    for _ in 0 ..< 4:
+      let val = 0.5 * sqrtPi * cosT * (1.0 + erf(t)) + 0.5 * sinT * exp(-t * t)
+      let der = max(1e-30, (cosT - sinT * t) * exp(-t * t))
+      t = clamp(t - (val - target) / der, lo, hi)
+    sx = t
+  let sy = erfinvApprox(2.0 * clamp(u2, 1e-15, 1.0 - 1e-15) - 1.0)
+  let cP = cos(phiV); let sP = sin(phiV)
+  let rx = cP * sx - sP * sy
+  let ry = sP * sx + cP * sy
+  normalize(vec3(-a * rx, -a * ry, 1.0))
+
+func sampleHeitzMicroWalkLocal*(
+  woLocalIn: Vec3[float64];
+  alpha: float64;
+  ndf: MicrofacetNdfKind;
+  rng: var uint64;
+  maxMicroBounces: int = 32;
+): tuple[wiLocal: Vec3[float64], bounces: int] {.inline.} =
+  ## Heitz et al. (2016) exact Smith multiple-scattering micro-walk in height CDF coordinate c in (0, 1].
+  let a = max(1e-6, alpha)
+  var wo = woLocalIn
+  if wo.z <= 1e-12:
+    wo = normalize(vec3(wo.x, wo.y, 1e-12))
+  var d = vec3(-wo.x, -wo.y, -wo.z) # downward into microsurface
+  var c = 1.0
+  var bounces = 0
+  for step in 0 ..< maxMicroBounces:
+    let uH = vfRoughU01(rng)
+    if d.z > 0.0:
+      let lam = if ndf == mnkGgx: smithLambdaGgx(d.z, a) else: smithLambdaBeckmann(d.z, a)
+      if lam <= 1e-15:
+        return (normalize(d), bounces)
+      let pEsc = pow(c, lam)
+      if uH < pEsc:
+        return (normalize(d), bounces)
+      c = min(1.0, c / pow(max(uH, 1e-300), 1.0 / lam))
+    else:
+      let lam = if ndf == mnkGgx: smithLambdaGgx(-d.z, a) else: smithLambdaBeckmann(-d.z, a)
+      c = max(1e-300, c * pow(uH, 1.0 / (1.0 + lam)))
+    let u1 = vfRoughU01(rng)
+    let u2 = vfRoughU01(rng)
+    let v = vec3(-d.x, -d.y, -d.z) # true signed v.z
+    let h = if ndf == mnkGgx: sampleGgxVndfLocal(v, a, u1, u2) else: sampleBeckmannVndfLocal(v, a, u1, u2)
+    let dh = dot(d, h)
+    d = normalize(d - h * (2.0 * dh))
+    inc bounces
+  if d.z <= 1e-9: d = normalize(vec3(d.x, d.y, max(1e-6, abs(d.z))))
+  (d, bounces)
+
 type
   VfSpecTraceTaskCtx[T: SomeFloat] = object
     enc: ptr DynamicRadiativeEnclosure[T]
@@ -675,6 +824,7 @@ type
     mZones: int
     kBands: array[MaxWsggBands, float64]
     uniformPwc: float64
+    uniformKCont: float64
     weightCut: float64
     maxBounces: int
     teleErr: ptr UncheckedArray[float64]
@@ -771,6 +921,7 @@ proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: poin
       var bandScat: array[MaxWsggBands, float64]
       var bandSurfTerm: array[MaxWsggBands, float64]
       var bandAmb: array[MaxWsggBands, float64]
+      var roughRng = 0'u64
       for b in 0 ..< nB: bandTrans[b] = 1.0
 
       for bounce in 0 ..< tc.maxBounces:
@@ -795,11 +946,11 @@ proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: poin
             enc[].voxelGrid[], curOrig, curDir, segT,
             tc.kBands, tc.nAbsBands, bandTrans, bandZoneAbs, bandScat
           )
-        elif tc.uniformPwc > 0.0 and hitCtx.bestHit >= 0'i32:
+        elif (tc.uniformPwc > 0.0 or tc.uniformKCont > 0.0) and hitCtx.bestHit >= 0'i32:
           for b in 0 ..< nB:
             let tr = bandTrans[b]
             if tr <= 0.0: continue
-            let ka = tc.kBands[b] * tc.uniformPwc
+            let ka = if tc.uniformKCont > 0.0: tc.kBands[b] * tc.uniformPwc + tc.uniformKCont else: tc.kBands[b] * tc.uniformPwc
             if ka <= 0.0: continue
             let segAbs = tr * absorptanceSafe(ka * float64(segT))
             bandTrans[b] = max(0.0, tr - segAbs)
@@ -824,7 +975,21 @@ proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: poin
 
         let hitPt = curOrig + curDir * hitCtx.bestT
         let nrmJ = patchHitNormal(enc[].patches[j], hitPt)
-        curDir = normalize(curDir - nrmJ * (T(2) * dot(curDir, nrmJ)))
+        let alphaJ = float64(enc[].patches[j].specularRoughness)
+        if alphaJ <= 1e-4:
+          curDir = normalize(curDir - nrmJ * (T(2) * dot(curDir, nrmJ)))
+        else:
+          if roughRng == 0'u64:
+            roughRng = (uint64(i + 1) * 0x9e3779b97f4a7c15'u64) xor (uint64(r + 1) * 0xbf58476d1ce4e5b9'u64)
+          let (uAx, vAx) = vfBuildOnb(nrmJ)
+          let woW = -curDir
+          let woL = vec3(
+            float64(dot(woW, uAx)),
+            float64(dot(woW, vAx)),
+            max(1e-12, float64(dot(woW, nrmJ)))
+          )
+          let mw = sampleHeitzMicroWalkLocal(woL, alphaJ, enc[].patches[j].microfacetNdf, roughRng)
+          curDir = normalize(uAx * T(mw.wiLocal.x) + vAx * T(mw.wiLocal.y) + nrmJ * T(mw.wiLocal.z))
         curOrig = hitPt + nrmJ * epsOrg
         curSelfIdx = hitCtx.bestHit
         curSelfCanHit = enc[].patches[j].kind == rpkSphere and enc[].patches[j].inwardFacing
@@ -1092,6 +1257,7 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
       mZones: mz,
       kBands: kBands,
       uniformPwc: uniPwc,
+      uniformKCont: if enc.voxelGrid != nil: 0.0 else: max(0.0, float64(enc.mediaKappaCont)),
       weightCut: if enc.specularWeightCut > 0.0: enc.specularWeightCut else: 1e-13,
       maxBounces: if enc.maxSpecularBounces > 0: enc.maxSpecularBounces else: 10000,
       teleErr: cast[ptr UncheckedArray[float64]](addr enc.teleErrBuf[0]),
@@ -1186,7 +1352,7 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
     skipInactive: hasTris,
     participating: participating,
     mZones: mz,
-    uniformKappa: enc.mediaKappa,
+    uniformKappa: if enc.mediaKappaCont > T(0): enc.mediaKappa + enc.mediaKappaCont else: enc.mediaKappa,
     teleErr: if participating: cast[ptr UncheckedArray[float64]](addr enc.teleErrBuf[0]) else: nil,
   )
   if pool != nil and pool[].threadCount() > 1 and n > 1:

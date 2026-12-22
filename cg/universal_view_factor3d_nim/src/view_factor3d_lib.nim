@@ -29,6 +29,9 @@ type
   QmcSamplerKind* = enum
     qskPrng, qskHalton4D, qskRobertsR4
 
+  MicrofacetNdfKind* = enum
+    mnkGgx, mnkBeckmann
+
   RadiativePatchKind* = enum
     rpkQuad, rpkDisc, rpkSphere, rpkTriangle
 
@@ -44,6 +47,8 @@ type
     lastArea*: T
     active*: bool
     specularReflectivity*: T
+    specularRoughness*: T
+    microfacetNdf*: MicrofacetNdfKind
 
   VoxelMediaGrid*[T: SomeFloat] = object
     nx*, ny*, nz*, mZones*: int
@@ -51,6 +56,8 @@ type
     kappa*: seq[T]
     zoneId*: seq[int32]
     sigmaScat*: seq[T]
+    kappaCont*, prevKappaContBuf*, prevSigmaScatBuf*, sootSumBuf*, partSumBuf*, tempSumBuf*: seq[T]
+    prevContValid*: bool
 
   VfBvhNode[T: SomeFloat] = object
     bounds: VfAabb[T]
@@ -73,6 +80,7 @@ type
     refreshCount*, cacheHitCount*: int
     areaEps*: T
     mediaKappa*: T
+    mediaKappaCont*: T
     mZones*: int
     voxelGrid*: ptr VoxelMediaGrid[T]
     mediaDirty*: bool
@@ -336,7 +344,7 @@ proc ddaAccumulateRay*[T: SomeFloat](
     let ds = tNext - tCur
     if ds > T(0):
       let cIdx = (iz * g.ny + iy) * g.nx + ix
-      let kap = g.kappa[cIdx]
+      let kap = if g.kappaCont.len >= g.nx * g.ny * g.nz: g.kappa[cIdx] + g.kappaCont[cIdx] else: g.kappa[cIdx]
       if kap > T(0):
         let dTau = float64(kap) * float64(ds)
         let segAbs = exp(-tauCum) * float64(absorptanceSafe(dTau))
@@ -850,7 +858,9 @@ proc ddaAccumulateRayMultiBandScatter*[T: SomeFloat](
   let tDeltaX = if stepX != 0: abs(cellX / dx) else: Inf
   let tDeltaY = if stepY != 0: abs(cellY / dy) else: Inf
   let tDeltaZ = if stepZ != 0: abs(cellZ / dz) else: Inf
-  let hasScat = g.sigmaScat.len >= g.nx * g.ny * g.nz
+  let nCells = g.nx * g.ny * g.nz
+  let hasCont = g.kappaCont.len >= nCells
+  let hasScat = g.sigmaScat.len >= nCells
   var tCur = tEnter
   for _ in 0 ..< g.nx + g.ny + g.nz + 8:
     let tNext = min(tExit, min(tMaxX, min(tMaxY, tMaxZ)))
@@ -858,13 +868,14 @@ proc ddaAccumulateRayMultiBandScatter*[T: SomeFloat](
     if ds > 0.0:
       let cIdx = (iz * g.ny + iy) * g.nx + ix
       let pWc = max(0.0, float64(g.kappa[cIdx]))
+      let kCont = if hasCont: max(0.0, float64(g.kappaCont[cIdx])) else: 0.0
       let sigTr = if hasScat: max(0.0, float64(g.sigmaScat[cIdx])) else: 0.0
-      if pWc > 0.0 or sigTr > 0.0:
+      if pWc > 0.0 or kCont > 0.0 or sigTr > 0.0:
         let z = clamp(int(g.zoneId[cIdx]), 0, VfMaxParticipatingZones - 1)
         for b in 0 ..< nB:
           let tr = bandTrans[b]
           if tr <= 0.0: continue
-          let ka = kBands[b] * pWc
+          let ka = if hasCont: kBands[b] * pWc + kCont else: kBands[b] * pWc
           let ke = ka + sigTr
           if ke <= 0.0: continue
           let segExt = tr * vfAbsorptanceSafe(ke * ds)
@@ -897,3 +908,119 @@ func reflectSpecularDir*[T: SomeFloat](dir, normal: VfVec3[T]): VfVec3[T] {.inli
   let rz = dir.z - T(2) * dn * normal.z
   let invL = T(1) / max(sqrt(rx * rx + ry * ry + rz * rz), T(1e-12))
   VfVec3[T](x: rx * invL, y: ry * invL, z: rz * invL)
+
+
+# ==============================================================================
+# v1.3.0: Rough-Specular GGX & Beckmann VNDF + Heitz (2016) Multi-Scat Walk
+# ==============================================================================
+
+func vfRoughU01(state: var uint64): float64 {.inline.} =
+  (float64(splitMix64(state) shr 11) + 0.5) * (1.0 / 9007199254740992.0)
+
+func smithLambdaGgx*(mu, alpha: float64): float64 {.inline.} =
+  let a = max(1e-6, alpha)
+  let m = max(1e-12, abs(mu))
+  let m2 = m * m
+  0.5 * (sqrt(1.0 + a * a * (1.0 - m2) / m2) - 1.0)
+
+func smithLambdaBeckmann*(mu, alpha: float64): float64 {.inline.} =
+  let a = max(1e-6, alpha)
+  let m = max(1e-12, abs(mu))
+  let sinT = sqrt(max(0.0, 1.0 - m * m))
+  let aParam = m / (a * max(sinT, 1e-12))
+  if aParam >= 6.0: return 0.0
+  max(0.0, 0.5 * (exp(-aParam * aParam) / (aParam * sqrt(PI)) - erfc(aParam)))
+
+func erfinvApprox*(xIn: float64): float64 {.inline.} =
+  let x = clamp(xIn, -0.999999999999999, 0.999999999999999)
+  let s = if x < 0.0: -1.0 else: 1.0
+  let ax = abs(x)
+  let ln1 = ln(1.0 - ax * ax)
+  const aW = 0.147
+  let t = 2.0 / (PI * aW) + 0.5 * ln1
+  var y = s * sqrt(max(0.0, sqrt(t * t - ln1 / aW) - t))
+  const c = 2.0 / sqrt(PI)
+  for _ in 0 ..< 2:
+    let f = erf(y) - x
+    let fp = c * exp(-y * y)
+    let u = f / max(fp, 1e-300)
+    y -= u / (1.0 + y * u)
+  y
+
+func sampleGgxVndfLocal*(woLocal: VfVec3[float64]; alpha, u1, u2: float64): VfVec3[float64] {.inline.} =
+  let a = max(1e-6, alpha)
+  let vh = normalize(vfVec3(a * woLocal.x, a * woLocal.y, woLocal.z))
+  let phi = 2.0 * PI * u1
+  let z = (1.0 - u2) * (1.0 + vh.z) - vh.z
+  let sinT = sqrt(clamp(1.0 - z * z, 0.0, 1.0))
+  let c = vfVec3(sinT * cos(phi), sinT * sin(phi), z)
+  let h = c + vh
+  normalize(vfVec3(a * h.x, a * h.y, max(0.0, h.z)))
+
+func sampleBeckmannVndfLocal*(woLocal: VfVec3[float64]; alpha, u1, u2: float64): VfVec3[float64] {.inline.} =
+  let a = max(1e-6, alpha)
+  let vh = normalize(vfVec3(a * woLocal.x, a * woLocal.y, woLocal.z))
+  let cosT = vh.z
+  let sinT = sqrt(max(0.0, 1.0 - cosT * cosT))
+  let phiV = if sinT > 1e-12: arctan2(vh.y, vh.x) else: 0.0
+  const sqrtPi = sqrt(PI)
+  let tMax = if sinT > 1e-12: cosT / sinT else: 1e12
+  let iMax =
+    if sinT <= 1e-12: sqrtPi * max(0.0, cosT)
+    else: 0.5 * sqrtPi * cosT * (1.0 + erf(tMax)) + 0.5 * sinT * exp(-tMax * tMax)
+  let target = clamp(u1, 1e-15, 1.0 - 1e-15) * max(iMax, 1e-30)
+  var sx: float64
+  if sinT <= 1e-12:
+    sx = erfinvApprox(2.0 * u1 - 1.0)
+  else:
+    var lo = -6.0
+    var hi = min(6.0, tMax)
+    if lo > hi: lo = hi - 12.0
+    for _ in 0 ..< 16:
+      let mid = 0.5 * (lo + hi)
+      let val = 0.5 * sqrtPi * cosT * (1.0 + erf(mid)) + 0.5 * sinT * exp(-mid * mid)
+      if val < target: lo = mid else: hi = mid
+    var t = 0.5 * (lo + hi)
+    for _ in 0 ..< 4:
+      let val = 0.5 * sqrtPi * cosT * (1.0 + erf(t)) + 0.5 * sinT * exp(-t * t)
+      let der = max(1e-30, (cosT - sinT * t) * exp(-t * t))
+      t = clamp(t - (val - target) / der, lo, hi)
+    sx = t
+  let sy = erfinvApprox(2.0 * clamp(u2, 1e-15, 1.0 - 1e-15) - 1.0)
+  let cP = cos(phiV); let sP = sin(phiV)
+  let rx = cP * sx - sP * sy
+  let ry = sP * sx + cP * sy
+  normalize(vfVec3(-a * rx, -a * ry, 1.0))
+
+func sampleHeitzMicroWalkLocal*(
+  woLocalIn: VfVec3[float64];
+  alpha: float64;
+  ndf: MicrofacetNdfKind;
+  rng: var uint64;
+  maxMicroBounces: int = 32;
+): tuple[wiLocal: VfVec3[float64], bounces: int] {.inline.} =
+  let a = max(1e-6, alpha)
+  var wo = woLocalIn
+  if wo.z <= 1e-12:
+    wo = normalize(vfVec3(wo.x, wo.y, 1e-12))
+  var d = vfVec3(-wo.x, -wo.y, -wo.z)
+  var c = 1.0
+  var bounces = 0
+  for _ in 0 ..< maxMicroBounces:
+    let uH = vfRoughU01(rng)
+    if d.z > 0.0:
+      let lam = if ndf == mnkGgx: smithLambdaGgx(d.z, a) else: smithLambdaBeckmann(d.z, a)
+      if lam <= 1e-15: return (normalize(d), bounces)
+      if uH < pow(c, lam): return (normalize(d), bounces)
+      c = min(1.0, c / pow(max(uH, 1e-300), 1.0 / lam))
+    else:
+      let lam = if ndf == mnkGgx: smithLambdaGgx(-d.z, a) else: smithLambdaBeckmann(-d.z, a)
+      c = max(1e-300, c * pow(uH, 1.0 / (1.0 + lam)))
+    let u1 = vfRoughU01(rng); let u2 = vfRoughU01(rng)
+    let v = vfVec3(-d.x, -d.y, -d.z)
+    let h = if ndf == mnkGgx: sampleGgxVndfLocal(v, a, u1, u2) else: sampleBeckmannVndfLocal(v, a, u1, u2)
+    let dh = dot(d, h)
+    d = normalize(d - h * (2.0 * dh))
+    inc bounces
+  if d.z <= 1e-9: d = normalize(vfVec3(d.x, d.y, max(1e-6, abs(d.z))))
+  (d, bounces)

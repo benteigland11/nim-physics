@@ -453,3 +453,29 @@ suite "v1.6.0 Anisotropic Porous Media, Deformable K(J) & Frictional Heating":
     check res.state.r < 1e-3 and res.substeps > 0
     let ss = stepSchnerrSauerLogistic(cav, 0.0, 500.0, 2338.0, 1e-4, 1e-3)
     check ss.fv > 0.0 and ss.fv <= 1.0 and ss.alphaV > 0.0 and ss.alphaV <= 1.0
+
+  test "Slice 32 (v1.13.0): Soot pentagamma/GP2, gas+soot superposition, particle-cloud optics & combustion kinetics":
+    check abs(evalPentagamma(1.0) - PI * PI * PI * PI / 15.0) < 1e-13
+    let mSoot2 = initWsggSootGaussPlanck2[float64](4.3389, 1500.0)
+    var maxErrGP2 = 0.0
+    for k in 0 .. 100:
+      let xi = pow(10.0, -3.0 + 4.30103 * float64(k) / 100.0)
+      let eEx = evalSootTotalEmissivityExact(xi)
+      let fvL = xi * PlanckC2 / (4.3389 * 1500.0)
+      maxErrGP2 = max(maxErrGP2, abs(evalWsggTotalEmissivity(mSoot2, 1500.0, fvL) - eEx))
+    check maxErrGP2 <= 0.022
+    let mGas = initWsggPreset[float64](wpkSmithRatio2, pWc = 0.2)
+    let epsG = evalWsggTotalEmissivity(mGas, 1500.0, 0.3)
+    let epsC = 1.0 - exp(-0.675)
+    check abs(evalWsggSuperposedEmissivity(mGas, 1500.0, 0.3, 0.675) - (epsG + epsC - epsG * epsC)) < 1e-13
+    var pc = defaultParticleCloudOptical[float64]()
+    pc.enabled = true; pc.diamM = 200.0e-6
+    let optGeo = evalParticleCloudOptics(pc, 1e-5, 1500.0)
+    check abs(optGeo.qAbs + optGeo.qSca - 2.0) < 1e-4 and optGeo.sigmaTr > 0.0
+    var so = defaultSootOptical[float64]()
+    so.enabled = true
+    let st = stepSootAndCombustionKinetics(so, 1e-6, 0.05, 0.23, 1400.0, 0.01, 0.01)
+    check st.fvNew >= 0.0 and st.fvNew <= so.fvMax and st.qCombJ > 0.0
+    var nm = 0
+    let p1 = evalWsggFluxLimitedP1Edge(mGas, 0.0, 0.0, 0.0, 0.0, 1500.0, 1000.0, 1e-3, 1e-3, 1e-4, true, nm, 0.5, 0.5)
+    check p1.gEff > 0.0 and p1.flux > 0.0

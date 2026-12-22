@@ -3004,9 +3004,12 @@ func evalWsggFluxLimitedP1Edge*[T: SomeFloat](
   pWcI, pWcJ, sigTrI, sigTrJ, tI, tJ, vi, vj, wKernelGeom: float64;
   fluxLimited: bool;
   nonMonoHits: var int;
+  kContI: float64 = 0.0;
+  kContJ: float64 = 0.0;
 ): tuple[gEff, flux: float64] {.inline.} =
   ## Per-band transport-corrected flux-limited P1 diffusion edge collapsed via Positive Majorant.
   ## wKernelGeom = V_i * V_j * (-W'(r)/r) * r^2 / (r^2 + eps^2).
+  ## Slice 32: optional continuum absorption kContI/kContJ (soot + particle cloud) added to every band (including band 0).
   if m.nAbsBands <= 0 or wKernelGeom <= 0.0:
     return (0.0, 0.0)
   let nB = m.nAbsBands + 1
@@ -3014,8 +3017,8 @@ func evalWsggFluxLimitedP1Edge*[T: SomeFloat](
   var wBands: array[MaxWsggBands, float64]
   for b in 0 ..< nB:
     let kb = float64(m.kBand[b])
-    let betaSum = (kb * max(0.0, pWcI) + max(0.0, sigTrI)) +
-                  (kb * max(0.0, pWcJ) + max(0.0, sigTrJ))
+    let betaSum = (kb * max(0.0, pWcI) + max(0.0, kContI) + max(0.0, sigTrI)) +
+                  (kb * max(0.0, pWcJ) + max(0.0, kContJ) + max(0.0, sigTrJ))
     if betaSum > 0.0:
       let wRaw = (8.0 / 3.0) / betaSum * wKernelGeom
       wBands[b] = if fluxLimited: min(wRaw, aEff) else: wRaw
@@ -3694,3 +3697,201 @@ func stepSchnerrSauerLogistic*[T: SomeFloat](
   let avOut = (fv / rhoV) / max(fv / rhoV + (1.0 - fv) / rhoL, 1e-30)
   (T(fv), T(avOut))
 
+
+
+# ==============================================================================
+# Slice 32: Luminous Soot & Particle-Cloud Spectral Coupling + Combustion Kinetics
+# ==============================================================================
+
+const
+  PlanckC2* = 1.438776877e-2'f64         ## h * c_0 / k_B [m * K]
+  SootPlanckFactor* = 3.832229494391'f64 ## 360 * zeta(5) / pi^4 (Planck mean)
+  SootRosselandFactor* = 3.6015709874'f64 ## 4 * pi^4 / (90 * zeta(3)) (Rosseland mean)
+  SootFelskeTienFactor* = 3.72'f64       ## Felske & Tien (1973) gray soot mean
+  GpW1* = 0.7211770740504457'f64         ## 2-pt Gauss-Planck weight 1
+  GpK1* = 2.5711682909800450'f64         ## 2-pt Gauss-Planck node 1
+  GpW2* = 0.2788229259495543'f64         ## 2-pt Gauss-Planck weight 2
+  GpK2* = 7.0939773082941620'f64         ## 2-pt Gauss-Planck node 2
+
+type
+  SootOpticalDef*[T: SomeFloat] = object
+    enabled*: bool
+    c0*: T               ## Modest Eq. 11.126 C_0 = 6*pi*E(m) (default 4.3389 Chang & Charalampopoulos)
+    grayFactor*: T       ## 3.72 Felske-Tien (or 3.832229 Planck, 3.601571 Rosseland)
+    fvMax*: T            ## Max soot volume fraction clamp (default 1e-4)
+    diffusivity*: T      ## Soot scalar diffusivity D_soot [m^2/s]
+    aForm*: T            ## Arrhenius formation pre-exponential [1/s]
+    tActForm*: T         ## Formation activation temperature [K]
+    aOx*: T              ## Arrhenius oxidation pre-exponential [1/s]
+    tActOx*: T           ## Oxidation activation temperature [K]
+    aComb*: T            ## Global 1-step fuel oxidation rate pre-exponential [1/s]
+    tActComb*: T         ## Combustion activation temperature [K]
+    heatOfCombustion*: T ## Delta H_c [J/kg_fuel]
+    stoichOxFuel*: T     ## Stoichiometric O2/fuel mass ratio s (default 4.0 for CH4)
+    dirtyEps*: T         ## Voxel dirty threshold [1/m]
+
+  ParticleCloudOpticalDef*[T: SomeFloat] = object
+    enabled*: bool
+    diamM*: T            ## Sauter mean particle diameter d_p [m]
+    nRefr*: T            ## Real refractive index n >= 1
+    kRefr*: T            ## Imaginary absorption index k >= 0
+    gInf*: T             ## Geometric-optics forward asymmetry limit g_inf in [0, 0.99]
+    dirtyEps*: T         ## Voxel dirty threshold [1/m]
+
+func defaultSootOptical*[T: SomeFloat](): SootOpticalDef[T] {.inline.} =
+  SootOpticalDef[T](
+    enabled: false,
+    c0: T(4.3389),
+    grayFactor: T(SootFelskeTienFactor),
+    fvMax: T(1e-4),
+    diffusivity: T(1e-4),
+    aForm: T(5.0e-3),
+    tActForm: T(12000.0),
+    aOx: T(2.0e2),
+    tActOx: T(16000.0),
+    aComb: T(1.5e3),
+    tActComb: T(10000.0),
+    heatOfCombustion: T(5.0e7),
+    stoichOxFuel: T(4.0),
+    dirtyEps: T(1e-3),
+  )
+
+func defaultParticleCloudOptical*[T: SomeFloat](): ParticleCloudOpticalDef[T] {.inline.} =
+  ParticleCloudOpticalDef[T](
+    enabled: false,
+    diamM: T(2.0e-6),
+    nRefr: T(1.75),
+    kRefr: T(0.58),
+    gInf: T(0.85),
+    dirtyEps: T(1e-3),
+  )
+
+func evalSootC0*[T: SomeFloat](nRefr, kRefr: T): T {.inline.} =
+  ## Modest Eq. 11.126: C_0 = 6*pi*E(m) = 36*pi*n*k / ((n^2 - k^2 + 2)^2 + 4*n^2*k^2).
+  let n = max(1.0, float64(nRefr))
+  let k = max(0.0, float64(kRefr))
+  let a = n * n - k * k + 2.0
+  let denom = a * a + 4.0 * n * n * k * k
+  T(36.0 * PI * n * k / max(denom, 1e-30))
+
+func evalSootGrayKappa*[T: SomeFloat](so: SootOpticalDef[T]; fv, tempK: T): T {.inline.} =
+  ## Gray soot absorption coefficient kappa_s = grayFactor * C_0 * f_v * T / C_2 [1/m].
+  if not so.enabled or fv <= T(0) or tempK <= T(0): return T(0)
+  let fvC = clamp(float64(fv), 0.0, max(0.0, float64(so.fvMax)))
+  T(max(0.0, float64(so.grayFactor)) * max(0.0, float64(so.c0)) * fvC * float64(tempK) / PlanckC2)
+
+func evalPentagamma*(zIn: float64): float64 {.inline.} =
+  ## Exact pentagamma psi^(3)(z) = 6 * sum_{n=0}^inf (z + n)^(-4) to < 1e-14 via shift + Euler-Maclaurin.
+  var z = max(1e-12, zIn)
+  var acc = 0.0
+  while z < 12.0:
+    let iz = 1.0 / z
+    let iz2 = iz * iz
+    acc += 6.0 * iz2 * iz2
+    z += 1.0
+  let iz = 1.0 / z
+  let iz2 = iz * iz
+  let iz3 = iz2 * iz
+  # Euler-Maclaurin asymptotic expansion for psi^(3)(z) = 2/z^3 + 3/z^4 + 2/z^5 - 1/z^7 + 4/(3*z^9) - 3/z^11
+  acc + iz3 * (2.0 + iz * (3.0 + iz * (2.0 + iz2 * (-1.0 + iz2 * (4.0 / 3.0 - 3.0 * iz2)))))
+
+func evalSootTotalEmissivityExact*(xi: float64): float64 {.inline.} =
+  ## Exact Felske-Tien (1973) isothermal non-gray soot emissivity eps_s(xi) = 1 - 15/pi^4 * psi^(3)(1 + xi).
+  if xi <= 0.0: return 0.0
+  let c = 15.0 / (PI * PI * PI * PI)
+  clamp(1.0 - c * evalPentagamma(1.0 + xi), 0.0, 1.0)
+
+func initWsggSootGaussPlanck2*[T: SomeFloat](c0: T; tRefK: T): WsggModel[T] {.inline.} =
+  ## 2-band Gauss-Planck non-gray soot WSGGM preset (a_0 = 0, a_1 + a_2 = 1; voxel stores f_v).
+  let scale = max(0.0, float64(c0)) * max(1.0, float64(tRefK)) / PlanckC2
+  result.nAbsBands = 2
+  result.pWcDefault = T(0)
+  result.tMin = 300.0
+  result.tMax = 4000.0
+  result.kBand[0] = T(0)
+  result.kBand[1] = T(GpK1 * scale)
+  result.kBand[2] = T(GpK2 * scale)
+  result.bPoly[1] = [GpW1, 0.0, 0.0, 0.0]
+  result.bPoly[2] = [GpW2, 0.0, 0.0, 0.0]
+
+func evalWsggSuperposedEmissivity*[T: SomeFloat](
+  m: WsggModel[T]; tempK, pWcL, kContL: float64
+): float64 {.inline.} =
+  ## Band-0-inclusive gas + continuum total emissivity: sum_{b=0..J} a_b(T) * (1 - exp(-(K_b*pWcL + kContL))).
+  let a = evalWsggWeights(m, tempK)
+  let nB = max(1, m.nAbsBands + 1)
+  var eps = 0.0
+  for b in 0 ..< nB:
+    let tau = max(0.0, float64(m.kBand[b]) * max(0.0, pWcL) + max(0.0, kContL))
+    eps += a[b] * (if tau < 1e-6: tau * (1.0 - 0.5 * tau * (1.0 - tau / 3.0)) else: 1.0 - exp(-tau))
+  eps
+
+func evalParticleCloudOptics*[T: SomeFloat](
+  pc: ParticleCloudOpticalDef[T]; fv, tempK: T
+): tuple[kappaA, sigmaS, sigmaTr, g, qAbs, qSca: T] {.inline.} =
+  ## C^inf Rayleigh-Mie-Geometric crossover for spherical particle clouds.
+  if not pc.enabled or fv <= T(0) or pc.diamM <= T(0) or tempK <= T(0):
+    return (T(0), T(0), T(0), T(0), T(0), T(0))
+  let n = max(1.0, float64(pc.nRefr))
+  let k = max(0.0, float64(pc.kRefr))
+  let dp = max(1e-12, float64(pc.diamM))
+  let tk = max(1.0, float64(tempK))
+  let xm = SootPlanckFactor * PI * dp * tk / PlanckC2
+  let a = n * n - k * k + 2.0
+  let denom = max(a * a + 4.0 * n * n * k * k, 1e-30)
+  let em = 6.0 * n * k / denom
+  # |(m^2 - 1)/(m^2 + 2)|^2
+  let numRe = (n * n - k * k - 1.0) * a + 4.0 * n * n * k * k
+  let numIm = -6.0 * n * k
+  let fm = (numRe * numRe + numIm * numIm) / (denom * denom)
+  let rFres = ((n - 1.0) * (n - 1.0) + k * k) / max((n + 1.0) * (n + 1.0) + k * k, 1e-30)
+  let epsGeo = clamp(1.0 - rFres, 0.0, 1.0)
+  let qAbsRay = 4.0 * xm * em
+  let xm2 = xm * xm
+  let qScaRay = (8.0 / 3.0) * xm2 * xm2 * fm
+  let qAbs =
+    if epsGeo <= 1e-15: 0.0
+    else: epsGeo * (1.0 - exp(-qAbsRay / epsGeo))
+  let qScaInf = max(0.0, 2.0 - epsGeo)
+  let qSca =
+    if qScaInf <= 1e-15 or qScaRay <= 0.0: 0.0
+    else: (qScaInf * qScaRay) / (qScaInf + qScaRay)
+  let g = clamp(float64(pc.gInf), 0.0, 0.99) * xm2 / (xm2 + 4.0)
+  let areaDens = 1.5 * max(0.0, float64(fv)) / dp
+  let ka = areaDens * qAbs
+  let ss = areaDens * qSca
+  let st = (1.0 - g) * ss
+  (T(ka), T(ss), T(st), T(g), T(qAbs), T(qSca))
+
+func stepSootAndCombustionKinetics*[T: SomeFloat](
+  so: SootOpticalDef[T];
+  fv, yFuel, yOx, tempK, massKg, dt: T
+): tuple[fvNew, yFuelNew, yOxNew, qCombJ: T] {.inline.} =
+  ## Unconditionally bounded exponential-Euler soot kinetics + 1-step fuel oxidation heat release.
+  if not so.enabled or dt <= T(0) or tempK <= T(0):
+    return (fv, yFuel, yOx, T(0))
+  let tk = max(1.0, float64(tempK))
+  let dtF = float64(dt)
+  let fvMax = max(1e-12, float64(so.fvMax))
+  let yf0 = clamp(float64(yFuel), 0.0, 1.0)
+  let yo0 = clamp(float64(yOx), 0.0, 1.0)
+  let fv0 = clamp(float64(fv), 0.0, fvMax)
+  # 1-step fuel oxidation (stoichiometrically limited so Y_fuel >= 0, Y_O2 >= 0)
+  let s = max(1e-6, float64(so.stoichOxFuel))
+  let yfAvail = min(yf0, yo0 / s)
+  let kComb = max(0.0, float64(so.aComb)) * exp(-max(0.0, float64(so.tActComb)) / tk) * yo0
+  let dYf = yfAvail * (if kComb * dtF < 1e-6: kComb * dtF * (1.0 - 0.5 * kComb * dtF) else: 1.0 - exp(-kComb * dtF))
+  let yf1 = max(0.0, yf0 - dYf)
+  let yo1 = max(0.0, yo0 - s * dYf)
+  let qComb = max(0.0, float64(massKg) * max(0.0, float64(so.heatOfCombustion)) * dYf)
+  # Exact exponential Euler for df_v/dt = r_f * (fvMax - fv) - r_ox * fv
+  let rf = max(0.0, float64(so.aForm)) * yf0 * exp(-max(0.0, float64(so.tActForm)) / tk)
+  let rox = max(0.0, float64(so.aOx)) * yo0 * exp(-max(0.0, float64(so.tActOx)) / tk)
+  let rTot = rf + rox
+  let fv1 =
+    if rTot <= 1e-30: fv0
+    else:
+      let fvEq = fvMax * (rf / rTot)
+      let eFac = exp(-rTot * dtF)
+      clamp(fvEq + (fv0 - fvEq) * eFac, 0.0, fvMax)
+  (T(fv1), T(yf1), T(yo1), T(qComb))

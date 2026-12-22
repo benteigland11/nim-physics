@@ -918,6 +918,110 @@ proc rasterizeFluidVaporToVoxelGrid*[T: SomeFloat](
     return true
   false
 
+proc rasterizeSootAndCloudToVoxelGrid*[T: SomeFloat](
+  g: var VoxelMediaGrid[T];
+  enc: var DynamicRadiativeEnclosure[T];
+  f: PbfFluidSystem[T];
+  zoneAxis: int = 2;
+  zoneSplit: T = T(0);
+): bool =
+  ## Slice 32: zero-alloc dual-channel rasterization of PBF soot volume fraction `sootFv`
+  ## and particle-cloud volume fraction `partFv` into `g.kappaCont` (band-0-inclusive continuum
+  ## absorption) and `g.sigmaScat` (transport-corrected scattering sigma_tr). Flips
+  ## `enc.mediaDirty = true` and returns true only on first call or when
+  ## max |dKappaCont| > dirtyEps or max |dSigmaScat| > dirtyEps (Trap 7).
+  let nc = g.nx * g.ny * g.nz
+  if nc <= 0: return false
+  if g.countBuf.len < nc: g.countBuf.setLen(nc)
+  if g.kappaCont.len < nc: g.kappaCont.setLen(nc)
+  if g.sigmaScat.len < nc: g.sigmaScat.setLen(nc)
+  if g.prevKappaContBuf.len < nc: g.prevKappaContBuf.setLen(nc)
+  if g.prevSigmaScatBuf.len < nc: g.prevSigmaScatBuf.setLen(nc)
+  if g.sootSumBuf.len < nc: g.sootSumBuf.setLen(nc)
+  if g.partSumBuf.len < nc: g.partSumBuf.setLen(nc)
+  if g.tempSumBuf.len < nc: g.tempSumBuf.setLen(nc)
+  for c in 0 ..< nc:
+    g.countBuf[c] = 0'i32
+    g.sootSumBuf[c] = T(0)
+    g.partSumBuf[c] = T(0)
+    g.tempSumBuf[c] = T(0)
+  let nf = f.pos.len
+  let hasSoot = f.hasActiveSoot() and f.sootFv.len == nf
+  let hasCloud = f.hasActiveParticleCloud() and f.partFv.len == nf
+  let hasTemp = f.temp.len == nf
+  for i in 0 ..< nf:
+    let p = f.pos[i]
+    if p.x < g.bMin.x or p.y < g.bMin.y or p.z < g.bMin.z or
+       p.x > g.bMax.x or p.y > g.bMax.y or p.z > g.bMax.z:
+      continue
+    let cIdx = voxelCellIndex(g, p)
+    inc g.countBuf[cIdx]
+    let tk =
+      if hasTemp: f.temp[i]
+      elif f.isMultiphase and f.phaseId.len == nf and f.phases.len > 0: f.phases[int(f.phaseId[i])].thermal.tRef
+      elif f.cfg.thermal.tRef > T(0): f.cfg.thermal.tRef
+      else: T(300.0)
+    g.tempSumBuf[cIdx] += tk
+    var kC = T(0)
+    var sT = T(0)
+    if hasSoot:
+      let so = f.sootDefOf(i)
+      kC += evalSootGrayKappa(so, f.sootFv[i], tk)
+    if hasCloud:
+      let pc = f.partCloudDefOf(i)
+      let opt = evalParticleCloudOptics(pc, f.partFv[i], tk)
+      kC += opt.kappaA
+      sT += opt.sigmaTr
+    g.sootSumBuf[cIdx] += kC
+    g.partSumBuf[cIdx] += sT
+
+  var dirtyEps = T(1e30)
+  if f.isMultiphase and f.phases.len > 0:
+    for p in 0 ..< f.phases.len:
+      if f.phases[p].sootOptical.enabled and f.phases[p].sootOptical.dirtyEps > T(0):
+        dirtyEps = min(dirtyEps, f.phases[p].sootOptical.dirtyEps)
+      if f.phases[p].particleCloud.enabled and f.phases[p].particleCloud.dirtyEps > T(0):
+        dirtyEps = min(dirtyEps, f.phases[p].particleCloud.dirtyEps)
+  else:
+    if f.cfg.sootOptical.enabled and f.cfg.sootOptical.dirtyEps > T(0):
+      dirtyEps = min(dirtyEps, f.cfg.sootOptical.dirtyEps)
+    if f.cfg.particleCloud.enabled and f.cfg.particleCloud.dirtyEps > T(0):
+      dirtyEps = min(dirtyEps, f.cfg.particleCloud.dirtyEps)
+  if dirtyEps > T(1e20): dirtyEps = T(1e-3)
+
+  var maxDkCont = T(0)
+  var maxDsig = T(0)
+  for iz in 0 ..< g.nz:
+    for iy in 0 ..< g.ny:
+      for ix in 0 ..< g.nx:
+        let c = (iz * g.ny + iy) * g.nx + ix
+        var zone = 0'i32
+        if zoneAxis >= 0 and g.mZones > 1:
+          let cc = case zoneAxis
+            of 0: g.bMin.x + (T(ix) + T(0.5)) / g.invCell.x
+            of 1: g.bMin.y + (T(iy) + T(0.5)) / g.invCell.y
+            else: g.bMin.z + (T(iz) + T(0.5)) / g.invCell.z
+          if cc >= zoneSplit: zone = 1'i32
+        g.zoneId[c] = zone
+        let cnt = g.countBuf[c]
+        let kNew = if cnt > 0'i32: max(T(0), g.sootSumBuf[c] / T(cnt)) else: T(0)
+        let sNew = if cnt > 0'i32: max(T(0), g.partSumBuf[c] / T(cnt)) else: T(0)
+        let dk = abs(kNew - g.prevKappaContBuf[c])
+        let ds = abs(sNew - g.prevSigmaScatBuf[c])
+        if dk > maxDkCont: maxDkCont = dk
+        if ds > maxDsig: maxDsig = ds
+        g.kappaCont[c] = kNew
+        g.sigmaScat[c] = sNew
+
+  if not g.prevContValid or maxDkCont > dirtyEps or maxDsig > dirtyEps:
+    for c in 0 ..< nc:
+      g.prevKappaContBuf[c] = g.kappaCont[c]
+      g.prevSigmaScatBuf[c] = g.sigmaScat[c]
+    g.prevContValid = true
+    enc.mediaDirty = true
+    return true
+  false
+
 proc fluidParticleVolume[T: SomeFloat](f: PbfFluidSystem[T]; i: int): T {.inline.} =
   let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
   let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
@@ -1067,28 +1171,57 @@ func coupledVaporFracOf[T: SomeFloat](f: PbfFluidSystem[T]; i: int): T {.inline.
     else:
       T(0)
 
+func particleSootCloudOptics[T: SomeFloat](
+  f: PbfFluidSystem[T]; i: int
+): tuple[kCont, sigTr: float64] {.inline.} =
+  let nf = f.pos.len
+  let so = f.sootDefOf(i)
+  let pc = f.partCloudDefOf(i)
+  if not so.enabled and not pc.enabled:
+    return (0.0, 0.0)
+  let tk =
+    if i < f.scratch.thermTStar.len and f.scratch.thermTStar[i] > T(0): f.scratch.thermTStar[i]
+    elif i < f.temp.len and f.temp[i] > T(0): f.temp[i]
+    else: T(300.0)
+  var kC = 0.0
+  var sT = 0.0
+  if so.enabled and f.sootFv.len == nf:
+    kC += float64(evalSootGrayKappa(so, f.sootFv[i], tk))
+  if pc.enabled and f.partFv.len == nf:
+    let opt = evalParticleCloudOptics(pc, f.partFv[i], tk)
+    kC += float64(opt.kappaA)
+    sT += float64(opt.sigmaTr)
+  (kC, sT)
+
 func p1BetaOf[T: SomeFloat](f: PbfFluidSystem[T]; i: int): T {.inline.} =
-  ## Slice 28/29/30: Rosseland extinction of fluid particle i (vapor-optical or transport-corrected beta_tr).
+  ## Slice 28/29/30/32: Rosseland extinction of fluid particle i (vapor-optical, transport-corrected beta_tr, + soot/cloud).
   let vo = if f.isMultiphase: f.phases[int(f.phaseId[i])].vaporOptical else: f.cfg.vaporOptical
+  var betaBase = T(0)
   if vo.enabled:
     let vp = if f.isMultiphase: f.phases[int(f.phaseId[i])].vaporPlume else: f.cfg.vaporPlume
     let fv = coupledVaporFracOf(f, i)
     let aV = evalVoidFraction(fv, vp.rhoL, vp.rhoV, vp.slipRatio)
-    return evalVaporOpticalBeta(vo, aV)
-  let pm = if f.isMultiphase: f.phases[int(f.phaseId[i])].participatingMedia else: f.cfg.participatingMedia
-  if not hasParticipatingP1(pm): return T(0)
-  if pm.extinctionBeta > T(0): pm.extinctionBeta
-  elif pm.absorptionKappa > T(0) or pm.scatteringSigma > T(0):
-    evalTransportBeta(pm.absorptionKappa, pm.scatteringSigma, pm.asymmetryG)
-  else: T(0)
+    betaBase = evalVaporOpticalBeta(vo, aV)
+  else:
+    let pm = if f.isMultiphase: f.phases[int(f.phaseId[i])].participatingMedia else: f.cfg.participatingMedia
+    if hasParticipatingP1(pm):
+      if pm.extinctionBeta > T(0): betaBase = pm.extinctionBeta
+      elif pm.absorptionKappa > T(0) or pm.scatteringSigma > T(0):
+        betaBase = evalTransportBeta(pm.absorptionKappa, pm.scatteringSigma, pm.asymmetryG)
+  let (kC, sT) = particleSootCloudOptics(f, i)
+  if kC > 0.0 or sT > 0.0:
+    betaBase + T(kC + sT)
+  else:
+    betaBase
 
 func p1WsggParamsOf[T: SomeFloat](
   c: MultiPhysicsCoupler[T]; f: PbfFluidSystem[T]; i: int
-): tuple[pWc, sigTr: float64] {.inline.} =
+): tuple[pWc, kCont, sigTr: float64] {.inline.} =
   let pm = if f.isMultiphase: f.phases[int(f.phaseId[i])].participatingMedia else: f.cfg.participatingMedia
   let pWc = if pm.wsgg.nAbsBands > 0: float64(pm.wsgg.pWcDefault) else: float64(c.radWsgg.pWcDefault)
-  let sigTr = float64(evalTransportBeta(T(0), pm.scatteringSigma, pm.asymmetryG))
-  (pWc, sigTr)
+  let sigBase = float64(evalTransportBeta(T(0), pm.scatteringSigma, pm.asymmetryG))
+  let (kC, sT) = particleSootCloudOptics(f, i)
+  (pWc, kC, if sT > 0.0: sigBase + sT else: sigBase)
 
 func coupledFluxLimOf[T: SomeFloat](f: PbfFluidSystem[T]; i, j: int): bool {.inline.} =
   let pmI = if f.isMultiphase: f.phases[int(f.phaseId[i])].participatingMedia else: f.cfg.participatingMedia
@@ -4276,6 +4409,7 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
     f.gasFrac.setLen(nfRaw)
     for i in oldN ..< nfRaw: f.gasFrac[i] = T(0)
   let hasVaporOpt = nfRaw > 0 and f.hasActiveVaporOptical()
+  let hasCombHeat = nfRaw > 0 and f.hasActiveSoot() and f.combHeatJ.len == nfRaw
   let hasP1Coupled = nfRaw > 0 and (f.hasActiveP1Diffusion() or hasVaporOpt)
   let hasSolidRad = (c.cfg.enableSolidThermalCoupling and c.hasAnySolidRadiation()) or hasFluidRad
   let hasSoftSoften = c.cfg.enableSolidThermalCoupling and c.hasAnySoftThermoelastic()
@@ -4742,6 +4876,8 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
       let xi = f.pos[i]; let ti = f.scratch.thermTStar[i]
       var dAcc = mi * f.scratch.thermCeFF[i]
       var bAcc = -mi * (f.scratch.thermHCur[i] - f.scratch.thermH0[i])
+      if hasCombHeat:
+        bAcc += f.combHeatJ[i]
 
       if ki > T(0) or (hasCond and vpI.enableCondensation) or (hasBoiling and boilI.enabled):
         template accFl(jIdx: int32) =
@@ -4954,7 +5090,7 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
             bAcc -= subDt * sigmaSB * w * diffT4Factored(ti, tj)
       if hasP1Coupled:
         if hasWsgg:
-          let (pWcI, sigTrI) = p1WsggParamsOf(c, f, i)
+          let (pWcI, kContI, sigTrI) = p1WsggParamsOf(c, f, i)
           for j in 0 ..< nf:
             if j == i: continue
             let diff = xi - f.pos[j]
@@ -4963,13 +5099,14 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
               let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
               let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
               let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
-              let (pWcJ, sigTrJ) = p1WsggParamsOf(c, f, j)
+              let (pWcJ, kContJ, sigTrJ) = p1WsggParamsOf(c, f, j)
               let wGeom = float64(vi * vj * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2))
               let (gEff, flx) = evalWsggFluxLimitedP1Edge(
                 c.radWsgg, pWcI, pWcJ, sigTrI, sigTrJ,
                 float64(ti), float64(f.scratch.thermTStar[j]),
                 float64(vi), float64(vj), wGeom,
-                coupledFluxLimOf(f, i, j), c.lastPicardNonMonoHits)
+                coupledFluxLimOf(f, i, j), c.lastPicardNonMonoHits,
+                kContI, kContJ)
               dAcc += T(float64(subDt) * gEff)
               bAcc -= T(float64(subDt) * flx)
         else:
@@ -5259,7 +5396,7 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
           let ti = f.scratch.thermTStar[i]
           if hasWsgg:
             var dummyHits = 0
-            let (pWcI, sigTrI) = p1WsggParamsOf(c, f, i)
+            let (pWcI, kContI, sigTrI) = p1WsggParamsOf(c, f, i)
             for j in 0 ..< nf:
               if j == i: continue
               let diff = xi - f.pos[j]
@@ -5268,13 +5405,14 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
                 let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
                 let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
                 let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
-                let (pWcJ, sigTrJ) = p1WsggParamsOf(c, f, j)
+                let (pWcJ, kContJ, sigTrJ) = p1WsggParamsOf(c, f, j)
                 let wGeom = float64(vi * vj * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2))
                 let (gEff, _) = evalWsggFluxLimitedP1Edge(
                   c.radWsgg, pWcI, pWcJ, sigTrI, sigTrJ,
                   float64(ti), float64(f.scratch.thermTStar[j]),
                   float64(vi), float64(vj), wGeom,
-                  coupledFluxLimOf(f, i, j), dummyHits)
+                  coupledFluxLimOf(f, i, j), dummyHits,
+                  kContI, kContJ)
                 ax += T(float64(subDt) * gEff) * (ui - f.scratch.thermP[j])
           else:
             let betaI = p1BetaOf(f, i)
@@ -5573,7 +5711,7 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
     if hasP1Coupled:
       if hasWsgg:
         var dummyHits = 0
-        let (pWcI, sigTrI) = p1WsggParamsOf(c, f, i)
+        let (pWcI, kContI, sigTrI) = p1WsggParamsOf(c, f, i)
         for j in 0 ..< nf:
           if j == i: continue
           let diff = xi - f.pos[j]
@@ -5582,13 +5720,14 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
             let mj = if f.isMultiphase: f.pMass[j] else: f.particleMass
             let rho0j = if f.isMultiphase: f.phases[int(f.phaseId[j])].restDensity else: f.cfg.restDensity
             let vj = mj / max(f.scratch.rho[j], T(0.25) * rho0j)
-            let (pWcJ, sigTrJ) = p1WsggParamsOf(c, f, j)
+            let (pWcJ, kContJ, sigTrJ) = p1WsggParamsOf(c, f, j)
             let wGeom = float64(vi * vj * (-mpWPrimeOverR(f.kernel, r2)) * r2 / (r2 + eps2))
             let (_, flx) = evalWsggFluxLimitedP1Edge(
               c.radWsgg, pWcI, pWcJ, sigTrI, sigTrJ,
               float64(ti), float64(f.scratch.thermTStar[j]),
               float64(vi), float64(vj), wGeom,
-              coupledFluxLimOf(f, i, j), dummyHits)
+              coupledFluxLimOf(f, i, j), dummyHits,
+              kContI, kContJ)
             qOut += T(float64(subDt) * flx)
       else:
         let betaI = p1BetaOf(f, i)
@@ -5606,6 +5745,8 @@ proc applyCoupledThermalImplicitPcg*[T: SomeFloat](
             let wDiff = evalFluxLimitedP1Weight(wDiffRaw, vi, vj, coupledFluxLimOf(f, i, j))
             qOut += subDt * sigmaSB * wDiff * diffT4Factored(ti, f.scratch.thermTStar[j])
 
+    if hasCombHeat:
+      qOut -= f.combHeatJ[i]
     f.scratch.thermB[i] = f.scratch.thermH0[i] - qOut / max(mi, T(1e-30))
 
   if useContactEdges:
@@ -7216,6 +7357,8 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
       c.gatherSolidThermalEdges(w, subDt)
     if hasSoftSoften:
       c.updateSoftThermoSummaries(softs)
+    if nf > 0 and f.hasActiveSoot():
+      discard applySootKineticsAndDiffusionSubstep(f, subDt, useSlab, pool)
     if nf > 0 and f.hasActiveThermal():
       if c.cfg.enableSolidThermalCoupling and (dbCount > 0 or contactTherm or hasSolidRad or hasSoftSoften):
         c.lastCoupledThermalIters = applyCoupledThermalImplicitPcg(c, f, subDt, dbCount, useSlab, pool)

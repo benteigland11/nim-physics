@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-fluid-coupling3d-nim",
     "name": "Fluid Coupling3D",
-    "version": "1.14.0",
+    "version": "1.15.0",
     "domain": "universal",
     "tags": [
       "fluid-coupling",
@@ -12,7 +12,7 @@
       "3d-simulation"
     ]
   },
-  "description": "Pure-Nim, zero-dependency generic 3D fluid-solid coupling library over float32/float64: barycentric Akinci deformable surface sampler, tetrahedral boundary face extractor, shared-vertex generalized inverse mass evaluator, canonical momentum-conserving reaction reducer, persistent Soft-Articulation contact warm-start merge, unified multiphase Cleary XSPH + Akinci cohesion kernel, dense SPD Cholesky solver for CRBA effective mass preconditioning, Cleary-Monaghan symmetric fluid-solid thermal conductance, dynamic-boundary Macklin granular friction, dynamic-boundary unity-gradient masking, volume-weighted fluid-solid CSS wall impulses, monolithic Darcy diagonal helper, two-way porous rigid/soft/articulation Darcy-Forchheimer drag, coupled TL-CSS wall reactions, unified heterogeneous static thermal walls, and Blok/Charron partitioned solid-solid frictional heating. Includes monolithic SPD gray-body radiative + soft-body discrete enthalpy PCG and Archard wear helpers (Slice 26), plus split-face radiative patch aggregation and unified Helmholtz SNH thermoelasticity (Slice 27). Adds participating-media fluid-zone radiative edge aggregation (SG, GG^refl, GA^refl) and volume-weighted per-particle zone distribution (v1.11.0). Adds conjugate Nukiyama wall boiling Positive Majorant coupling and zero-alloc vapor-fraction voxel optical rasterization with kappaDirtyEps dirty gating (v1.12.0). Adds multi-band WSGGM radiative edge Positive-Majorant SPD linearization and conservative antisymmetric monolithic thermal PCG assembly helpers (v1.13.0).",
+  "description": "Pure-Nim, zero-dependency generic 3D fluid-solid coupling library over float32/float64: barycentric Akinci deformable surface sampler, tetrahedral boundary face extractor, shared-vertex generalized inverse mass evaluator, canonical momentum-conserving reaction reducer, persistent Soft-Articulation contact warm-start merge, unified multiphase Cleary XSPH + Akinci cohesion kernel, dense SPD Cholesky solver for CRBA effective mass preconditioning, Cleary-Monaghan symmetric fluid-solid thermal conductance, dynamic-boundary Macklin granular friction, dynamic-boundary unity-gradient masking, volume-weighted fluid-solid CSS wall impulses, monolithic Darcy diagonal helper, two-way porous rigid/soft/articulation Darcy-Forchheimer drag, coupled TL-CSS wall reactions, unified heterogeneous static thermal walls, and Blok/Charron partitioned solid-solid frictional heating. Includes monolithic SPD gray-body radiative + soft-body discrete enthalpy PCG and Archard wear helpers (Slice 26), plus split-face radiative patch aggregation and unified Helmholtz SNH thermoelasticity (Slice 27). Adds participating-media fluid-zone radiative edge aggregation (SG, GG^refl, GA^refl) and volume-weighted per-particle zone distribution (v1.11.0). Adds conjugate Nukiyama wall boiling Positive Majorant coupling and zero-alloc vapor-fraction voxel optical rasterization with kappaDirtyEps dirty gating (v1.12.0). Adds multi-band WSGGM radiative edge Positive-Majorant SPD linearization and conservative antisymmetric monolithic thermal PCG assembly helpers (v1.13.0). Adds dual-channel soot/particle-cloud voxel dirty gating (kappaCont + sigmaScat) and SPD-safe exothermic combustion heat dual-commit helpers (v1.15.0).",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -20,7 +20,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-21T22:46:54.242422+00:00",
+    "validated_at": "2026-12-22T04:12:43.959382+00:00",
     "runtime": "nim 2.4.4"
   }
 }

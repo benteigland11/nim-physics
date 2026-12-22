@@ -4093,3 +4093,54 @@ func evalPbfSchnerrSauerLogistic*[T: SomeFloat](
       av = if avNew < 1e-12: 0.0 else: clamp(avNew, 0.0, 1.0)
   fv = clamp((av * rV) / max(av * rV + (1.0 - av) * rL, 1e-30), 0.0, 1.0)
   (T(fv), T(av))
+
+
+# ==============================================================================
+# v1.14.0: Slice 32 Soot Kinetics (Exponential Euler) & Combustion Heat Release
+# ==============================================================================
+
+type
+  PbfSootKineticsDef*[T: SomeFloat] = object
+    enabled*: bool
+    fvMax*: T
+    aForm*, tActForm*: T
+    aOx*, tActOx*: T
+    aComb*, tActComb*: T
+    heatOfCombustion*, stoichOxFuel*: T
+
+func defaultPbfSootKinetics*[T: SomeFloat](): PbfSootKineticsDef[T] {.inline.} =
+  PbfSootKineticsDef[T](
+    enabled: false, fvMax: T(1e-4),
+    aForm: T(5.0e-3), tActForm: T(12000.0),
+    aOx: T(2.0e2), tActOx: T(16000.0),
+    aComb: T(1.5e3), tActComb: T(10000.0),
+    heatOfCombustion: T(5.0e7), stoichOxFuel: T(4.0),
+  )
+
+func stepPbfSootAndCombustion*[T: SomeFloat](
+  so: PbfSootKineticsDef[T];
+  fv, yFuel, yOx, tempK, massKg, dt: T
+): tuple[fvNew, yFuelNew, yOxNew, qCombJ: T] {.inline.} =
+  ## Unconditionally bounded exponential-Euler soot kinetics + 1-step exothermic combustion.
+  if not so.enabled or dt <= T(0) or tempK <= T(0):
+    return (fv, yFuel, yOx, T(0))
+  let tk = max(1.0, float64(tempK))
+  let dtF = float64(dt)
+  let fvMax = max(1e-12, float64(so.fvMax))
+  let yf0 = clamp(float64(yFuel), 0.0, 1.0)
+  let yo0 = clamp(float64(yOx), 0.0, 1.0)
+  let fv0 = clamp(float64(fv), 0.0, fvMax)
+  let s = max(1e-6, float64(so.stoichOxFuel))
+  let yfAvail = min(yf0, yo0 / s)
+  let kComb = max(0.0, float64(so.aComb)) * exp(-max(0.0, float64(so.tActComb)) / tk) * yo0
+  let dYf = yfAvail * (if kComb * dtF < 1e-6: kComb * dtF * (1.0 - 0.5 * kComb * dtF) else: 1.0 - exp(-kComb * dtF))
+  let yf1 = max(0.0, yf0 - dYf)
+  let yo1 = max(0.0, yo0 - s * dYf)
+  let qComb = max(0.0, float64(massKg) * max(0.0, float64(so.heatOfCombustion)) * dYf)
+  let rf = max(0.0, float64(so.aForm)) * yf0 * exp(-max(0.0, float64(so.tActForm)) / tk)
+  let rox = max(0.0, float64(so.aOx)) * yo0 * exp(-max(0.0, float64(so.tActOx)) / tk)
+  let rTot = rf + rox
+  let fv1 =
+    if rTot <= 1e-30: fv0
+    else: clamp(fvMax * (rf / rTot) + (fv0 - fvMax * (rf / rTot)) * exp(-rTot * dtF), 0.0, fvMax)
+  (T(fv1), T(yf1), T(yo1), T(qComb))

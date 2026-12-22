@@ -326,3 +326,15 @@ suite "v1.14.0 Energy-Budgeted Central Cavitation Collapse Impulse":
     check abs(sumX) < 1e-14 and abs(sumY) < 1e-14 and abs(sumZ) < 1e-14
     # Energy cap check: 0.5 * invMSys * jTot^2 <= eta * eAvail
     check 0.5 * (1.0 + 0.5) * jTot * jTot <= 0.25 * 0.1 + 1e-12
+
+
+suite "v1.15.0 Dual-Channel Soot/Cloud Dirty Gating & SPD Combustion Dual-Commit":
+  test "Dual-channel dirty gate and First-Law dual-commit":
+    let k0 = [0.2, 0.3]; let s0 = [0.1, 0.1]
+    check checkFcDualChannelMediaDirty(k0, k0, s0, s0, 1e-3, false) == true
+    check checkFcDualChannelMediaDirty(k0, k0, s0, s0, 1e-3, true) == false
+    let s1 = [0.1, 0.15]
+    check checkFcDualChannelMediaDirty(k0, k0, s1, s0, 1e-3, true) == true
+    var bAcc = 0.0; var qOut = 5.0
+    commitFcCombustionHeatDual(bAcc, qOut, 12.5)
+    check abs(bAcc - 12.5) < 1e-14 and abs(qOut - (-7.5)) < 1e-14
