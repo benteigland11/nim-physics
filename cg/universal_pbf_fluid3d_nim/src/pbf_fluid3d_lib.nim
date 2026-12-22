@@ -4144,3 +4144,66 @@ func stepPbfSootAndCombustion*[T: SomeFloat](
     if rTot <= 1e-30: fv0
     else: clamp(fvMax * (rf / rTot) + (fv0 - fvMax * (rf / rTot)) * exp(-rTot * dtF), 0.0, fvMax)
   (T(fv1), T(yf1), T(yo1), T(qComb))
+
+
+# ==============================================================================
+# v1.15.0: Slice 33 Lazy Cavitation Acoustic Telemetry SoA & Morton Permutation
+# ==============================================================================
+
+type
+  PbfCavitationTelemetry*[T: SomeFloat] = object
+    acImpulseSigned*: seq[T]
+    eAcoustic*: seq[T]
+    sPeak*: seq[T]
+    tPeakRel*: seq[T]
+    tmpAcImpulseSigned*: seq[T]
+    tmpEAcoustic*: seq[T]
+    tmpSPeak*: seq[T]
+    tmpTPeakRel*: seq[T]
+
+func ensurePbfCavitationTelemetry*[T: SomeFloat](
+  tel: var PbfCavitationTelemetry[T];
+  n: int;
+) =
+  ## Lazily allocates and zero-initializes per-particle cavitation acoustic telemetry arrays.
+  if tel.acImpulseSigned.len != n:
+    let old = tel.acImpulseSigned.len
+    tel.acImpulseSigned.setLen(n)
+    tel.eAcoustic.setLen(n)
+    tel.sPeak.setLen(n)
+    tel.tPeakRel.setLen(n)
+    for i in old ..< n:
+      tel.acImpulseSigned[i] = T(0)
+      tel.eAcoustic[i] = T(0)
+      tel.sPeak[i] = T(0)
+      tel.tPeakRel[i] = T(0)
+
+func clearPbfCavitationTelemetry*[T: SomeFloat](tel: var PbfCavitationTelemetry[T]) {.inline.} =
+  for i in 0 ..< tel.acImpulseSigned.len:
+    tel.acImpulseSigned[i] = T(0)
+    tel.eAcoustic[i] = T(0)
+    tel.sPeak[i] = T(0)
+    tel.tPeakRel[i] = T(0)
+
+func permutePbfCavitationTelemetry*[T: SomeFloat](
+  tel: var PbfCavitationTelemetry[T];
+  order: openArray[int];
+) =
+  ## Zero-steady-state-alloc Morton permutation of per-particle acoustic telemetry arrays.
+  let n = tel.acImpulseSigned.len
+  if n == 0 or order.len < n: return
+  if tel.tmpAcImpulseSigned.len < n: tel.tmpAcImpulseSigned.setLen(n)
+  if tel.tmpEAcoustic.len < n: tel.tmpEAcoustic.setLen(n)
+  if tel.tmpSPeak.len < n: tel.tmpSPeak.setLen(n)
+  if tel.tmpTPeakRel.len < n: tel.tmpTPeakRel.setLen(n)
+  for i in 0 ..< n:
+    let src = order[i]
+    tel.tmpAcImpulseSigned[i] = tel.acImpulseSigned[src]
+    tel.tmpEAcoustic[i] = tel.eAcoustic[src]
+    tel.tmpSPeak[i] = tel.sPeak[src]
+    tel.tmpTPeakRel[i] = tel.tPeakRel[src]
+  for i in 0 ..< n:
+    tel.acImpulseSigned[i] = tel.tmpAcImpulseSigned[i]
+    tel.eAcoustic[i] = tel.tmpEAcoustic[i]
+    tel.sPeak[i] = tel.tmpSPeak[i]
+    tel.tPeakRel[i] = tel.tmpTPeakRel[i]

@@ -24,7 +24,7 @@ import ./nim_physics/dynamics/[arena, islands, graph_color, sleeping, contact_ca
 import ./nim_physics/soft/[mesh, spatial_hash, constraints, soft_body, xpbd, coupling]
 import ./nim_physics/fields/fields
 import ./nim_physics/parallel/[pool, hypergraph_color]
-import ./nim_physics/fluid/[kernels, boundary, rheology, view_factors, pbf_solver, fluid_coupling, fluid_multiphysics, multiphysics_world]
+import ./nim_physics/fluid/[kernels, boundary, rheology, view_factors, acoustic_probes, pbf_solver, fluid_coupling, fluid_multiphysics, multiphysics_world]
 
 export scalar, vec3, mat3, quat, transform, aabb, inertia, morton3d
 export integrators, rotation_dynamics, determinism
@@ -33,4 +33,4 @@ export arena, islands, graph_color, sleeping, contact_cache, solver, joints, spa
 export mesh, spatial_hash, constraints, soft_body, xpbd, coupling
 export fields
 export pool, hypergraph_color
-export kernels, boundary, rheology, view_factors, pbf_solver, fluid_coupling, fluid_multiphysics, multiphysics_world
+export kernels, boundary, rheology, view_factors, acoustic_probes, pbf_solver, fluid_coupling, fluid_multiphysics, multiphysics_world

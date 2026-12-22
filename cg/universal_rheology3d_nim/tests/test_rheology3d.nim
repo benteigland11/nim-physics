@@ -479,3 +479,27 @@ suite "v1.6.0 Anisotropic Porous Media, Deformable K(J) & Frictional Heating":
     var nm = 0
     let p1 = evalWsggFluxLimitedP1Edge(mGas, 0.0, 0.0, 0.0, 0.0, 1500.0, 1000.0, 1e-3, 1e-3, 1e-4, true, nm, 0.5, 0.5)
     check p1.gEff > 0.0 and p1.flux > 0.0
+
+suite "Slice 33 Cavitation Acoustic Telemetry & Franc Erosion (v1.14.0)":
+  test "Keller-Miksis monopole telemetry and First-Law bound":
+    var cav = defaultCavitationWater[float64]()
+    cav.enabled = true
+    let st = BubbleState[float64](r: 5e-4, rDot: 0.0, r0: 5e-4, pGas0: 2000.0)
+    let res = stepBubbleAdaptiveRk4(cav, st, 101325.0, 2339.0, 2e-4)
+    check res.eAcousticCapped <= res.eAvail + 1e-18
+    check res.eAcousticRaw > 0.0
+    check res.sPeakPos > 0.0
+    check res.tPeakRel >= 0.0 and res.tPeakRel <= 2e-4
+
+  test "Franc 2-stage work conservation and elastic immunity":
+    var def = defaultCavitationErosionSteel[float64]()
+    def.enabled = true
+    var st = CavitationErosionState[float64]()
+    accumulateCavitationErosion(def, st, 0.01, 1.0e8)
+    check st.pitCount == 0
+    check st.eMatTotal == 0.0
+    accumulateCavitationErosion(def, st, 0.025, 4.0e8)
+    check st.pitCount == 1
+    check abs(st.incubationDamage - 1.0) < 1e-12
+    let workRecon = st.incubationDamage * def.eIncubation + def.uErosion * st.erodedVolume
+    check abs(st.eMatTotal - workRecon) < 1e-15

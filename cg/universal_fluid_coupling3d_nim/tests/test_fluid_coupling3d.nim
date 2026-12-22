@@ -338,3 +338,22 @@ suite "v1.15.0 Dual-Channel Soot/Cloud Dirty Gating & SPD Combustion Dual-Commit
     var bAcc = 0.0; var qOut = 5.0
     commitFcCombustionHeatDual(bAcc, qOut, 12.5)
     check abs(bAcc - 12.5) < 1e-14 and abs(qOut - (-7.5)) < 1e-14
+
+suite "Slice 33 Schenke Solid-Angle Cavitation Erosion Weights (v1.16.0)":
+  test "closed cavity solid-angle sum is strictly capped <= 1":
+    let center = FcVec3[float64](x: 0.0, y: 0.0, z: 0.0)
+    var bPos = @[
+      FcVec3[float64](x: 0.01, y: 0.0, z: 0.0),
+      FcVec3[float64](x: -0.01, y: 0.0, z: 0.0),
+      FcVec3[float64](x: 0.0, y: 0.01, z: 0.0),
+      FcVec3[float64](x: 0.0, y: -0.01, z: 0.0),
+      FcVec3[float64](x: 0.0, y: 0.0, z: 0.01),
+      FcVec3[float64](x: 0.0, y: 0.0, z: -0.01),
+    ]
+    var bPsi = @[1e-4, 1e-4, 1e-4, 1e-4, 1e-4, 1e-4]
+    var phi = newSeq[float64](6)
+    let tot = computeFcSchenkeSolidAngleWeights(center, 0.005, 0.05, bPos, bPsi, phi)
+    check tot <= 1.0 + 1e-12
+    check tot > 0.99
+    for p in phi:
+      check abs(p - tot / 6.0) < 1e-12

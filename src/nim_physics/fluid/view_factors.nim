@@ -26,8 +26,14 @@ type
     qskRobertsR4  ## 4D Roberts (2018) generalized golden ratio Kronecker lattice
 
   MicrofacetNdfKind* = enum
-    mnkGgx,       ## Slice 32: isotropic GGX (Trowbridge-Reitz) microfacet NDF
-    mnkBeckmann   ## Slice 32: isotropic Beckmann microfacet NDF
+    mnkGgx,       ## Slice 32/33: GGX (Trowbridge-Reitz) microfacet NDF
+    mnkBeckmann   ## Slice 32/33: Beckmann microfacet NDF
+
+  FresnelModelKind* = enum
+    fmkConstant,   ## Default (Slice 30/32): constant hemispherical specularReflectivity
+    fmkDielectric, ## Slice 33: exact unpolarized dielectric Fresnel (n = fresnelEta)
+    fmkConductor,  ## Slice 33: exact overflow-free unpolarized conductor Fresnel (n, k)
+    fmkSchlick     ## Slice 33: Schlick approximation with F0 = specularReflectivity
 
   RadiativePatchKind* = enum
     rpkQuad,      ## Planar rectangle in local XY ([-hx, hx] x [-hy, hy]), emitting normal +Z
@@ -50,9 +56,15 @@ type
     lastArea*: T
     vertIdx*: array[3, int32]  ## [-1, -1, -1] unless bound to SoftBody vertices
     active*: bool              ## false when area <= MinActiveRadiativePatchArea
-    specularReflectivity*: T  ## Slice 30: mirror reflectivity rho_s in [0, 1 - eps]
-    specularRoughness*: T             ## Slice 32: microfacet roughness alpha in [0, 1] (<= 1e-4 = exact mirror)
-    microfacetNdf*: MicrofacetNdfKind = mnkGgx ## Slice 32: GGX or Beckmann microfacet NDF
+    specularReflectivity*: T  ## Slice 30: mirror reflectivity rho_s in [0, 1 - eps] (or F0 for fmkSchlick)
+    specularRoughness*: T             ## Slice 32/33: microfacet roughness alpha_x in [0, 1] (<= 1e-4 = exact mirror)
+    specularRoughnessY*: T            ## Slice 33: anisotropic alpha_y (<= 0 = isotropic fallback alpha_y = alpha_x)
+    tangentLocal*: Vec3[T]            ## Slice 33: local brush tangent (zero = default (1, 0, 0))
+    anisoAngle*: T                    ## Slice 33: in-plane brush rotation angle [rad] (default 0)
+    microfacetNdf*: MicrofacetNdfKind = mnkGgx ## Slice 32/33: GGX or Beckmann microfacet NDF
+    fresnelKind*: FresnelModelKind = fmkConstant ## Slice 33: physical Fresnel model
+    fresnelEta*: T             ## Slice 33: real refractive index n
+    fresnelK*: T               ## Slice 33: extinction coefficient k (for fmkConductor)
 
   DynamicRadiativeEnclosure*[T: SomeFloat] = object
     patches*: seq[RadiativePatch[T]]
@@ -84,6 +96,7 @@ type
     # Internal zero-alloc work buffers for specular/multi-band path
     rhoSBuf*, rawSsBands*, rawSgBands*, rawScatBands*, rawSaBands*, remRBuf*, saPlusScatBuf*: seq[T]
     symSsBand*, bandW*, bandWa*, bandSG*, bandGG*, bandGA*, bandSelf*: seq[T]
+    cEffBuf*: seq[T]  ## Slice 33: per-patch Kirchhoff hemispherical effective non-specular factor (1 - rho_eff)
 
   VoxelMediaGrid*[T: SomeFloat] = object
     nx*, ny*, nz*, mZones*: int
@@ -564,10 +577,23 @@ func enclosureHasTriangles*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bo
     if p.kind == rpkTriangle: return true
   false
 
-func enclosureHasSpecular*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bool {.inline.} =
-  ## Slice 30: true if any patch has non-zero specular reflectivity rho_s.
+func enclosureHasFresnel*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bool {.inline.} =
+  ## Slice 33: true if any patch uses a physical Fresnel model (fresnelKind != fmkConstant).
   for p in enc.patches:
-    if p.specularReflectivity > T(0): return true
+    if p.fresnelKind != fmkConstant: return true
+  false
+
+func enclosureHasAniso*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bool {.inline.} =
+  ## Slice 33: true if any patch uses anisotropic roughness or explicit tangent/brush orientation.
+  for p in enc.patches:
+    if p.specularRoughnessY > T(0) or lengthSq(p.tangentLocal) > T(0) or p.anisoAngle != T(0):
+      return true
+  false
+
+func enclosureHasSpecular*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bool {.inline.} =
+  ## Slice 30/33: true if any patch has non-zero specular reflectivity rho_s or a Fresnel model.
+  for p in enc.patches:
+    if p.specularReflectivity > T(0) or p.fresnelKind != fmkConstant: return true
   false
 
 func enclosureIsMultiBand*[T: SomeFloat](enc: DynamicRadiativeEnclosure[T]): bool {.inline.} =
@@ -811,6 +837,193 @@ func sampleHeitzMicroWalkLocal*(
   if d.z <= 1e-9: d = normalize(vec3(d.x, d.y, max(1e-6, abs(d.z))))
   (d, bounces)
 
+# ---------------------------------------------------------------------------
+# Slice 33: Overflow-Free Physical Fresnel, Anisotropic Micro-Walk & Covariant Tangent Frames
+# ---------------------------------------------------------------------------
+
+func evalFresnelF64*(kind: FresnelModelKind; mu, f0, eta, k: float64): float64 {.inline.} =
+  ## Overflow-free unpolarized physical Fresnel reflectance in [0, 1].
+  let c = clamp(mu, 0.0, 1.0)
+  case kind
+  of fmkConstant:
+    return clamp(f0, 0.0, 1.0)
+  of fmkSchlick:
+    let om = 1.0 - c
+    let om2 = om * om
+    return clamp(f0 + (1.0 - f0) * om2 * om2 * om, 0.0, 1.0)
+  of fmkDielectric:
+    let n = max(eta, 1e-6)
+    let sin2I = max(0.0, 1.0 - c * c)
+    let sin2T = sin2I / (n * n)
+    if sin2T >= 1.0: return 1.0
+    let cosT = sqrt(max(0.0, 1.0 - sin2T))
+    let rs = (c - n * cosT) / max(c + n * cosT, 1e-30)
+    let rp = (n * c - cosT) / max(n * c + cosT, 1e-30)
+    return clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0)
+  of fmkConductor:
+    let n = max(eta, 1e-6)
+    let kk = max(k, 0.0)
+    let c2 = c * c
+    let s2 = max(0.0, 1.0 - c2)
+    let n2mk2 = n * n - kk * kk - s2
+    let a2pb2 = sqrt(n2mk2 * n2mk2 + 4.0 * n * n * kk * kk)
+    let a = sqrt(max(0.0, 0.5 * (a2pb2 + n2mk2)))
+    let rsNum = a2pb2 - 2.0 * a * c + c2
+    let rsDen = max(a2pb2 + 2.0 * a * c + c2, 1e-30)
+    let rs = rsNum / rsDen
+    let rpNum = c2 * a2pb2 - 2.0 * a * c * s2 + s2 * s2
+    let rpDen = max(c2 * a2pb2 + 2.0 * a * c * s2 + s2 * s2, 1e-30)
+    return clamp(0.5 * rs * (1.0 + rpNum / rpDen), 0.0, 1.0)
+
+func smithLambdaAniso*(w: Vec3[float64]; ax, ay: float64; ndf: MicrofacetNdfKind): float64 {.inline.} =
+  ## Exact pole-safe anisotropic Smith masking-shadowing Lambda(w, ax, ay).
+  let axSafe = max(1e-6, ax)
+  let aySafe = max(1e-6, ay)
+  let t2 = (axSafe * w.x) * (axSafe * w.x) + (aySafe * w.y) * (aySafe * w.y)
+  if t2 <= 1e-30: return 0.0
+  let wz = abs(w.z)
+  if wz <= 1e-12: return 1e12
+  case ndf
+  of mnkGgx:
+    0.5 * (sqrt(1.0 + t2 / (wz * wz)) - 1.0)
+  of mnkBeckmann:
+    let aParam = wz / sqrt(t2)
+    if aParam >= 6.0: return 0.0
+    let invA = 1.0 / aParam
+    max(0.0, 0.5 * (exp(-aParam * aParam) * invA / sqrt(PI) - erfc(aParam)))
+
+func sampleVndfAnisoLocal*(
+  woLocal: Vec3[float64];
+  ax, ay: float64;
+  ndf: MicrofacetNdfKind;
+  u1, u2: float64;
+): Vec3[float64] {.inline.} =
+  ## Anisotropic Dupuy-Benyoub (2023) GGX spherical-cap & Heitz (2014/2016) Beckmann VNDF.
+  let axSafe = max(1e-6, ax)
+  let aySafe = max(1e-6, ay)
+  let vh = normalize(vec3(axSafe * woLocal.x, aySafe * woLocal.y, woLocal.z))
+  case ndf
+  of mnkGgx:
+    let phi = 2.0 * PI * u1
+    let z = (1.0 - u2) * (1.0 + vh.z) - vh.z
+    let sinT = sqrt(clamp(1.0 - z * z, 0.0, 1.0))
+    let c = vec3(sinT * cos(phi), sinT * sin(phi), z)
+    let h = c + vh
+    return normalize(vec3(axSafe * h.x, aySafe * h.y, max(0.0, h.z)))
+  of mnkBeckmann:
+    let cosT = vh.z
+    let sinT = sqrt(max(0.0, 1.0 - cosT * cosT))
+    let phiV = if sinT > 1e-12: arctan2(vh.y, vh.x) else: 0.0
+    const sqrtPi = sqrt(PI)
+    let tMax = if sinT > 1e-12: cosT / sinT else: 1e12
+    let iMax =
+      if sinT <= 1e-12: sqrtPi * max(0.0, cosT)
+      else: 0.5 * sqrtPi * cosT * (1.0 + erf(tMax)) + 0.5 * sinT * exp(-tMax * tMax)
+    let target = clamp(u1, 1e-15, 1.0 - 1e-15) * max(iMax, 1e-30)
+    var sx: float64
+    if sinT <= 1e-12:
+      sx = erfinvApprox(2.0 * u1 - 1.0)
+    else:
+      var lo = -6.0
+      var hi = min(6.0, tMax)
+      if lo > hi: lo = hi - 12.0
+      for _ in 0 ..< 16:
+        let mid = 0.5 * (lo + hi)
+        let val = 0.5 * sqrtPi * cosT * (1.0 + erf(mid)) + 0.5 * sinT * exp(-mid * mid)
+        if val < target: lo = mid else: hi = mid
+      var t = 0.5 * (lo + hi)
+      for _ in 0 ..< 4:
+        let val = 0.5 * sqrtPi * cosT * (1.0 + erf(t)) + 0.5 * sinT * exp(-t * t)
+        let der = max(1e-30, (cosT - sinT * t) * exp(-t * t))
+        t = clamp(t - (val - target) / der, lo, hi)
+      sx = t
+    let sy = erfinvApprox(2.0 * clamp(u2, 1e-15, 1.0 - 1e-15) - 1.0)
+    let cP = cos(phiV); let sP = sin(phiV)
+    let rx = cP * sx - sP * sy
+    let ry = sP * sx + cP * sy
+    return normalize(vec3(-axSafe * rx, -aySafe * ry, 1.0))
+
+func sampleAnisoFresnelMicroWalkLocal*(
+  woLocalIn: Vec3[float64];
+  ax, ay: float64;
+  ndf: MicrofacetNdfKind;
+  fKind: FresnelModelKind;
+  rhoS, eta, k: float64;
+  rng: var uint64;
+  maxMicroBounces: int = 64;
+): tuple[wiLocal: Vec3[float64], fresnelWeight: float64, bounces: int] {.inline.} =
+  ## Heitz et al. (2016) anisotropic Smith multiple-scattering micro-walk with
+  ## multiplicative per-bounce Fresnel survival weight (downward rays never escape).
+  let axSafe = max(1e-6, ax)
+  let aySafe = max(1e-6, ay)
+  var wo = woLocalIn
+  if wo.z <= 1e-12:
+    wo = normalize(vec3(wo.x, wo.y, 1e-12))
+  var d = vec3(-wo.x, -wo.y, -wo.z)
+  var c = 1.0
+  var fWeight = 1.0
+  var bounces = 0
+  for _ in 0 ..< maxMicroBounces:
+    let uH = vfRoughU01(rng)
+    if d.z > 0.0:
+      let lam = smithLambdaAniso(d, axSafe, aySafe, ndf)
+      if lam <= 1e-15:
+        return (normalize(d), fWeight, bounces)
+      let pEsc = if lam > 1e11: 0.0 else: pow(c, lam)
+      if uH < pEsc:
+        return (normalize(d), fWeight, bounces)
+      c = if lam > 1e11: c else: min(1.0, c / pow(max(uH, 1e-300), 1.0 / lam))
+    else:
+      # Downward ray inside microsurface never escapes; always intersects a lower facet
+      let lam = smithLambdaAniso(vec3(-d.x, -d.y, -d.z), axSafe, aySafe, ndf)
+      c = if lam > 1e11: 0.0 else: max(1e-300, c * pow(uH, 1.0 / (1.0 + lam)))
+    let u1 = vfRoughU01(rng)
+    let u2 = vfRoughU01(rng)
+    let v = vec3(-d.x, -d.y, -d.z)
+    let h = sampleVndfAnisoLocal(v, axSafe, aySafe, ndf, u1, u2)
+    let cosM = max(0.0, dot(v, h))
+    if fKind != fmkConstant:
+      fWeight *= evalFresnelF64(fKind, cosM, rhoS, eta, k)
+    let dh = dot(d, h)
+    d = normalize(d - h * (2.0 * dh))
+    inc bounces
+  if d.z <= 1e-9: d = normalize(vec3(d.x, d.y, max(1e-6, abs(d.z))))
+  (d, fWeight, bounces)
+
+func patchAnchoredFrame*[T: SomeFloat](
+  p: RadiativePatch[T];
+  nrm: Vec3[T];
+): tuple[uAx, vAx: Vec3[T]] {.inline.} =
+  ## Rigid-body covariant tangent frame across all 4 RadiativePatchKind variants.
+  var u: Vec3[T]
+  if p.kind == rpkTriangle:
+    let e1 = p.v1 - p.v0
+    u = e1 - nrm * dot(e1, nrm)
+    if lengthSq(u) <= T(1e-12):
+      let e2 = p.v2 - p.v0
+      u = e2 - nrm * dot(e2, nrm)
+  else:
+    let tLoc = if lengthSq(p.tangentLocal) > T(1e-12): p.tangentLocal else: vec3(T(1), T(0), T(0))
+    var tW = rotate(p.worldXform.rotation, tLoc)
+    u = tW - nrm * dot(tW, nrm)
+    if lengthSq(u) <= T(1e-12):
+      tW = rotate(p.worldXform.rotation, vec3(T(0), T(1), T(0)))
+      u = tW - nrm * dot(tW, nrm)
+  var uAx, vAx: Vec3[T]
+  if lengthSq(u) <= T(1e-12):
+    let (b1, b2) = vfBuildOnb(nrm)
+    uAx = b1
+    vAx = b2
+  else:
+    uAx = normalize(u)
+    vAx = cross(nrm, uAx)
+  if p.anisoAngle != T(0):
+    let ca = T(cos(float64(p.anisoAngle)))
+    let sa = T(sin(float64(p.anisoAngle)))
+    let uRot = normalize(uAx * ca + vAx * sa)
+    return (uRot, cross(nrm, uRot))
+  (uAx, vAx)
+
 type
   VfSpecTraceTaskCtx[T: SomeFloat] = object
     enc: ptr DynamicRadiativeEnclosure[T]
@@ -827,6 +1040,8 @@ type
     uniformKCont: float64
     weightCut: float64
     maxBounces: int
+    hasFresnel: bool
+    hasAniso: bool
     teleErr: ptr UncheckedArray[float64]
 
 proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: pointer) {.nimcall, gcsafe.} =
@@ -860,6 +1075,7 @@ proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: poin
     let sh2 = vfU64ToUnit(vfSplitMix64(shSeed))
     let sh3 = vfU64ToUnit(vfSplitMix64(shSeed))
     var locTele = 0.0
+    var cSum = 0.0
 
     for r in 0 ..< nRays:
       var u0, u1, u2, u3: float64
@@ -910,8 +1126,17 @@ proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: poin
 
       let rad = sqrt(max(0.0, u2))
       let ang = 2.0 * PI * u3
-      let (t1, t2) = vfBuildOnb(nrm)
-      var curDir = normalize(t1 * T(rad * cos(ang)) + t2 * T(rad * sin(ang)) + nrm * T(sqrt(max(0.0, 1.0 - u2))))
+      let lx = rad * cos(ang)
+      let ly = rad * sin(ang)
+      let lz = sqrt(max(0.0, 1.0 - u2))
+      var t1, t2: Vec3[T]
+      if tc.hasFresnel or tc.hasAniso:
+        let fr = patchAnchoredFrame(pi, nrm)
+        t1 = fr.uAx; t2 = fr.vAx
+      else:
+        let fr = vfBuildOnb(nrm)
+        t1 = fr.t1; t2 = fr.t2
+      var curDir = normalize(t1 * T(lx) + t2 * T(ly) + nrm * T(lz))
       var curOrig = orig + nrm * epsOrg
       var curSelfIdx = int32(i)
       var curSelfCanHit = pi.kind == rpkSphere and pi.inwardFacing
@@ -922,7 +1147,24 @@ proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: poin
       var bandSurfTerm: array[MaxWsggBands, float64]
       var bandAmb: array[MaxWsggBands, float64]
       var roughRng = 0'u64
-      for b in 0 ..< nB: bandTrans[b] = 1.0
+      var w0 = 1.0
+      if tc.hasFresnel:
+        if pi.fresnelKind == fmkConstant:
+          w0 = clamp(1.0 - float64(pi.specularReflectivity), 0.0, 1.0)
+        else:
+          let axI = float64(pi.specularRoughness)
+          let ayI = if pi.specularRoughnessY > T(0): float64(pi.specularRoughnessY) else: axI
+          if max(axI, ayI) <= 1e-4:
+            w0 = 1.0 - evalFresnelF64(pi.fresnelKind, max(1e-12, lz), float64(pi.specularReflectivity), float64(pi.fresnelEta), float64(pi.fresnelK))
+          else:
+            roughRng = (uint64(i + 1) * 0x9e3779b97f4a7c15'u64) xor (uint64(r + 1) * 0xbf58476d1ce4e5b9'u64)
+            let mw0 = sampleAnisoFresnelMicroWalkLocal(
+              vec3(lx, ly, max(1e-12, lz)), axI, ayI, pi.microfacetNdf,
+              pi.fresnelKind, float64(pi.specularReflectivity), float64(pi.fresnelEta), float64(pi.fresnelK), roughRng
+            )
+            w0 = clamp(1.0 - mw0.fresnelWeight, 0.0, 1.0)
+        cSum += w0
+      for b in 0 ..< nB: bandTrans[b] = w0
 
       for bounce in 0 ..< tc.maxBounces:
         var maxW = 0.0
@@ -963,36 +1205,83 @@ proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: poin
           break
 
         let j = int(hitCtx.bestHit)
-        let rsJ = clamp(float64(enc[].patches[j].specularReflectivity), 0.0, 1.0)
-        let cJ = max(0.0, 1.0 - rsJ)
-        for b in 0 ..< nB:
-          let tr = bandTrans[b]
-          if tr > 0.0:
-            enc[].rawSsBands[b * n * n + i * n + j] += T(wRay * tr)
-            bandSurfTerm[b] += cJ * tr
-            bandTrans[b] = tr * rsJ
-        if rsJ <= 0.0: break
+        if not tc.hasFresnel and not tc.hasAniso:
+          # Untouched Slice 30/32 path for 100% bit-exact regression
+          let rsJ = clamp(float64(enc[].patches[j].specularReflectivity), 0.0, 1.0)
+          let cJ = max(0.0, 1.0 - rsJ)
+          for b in 0 ..< nB:
+            let tr = bandTrans[b]
+            if tr > 0.0:
+              enc[].rawSsBands[b * n * n + i * n + j] += T(wRay * tr)
+              bandSurfTerm[b] += cJ * tr
+              bandTrans[b] = tr * rsJ
+          if rsJ <= 0.0: break
 
-        let hitPt = curOrig + curDir * hitCtx.bestT
-        let nrmJ = patchHitNormal(enc[].patches[j], hitPt)
-        let alphaJ = float64(enc[].patches[j].specularRoughness)
-        if alphaJ <= 1e-4:
-          curDir = normalize(curDir - nrmJ * (T(2) * dot(curDir, nrmJ)))
+          let hitPt = curOrig + curDir * hitCtx.bestT
+          let nrmJ = patchHitNormal(enc[].patches[j], hitPt)
+          let alphaJ = float64(enc[].patches[j].specularRoughness)
+          if alphaJ <= 1e-4:
+            curDir = normalize(curDir - nrmJ * (T(2) * dot(curDir, nrmJ)))
+          else:
+            if roughRng == 0'u64:
+              roughRng = (uint64(i + 1) * 0x9e3779b97f4a7c15'u64) xor (uint64(r + 1) * 0xbf58476d1ce4e5b9'u64)
+            let (uAx, vAx) = vfBuildOnb(nrmJ)
+            let woW = -curDir
+            let woL = vec3(
+              float64(dot(woW, uAx)),
+              float64(dot(woW, vAx)),
+              max(1e-12, float64(dot(woW, nrmJ)))
+            )
+            let mw = sampleHeitzMicroWalkLocal(woL, alphaJ, enc[].patches[j].microfacetNdf, roughRng)
+            curDir = normalize(uAx * T(mw.wiLocal.x) + vAx * T(mw.wiLocal.y) + nrmJ * T(mw.wiLocal.z))
+          curOrig = hitPt + nrmJ * epsOrg
+          curSelfIdx = hitCtx.bestHit
+          curSelfCanHit = enc[].patches[j].kind == rpkSphere and enc[].patches[j].inwardFacing
         else:
-          if roughRng == 0'u64:
-            roughRng = (uint64(i + 1) * 0x9e3779b97f4a7c15'u64) xor (uint64(r + 1) * 0xbf58476d1ce4e5b9'u64)
-          let (uAx, vAx) = vfBuildOnb(nrmJ)
+          # Slice 33: Anisotropic & Fresnel microfacet path with covariant patch-anchored frames
+          let pj = enc[].patches[j]
+          let hitPt = curOrig + curDir * hitCtx.bestT
+          let nrmJ = patchHitNormal(pj, hitPt)
+          let (uAx, vAx) = patchAnchoredFrame(pj, nrmJ)
           let woW = -curDir
           let woL = vec3(
             float64(dot(woW, uAx)),
             float64(dot(woW, vAx)),
             max(1e-12, float64(dot(woW, nrmJ)))
           )
-          let mw = sampleHeitzMicroWalkLocal(woL, alphaJ, enc[].patches[j].microfacetNdf, roughRng)
-          curDir = normalize(uAx * T(mw.wiLocal.x) + vAx * T(mw.wiLocal.y) + nrmJ * T(mw.wiLocal.z))
-        curOrig = hitPt + nrmJ * epsOrg
-        curSelfIdx = hitCtx.bestHit
-        curSelfCanHit = enc[].patches[j].kind == rpkSphere and enc[].patches[j].inwardFacing
+          let axJ = float64(pj.specularRoughness)
+          let ayJ = if pj.specularRoughnessY > T(0): float64(pj.specularRoughnessY) else: axJ
+          var rsJ: float64
+          var nextDir: Vec3[T]
+          if max(axJ, ayJ) <= 1e-4:
+            rsJ = evalFresnelF64(pj.fresnelKind, woL.z, float64(pj.specularReflectivity), float64(pj.fresnelEta), float64(pj.fresnelK))
+            nextDir = normalize(curDir - nrmJ * (T(2) * dot(curDir, nrmJ)))
+          else:
+            if roughRng == 0'u64:
+              roughRng = (uint64(i + 1) * 0x9e3779b97f4a7c15'u64) xor (uint64(r + 1) * 0xbf58476d1ce4e5b9'u64)
+            let mw = sampleAnisoFresnelMicroWalkLocal(
+              woL, axJ, ayJ, pj.microfacetNdf, pj.fresnelKind,
+              float64(pj.specularReflectivity), float64(pj.fresnelEta), float64(pj.fresnelK), roughRng
+            )
+            rsJ = if pj.fresnelKind == fmkConstant: clamp(float64(pj.specularReflectivity), 0.0, 1.0) else: mw.fresnelWeight
+            nextDir = normalize(uAx * T(mw.wiLocal.x) + vAx * T(mw.wiLocal.y) + nrmJ * T(mw.wiLocal.z))
+          let cJ = max(0.0, 1.0 - rsJ)
+          for b in 0 ..< nB:
+            let tr = bandTrans[b]
+            if tr > 0.0:
+              if tc.hasFresnel:
+                let dep = tr * cJ
+                enc[].rawSsBands[b * n * n + i * n + j] += T(wRay * dep)
+                bandSurfTerm[b] += dep
+              else:
+                enc[].rawSsBands[b * n * n + i * n + j] += T(wRay * tr)
+                bandSurfTerm[b] += cJ * tr
+              bandTrans[b] = tr * rsJ
+          if rsJ <= 0.0: break
+          curDir = nextDir
+          curOrig = hitPt + nrmJ * epsOrg
+          curSelfIdx = hitCtx.bestHit
+          curSelfCanHit = pj.kind == rpkSphere and pj.inwardFacing
 
       for b in 0 ..< nB:
         var zSum = 0.0
@@ -1001,8 +1290,10 @@ proc vfTraceSpecMultiBandRange[T: SomeFloat](startIdx, endIdx: int; ctxPtr: poin
           zSum += bandZoneAbs[b][z]
         enc[].rawScatBands[b * n + i] += T(wRay * bandScat[b])
         enc[].rawSaBands[b * n + i] += T(wRay * bandAmb[b])
-        let tele = abs(bandSurfTerm[b] + zSum + bandScat[b] + bandAmb[b] + bandTrans[b] - 1.0)
+        let tele = abs(bandSurfTerm[b] + zSum + bandScat[b] + bandAmb[b] + bandTrans[b] - w0)
         if tele > locTele: locTele = tele
+    if tc.hasFresnel:
+      enc[].cEffBuf[i] = T(cSum * invN)
     if tc.teleErr != nil:
       tc.teleErr[i] = locTele
 
@@ -1147,6 +1438,8 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
   let hasTris = enclosureHasTriangles(enc)
   let isMultiBand = enclosureIsMultiBand(enc)
   let hasSpec = enclosureHasSpecular(enc)
+  let hasFresnel = enclosureHasFresnel(enc)
+  let hasAniso = enclosureHasAniso(enc)
   let useSlice30 = isMultiBand or hasSpec
   if not hasTris and not participating and not useSlice30:
     # Slice 27 vacuum pose-dirty path (bit-identical)
@@ -1225,6 +1518,9 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
     if enc.outGABands.len < nB * mz: enc.outGABands.setLen(nB * mz)
     if enc.selfAbsBands.len < nB * n: enc.selfAbsBands.setLen(nB * n)
     if enc.teleErrBuf.len < n: enc.teleErrBuf.setLen(n)
+    if hasFresnel and enc.cEffBuf.len < n: enc.cEffBuf.setLen(n)
+    if hasFresnel:
+      for i in 0 ..< n: enc.cEffBuf[i] = T(0)
     for k in 0 ..< nB * n * n: enc.rawSsBands[k] = T(0)
     for k in 0 ..< nB * n * mz: enc.rawSgBands[k] = T(0)
     for k in 0 ..< nB * n:
@@ -1260,6 +1556,8 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
       uniformKCont: if enc.voxelGrid != nil: 0.0 else: max(0.0, float64(enc.mediaKappaCont)),
       weightCut: if enc.specularWeightCut > 0.0: enc.specularWeightCut else: 1e-13,
       maxBounces: if enc.maxSpecularBounces > 0: enc.maxSpecularBounces else: 10000,
+      hasFresnel: hasFresnel,
+      hasAniso: hasAniso,
       teleErr: cast[ptr UncheckedArray[float64]](addr enc.teleErrBuf[0]),
     )
     if pool != nil and pool[].threadCount() > 1 and n > 1:
@@ -1270,10 +1568,44 @@ proc refreshDynamicRadiativeEnclosure*[T: SomeFloat](
     enc.maxTelescopingErr = 0.0
     for i in 0 ..< n:
       enc.areasBuf[i] = enc.patches[i].area
-      enc.epsBuf[i] = enc.patches[i].emissivity
-      enc.rhoSBuf[i] = enc.patches[i].specularReflectivity
+      if hasFresnel:
+        let cI = clamp(float64(enc.cEffBuf[i]), 0.0, 1.0)
+        enc.rhoSBuf[i] = T(clamp(1.0 - cI, 0.0, 1.0))
+        if enc.patches[i].fresnelKind == fmkConstant:
+          enc.epsBuf[i] = T(min(float64(enc.patches[i].emissivity), cI))
+        else:
+          enc.epsBuf[i] = T(clamp(float64(enc.patches[i].emissivity), 0.0, 1.0) * cI)
+      else:
+        enc.epsBuf[i] = enc.patches[i].emissivity
+        enc.rhoSBuf[i] = enc.patches[i].specularReflectivity
       if enc.teleErrBuf[i] > enc.maxTelescopingErr:
         enc.maxTelescopingErr = enc.teleErrBuf[i]
+
+    if hasFresnel:
+      # Trap 6 deterministic post-pass: normalize Kirchhoff-weighted raw arrays by cEff
+      for b in 0 ..< nB:
+        let ssOff = b * n * n
+        let sgOff = b * n * mz
+        let saOff = b * n
+        for i in 0 ..< n:
+          let cI = float64(enc.cEffBuf[i])
+          for j in 0 ..< n:
+            let cJ = float64(enc.cEffBuf[j])
+            let idx = ssOff + i * n + j
+            if cI > 1e-12 and cJ > 1e-12:
+              enc.rawSsBands[idx] = T(float64(enc.rawSsBands[idx]) / (cI * cJ))
+            else:
+              enc.rawSsBands[idx] = T(0)
+          if cI > 1e-12:
+            for z in 0 ..< mz:
+              enc.rawSgBands[sgOff + i * mz + z] = T(float64(enc.rawSgBands[sgOff + i * mz + z]) / cI)
+            enc.rawScatBands[saOff + i] = T(float64(enc.rawScatBands[saOff + i]) / cI)
+            enc.rawSaBands[saOff + i] = T(float64(enc.rawSaBands[saOff + i]) / cI)
+          else:
+            for z in 0 ..< mz:
+              enc.rawSgBands[sgOff + i * mz + z] = T(0)
+            enc.rawScatBands[saOff + i] = T(0)
+            enc.rawSaBands[saOff + i] = T(0)
 
     for b in 0 ..< nB:
       let ssOff = b * n * n

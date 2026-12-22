@@ -939,3 +939,8 @@ Recorded in `100-slice25-build-results.md`:
 - **Anisotropic Rough-Specular Microfacets & Angle-Dependent Fresnel:** Extend isotropic GGX/Beckmann roughness to anisotropic $(alpha_x, alpha_y)$ brushed surfaces and angle-dependent Fresnel $R(	heta_i)$ while maintaining Weighted Sinkhorn–Knopp reciprocity and zero-alloc BVH tracing.
 - **Multi-Step Combustion & Soot Thermophoresis:** Extend the 1-step global fuel oxidation model to 2-step hydrocarbon/CO kinetics and thermophoretic soot drift in steep thermal gradients.
 - **Standalone vs. Coupled Thermal Dual-Commit Parity:** Caught live during Slice 32 testing that `applyCoupledThermalImplicitPcg` delegates directly to `applyThermalImplicitPcg` when `enableSolidThermalCoupling == false`; future volumetric heat-source additions must always dual-commit in both solvers simultaneously.
+
+## Discovered in Cycle 131 (Build Slice 33)
+
+- **Localized per-sample / per-triangle cavitation erosion profiling:** `CavitationErosionState` currently aggregates per-body / per-link incubation damage and eroded volume; adding an opt-in per-boundary-sample pit-depth array (lazily allocated) would enable spatial erosion heatmaps on Venturi throats and impeller leading edges.
+- **Per-band spectral complex refractive index `(eta_b, k_b)`:** `RadiativePatch` currently stores a single gray `(fresnelEta, fresnelK)`; per-WSGGM-band `(eta, k)` would model spectrally selective coatings (high shortwave absorptance, low longwave emittance).

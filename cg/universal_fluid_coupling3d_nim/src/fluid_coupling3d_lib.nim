@@ -1795,3 +1795,47 @@ func commitFcCombustionHeatDual*[T: SomeFloat](
   if combHeatJ > T(0):
     bPicard += combHeatJ
     qOutCommit -= combHeatJ
+
+
+# ==============================================================================
+# v1.16.0: Slice 33 Schenke-Conservative Cavitation Solid-Angle Erosion Projection
+# ==============================================================================
+
+func computeFcSchenkeSolidAngleWeights*[T: SomeFloat](
+  fluidPos: FcVec3[T];
+  rFloor, h: T;
+  bPos: openArray[FcVec3[T]];
+  bPsi: openArray[T];
+  outPhi: var openArray[T];
+): T {.inline.} =
+  ## Computes Schenke-conservative solid-angle weights phi_b = min(1, 1/sum(omega_b)) * omega_b
+  ## where omega_b = psi_b^(2/3) / (4*pi*r_eff^2) for all nearby boundary samples (dynamic and static).
+  ## Guarantees sum(phi_b) <= 1.0 unconditionally. Returns total projected fraction sum(phi_b).
+  let nb = min(min(bPos.len, bPsi.len), outPhi.len)
+  let h2 = float64(h) * float64(h)
+  let rf = max(float64(rFloor), 1e-9)
+  const invFourPi = 1.0 / (4.0 * PI)
+  var omegaTot = 0.0
+  for k in 0 ..< nb:
+    outPhi[k] = T(0)
+    let dx = float64(bPos[k].x) - float64(fluidPos.x)
+    let dy = float64(bPos[k].y) - float64(fluidPos.y)
+    let dz = float64(bPos[k].z) - float64(fluidPos.z)
+    let r2 = dx * dx + dy * dy + dz * dz
+    if r2 < h2 and r2 > 1e-24:
+      let psi = max(float64(bPsi[k]), 0.0)
+      if psi > 0.0:
+        let rEff = max(sqrt(r2), rf)
+        let om = pow(psi, 2.0 / 3.0) * invFourPi / (rEff * rEff)
+        outPhi[k] = T(om)
+        omegaTot += om
+  if omegaTot <= 0.0:
+    return T(0)
+  let scale = min(1.0, 1.0 / omegaTot)
+  var phiSum = 0.0
+  for k in 0 ..< nb:
+    if outPhi[k] > T(0):
+      let p = float64(outPhi[k]) * scale
+      outPhi[k] = T(p)
+      phiSum += p
+  T(phiSum)

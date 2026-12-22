@@ -3328,10 +3328,31 @@ type
   BubbleStepResult*[T: SomeFloat] = object
     state*: BubbleState[T]
     rMin*: T
+    rMax*: T            ## Maximum bubble radius during step [m] (Slice 33)
     pMax*: T
     acImpulse*: T       ## Telescoping sum max(0, rho_l * Delta(R^2 * Rdot)) [Pa*m*s]
+    acImpulseSigned*: T ## Exact telescoping rho_l*(R_end^2*Rdot_end - R_start^2*Rdot_start) [Pa*m*s] (Slice 33)
     eAvail*: T          ## Available collapse PV work [J]
+    eAcousticRaw*: T    ## Uncapped RK4 quadrature (4*pi/(rho_l*c_l)) * int s(t)^2 dt [J] (Slice 33)
+    eAcousticCapped*: T ## First-Law capped min(eAcousticRaw, eAvail) [J] (Slice 33)
+    sPeakPos*: T        ## Max positive monopole source s(t) = rho_l*(2*R*Rdot^2 + R^2*Rddot) [Pa*m] (Slice 33)
+    tPeakRel*: T        ## Local timestamp within [0, dt] of sPeakPos [s] (Slice 33)
     substeps*: int
+
+  CavitationErosionDef*[T: SomeFloat] = object
+    ## Franc (2009) 2-stage work-conserving cavitation incubation & erosion definition (Slice 33).
+    enabled*: bool
+    pThreshold*: T      ## Elastic yield threshold p_th [Pa]
+    eIncubation*: T     ## Incubation energy threshold E_inc [J]
+    uErosion*: T        ## Specific erosion energy U_eros [J/m^3]
+    etaFocus*: T        ## Shock-to-material plastic transfer efficiency in [0, 1]
+
+  CavitationErosionState*[T: SomeFloat] = object
+    ## Cumulative cavitation pit-damage & eroded volume state (Slice 33).
+    eMatTotal*: T        ## Cumulative plastic work delivered E_mat [J]
+    incubationDamage*: T ## Normalized incubation damage D in [0, 1]
+    erodedVolume*: T     ## Cumulative eroded material volume V_eroded [m^3]
+    pitCount*: int64     ## Number of above-threshold impact events
 
 func defaultNcgWaterAir*[T: SomeFloat](): NcgMixtureDef[T] =
   NcgMixtureDef[T](
@@ -3602,11 +3623,17 @@ func stepBubbleAdaptiveRk4*[T: SomeFloat](
   let cfl = clamp(float64(cav.cflBubble), 0.005, 0.25)
 
   var rMin = r
+  var rMax = r
   var pMax = pV64 + pGas0 * pow(r0 / r, 3.0 * gamma)
   var acImp = 0.0
+  var eAcRaw = 0.0
+  var sPeak = 0.0
+  var tPeak = 0.0
+  var tElapsed = 0.0
   var tRem = max(float64(dt), 0.0)
   var sub = 0
-  let rStart = r
+  let qStart = r * r * rd
+  let powerPref = 4.0 * PI / (rhoL * cL)
 
   while tRem > 1e-15 and sub < cav.maxSubsteps:
     inc sub
@@ -3633,6 +3660,17 @@ func stepBubbleAdaptiveRk4*[T: SomeFloat](
     let rd4 = rd + h * a3
     let (a4, _) = bubbleAccelF64(cav.bubbleModel, r4, rd4, r0, pGas0, pInf64, pV64, rhoL, muL, sigma, cL, gamma)
 
+    # Substep-resolved monopole source s(t) = rho_l * (2*R*Rdot^2 + R^2*Rddot) [Pa*m]
+    let s1 = rhoL * (2.0 * r * rd * rd + r * r * a1)
+    let s2 = rhoL * (2.0 * r2 * rd2 * rd2 + r2 * r2 * a2)
+    let s3 = rhoL * (2.0 * r3 * rd3 * rd3 + r3 * r3 * a3)
+    let s4 = rhoL * (2.0 * r4 * rd4 * rd4 + r4 * r4 * a4)
+    eAcRaw += powerPref * (h / 6.0) * (s1 * s1 + 2.0 * s2 * s2 + 2.0 * s3 * s3 + s4 * s4)
+    if s1 > sPeak: sPeak = s1; tPeak = tElapsed
+    if s2 > sPeak: sPeak = s2; tPeak = tElapsed + 0.5 * h
+    if s3 > sPeak: sPeak = s3; tPeak = tElapsed + 0.5 * h
+    if s4 > sPeak: sPeak = s4; tPeak = tElapsed + h
+
     let qPrev = r * r * rd
     var rNext = r + (h / 6.0) * (rd + 2.0 * rd2 + 2.0 * rd3 + rd4)
     var rdNext = rd + (h / 6.0) * (a1 + 2.0 * a2 + 2.0 * a3 + a4)
@@ -3646,19 +3684,71 @@ func stepBubbleAdaptiveRk4*[T: SomeFloat](
     r = rNext
     rd = rdNext
     if r < rMin: rMin = r
+    if r > rMax: rMax = r
     let pInt = pV64 + pGas0 * pow(r0 / r, 3.0 * gamma)
     if pInt > pMax: pMax = pInt
+    tElapsed += h
     tRem -= h
 
-  let eAvail = (4.0 * PI / 3.0) * max(0.0, pInf64 - pV64) * max(0.0, rStart*rStart*rStart - rMin*rMin*rMin)
+  let qEnd = r * r * rd
+  let acImpSigned = rhoL * (qEnd - qStart)
+  let rPeak = max(r0, rMax)
+  let eAvail = (4.0 * PI / 3.0) * max(0.0, pInf64 - pV64) * max(0.0, rPeak*rPeak*rPeak - rMin*rMin*rMin)
+  let eAcCapped = min(eAcRaw, eAvail)
   BubbleStepResult[T](
     state: BubbleState[T](r: T(r), rDot: T(rd), r0: T(r0), pGas0: T(pGas0)),
     rMin: T(rMin),
+    rMax: T(rMax),
     pMax: T(pMax),
     acImpulse: T(acImp),
+    acImpulseSigned: T(acImpSigned),
     eAvail: T(eAvail),
+    eAcousticRaw: T(eAcRaw),
+    eAcousticCapped: T(eAcCapped),
+    sPeakPos: T(sPeak),
+    tPeakRel: T(tPeak),
     substeps: sub,
   )
+
+func defaultCavitationErosionSteel*[T: SomeFloat](): CavitationErosionDef[T] =
+  ## Reference 316L stainless steel Franc (2009) cavitation erosion parameters.
+  CavitationErosionDef[T](
+    enabled: false,
+    pThreshold: T(2.5e8),    ## 250 MPa elastic yield threshold
+    eIncubation: T(1.0e-3),  ## 1 mJ incubation work threshold
+    uErosion: T(1.0e10),     ## 10 GJ/m^3 specific erosion energy
+    etaFocus: T(0.10),       ## 10% shock-to-material plastic transfer efficiency
+  )
+
+func accumulateCavitationErosion*[T: SomeFloat](
+  def: CavitationErosionDef[T];
+  st: var CavitationErosionState[T];
+  eFocused, pPeakLocal: T;
+) {.inline.} =
+  ## Exact work-conserving Franc (2009) 2-stage incubation/erosion accumulator:
+  ## E_mat = D * E_inc + U_eros * V_eroded identically for any substep split.
+  if not def.enabled or eFocused <= T(0): return
+  if pPeakLocal < def.pThreshold: return
+  let dE = float64(eFocused) * clamp(float64(def.etaFocus), 0.0, 1.0)
+  if dE <= 0.0: return
+  inc st.pitCount
+  st.eMatTotal = T(float64(st.eMatTotal) + dE)
+  let eInc = max(float64(def.eIncubation), 0.0)
+  let uEr = max(float64(def.uErosion), 1e-30)
+  var remE = dE
+  let curD = float64(st.incubationDamage)
+  if curD < 1.0 and eInc > 0.0:
+    let need = (1.0 - curD) * eInc
+    if remE < need:
+      st.incubationDamage = T(curD + remE / eInc)
+      remE = 0.0
+    else:
+      st.incubationDamage = T(1.0)
+      remE -= need
+  elif eInc <= 0.0:
+    st.incubationDamage = T(1.0)
+  if remE > 0.0:
+    st.erodedVolume = T(float64(st.erodedVolume) + remE / uEr)
 
 func stepSchnerrSauerLogistic*[T: SomeFloat](
   cav: CavitationDef[T];

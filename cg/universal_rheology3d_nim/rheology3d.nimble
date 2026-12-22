@@ -1,5 +1,5 @@
 # Package
-version = "0.1.0"
+version = "1.14.0"
 author = "Widget Author"
 description = "Rheology3D"
 license = "MIT"

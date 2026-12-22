@@ -32,6 +32,9 @@ type
   MicrofacetNdfKind* = enum
     mnkGgx, mnkBeckmann
 
+  FresnelModelKind* = enum
+    fmkConstant, fmkDielectric, fmkConductor, fmkSchlick
+
   RadiativePatchKind* = enum
     rpkQuad, rpkDisc, rpkSphere, rpkTriangle
 
@@ -48,7 +51,13 @@ type
     active*: bool
     specularReflectivity*: T
     specularRoughness*: T
+    specularRoughnessY*: T
+    tangentLocal*: VfVec3[T]
+    anisoAngle*: T
     microfacetNdf*: MicrofacetNdfKind
+    fresnelKind*: FresnelModelKind
+    fresnelEta*: T
+    fresnelK*: T
 
   VoxelMediaGrid*[T: SomeFloat] = object
     nx*, ny*, nz*, mZones*: int
@@ -801,10 +810,15 @@ func vfAbsorptanceSafe(tau: float64): float64 {.inline.} =
            tau * (1.0/120.0 - tau * (1.0/720.0 - tau * (1.0/5040.0)))))))
   1.0 - exp(-tau)
 
-func enclosureHasSpecular*[T: SomeFloat](enc: DynamicViewFactorEnclosure[T]): bool {.inline.} =
-  ## True if any patch in the enclosure has non-zero specular reflectivity rho_s.
+func enclosureHasFresnel*[T: SomeFloat](enc: DynamicViewFactorEnclosure[T]): bool {.inline.} =
   for p in enc.patches:
-    if p.specularReflectivity > T(0): return true
+    if p.fresnelKind != fmkConstant: return true
+  false
+
+func enclosureHasSpecular*[T: SomeFloat](enc: DynamicViewFactorEnclosure[T]): bool {.inline.} =
+  ## True if any patch in the enclosure has non-zero specular reflectivity rho_s or a Fresnel model.
+  for p in enc.patches:
+    if p.specularReflectivity > T(0) or p.fresnelKind != fmkConstant: return true
   false
 
 proc ddaAccumulateRayMultiBandScatter*[T: SomeFloat](
@@ -1024,3 +1038,178 @@ func sampleHeitzMicroWalkLocal*(
     inc bounces
   if d.z <= 1e-9: d = normalize(vfVec3(d.x, d.y, max(1e-6, abs(d.z))))
   (d, bounces)
+
+
+func evalFresnelF64*(kind: FresnelModelKind; mu, f0, eta, k: float64): float64 {.inline.} =
+  ## Overflow-free unpolarized physical Fresnel reflectance in [0, 1].
+  let c = clamp(mu, 0.0, 1.0)
+  case kind
+  of fmkConstant:
+    return clamp(f0, 0.0, 1.0)
+  of fmkSchlick:
+    let om = 1.0 - c
+    let om2 = om * om
+    return clamp(f0 + (1.0 - f0) * om2 * om2 * om, 0.0, 1.0)
+  of fmkDielectric:
+    let n = max(eta, 1e-6)
+    let sin2I = max(0.0, 1.0 - c * c)
+    let sin2T = sin2I / (n * n)
+    if sin2T >= 1.0: return 1.0
+    let cosT = sqrt(max(0.0, 1.0 - sin2T))
+    let rs = (c - n * cosT) / max(c + n * cosT, 1e-30)
+    let rp = (n * c - cosT) / max(n * c + cosT, 1e-30)
+    return clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0)
+  of fmkConductor:
+    let n = max(eta, 1e-6)
+    let kk = max(k, 0.0)
+    let c2 = c * c
+    let s2 = max(0.0, 1.0 - c2)
+    let n2mk2 = n * n - kk * kk - s2
+    let a2pb2 = sqrt(n2mk2 * n2mk2 + 4.0 * n * n * kk * kk)
+    let a = sqrt(max(0.0, 0.5 * (a2pb2 + n2mk2)))
+    let rsNum = a2pb2 - 2.0 * a * c + c2
+    let rsDen = max(a2pb2 + 2.0 * a * c + c2, 1e-30)
+    let rs = rsNum / rsDen
+    let rpNum = c2 * a2pb2 - 2.0 * a * c * s2 + s2 * s2
+    let rpDen = max(c2 * a2pb2 + 2.0 * a * c * s2 + s2 * s2, 1e-30)
+    return clamp(0.5 * rs * (1.0 + rpNum / rpDen), 0.0, 1.0)
+
+func smithLambdaAniso*(w: VfVec3[float64]; ax, ay: float64; ndf: MicrofacetNdfKind): float64 {.inline.} =
+  let axSafe = max(1e-6, ax)
+  let aySafe = max(1e-6, ay)
+  let t2 = (axSafe * w.x) * (axSafe * w.x) + (aySafe * w.y) * (aySafe * w.y)
+  if t2 <= 1e-30: return 0.0
+  let wz = abs(w.z)
+  if wz <= 1e-12: return 1e12
+  case ndf
+  of mnkGgx:
+    0.5 * (sqrt(1.0 + t2 / (wz * wz)) - 1.0)
+  of mnkBeckmann:
+    let aParam = wz / sqrt(t2)
+    if aParam >= 6.0: return 0.0
+    let invA = 1.0 / aParam
+    max(0.0, 0.5 * (exp(-aParam * aParam) * invA / sqrt(PI) - erfc(aParam)))
+
+func sampleVndfAnisoLocal*(
+  woLocal: VfVec3[float64];
+  ax, ay: float64;
+  ndf: MicrofacetNdfKind;
+  u1, u2: float64;
+): VfVec3[float64] {.inline.} =
+  let axSafe = max(1e-6, ax)
+  let aySafe = max(1e-6, ay)
+  let vh = normalize(vfVec3(axSafe * woLocal.x, aySafe * woLocal.y, woLocal.z))
+  case ndf
+  of mnkGgx:
+    let phi = 2.0 * PI * u1
+    let z = (1.0 - u2) * (1.0 + vh.z) - vh.z
+    let sinT = sqrt(clamp(1.0 - z * z, 0.0, 1.0))
+    let c = vfVec3(sinT * cos(phi), sinT * sin(phi), z)
+    let h = c + vh
+    return normalize(vfVec3(axSafe * h.x, aySafe * h.y, max(0.0, h.z)))
+  of mnkBeckmann:
+    let cosT = vh.z
+    let sinT = sqrt(max(0.0, 1.0 - cosT * cosT))
+    let phiV = if sinT > 1e-12: arctan2(vh.y, vh.x) else: 0.0
+    const sqrtPi = sqrt(PI)
+    let tMax = if sinT > 1e-12: cosT / sinT else: 1e12
+    let iMax =
+      if sinT <= 1e-12: sqrtPi * max(0.0, cosT)
+      else: 0.5 * sqrtPi * cosT * (1.0 + erf(tMax)) + 0.5 * sinT * exp(-tMax * tMax)
+    let target = clamp(u1, 1e-15, 1.0 - 1e-15) * max(iMax, 1e-30)
+    var sx: float64
+    if sinT <= 1e-12:
+      sx = erfinvApprox(2.0 * u1 - 1.0)
+    else:
+      var lo = -6.0
+      var hi = min(6.0, tMax)
+      if lo > hi: lo = hi - 12.0
+      for _ in 0 ..< 16:
+        let mid = 0.5 * (lo + hi)
+        let val = 0.5 * sqrtPi * cosT * (1.0 + erf(mid)) + 0.5 * sinT * exp(-mid * mid)
+        if val < target: lo = mid else: hi = mid
+      var t = 0.5 * (lo + hi)
+      for _ in 0 ..< 4:
+        let val = 0.5 * sqrtPi * cosT * (1.0 + erf(t)) + 0.5 * sinT * exp(-t * t)
+        let der = max(1e-30, (cosT - sinT * t) * exp(-t * t))
+        t = clamp(t - (val - target) / der, lo, hi)
+      sx = t
+    let sy = erfinvApprox(2.0 * clamp(u2, 1e-15, 1.0 - 1e-15) - 1.0)
+    let cP = cos(phiV); let sP = sin(phiV)
+    let rx = cP * sx - sP * sy
+    let ry = sP * sx + cP * sy
+    return normalize(vfVec3(-axSafe * rx, -aySafe * ry, 1.0))
+
+func sampleAnisoFresnelMicroWalkLocal*(
+  woLocalIn: VfVec3[float64];
+  ax, ay: float64;
+  ndf: MicrofacetNdfKind;
+  fKind: FresnelModelKind;
+  rhoS, eta, k: float64;
+  rng: var uint64;
+  maxMicroBounces: int = 64;
+): tuple[wiLocal: VfVec3[float64], fresnelWeight: float64, bounces: int] {.inline.} =
+  let axSafe = max(1e-6, ax)
+  let aySafe = max(1e-6, ay)
+  var wo = woLocalIn
+  if wo.z <= 1e-12:
+    wo = normalize(vfVec3(wo.x, wo.y, 1e-12))
+  var d = vfVec3(-wo.x, -wo.y, -wo.z)
+  var c = 1.0
+  var fWeight = 1.0
+  var bounces = 0
+  for _ in 0 ..< maxMicroBounces:
+    let uH = vfRoughU01(rng)
+    if d.z > 0.0:
+      let lam = smithLambdaAniso(d, axSafe, aySafe, ndf)
+      if lam <= 1e-15: return (normalize(d), fWeight, bounces)
+      let pEsc = if lam > 1e11: 0.0 else: pow(c, lam)
+      if uH < pEsc: return (normalize(d), fWeight, bounces)
+      c = if lam > 1e11: c else: min(1.0, c / pow(max(uH, 1e-300), 1.0 / lam))
+    else:
+      let lam = smithLambdaAniso(vfVec3(-d.x, -d.y, -d.z), axSafe, aySafe, ndf)
+      c = if lam > 1e11: 0.0 else: max(1e-300, c * pow(uH, 1.0 / (1.0 + lam)))
+    let u1 = vfRoughU01(rng); let u2 = vfRoughU01(rng)
+    let v = vfVec3(-d.x, -d.y, -d.z)
+    let h = sampleVndfAnisoLocal(v, axSafe, aySafe, ndf, u1, u2)
+    let cosM = max(0.0, dot(v, h))
+    if fKind != fmkConstant:
+      fWeight *= evalFresnelF64(fKind, cosM, rhoS, eta, k)
+    let dh = dot(d, h)
+    d = normalize(d - h * (2.0 * dh))
+    inc bounces
+  if d.z <= 1e-9: d = normalize(vfVec3(d.x, d.y, max(1e-6, abs(d.z))))
+  (d, fWeight, bounces)
+
+func patchAnchoredFrame*[T: SomeFloat](
+  p: RadiativePatch[T];
+  nrm: VfVec3[T];
+): tuple[uAx, vAx: VfVec3[T]] {.inline.} =
+  var u: VfVec3[T]
+  if p.kind == rpkTriangle:
+    let e1 = p.v1 - p.v0
+    u = e1 - nrm * dot(e1, nrm)
+    if lengthSq(u) <= T(1e-12):
+      let e2 = p.v2 - p.v0
+      u = e2 - nrm * dot(e2, nrm)
+  else:
+    let tLoc = if lengthSq(p.tangentLocal) > T(1e-12): p.tangentLocal else: vfVec3(T(1), T(0), T(0))
+    var tW = rotate(p.worldXform.rotation, tLoc)
+    u = tW - nrm * dot(tW, nrm)
+    if lengthSq(u) <= T(1e-12):
+      tW = rotate(p.worldXform.rotation, vfVec3(T(0), T(1), T(0)))
+      u = tW - nrm * dot(tW, nrm)
+  var uAx, vAx: VfVec3[T]
+  if lengthSq(u) <= T(1e-12):
+    let (b1, b2) = duffOnb(nrm)
+    uAx = b1
+    vAx = b2
+  else:
+    uAx = normalize(u)
+    vAx = cross(nrm, uAx)
+  if p.anisoAngle != T(0):
+    let ca = T(cos(float64(p.anisoAngle)))
+    let sa = T(sin(float64(p.anisoAngle)))
+    let uRot = normalize(uAx * ca + vAx * sa)
+    return (uRot, cross(nrm, uRot))
+  (uAx, vAx)

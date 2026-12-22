@@ -1,0 +1,73 @@
+import std/[unittest, math]
+import acoustic_probe3d_lib
+
+proc runProbeChecks[T: SomeFloat](tol: float64) =
+  let dtBin = 1e-5
+  let cSound = 1482.0
+  let rhoL = 998.0
+  let src = acousticVec3(T(0), T(0), T(0))
+
+  # 1/r spreading & -6.0206 dB distance doubling
+  var p1 = initAcousticProbe3D(acousticVec3(T(1), T(0), T(0)), dtBin, 1024)
+  var p2 = initAcousticProbe3D(acousticVec3(T(2), T(0), T(0)), dtBin, 1024)
+  depositMonopoleEvent(p1, src, 0.001, cSound, rhoL, 1.0e-4, 4.0e-5, 8000.0)
+  depositMonopoleEvent(p2, src, 0.001, cSound, rhoL, 1.0e-4, 4.0e-5, 8000.0)
+
+  let m1 = computeProbeMetrics(p1, 1024)
+  let m2 = computeProbeMetrics(p2, 1024)
+  check abs(m1.pPeakMax / m2.pPeakMax - 2.0) < tol
+  check abs((m1.splDb - m2.splDb) - 20.0 * log10(2.0)) < 1e-4
+  check abs((m1.selDb - m2.selDb) - 20.0 * log10(2.0)) < 1e-4
+  check m1.overflowCount == 0
+  check m2.overflowCount == 0
+
+  # Time-of-flight arrival bin difference
+  var bin1 = -1
+  var bin2 = -1
+  for k in 0 ..< probeCapacity(p1):
+    if p1.pPeak[k] > 0.0 and bin1 < 0: bin1 = k
+    if p2.pPeak[k] > 0.0 and bin2 < 0: bin2 = k
+  let expectedDelta = (1.0 / cSound) / dtBin
+  check abs(float64(bin2 - bin1) - expectedDelta) <= 1.5
+
+  # Coherent (+6.0206 dB) vs incoherent (+3.0103 dB) two-source gain
+  var pSingle = initAcousticProbe3D(acousticVec3(T(1), T(0), T(0)), dtBin, 1024)
+  var pCoh = initAcousticProbe3D(acousticVec3(T(1), T(0), T(0)), dtBin, 1024)
+  var pIncoh = initAcousticProbe3D(acousticVec3(T(1), T(0), T(0)), dtBin, 1024)
+  depositMonopoleEvent(pSingle, src, 0.001, cSound, rhoL, 0.05, 0.0, 500.0)
+  depositMonopoleEvent(pCoh, src, 0.001, cSound, rhoL, 0.05, 0.0, 500.0)
+  depositMonopoleEvent(pCoh, src, 0.001, cSound, rhoL, 0.05, 0.0, 500.0)
+  depositMonopoleEvent(pIncoh, src, 0.001, cSound, rhoL, 0.05, 0.0, 500.0)
+  depositMonopoleEvent(pIncoh, src, 0.003, cSound, rhoL, 0.05, 0.0, 500.0)
+  let ms = computeProbeMetrics(pSingle, 1024)
+  let mc = computeProbeMetrics(pCoh, 1024)
+  let mi = computeProbeMetrics(pIncoh, 1024)
+  check abs((mc.splDb - ms.splDb) - 20.0 * log10(2.0)) < 1e-4
+  check abs((mi.splDb - ms.splDb) - 10.0 * log10(2.0)) < 1e-4
+
+  # Signed impulse telescoping (zero DC sum)
+  var pZero = initAcousticProbe3D(acousticVec3(T(1), T(0), T(0)), dtBin, 256)
+  depositMonopoleEvent(pZero, src, 0.0005, cSound, rhoL, 0.02, 0.0, 100.0)
+  depositMonopoleEvent(pZero, src, 0.0006, cSound, rhoL, -0.02, 0.0, 0.0)
+  var waveSum = 0.0
+  for v in pZero.pWave:
+    waveSum += v
+  check abs(waveSum) < 1e-10
+
+  # Horizon overflow protection & sliding window advance
+  var pSmall = initAcousticProbe3D(acousticVec3(T(1), T(0), T(0)), 1e-4, 32)
+  depositMonopoleEvent(pSmall, src, 1.0, cSound, rhoL, 0.01, 1e-5, 100.0)
+  check pSmall.overflowCount == 1
+  check pSmall.totalDeposited == 0
+  advanceProbeWindow(pSmall, 8)
+  check pSmall.baseBin == 8
+  resetAcousticProbe(pSmall, 0)
+  check pSmall.baseBin == 0
+  check pSmall.overflowCount == 0
+
+suite "AcousticProbe3D":
+  test "float64 retarded-time 1/r, coherence, telescoping, overflow":
+    runProbeChecks[float64](1e-12)
+
+  test "float32 retarded-time 1/r, coherence, telescoping, overflow":
+    runProbeChecks[float32](1e-5)

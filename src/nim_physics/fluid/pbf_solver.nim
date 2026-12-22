@@ -180,6 +180,8 @@ type
     specB*, specDiag*, specX*, specR*, specZ*, specP*, specAp*: seq[T]
     mortonTmpGasFrac*, mortonTmpBubbleR*, mortonTmpBubbleRDot*: seq[T]
     mortonTmpBubbleR0*, mortonTmpBubblePGas0*, mortonTmpCavAcImpulse*, mortonTmpCavEAvail*: seq[T]
+    # Lazily reserved Slice 33 cavitation acoustic telemetry Morton scratch
+    mortonTmpCavAcImpulseSigned*, mortonTmpCavEAcoustic*, mortonTmpCavSPeak*, mortonTmpCavTPeakRel*: seq[T]
     # Lazily reserved Slice 32 soot / particle-cloud / combustion Morton scratch
     mortonTmpSootFv*, mortonTmpPartFv*, mortonTmpFuelFrac*, mortonTmpOxFrac*, mortonTmpCombHeatJ*: seq[T]
 
@@ -226,6 +228,8 @@ type
     gasFrac*: seq[T]
     bubbleR*, bubbleRDot*, bubbleR0*, bubblePGas0*: seq[T]
     cavAcImpulse*, cavEAvail*: seq[T]
+    # Slice 33: lazily allocated per-particle cavitation acoustic telemetry (len == 0 when disabled)
+    cavAcImpulseSigned*, cavEAcoustic*, cavSPeak*, cavTPeakRel*: seq[T]
     lastSpeciesIters*: int
     # Slice 32: lazily allocated soot, particle-cloud, and combustion state (len == 0 when disabled)
     sootFv*, partFv*, fuelFrac*, oxFrac*, combHeatJ*: seq[T]
@@ -1469,6 +1473,8 @@ proc addFluidParticle*[T: SomeFloat](
     while f.bubbleR.len < f.pos.len:
       f.bubbleR.add(T(1e-5)); f.bubbleRDot.add(T(0)); f.bubbleR0.add(T(1e-5))
       f.bubblePGas0.add(T(0)); f.cavAcImpulse.add(T(0)); f.cavEAvail.add(T(0))
+      f.cavAcImpulseSigned.add(T(0)); f.cavEAcoustic.add(T(0))
+      f.cavSPeak.add(T(0)); f.cavTPeakRel.add(T(0))
   if f.hasActiveCavitation():
     while f.vaporFrac.len < f.pos.len: f.vaporFrac.add(T(0))
   # Slice 32: keep lazily allocated soot / particle-cloud / combustion arrays synchronized with pos
@@ -1524,6 +1530,8 @@ proc addFluidParticle*[T: SomeFloat](
     while f.bubbleR.len < f.pos.len:
       f.bubbleR.add(T(1e-5)); f.bubbleRDot.add(T(0)); f.bubbleR0.add(T(1e-5))
       f.bubblePGas0.add(T(0)); f.cavAcImpulse.add(T(0)); f.cavEAvail.add(T(0))
+      f.cavAcImpulseSigned.add(T(0)); f.cavEAcoustic.add(T(0))
+      f.cavSPeak.add(T(0)); f.cavTPeakRel.add(T(0))
   if f.hasActiveCavitation():
     while f.vaporFrac.len < f.pos.len: f.vaporFrac.add(T(0))
   # Slice 32: keep lazily allocated soot / particle-cloud / combustion arrays synchronized with pos
@@ -1822,6 +1830,11 @@ proc sortParticlesMorton*[T: SomeFloat](f: var PbfFluidSystem[T]) =
   permuteSlice31(bubblePGas0, mortonTmpBubblePGas0)
   permuteSlice31(cavAcImpulse, mortonTmpCavAcImpulse)
   permuteSlice31(cavEAvail, mortonTmpCavEAvail)
+  # Slice 33: permute lazily allocated cavitation acoustic telemetry arrays (Trap 1)
+  permuteSlice31(cavAcImpulseSigned, mortonTmpCavAcImpulseSigned)
+  permuteSlice31(cavEAcoustic, mortonTmpCavEAcoustic)
+  permuteSlice31(cavSPeak, mortonTmpCavSPeak)
+  permuteSlice31(cavTPeakRel, mortonTmpCavTPeakRel)
   # Slice 32: permute lazily allocated soot / particle-cloud / combustion arrays (Trap 6)
   permuteSlice31(sootFv, mortonTmpSootFv)
   permuteSlice31(partFv, mortonTmpPartFv)
@@ -5507,10 +5520,14 @@ proc ensureSlice31CavState[T: SomeFloat](f: var PbfFluidSystem[T]) =
     let old = f.bubbleR.len
     f.bubbleR.setLen(n); f.bubbleRDot.setLen(n); f.bubbleR0.setLen(n)
     f.bubblePGas0.setLen(n); f.cavAcImpulse.setLen(n); f.cavEAvail.setLen(n)
+    f.cavAcImpulseSigned.setLen(n); f.cavEAcoustic.setLen(n)
+    f.cavSPeak.setLen(n); f.cavTPeakRel.setLen(n)
     let rNuc = T(1e-5)
     for i in old ..< n:
       f.bubbleR[i] = rNuc; f.bubbleRDot[i] = T(0); f.bubbleR0[i] = rNuc
       f.bubblePGas0[i] = T(0); f.cavAcImpulse[i] = T(0); f.cavEAvail[i] = T(0)
+      f.cavAcImpulseSigned[i] = T(0); f.cavEAcoustic[i] = T(0)
+      f.cavSPeak[i] = T(0); f.cavTPeakRel[i] = T(0)
   if f.vaporFrac.len != n:
     let old = f.vaporFrac.len
     f.vaporFrac.setLen(n)
@@ -5760,6 +5777,10 @@ proc applyCavitationSubstep*[T: SomeFloat](
     if not cav.enabled:
       f.cavAcImpulse[i] = T(0)
       f.cavEAvail[i] = T(0)
+      f.cavAcImpulseSigned[i] = T(0)
+      f.cavEAcoustic[i] = T(0)
+      f.cavSPeak[i] = T(0)
+      f.cavTPeakRel[i] = T(0)
       continue
     let lamI = if hasLam: f.scratch.lam[i] else: T(0)
     let pLoc = evalLocalFluidPressure(cav, lamI, vol0, subDt, f.vel[i], uFrame)
@@ -5773,6 +5794,10 @@ proc applyCavitationSubstep*[T: SomeFloat](
     f.bubbleRDot[i] = res.state.rDot
     f.cavAcImpulse[i] = res.acImpulse
     f.cavEAvail[i] = res.eAvail
+    f.cavAcImpulseSigned[i] = res.acImpulseSigned
+    f.cavEAcoustic[i] = res.eAcousticCapped
+    f.cavSPeak[i] = res.sPeakPos
+    f.cavTPeakRel[i] = res.tPeakRel
     # Logistic Schnerr-Sauer mass transfer
     let fvOld = f.vaporFrac[i]
     let (fvNew, _) = stepSchnerrSauerLogistic(cav, fvOld, pLoc, pV, cav.alphaNucMin, subDt)

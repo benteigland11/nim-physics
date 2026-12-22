@@ -26,7 +26,7 @@ import ../collision/[shapes, analytic]
 import ../dynamics/[arena, spatial, articulation, contact_cache, world]
 import ../soft/[soft_body, xpbd, coupling]
 import ../parallel/pool
-import ./[kernels, boundary, pbf_solver, fluid_coupling, fluid_multiphysics, rheology, view_factors]
+import ./[kernels, boundary, pbf_solver, fluid_coupling, fluid_multiphysics, rheology, view_factors, acoustic_probes]
 
 const
   MpKindRigid* = 0'u8
@@ -184,6 +184,8 @@ type
     expansionModel*: ThermalExpansionModel[T] ## Slice 27: active isotropic thermal expansion F_th(T)
     thermoMode*: ThermoelasticCouplingMode    ## Slice 27: discrete-enthalpy vs unified Helmholtz coupling
     useMayerComp*: bool                       ## Slice 27: Mayer heat-capacity compensation (default true)
+    cavErosionDef*: CavitationErosionDef[T]   ## Slice 33: Franc 2-stage cavitation erosion definition
+    cavErosion*: CavitationErosionState[T]    ## Slice 33: cumulative cavitation pit damage & eroded volume
 
   MultiPhysicsCoupler*[T: SomeFloat] = object
     cfg*: MultiPhysicsConfig[T]
@@ -237,6 +239,9 @@ type
     artKFresh: seq[bool]
     # Slice 20: Monolithic SPD fluid-solid viscous PCG scratch (zero steady-state allocs)
     lastMonolithicViscIters*: int
+    # Slice 33: monotonic simulation clock & far-field monopole acoustic probes (zero steady-state allocs)
+    simTime*: float64
+    acousticProbes*: seq[AcousticProbe3D[T]]
     rPcgX, rPcgB, rPcgR, rPcgZ, rPcgP, rPcgAp: seq[SpatialVec[T]]
     rChol6: seq[Cholesky6[T]]
     rA6Buf: seq[SpatialInertia[T]]
@@ -6549,6 +6554,178 @@ proc mpSoftRigidPairFrictionCb[T: SomeFloat](
     )
   min(softMu, rigidMu)
 
+proc addAcousticProbe*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  probe: AcousticProbe3D[T];
+): int {.discardable.} =
+  ## Registers a retarded-time far-field monopole acoustic probe on the coupler.
+  result = c.acousticProbes.len
+  c.acousticProbes.add(probe)
+
+proc depositCavitationAcousticProbes*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  f: PbfFluidSystem[T];
+) =
+  ## Slice 33 (Trap 2): Dedicated acoustic probe deposition pass over ALL particles
+  ## with non-zero signed monopole impulse, acoustic energy, or peak source (including
+  ## negative expansion/rebound phases so telescoping has zero DC ramp).
+  let nf = f.pos.len
+  if nf == 0 or c.acousticProbes.len == 0 or not f.hasActiveCavitation():
+    return
+  if f.cavAcImpulseSigned.len != nf or f.cavEAcoustic.len != nf or f.cavSPeak.len != nf or f.cavTPeakRel.len != nf:
+    return
+  for i in 0 ..< nf:
+    let impS = float64(f.cavAcImpulseSigned[i])
+    let eAc = float64(f.cavEAcoustic[i])
+    let sPk = float64(f.cavSPeak[i])
+    if impS == 0.0 and eAc <= 0.0 and sPk <= 0.0:
+      continue
+    let cav =
+      if f.isMultiphase and f.phases.len > 0 and f.phaseId.len == nf:
+        f.phases[int(f.phaseId[i])].cavitation
+      else:
+        f.cfg.cavitation
+    if not cav.enabled:
+      continue
+    let tEmit = c.simTime + float64(f.cavTPeakRel[i])
+    let cSound = float64(cav.soundSpeedL)
+    let rhoL = float64(cav.rhoL)
+    let srcPos = f.pos[i]
+    for pIdx in 0 ..< c.acousticProbes.len:
+      depositMonopoleEvent(c.acousticProbes[pIdx], srcPos, tEmit, cSound, rhoL, impS, eAc, sPk)
+
+func couplerHasActiveCavitationErosion[T: SomeFloat](c: MultiPhysicsCoupler[T]): bool {.inline.} =
+  for st in c.rigidThermal:
+    if st.cavErosionDef.enabled: return true
+  for st in c.softThermal:
+    if st.cavErosionDef.enabled: return true
+  for artTh in c.artLinkThermal:
+    for st in artTh:
+      if st.cavErosionDef.enabled: return true
+  false
+
+proc applyCavitationErosion*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  f: PbfFluidSystem[T];
+  softs: openArray[SoftBody[T]];
+  dbCount: int;
+  useSlab: bool;
+) =
+  ## Slice 33 (Trap 3): Schenke-conservative solid-angle projection of cavitation acoustic
+  ## collapse energy onto ALL nearby boundaries — including static & kinematic rigid walls,
+  ## dynamic rigid bodies, soft bodies, and articulated links — with zero velocity impulses
+  ## applied to static walls. Guarantees sum(phi_b) <= 1 unconditionally.
+  let nf = f.pos.len
+  if nf == 0 or dbCount <= 0 or not f.hasActiveCavitation():
+    return
+  if not couplerHasActiveCavitationErosion(c):
+    return
+  if f.cavEAcoustic.len != nf or f.cavSPeak.len != nf:
+    return
+  let h2 = f.kernel.h2
+  let slabOk = useSlab and c.dbSlab.active and c.dbSlab.counts.len >= nf
+  let csrOk = (not slabOk) and f.scratch.dbOff.len == nf + 1
+  if not (slabOk or csrOk):
+    return
+
+  const invFourPi = 1.0 / (4.0 * PI)
+  for i in 0 ..< nf:
+    let eAc = float64(f.cavEAcoustic[i])
+    let sPk = float64(f.cavSPeak[i])
+    if eAc <= 0.0 or sPk <= 0.0:
+      continue
+    let cav =
+      if f.isMultiphase and f.phases.len > 0 and f.phaseId.len == nf:
+        f.phases[int(f.phaseId[i])].cavitation
+      else:
+        f.cfg.cavitation
+    if not cav.enabled:
+      continue
+    let xi = f.pos[i]
+    let rI = if f.bubbleR.len == nf: f.bubbleR[i] else: T(0)
+    let rFloor = float64(max(rI, cav.rStandoffMin))
+
+    # Pass 1: accumulate Schenke solid-angle weights omega_b = A_b * cosTheta / (4*pi*r_eff^2)
+    var omegaTot = 0.0
+    template evalOmegaB(b: int; d: Vec3[T]; r2: T): tuple[omega, rEff: float64] =
+      let dLen = sqrt(float64(r2))
+      let rEff = max(dLen, rFloor)
+      let psi = max(float64(c.dbPsi[b]), 0.0)
+      var om = 0.0
+      if psi > 0.0:
+        let areaB = pow(psi, 2.0 / 3.0)
+        var cosT = 1.0
+        if c.dbKind[b] == MpKindSoft:
+          let own = int(c.dbOwnerIdx[b])
+          let sub = int(c.dbSubIdx[b])
+          let tv = c.softBinds[own].triVerts[sub]
+          let e1 = softs[own].localPos[tv[1]] - softs[own].localPos[tv[0]]
+          let e2 = softs[own].localPos[tv[2]] - softs[own].localPos[tv[0]]
+          let nRaw = cross(e1, e2)
+          let nLen2 = float64(lengthSq(nRaw))
+          if nLen2 > 1e-24:
+            let invN = 1.0 / sqrt(nLen2)
+            let dDotN = float64(dot(d, nRaw)) * invN / dLen
+            cosT = clamp(abs(dDotN), 0.0, 1.0)
+        om = areaB * cosT * invFourPi / (rEff * rEff)
+      (om, rEff)
+
+    template pass1Er(bIdx: int32) =
+      let b = int(bIdx)
+      let d = c.dbPos[b] - xi
+      let r2 = lengthSq(d)
+      if r2 < h2 and r2 > T(1e-24):
+        let (om, _) = evalOmegaB(b, d, r2)
+        omegaTot += om
+
+    if slabOk:
+      let dCnt = int(c.dbSlab.counts[i])
+      let dBase = i * int(c.dbSlab.maxSlab)
+      let dLim = min(dCnt, int(c.dbSlab.maxSlab))
+      for dk in 0 ..< dLim: pass1Er(c.dbSlab.slab[dBase + dk])
+      if c.dbSlab.hasOverflow and dCnt > int(c.dbSlab.maxSlab):
+        for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): pass1Er(c.dbSlab.ovIdx[e])
+    else:
+      for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): pass1Er(f.scratch.dbIdx[e])
+    if omegaTot <= 0.0:
+      continue
+
+    let scale = min(1.0, 1.0 / omegaTot)
+
+    # Pass 2: deposit focused energy into Franc 2-stage erosion accumulators
+    template pass2Er(bIdx: int32) =
+      let b = int(bIdx)
+      let d = c.dbPos[b] - xi
+      let r2 = lengthSq(d)
+      if r2 < h2 and r2 > T(1e-24):
+        let (om, rEff) = evalOmegaB(b, d, r2)
+        if om > 0.0:
+          let phiB = scale * om
+          let eFoc = T(eAc * phiB)
+          let pPk = T(sPk / rEff)
+          let kind = c.dbKind[b]
+          let own = int(c.dbOwnerIdx[b])
+          if kind == MpKindRigid:
+            if own < c.rigidThermal.len and c.rigidThermal[own].cavErosionDef.enabled:
+              accumulateCavitationErosion(c.rigidThermal[own].cavErosionDef, c.rigidThermal[own].cavErosion, eFoc, pPk)
+          elif kind == MpKindSoft:
+            if own < c.softThermal.len and c.softThermal[own].cavErosionDef.enabled:
+              accumulateCavitationErosion(c.softThermal[own].cavErosionDef, c.softThermal[own].cavErosion, eFoc, pPk)
+          else:
+            let sub = int(c.dbSubIdx[b])
+            if own < c.artLinkThermal.len and sub < c.artLinkThermal[own].len and c.artLinkThermal[own][sub].cavErosionDef.enabled:
+              accumulateCavitationErosion(c.artLinkThermal[own][sub].cavErosionDef, c.artLinkThermal[own][sub].cavErosion, eFoc, pPk)
+
+    if slabOk:
+      let dCnt = int(c.dbSlab.counts[i])
+      let dBase = i * int(c.dbSlab.maxSlab)
+      let dLim = min(dCnt, int(c.dbSlab.maxSlab))
+      for dk in 0 ..< dLim: pass2Er(c.dbSlab.slab[dBase + dk])
+      if c.dbSlab.hasOverflow and dCnt > int(c.dbSlab.maxSlab):
+        for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): pass2Er(c.dbSlab.ovIdx[e])
+    else:
+      for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): pass2Er(f.scratch.dbIdx[e])
+
 proc applyCoupledCavitationImpulse*[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
   f: var PbfFluidSystem[T];
@@ -7574,9 +7751,21 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
           for e in ds ..< de: processDbBoundary(f.scratch.dbIdx[e])
         f.vel[i] = f.vel[i] + dvi
 
-    # 8b. Slice 31: central energy-budgeted cavitation collapse impulse onto dynamic boundaries
-    if nf > 0 and dbCount > 0 and f.hasActiveCavitation():
-      applyCoupledCavitationImpulse(c, f, w, softs, arts, dbCount, useSlab)
+    # 8b. Slice 33: far-field monopole acoustic probes & Schenke-conservative erosion (Traps 2 & 3)
+    if nf > 0 and f.hasActiveCavitation():
+      if c.acousticProbes.len > 0:
+        depositCavitationAcousticProbes(c, f)
+      if dbCount > 0:
+        applyCavitationErosion(c, f, softs, dbCount, useSlab)
+        applyCoupledCavitationImpulse(c, f, w, softs, arts, dbCount, useSlab)
+      if f.cavAcImpulseSigned.len == nf:
+        for i in 0 ..< nf:
+          f.cavAcImpulse[i] = T(0)
+          f.cavEAvail[i] = T(0)
+          f.cavAcImpulseSigned[i] = T(0)
+          f.cavEAcoustic[i] = T(0)
+          f.cavSPeak[i] = T(0)
+          f.cavTPeakRel[i] = T(0)
 
     # 9. Apply accumulated rigid & articulation impulses
     for r in 0 ..< nr:
@@ -7595,6 +7784,8 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
         if lengthSq(impL.ang) > T(0) or lengthSq(impL.lin) > T(0):
           arts[a].applyImpulseFullTree(l, impL)
       arts[a].forwardKinematics()
+
+    c.simTime += float64(subDt)
 
   w.cfg.gravity = wSavedGrav
 

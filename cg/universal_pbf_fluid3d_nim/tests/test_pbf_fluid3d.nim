@@ -471,3 +471,18 @@ suite "v1.10.0 Anisotropic SPD Darcy-Forchheimer Arrest":
     check st.yFuelNew >= 0.0 and st.yFuelNew < 0.05
     check st.yOxNew >= 0.0 and st.yOxNew < 0.23
     check st.qCombJ > 0.0
+
+suite "Slice 33 Lazy Cavitation Acoustic Telemetry & Morton Permutation (v1.15.0)":
+  test "ensure, permute, and clear preserve particle telemetry":
+    var tel = PbfCavitationTelemetry[float64]()
+    ensurePbfCavitationTelemetry(tel, 4)
+    tel.acImpulseSigned = @[-1.0, 2.0, -3.0, 4.0]
+    tel.eAcoustic = @[0.1, 0.2, 0.3, 0.4]
+    tel.sPeak = @[10.0, 20.0, 30.0, 40.0]
+    tel.tPeakRel = @[1e-5, 2e-5, 3e-5, 4e-5]
+    permutePbfCavitationTelemetry(tel, [3, 1, 0, 2])
+    check tel.acImpulseSigned == @[4.0, 2.0, -1.0, -3.0]
+    check tel.eAcoustic == @[0.4, 0.2, 0.1, 0.3]
+    check tel.sPeak == @[40.0, 20.0, 10.0, 30.0]
+    clearPbfCavitationTelemetry(tel)
+    check tel.acImpulseSigned == @[0.0, 0.0, 0.0, 0.0]

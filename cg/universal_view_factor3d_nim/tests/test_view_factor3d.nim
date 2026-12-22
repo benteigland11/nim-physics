@@ -133,3 +133,27 @@ suite "ViewFactor3D float64":
 
 suite "ViewFactor3D float32":
   runSuite[float32]()
+
+suite "Slice 33 Anisotropic Fresnel Microfacets (v1.4.0)":
+  test "Fresnel dielectric/conductor continuity and grazing limit":
+    for i in 1 .. 20:
+      let mu = float64(i) / 20.0
+      let fd = evalFresnelF64(fmkDielectric, mu, 0.0, 1.5, 0.0)
+      let fc = evalFresnelF64(fmkConductor, mu, 0.0, 1.5, 0.0)
+      check abs(fd - fc) < 1e-14
+    check abs(evalFresnelF64(fmkConductor, 0.0, 0.0, 2.8, 4.0) - 1.0) < 1e-14
+    check abs(evalFresnelF64(fmkDielectric, 0.0, 0.0, 1.5, 0.0) - 1.0) < 1e-14
+
+  test "Anisotropic 16:1 GGX lobe stretching":
+    var rng = 123456789'u64
+    var sx2 = 0.0
+    var sy2 = 0.0
+    let nSamp = 4000
+    for _ in 0 ..< nSamp:
+      let res = sampleAnisoFresnelMicroWalkLocal(
+        vfVec3(0.0, 0.0, 1.0), 0.04, 0.64, mnkGgx, fmkConductor, 0.0, 2.8, 4.0, rng
+      )
+      sx2 += res.wiLocal.x * res.wiLocal.x
+      sy2 += res.wiLocal.y * res.wiLocal.y
+      check res.fresnelWeight >= 0.0 and res.fresnelWeight <= 1.0
+    check sy2 / max(sx2, 1e-30) > 20.0
