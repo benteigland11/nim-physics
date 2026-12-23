@@ -1,5 +1,5 @@
 ## Retarded-Time Far-Field Monopole Acoustic Probes (ISO 18405) & Broadband Spectral PSD
-## Re-exported from Cartograph widgets `universal-acoustic-probe3d-nim` (v1.2.0) and
+## Re-exported from Cartograph widgets `universal-acoustic-probe3d-nim` (v1.3.0) and
 ## `universal-spectral-psd-nim` (v1.0.0) with `Vec3[T]` overloads and Welch PSD glue.
 
 import ../math/vec3

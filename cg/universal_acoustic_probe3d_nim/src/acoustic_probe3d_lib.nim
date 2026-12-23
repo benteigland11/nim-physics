@@ -318,3 +318,79 @@ func computeProbeBandSelDb*[T: SomeFloat](
     10.0 * log10(e / (pr.pRef * pr.pRef))
   else:
     -300.0
+
+func depositReflectedMultiBandEvent*[T: SomeFloat](
+  pr: var AcousticProbe3D[T];
+  pathDist, tEmit: float64;
+  nBands: int;
+  tauArr, ampSigned, zProbe, bandWeights: openArray[float64];
+  acImpulseSigned, eAcoustic, sPeakPos: float64;
+) {.inline.} =
+  ## v1.3.0: Signed-phase reflected multi-band monopole deposition with explicit
+  ## unfolded/multi-segment path length `pathDist`. Preserves negative reflection
+  ## coefficients (e.g. pressure-release free surface R_p = -1 for Lloyd's Mirror)
+  ## by clamping `ampSigned[b]` to [-1.0, 1.0].
+  let nb = min(min(nBands, MaxAcousticProbeBands), min(min(tauArr.len, ampSigned.len), min(zProbe.len, bandWeights.len)))
+  if nb <= 0:
+    return
+  let r = max(pathDist, pr.rMin)
+  let invFourPiR2 = 1.0 / (4.0 * PI * r * r)
+  let cap = int64(pr.mask + 1)
+  pr.nBands = nb
+  var anyDep = false
+  for b in 0 ..< nb:
+    let wb = bandWeights[b]
+    if wb <= 0.0:
+      continue
+    let tArr = tEmit + max(tauArr[b], 0.0)
+    let binF = tArr / pr.dtBin
+    let k0 = int64(floor(binF))
+    let alpha = binF - float64(k0)
+    let w0 = 1.0 - alpha
+    let w1 = alpha
+    if k0 < pr.baseBin or (k0 + 1 - pr.baseBin) >= cap:
+      inc pr.overflowCount
+      continue
+    let tr = clamp(ampSigned[b], -1.0, 1.0)
+    let idx0 = int(k0 and int64(pr.mask))
+    let idx1 = int((k0 + 1) and int64(pr.mask))
+    let dp = (wb * tr * acImpulseSigned) / (r * pr.dtBin)
+    pr.pWave[idx0] += w0 * dp
+    pr.pWave[idx1] += w1 * dp
+    let dSelB =
+      if eAcoustic > 0.0 and zProbe[b] > 0.0:
+        zProbe[b] * invFourPiR2 * (tr * tr) * (wb * eAcoustic)
+      else:
+        0.0
+    pr.eSel[idx0] += w0 * dSelB
+    pr.eSel[idx1] += w1 * dSelB
+    pr.eSelBand[b] += dSelB
+    let pPkB = (sqrt(wb) * abs(tr) * sPeakPos) / r
+    if pPkB > pr.pPeakBand[b]:
+      pr.pPeakBand[b] = pPkB
+    if pPkB > pr.pPeak[idx0]:
+      pr.pPeak[idx0] = pPkB
+    if alpha > 0.0 and pPkB > pr.pPeak[idx1]:
+      pr.pPeak[idx1] = pPkB
+    anyDep = true
+  if anyDep:
+    inc pr.totalDeposited
+    inc pr.totalMultiBandDeposits
+
+func depositDiffuseEnergyBin*[T: SomeFloat](
+  pr: var AcousticProbe3D[T];
+  binIdx: int64;
+  bandIdx: int;
+  dSelB: float64;
+) {.inline.} =
+  ## v1.3.0: Zero-allocation ring-buffer deposition of late diffuse reverberant
+  ## energy `dSelB` into bin `binIdx` and spectral band `bandIdx`.
+  if dSelB <= 0.0 or bandIdx < 0 or bandIdx >= MaxAcousticProbeBands:
+    return
+  let cap = int64(pr.mask + 1)
+  if binIdx < pr.baseBin or (binIdx - pr.baseBin) >= cap:
+    inc pr.overflowCount
+    return
+  let idx = int(binIdx and int64(pr.mask))
+  pr.eSel[idx] += dSelB
+  pr.eSelBand[bandIdx] += dSelB

@@ -110,3 +110,21 @@ suite "AcousticProbe3D":
     resetAcousticProbe(pr)
     check pr.eSelBand[0] == 0.0
     check pr.totalMultiBandDeposits == 0'i64
+
+  test "v1.3.0 signed-phase reflected multi-band deposition & diffuse energy bin":
+    var pr = initAcousticProbe3D[float64](acousticVec3(3.0, 1.0, 0.0), 1e-5, 512)
+    let tauDir = [0.002]
+    let ampPos = [1.0]
+    let ampNeg = [-1.0]
+    let zArr = [1.5e6]
+    let wArr = [1.0]
+    depositReflectedMultiBandEvent(pr, 3.0, 0.0, 1, tauDir, ampPos, zArr, wArr, 1.0, 10.0, 100.0)
+    depositReflectedMultiBandEvent(pr, 3.0, 0.0, 1, tauDir, ampNeg, zArr, wArr, 1.0, 10.0, 100.0)
+    var waveSum = 0.0
+    for v in pr.pWave: waveSum += v
+    check abs(waveSum) < 1e-12
+    check pr.eSelBand[0] > 0.0
+    let prevSel = pr.eSelBand[0]
+    depositDiffuseEnergyBin(pr, 50'i64, 0, 2.5)
+    check abs((pr.eSelBand[0] - prevSel) - 2.5) < 1e-12
+    check abs(pr.eSel[50] - 2.5) < 1e-12

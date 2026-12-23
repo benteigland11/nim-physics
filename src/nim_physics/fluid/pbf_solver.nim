@@ -57,6 +57,7 @@ type
     bubbleCloudAcoustics*: BubbleCloudAcousticsDef[T] ## Slice 35: default disabled (Commander-Prosperetti/Wood bubble cloud)
     bjerknes*: BjerknesDef[T]                     ## Slice 35: default disabled (Secondary Bjerknes inter-bubble coupling)
     wallSootSpallation*: WallSootSpallationDef[T] ## Slice 36: default disabled (wall-cake shear erosion & spallation)
+    flakeTransport*: FlakeTransportDef[T]         ## Slice 37: default disabled (spalled flake settling & re-deposition)
 
   PbfConfig*[T: SomeFloat] = object
     restDensity*: T           ## Default: 1000.0 kg/m^3
@@ -111,6 +112,7 @@ type
     bubbleCloudAcoustics*: BubbleCloudAcousticsDef[T] ## Slice 35: default disabled (Commander-Prosperetti/Wood bubble cloud)
     bjerknes*: BjerknesDef[T]                     ## Slice 35: default disabled (Secondary Bjerknes inter-bubble coupling)
     wallSootSpallation*: WallSootSpallationDef[T] ## Slice 36: default disabled (wall-cake shear erosion & spallation)
+    flakeTransport*: FlakeTransportDef[T]         ## Slice 37: default disabled (spalled flake settling & re-deposition)
 
   FluidHashGrid*[T: SomeFloat] = object
     invH*: T
@@ -209,6 +211,9 @@ type
     # Lazily reserved Slice 36 wall-cake spallation buffers
     spallWallWsum*, spallWallTau*, spallWallTg*, spallWallDvSoot*, spallWallDvPart*: seq[float64]
     spallFluidPhi*: seq[float64]
+    # Lazily reserved Slice 37 flake transport & Morton scratch
+    mortonTmpPartFvBins*: seq[array[MaxFlakeSizeBins, T]]
+    flakeVpmX*, flakeVpmY*, flakeVpmZ*, flakeScale*, flakeWallDepI*, flakeNewAlpha*: seq[float64]
     bjForceBuf*: seq[Vec3[T]]
     bjDpRadBuf*: seq[T]
     mortonTmpCavVdotMean*, mortonTmpCavSMeanPrev*: seq[T]
@@ -261,6 +266,8 @@ type
     lastSpeciesIters*: int
     # Slice 32: lazily allocated soot, particle-cloud, and combustion state (len == 0 when disabled)
     sootFv*, partFv*, fuelFrac*, oxFrac*, combHeatJ*: seq[T]
+    # Slice 37: lazily allocated polydisperse flake size-bin volume fractions (len == 0 when nBins <= 1)
+    partFvBins*: seq[array[MaxFlakeSizeBins, T]]
     # Lazily allocated Slice 34 2-step combustion species & cold-wall soot fouling volume
     coFrac*, co2Frac*, h2oFrac*: seq[T]
     sbFoulVol*: seq[T]
@@ -1526,6 +1533,9 @@ proc addFluidParticle*[T: SomeFloat](
     while f.sootFv.len < f.pos.len: f.sootFv.add(T(0))
   if f.partFv.len > 0:
     while f.partFv.len < f.pos.len: f.partFv.add(T(0))
+  if f.partFvBins.len > 0:
+    var zeroBins: array[MaxFlakeSizeBins, T]
+    while f.partFvBins.len < f.pos.len: f.partFvBins.add(zeroBins)
   if f.fuelFrac.len > 0:
     while f.fuelFrac.len < f.pos.len: f.fuelFrac.add(T(0))
   if f.oxFrac.len > 0:
@@ -1594,6 +1604,9 @@ proc addFluidParticle*[T: SomeFloat](
     while f.sootFv.len < f.pos.len: f.sootFv.add(T(0))
   if f.partFv.len > 0:
     while f.partFv.len < f.pos.len: f.partFv.add(T(0))
+  if f.partFvBins.len > 0:
+    var zeroBins: array[MaxFlakeSizeBins, T]
+    while f.partFvBins.len < f.pos.len: f.partFvBins.add(zeroBins)
   if f.fuelFrac.len > 0:
     while f.fuelFrac.len < f.pos.len: f.fuelFrac.add(T(0))
   if f.oxFrac.len > 0:
@@ -1900,6 +1913,12 @@ proc sortParticlesMorton*[T: SomeFloat](f: var PbfFluidSystem[T]) =
   # Slice 32: permute lazily allocated soot / particle-cloud / combustion arrays (Trap 6)
   permuteSlice31(sootFv, mortonTmpSootFv)
   permuteSlice31(partFv, mortonTmpPartFv)
+  if f.partFvBins.len == n:
+    if f.scratch.mortonTmpPartFvBins.len != n:
+      f.scratch.mortonTmpPartFvBins.setLen(n)
+    for i in 0 ..< n:
+      f.scratch.mortonTmpPartFvBins[i] = f.partFvBins[int(f.scratch.mortonEntries[i].idx)]
+    swap(f.partFvBins, f.scratch.mortonTmpPartFvBins)
   permuteSlice31(fuelFrac, mortonTmpFuelFrac)
   permuteSlice31(oxFrac, mortonTmpOxFrac)
   permuteSlice31(combHeatJ, mortonTmpCombHeatJ)
@@ -6885,6 +6904,12 @@ proc applyWallSootBurnOffSubstep*[T: SomeFloat](
       for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): decW(ctx.sbIdx[e])
 
 
+proc hasActiveFlakeTransport*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
+  if f.isMultiphase and f.phases.len > 0:
+    for i in 0 ..< f.phases.len:
+      if f.phases[i].flakeTransport.enabled: return true
+  f.cfg.flakeTransport.enabled
+
 proc hasActiveWallSootSpallation*[T: SomeFloat](f: PbfFluidSystem[T]): bool {.inline.} =
   if f.isMultiphase and f.phases.len > 0:
     for i in 0 ..< f.phases.len:
@@ -6897,12 +6922,15 @@ type
     dt64, h64: float64
     h2, invRho0Ref, mSingle, rho0Single, muSingle: T
     kernel: FluidKernel[T]
-    isMultiphase, useSlab, hasPred, hasNorm, hasTemp, hasRheoMu, hasPartFv, sbHasOv: bool
+    isMultiphase, useSlab, hasPred, hasNorm, hasTemp, hasRheoMu, hasPartFv, hasPartFvBins, sbHasOv: bool
+    nFlakeBins: int
+    flakeSpallFrac: array[MaxFlakeSizeBins, float64]
     sbMax: int32
     spCfg: WallSootSpallationDef[T]
     pos, vel, sbPos, sbNormal: ptr UncheckedArray[Vec3[T]]
     px, py, pz, pMass, sbPsi, sbTemp, sbFoulVol: ptr UncheckedArray[T]
     fTemp, rheoMuEff, sootFv, partFv: ptr UncheckedArray[T]
+    partFvBins: ptr UncheckedArray[array[MaxFlakeSizeBins, T]]
     phaseId: ptr UncheckedArray[uint16]
     phases: ptr UncheckedArray[FluidPhaseDef[T]]
     sbCnt, sbSlab, sbOvOff, sbOvIdx: ptr UncheckedArray[int32]
@@ -7034,7 +7062,16 @@ proc spallSubstepPass2aWorker[T: SomeFloat](startI, endI: int; user: pointer) {.
     let mOld = mi + rhoC * vi * curFv
     c.sootFv[i] = T(float64(c.sootFv[i]) + dS / vi)
     if c.hasPartFv:
-      c.partFv[i] = T(float64(c.partFv[i]) + dP / vi)
+      let dPartFv = dP / vi
+      if c.hasPartFvBins:
+        var pSum = 0.0
+        for k in 0 ..< c.nFlakeBins:
+          let nv = float64(c.partFvBins[i][k]) + dPartFv * c.flakeSpallFrac[k]
+          c.partFvBins[i][k] = T(nv)
+          pSum += nv
+        c.partFv[i] = T(pSum)
+      else:
+        c.partFv[i] = T(float64(c.partFv[i]) + dPartFv)
     else:
       c.sootFv[i] = T(float64(c.sootFv[i]) + dP / vi)
     if c.spCfg.applyDragImpulse:
@@ -7092,6 +7129,31 @@ proc applyWallSootSpallationSubstep*[T: SomeFloat](
   let hasTemp = spCfg.enableThermalShock and f.staticBoundaryTemp.len == ns and f.temp.len == nf
   let hasRheoMu = f.scratch.rheoMuEff.len >= nf
   let hasPartFv = f.partFv.len == nf
+  var nFlakeBins = 1
+  var flakeSpallFrac: array[MaxFlakeSizeBins, float64]
+  flakeSpallFrac[0] = 1.0
+  if hasPartFv and f.hasActiveFlakeTransport():
+    var flCfgTmp = f.cfg.flakeTransport
+    if not flCfgTmp.enabled and f.isMultiphase and f.phases.len > 0:
+      for p in 0 ..< f.phases.len:
+        if f.phases[p].flakeTransport.enabled:
+          flCfgTmp = f.phases[p].flakeTransport
+          break
+    nFlakeBins = clamp(flCfgTmp.nBins, 1, MaxFlakeSizeBins)
+    if nFlakeBins > 1:
+      var fracSum = 0.0
+      for k in 0 ..< nFlakeBins: fracSum += max(float64(flCfgTmp.bins[k].spallFrac), 0.0)
+      if fracSum > 1e-30:
+        for k in 0 ..< nFlakeBins: flakeSpallFrac[k] = max(float64(flCfgTmp.bins[k].spallFrac), 0.0) / fracSum
+      else:
+        for k in 0 ..< nFlakeBins: flakeSpallFrac[k] = 1.0 / float64(nFlakeBins)
+      if f.partFvBins.len != nf:
+        f.partFvBins.setLen(nf)
+        for i in 0 ..< nf:
+          let a0 = max(float64(f.partFv[i]), 0.0)
+          for k in 0 ..< MaxFlakeSizeBins:
+            f.partFvBins[i][k] = if k < nFlakeBins: T(a0 * flakeSpallFrac[k]) else: T(0)
+  let hasPartFvBins = hasPartFv and nFlakeBins > 1 and f.partFvBins.len == nf
 
   var ctx = SpallSubstepCtx[T](
     nf: nf, ns: ns, dt64: float64(dt), h64: float64(f.kernel.h),
@@ -7101,6 +7163,7 @@ proc applyWallSootSpallationSubstep*[T: SomeFloat](
     kernel: f.kernel,
     isMultiphase: isMulti, useSlab: slabOk, hasPred: hasPred, hasNorm: hasNorm,
     hasTemp: hasTemp, hasRheoMu: hasRheoMu, hasPartFv: hasPartFv,
+    hasPartFvBins: hasPartFvBins, nFlakeBins: nFlakeBins, flakeSpallFrac: flakeSpallFrac,
     spCfg: spCfg,
     pos: cast[ptr UncheckedArray[Vec3[T]]](addr f.pos[0]),
     vel: cast[ptr UncheckedArray[Vec3[T]]](addr f.vel[0]),
@@ -7117,6 +7180,7 @@ proc applyWallSootSpallationSubstep*[T: SomeFloat](
     rheoMuEff: if hasRheoMu: cast[ptr UncheckedArray[T]](addr f.scratch.rheoMuEff[0]) else: nil,
     sootFv: cast[ptr UncheckedArray[T]](addr f.sootFv[0]),
     partFv: if hasPartFv: cast[ptr UncheckedArray[T]](addr f.partFv[0]) else: nil,
+    partFvBins: if hasPartFvBins: cast[ptr UncheckedArray[array[MaxFlakeSizeBins, T]]](addr f.partFvBins[0]) else: nil,
     phaseId: if isMulti: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
     phases: if isMulti: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
     wWsum: cast[ptr UncheckedArray[float64]](addr f.scratch.spallWallWsum[0]),
@@ -7185,6 +7249,484 @@ proc applyWallSootSpallationSubstep*[T: SomeFloat](
         for e in int(ctx.sbOvOff[i]) ..< int(ctx.sbOvOff[i + 1]): decW(ctx.sbOvIdx[e])
     else:
       for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): decW(ctx.sbIdx[e])
+
+type
+  FlakeSubstepCtx[T: SomeFloat] = object
+    nf, ns, binIdx, nBins: int
+    dt64, h64, gMag, vTermInf, nRz, rhoP, dP: float64
+    gHatX, gHatY, gHatZ: float64
+    h2, invRho0Ref, mSingle, rho0Single, muSingle: T
+    kernel: FluidKernel[T]
+    isMultiphase, useSlab, hasPred, hasNorm, hasTemp, hasRheoMu: bool
+    useBins, hasFreshSpallTau, ffHasOv, sbHasOv: bool
+    ffMax, sbMax: int32
+    flCfg: FlakeTransportDef[T]
+    pos, vel, sbPos, sbNormal: ptr UncheckedArray[Vec3[T]]
+    px, py, pz, pMass, sbPsi, sbTemp, sbFoulVol: ptr UncheckedArray[T]
+    rheoMuEff, partFv: ptr UncheckedArray[T]
+    partFvBins: ptr UncheckedArray[array[MaxFlakeSizeBins, T]]
+    phaseId: ptr UncheckedArray[uint16]
+    phases: ptr UncheckedArray[FluidPhaseDef[T]]
+    ffCnt, ffSlab, ffOvOff, ffOvIdx, ffOff, ffIdx: ptr UncheckedArray[int32]
+    sbCnt, sbSlab, sbOvOff, sbOvIdx, sbOff, sbIdx: ptr UncheckedArray[int32]
+    spallWsum, spallTau: ptr UncheckedArray[float64]
+    vpmX, vpmY, vpmZ, scale, wallDepI, newAlpha: ptr UncheckedArray[float64]
+
+func flakeWendlandGradOverR(r2, h: float64): float64 {.inline.} =
+  let h2 = h * h
+  if r2 >= h2 or r2 <= 1e-24 or h <= 0.0: return 0.0
+  let q = sqrt(r2) / h
+  let omq = 1.0 - q
+  let sigma = 21.0 / (2.0 * PI * h * h * h)
+  sigma * (20.0 * omq * omq * omq) / (h * h)
+
+func flakeWallKernelW[T: SomeFloat](c: ptr FlakeSubstepCtx[T]; i, b: int): float64 {.inline.} =
+  let xi = if c.hasPred: c.px[i] else: c.pos[i].x
+  let yi = if c.hasPred: c.py[i] else: c.pos[i].y
+  let zi = if c.hasPred: c.pz[i] else: c.pos[i].z
+  let dx = xi - c.sbPos[b].x; let dy = yi - c.sbPos[b].y; let dz = zi - c.sbPos[b].z
+  let r2 = dx * dx + dy * dy + dz * dz
+  if r2 >= c.h2: return 0.0
+  float64(evalW(c.kernel, sqrt(r2)))
+
+func flakeLocalWallShear[T: SomeFloat](c: ptr FlakeSubstepCtx[T]; i, b: int): float64 {.inline.} =
+  if c.hasFreshSpallTau and c.spallWsum[b] > 1e-30:
+    return max(c.spallTau[b] / c.spallWsum[b], 0.0)
+  let xi = if c.hasPred: c.px[i] else: c.pos[i].x
+  let yi = if c.hasPred: c.py[i] else: c.pos[i].y
+  let zi = if c.hasPred: c.pz[i] else: c.pos[i].z
+  let dx = float64(xi - c.sbPos[b].x)
+  let dy = float64(yi - c.sbPos[b].y)
+  let dz = float64(zi - c.sbPos[b].z)
+  let dist = sqrt(dx * dx + dy * dy + dz * dz)
+  var nx = 0.0; var ny = 0.0; var nz = 0.0
+  if c.hasNorm:
+    let nb = c.sbNormal[b]
+    let nL = sqrt(float64(nb.x)*float64(nb.x) + float64(nb.y)*float64(nb.y) + float64(nb.z)*float64(nb.z))
+    if nL > 1e-6:
+      nx = float64(nb.x) / nL; ny = float64(nb.y) / nL; nz = float64(nb.z) / nL
+  if nx == 0.0 and ny == 0.0 and nz == 0.0:
+    if dist > 1e-12:
+      nx = dx / dist; ny = dy / dist; nz = dz / dist
+    else:
+      return 0.0
+  let yn = max(abs(dx * nx + dy * ny + dz * nz), 0.1 * c.h64)
+  let v = c.vel[i]
+  let vn = float64(v.x) * nx + float64(v.y) * ny + float64(v.z) * nz
+  let vtx = float64(v.x) - vn * nx
+  let vty = float64(v.y) - vn * ny
+  let vtz = float64(v.z) - vn * nz
+  let vt = sqrt(vtx * vtx + vty * vty + vtz * vtz)
+  let muFallback =
+    if c.isMultiphase: max(float64(c.phases[int(c.phaseId[i])].rheology.viscosity), 0.0)
+    else: max(float64(c.muSingle), 0.0)
+  let muI =
+    if c.hasRheoMu and float64(c.rheoMuEff[i]) > 0.0: float64(c.rheoMuEff[i])
+    else: muFallback
+  let rho0i =
+    if c.isMultiphase: max(float64(c.phases[int(c.phaseId[i])].restDensity), 1e-9)
+    else: max(float64(c.rho0Single), 1e-9)
+  muI * (vt / yn) + 0.5 * max(float64(c.flCfg.cTurbFriction), 0.0) * rho0i * vt * vt
+
+func flakeWallNormal[T: SomeFloat](c: ptr FlakeSubstepCtx[T]; i, b: int): tuple[nx, ny, nz: float64] {.inline.} =
+  if c.hasNorm:
+    let nb = c.sbNormal[b]
+    let nL = sqrt(float64(nb.x)*float64(nb.x) + float64(nb.y)*float64(nb.y) + float64(nb.z)*float64(nb.z))
+    if nL > 1e-6:
+      return (float64(nb.x) / nL, float64(nb.y) / nL, float64(nb.z) / nL)
+  let xi = if c.hasPred: c.px[i] else: c.pos[i].x
+  let yi = if c.hasPred: c.py[i] else: c.pos[i].y
+  let zi = if c.hasPred: c.pz[i] else: c.pos[i].z
+  let dx = float64(xi - c.sbPos[b].x)
+  let dy = float64(yi - c.sbPos[b].y)
+  let dz = float64(zi - c.sbPos[b].z)
+  let dist = sqrt(dx * dx + dy * dy + dz * dz)
+  if dist > 1e-12: (dx / dist, dy / dist, dz / dist) else: (0.0, 0.0, 0.0)
+
+proc flakePass0Worker[T: SomeFloat](startI, endI: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr FlakeSubstepCtx[T]](user)
+  let ap = float64(c.flCfg.alphaPack)
+  for i in startI ..< endI:
+    var aTot = 0.0
+    if c.useBins:
+      for k in 0 ..< c.nBins: aTot += max(float64(c.partFvBins[i][k]), 0.0)
+    else:
+      aTot = max(float64(c.partFv[i]), 0.0)
+    let rho0i =
+      if c.isMultiphase: max(float64(c.phases[int(c.phaseId[i])].restDensity), 1e-9)
+      else: max(float64(c.rho0Single), 1e-9)
+    let vScal = evalFlakeDriftVelScalar(c.vTermInf, c.rhoP, rho0i, aTot, ap, c.nRz)
+    c.vpmX[i] = vScal * c.gHatX
+    c.vpmY[i] = vScal * c.gHatY
+    c.vpmZ[i] = vScal * c.gHatZ
+
+proc flakePass1Worker[T: SomeFloat](startI, endI: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr FlakeSubstepCtx[T]](user)
+  for i in startI ..< endI:
+    let ai = if c.useBins: max(float64(c.partFvBins[i][c.binIdx]), 0.0) else: max(float64(c.partFv[i]), 0.0)
+    let mi = float64(if c.isMultiphase: c.pMass[i] else: c.mSingle)
+    let rho0i = max(float64(if c.isMultiphase: c.phases[int(c.phaseId[i])].restDensity else: c.rho0Single), 1e-12)
+    let vi = max(mi / rho0i, 1e-18)
+    if ai <= 0.0:
+      c.scale[i] = 1.0
+      c.wallDepI[i] = 0.0
+      continue
+    let xi = float64(if c.hasPred: c.px[i] else: c.pos[i].x)
+    let yi = float64(if c.hasPred: c.py[i] else: c.pos[i].y)
+    let zi = float64(if c.hasPred: c.pz[i] else: c.pos[i].z)
+    var outFluid = 0.0
+    template accF(jIdx: int32) =
+      let j = int(jIdx)
+      if j != i:
+        let xj = float64(if c.hasPred: c.px[j] else: c.pos[j].x)
+        let yj = float64(if c.hasPred: c.py[j] else: c.pos[j].y)
+        let zj = float64(if c.hasPred: c.pz[j] else: c.pos[j].z)
+        let dx = xj - xi; let dy = yj - yi; let dz = zj - zi
+        let wgr = flakeWendlandGradOverR(dx * dx + dy * dy + dz * dz, c.h64)
+        if wgr > 0.0:
+          let mj = float64(if c.isMultiphase: c.pMass[j] else: c.mSingle)
+          let rho0j = max(float64(if c.isMultiphase: c.phases[int(c.phaseId[j])].restDensity else: c.rho0Single), 1e-12)
+          let vj = max(mj / rho0j, 1e-18)
+          let vx = 0.5 * (c.vpmX[i] + c.vpmX[j])
+          let vy = 0.5 * (c.vpmY[i] + c.vpmY[j])
+          let vz = 0.5 * (c.vpmZ[i] + c.vpmZ[j])
+          let uij = 2.0 * vi * vj * wgr * (vx * dx + vy * dy + vz * dz)
+          if uij > 0.0:
+            outFluid += uij * ai
+    if c.useSlab:
+      let cnt = int(c.ffCnt[i]); let base = i * int(c.ffMax); let lim = min(cnt, int(c.ffMax))
+      for k in 0 ..< lim: accF(c.ffSlab[base + k])
+      if c.ffHasOv and cnt > int(c.ffMax):
+        for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): accF(c.ffOvIdx[e])
+    else:
+      for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): accF(c.ffIdx[e])
+
+    var outWall = 0.0
+    if c.flCfg.enableRedeposition and c.ns > 0:
+      var wSum = 0.0
+      template accWsum(bIdx: int32) =
+        wSum += flakeWallKernelW(c, i, int(bIdx))
+      if c.useSlab:
+        let cnt = int(c.sbCnt[i]); let base = i * int(c.sbMax); let lim = min(cnt, int(c.sbMax))
+        for k in 0 ..< lim: accWsum(c.sbSlab[base + k])
+        if c.sbHasOv and cnt > int(c.sbMax):
+          for e in int(c.sbOvOff[i]) ..< int(c.sbOvOff[i + 1]): accWsum(c.sbOvIdx[e])
+      else:
+        for e in int(c.sbOff[i]) ..< int(c.sbOff[i + 1]): accWsum(c.sbIdx[e])
+      if wSum > 1e-30:
+        let muFallback =
+          if c.isMultiphase: max(float64(c.phases[int(c.phaseId[i])].rheology.viscosity), 1e-9)
+          else: max(float64(c.muSingle), 1e-9)
+        let muI =
+          if c.hasRheoMu and float64(c.rheoMuEff[i]) > 0.0: float64(c.rheoMuEff[i])
+          else: muFallback
+        template accWall(bIdx: int32) =
+          let b = int(bIdx)
+          let w = flakeWallKernelW(c, i, b)
+          if w > 0.0:
+            let nrm = flakeWallNormal(c, i, b)
+            let vn = -(c.vpmX[i] * nrm.nx + c.vpmY[i] * nrm.ny + c.vpmZ[i] * nrm.nz)
+            let tauW = flakeLocalWallShear(c, i, b)
+            let vTurb = float64(c.flCfg.kTurbDep) * evalWoodTurbImpactionVel(c.rhoP, c.dP, rho0i, muI, tauW)
+            let vDep = max(vn, 0.0) + vTurb
+            let tW = if c.hasTemp: float64(c.sbTemp[b]) else: float64(c.flCfg.tWallStickRef)
+            let pStick = evalFlakeWallStickingProb(c.flCfg, tauW, tW)
+            let vb = max(float64(c.sbPsi[b]) * float64(c.invRho0Ref), 1e-18)
+            let aPatch = pow(vb, 2.0 / 3.0)
+            outWall += (w / wSum) * aPatch * vDep * pStick * ai
+        if c.useSlab:
+          let cnt = int(c.sbCnt[i]); let base = i * int(c.sbMax); let lim = min(cnt, int(c.sbMax))
+          for k in 0 ..< lim: accWall(c.sbSlab[base + k])
+          if c.sbHasOv and cnt > int(c.sbMax):
+            for e in int(c.sbOvOff[i]) ..< int(c.sbOvOff[i + 1]): accWall(c.sbOvIdx[e])
+        else:
+          for e in int(c.sbOff[i]) ..< int(c.sbOff[i + 1]): accWall(c.sbIdx[e])
+
+    let outTot = outFluid + outWall
+    let capVol = vi * ai
+    let sc = if c.dt64 * outTot > capVol and outTot > 1e-30: capVol / (c.dt64 * outTot) else: 1.0
+    c.scale[i] = sc
+    c.wallDepI[i] = c.dt64 * outWall * sc
+
+proc flakePass2aWorker[T: SomeFloat](startI, endI: int; user: pointer) {.nimcall, gcsafe.} =
+  let c = cast[ptr FlakeSubstepCtx[T]](user)
+  for i in startI ..< endI:
+    let ai = if c.useBins: max(float64(c.partFvBins[i][c.binIdx]), 0.0) else: max(float64(c.partFv[i]), 0.0)
+    let mi = float64(if c.isMultiphase: c.pMass[i] else: c.mSingle)
+    let rho0i = max(float64(if c.isMultiphase: c.phases[int(c.phaseId[i])].restDensity else: c.rho0Single), 1e-12)
+    let vi = max(mi / rho0i, 1e-18)
+    let xi = float64(if c.hasPred: c.px[i] else: c.pos[i].x)
+    let yi = float64(if c.hasPred: c.py[i] else: c.pos[i].y)
+    let zi = float64(if c.hasPred: c.pz[i] else: c.pos[i].z)
+    var netVol = -c.wallDepI[i]
+    template accFlux(jIdx: int32) =
+      let j = int(jIdx)
+      if j != i:
+        let xj = float64(if c.hasPred: c.px[j] else: c.pos[j].x)
+        let yj = float64(if c.hasPred: c.py[j] else: c.pos[j].y)
+        let zj = float64(if c.hasPred: c.pz[j] else: c.pos[j].z)
+        let dx = xj - xi; let dy = yj - yi; let dz = zj - zi
+        let wgr = flakeWendlandGradOverR(dx * dx + dy * dy + dz * dz, c.h64)
+        if wgr > 0.0:
+          let mj = float64(if c.isMultiphase: c.pMass[j] else: c.mSingle)
+          let rho0j = max(float64(if c.isMultiphase: c.phases[int(c.phaseId[j])].restDensity else: c.rho0Single), 1e-12)
+          let vj = max(mj / rho0j, 1e-18)
+          let vx = 0.5 * (c.vpmX[i] + c.vpmX[j])
+          let vy = 0.5 * (c.vpmY[i] + c.vpmY[j])
+          let vz = 0.5 * (c.vpmZ[i] + c.vpmZ[j])
+          let uij = 2.0 * vi * vj * wgr * (vx * dx + vy * dy + vz * dz)
+          if uij > 0.0:
+            netVol -= c.dt64 * uij * ai * c.scale[i]
+          elif uij < 0.0:
+            let aj = if c.useBins: max(float64(c.partFvBins[j][c.binIdx]), 0.0) else: max(float64(c.partFv[j]), 0.0)
+            netVol += c.dt64 * (-uij) * aj * c.scale[j]
+    if c.useSlab:
+      let cnt = int(c.ffCnt[i]); let base = i * int(c.ffMax); let lim = min(cnt, int(c.ffMax))
+      for k in 0 ..< lim: accFlux(c.ffSlab[base + k])
+      if c.ffHasOv and cnt > int(c.ffMax):
+        for e in int(c.ffOvOff[i]) ..< int(c.ffOvOff[i + 1]): accFlux(c.ffOvIdx[e])
+    else:
+      for e in int(c.ffOff[i]) ..< int(c.ffOff[i + 1]): accFlux(c.ffIdx[e])
+    c.newAlpha[i] = max(0.0, ai + netVol / vi)
+
+proc applyFlakeTransportSubstep*[T: SomeFloat](
+  f: var PbfFluidSystem[T];
+  dt: T;
+  gravity: Vec3[T];
+  useSlab: bool;
+  hasFreshSpallTau: bool = false;
+  poolPtr: ptr ForkJoinPool = nil;
+) =
+  ## Slice 37: Deterministic 2-pass parallel upwind SPH flake drift-flux settling,
+  ## polydisperse sorting (1..4 bins), and Wood/quiescent wall re-deposition into
+  ## sbFoulVol with unified positivity flux limiter and bit-exact S == T1 == T4 == T8.
+  let nf = f.pos.len
+  if nf == 0 or dt <= T(0) or not f.hasActiveFlakeTransport():
+    return
+  if f.partFv.len != nf:
+    return
+  let slabOk = useSlab and f.scratch.ffSlab.active and f.scratch.ffSlab.counts.len >= nf
+  let csrOk = (not slabOk) and f.scratch.ffOff.len == nf + 1
+  if not slabOk and not csrOk:
+    return
+  var flCfg = f.cfg.flakeTransport
+  if not flCfg.enabled and f.isMultiphase and f.phases.len > 0:
+    for p in 0 ..< f.phases.len:
+      if f.phases[p].flakeTransport.enabled:
+        flCfg = f.phases[p].flakeTransport
+        break
+  if not flCfg.enabled: return
+
+  let nBins = clamp(flCfg.nBins, 1, MaxFlakeSizeBins)
+  let useBins = nBins > 1
+  if useBins and f.partFvBins.len != nf:
+    var fracSum = 0.0
+    var normF: array[MaxFlakeSizeBins, float64]
+    for k in 0 ..< nBins: fracSum += max(float64(flCfg.bins[k].spallFrac), 0.0)
+    if fracSum > 1e-30:
+      for k in 0 ..< nBins: normF[k] = max(float64(flCfg.bins[k].spallFrac), 0.0) / fracSum
+    else:
+      for k in 0 ..< nBins: normF[k] = 1.0 / float64(nBins)
+    f.partFvBins.setLen(nf)
+    for i in 0 ..< nf:
+      let a0 = max(float64(f.partFv[i]), 0.0)
+      for k in 0 ..< MaxFlakeSizeBins:
+        f.partFvBins[i][k] = if k < nBins: T(a0 * normF[k]) else: T(0)
+
+  let ns = f.staticBoundaryPos.len
+  let hasWalls = flCfg.enableRedeposition and ns > 0 and f.staticBoundaryPsi.len == ns and
+    ((slabOk and f.scratch.sbSlab.active and f.scratch.sbSlab.counts.len >= nf) or
+     ((not slabOk) and f.scratch.sbOff.len == nf + 1))
+  if hasWalls and f.sbFoulVol.len != ns:
+    let old = f.sbFoulVol.len
+    f.sbFoulVol.setLen(ns)
+    for b in old ..< ns: f.sbFoulVol[b] = T(0)
+
+  template ensureF64(a: var seq[float64]; n: int) =
+    if a.len != n: a.setLen(n)
+  ensureF64(f.scratch.flakeVpmX, nf)
+  ensureF64(f.scratch.flakeVpmY, nf)
+  ensureF64(f.scratch.flakeVpmZ, nf)
+  ensureF64(f.scratch.flakeScale, nf)
+  ensureF64(f.scratch.flakeWallDepI, nf)
+  ensureF64(f.scratch.flakeNewAlpha, nf)
+
+  let gMag = sqrt(float64(gravity.x)*float64(gravity.x) + float64(gravity.y)*float64(gravity.y) + float64(gravity.z)*float64(gravity.z))
+  let gHatX = if gMag > 1e-12: float64(gravity.x) / gMag else: 0.0
+  let gHatY = if gMag > 1e-12: float64(gravity.y) / gMag else: 0.0
+  let gHatZ = if gMag > 1e-12: float64(gravity.z) / gMag else: 0.0
+
+  let isMulti = f.isMultiphase and f.phases.len > 0 and f.phaseId.len == nf and f.pMass.len == nf
+  let rhoRef = max(float64(f.cfg.restDensity), 1e-9)
+  let muRef = max(float64(f.cfg.rheology.viscosity), 1e-6)
+  let hasPred = f.scratch.predX.len == nf and f.scratch.predY.len == nf and f.scratch.predZ.len == nf
+  let hasNorm = hasWalls and f.staticBoundaryNormal.len == ns
+  let hasTemp = hasWalls and f.staticBoundaryTemp.len == ns
+  let hasRheoMu = f.scratch.rheoMuEff.len >= nf
+  let freshTau = hasWalls and hasFreshSpallTau and f.scratch.spallWallWsum.len == ns and f.scratch.spallWallTau.len == ns
+
+  var ctx = FlakeSubstepCtx[T](
+    nf: nf, ns: if hasWalls: ns else: 0, nBins: nBins,
+    dt64: float64(dt), h64: float64(f.kernel.h), gMag: gMag,
+    gHatX: gHatX, gHatY: gHatY, gHatZ: gHatZ,
+    h2: f.kernel.h2,
+    invRho0Ref: T(1.0 / rhoRef),
+    mSingle: f.particleMass, rho0Single: f.cfg.restDensity,
+    muSingle: f.cfg.rheology.viscosity,
+    kernel: f.kernel,
+    isMultiphase: isMulti, useSlab: slabOk, hasPred: hasPred, hasNorm: hasNorm,
+    hasTemp: hasTemp, hasRheoMu: hasRheoMu, useBins: useBins, hasFreshSpallTau: freshTau,
+    flCfg: flCfg,
+    pos: cast[ptr UncheckedArray[Vec3[T]]](addr f.pos[0]),
+    vel: cast[ptr UncheckedArray[Vec3[T]]](addr f.vel[0]),
+    sbPos: if hasWalls: cast[ptr UncheckedArray[Vec3[T]]](addr f.staticBoundaryPos[0]) else: nil,
+    sbNormal: if hasNorm: cast[ptr UncheckedArray[Vec3[T]]](addr f.staticBoundaryNormal[0]) else: nil,
+    px: if hasPred: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]) else: nil,
+    py: if hasPred: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]) else: nil,
+    pz: if hasPred: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]) else: nil,
+    pMass: if isMulti: cast[ptr UncheckedArray[T]](addr f.pMass[0]) else: nil,
+    sbPsi: if hasWalls: cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0]) else: nil,
+    sbTemp: if hasTemp: cast[ptr UncheckedArray[T]](addr f.staticBoundaryTemp[0]) else: nil,
+    sbFoulVol: if hasWalls: cast[ptr UncheckedArray[T]](addr f.sbFoulVol[0]) else: nil,
+    rheoMuEff: if hasRheoMu: cast[ptr UncheckedArray[T]](addr f.scratch.rheoMuEff[0]) else: nil,
+    partFv: cast[ptr UncheckedArray[T]](addr f.partFv[0]),
+    partFvBins: if useBins: cast[ptr UncheckedArray[array[MaxFlakeSizeBins, T]]](addr f.partFvBins[0]) else: nil,
+    phaseId: if isMulti: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
+    phases: if isMulti: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
+    spallWsum: if freshTau: cast[ptr UncheckedArray[float64]](addr f.scratch.spallWallWsum[0]) else: nil,
+    spallTau: if freshTau: cast[ptr UncheckedArray[float64]](addr f.scratch.spallWallTau[0]) else: nil,
+    vpmX: cast[ptr UncheckedArray[float64]](addr f.scratch.flakeVpmX[0]),
+    vpmY: cast[ptr UncheckedArray[float64]](addr f.scratch.flakeVpmY[0]),
+    vpmZ: cast[ptr UncheckedArray[float64]](addr f.scratch.flakeVpmZ[0]),
+    scale: cast[ptr UncheckedArray[float64]](addr f.scratch.flakeScale[0]),
+    wallDepI: cast[ptr UncheckedArray[float64]](addr f.scratch.flakeWallDepI[0]),
+    newAlpha: cast[ptr UncheckedArray[float64]](addr f.scratch.flakeNewAlpha[0]),
+  )
+  if slabOk:
+    ctx.ffHasOv = f.scratch.ffSlab.hasOverflow
+    ctx.ffMax = f.scratch.ffSlab.maxSlab
+    ctx.ffCnt = cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0])
+    ctx.ffSlab = cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0])
+    ctx.ffOvOff = cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0])
+    ctx.ffOvIdx = if f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil
+    if hasWalls:
+      ctx.sbHasOv = f.scratch.sbSlab.hasOverflow
+      ctx.sbMax = f.scratch.sbSlab.maxSlab
+      ctx.sbCnt = cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.counts[0])
+      ctx.sbSlab = cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.slab[0])
+      ctx.sbOvOff = cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovOff[0])
+      ctx.sbOvIdx = if f.scratch.sbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovIdx[0]) else: nil
+  else:
+    ctx.ffOff = cast[ptr UncheckedArray[int32]](addr f.scratch.ffOff[0])
+    ctx.ffIdx = if f.scratch.ffIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffIdx[0]) else: nil
+    if hasWalls:
+      ctx.sbOff = cast[ptr UncheckedArray[int32]](addr f.scratch.sbOff[0])
+      ctx.sbIdx = if f.scratch.sbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbIdx[0]) else: nil
+
+  for k in 0 ..< nBins:
+    let bCfg = flCfg.bins[k]
+    let tr = evalFlakeTerminalSpeed(
+      flCfg.dragModel, float64(bCfg.diameter), float64(bCfg.density),
+      float64(bCfg.sphericity), rhoRef, muRef, gMag
+    )
+    ctx.binIdx = k
+    ctx.vTermInf = tr.vTerm
+    ctx.nRz = evalRichardsonZakiExp(tr.reP)
+    ctx.rhoP = float64(bCfg.density)
+    ctx.dP = float64(bCfg.diameter)
+
+    if poolPtr != nil:
+      poolPtr[].parallelFor(nf, 16, flakePass0Worker[T], addr ctx)
+      poolPtr[].parallelFor(nf, 16, flakePass1Worker[T], addr ctx)
+      poolPtr[].parallelFor(nf, 16, flakePass2aWorker[T], addr ctx)
+    else:
+      flakePass0Worker[T](0, nf, addr ctx)
+      flakePass1Worker[T](0, nf, addr ctx)
+      flakePass2aWorker[T](0, nf, addr ctx)
+
+    if useBins:
+      for i in 0 ..< nf:
+        f.partFvBins[i][k] = T(ctx.newAlpha[i])
+    else:
+      for i in 0 ..< nf:
+        f.partFv[i] = T(ctx.newAlpha[i])
+
+    # Pass 2b: deterministic canonical serial scatter into f.sbFoulVol[b]
+    if hasWalls:
+      for i in 0 ..< nf:
+        let dW = ctx.wallDepI[i]
+        if dW <= 0.0: continue
+        var wSum = 0.0
+        template accWs(bIdx: int32) =
+          wSum += flakeWallKernelW(addr ctx, i, int(bIdx))
+        if slabOk:
+          let cnt = int(ctx.sbCnt[i]); let base = i * int(ctx.sbMax); let lim = min(cnt, int(ctx.sbMax))
+          for m in 0 ..< lim: accWs(ctx.sbSlab[base + m])
+          if ctx.sbHasOv and cnt > int(ctx.sbMax):
+            for e in int(ctx.sbOvOff[i]) ..< int(ctx.sbOvOff[i + 1]): accWs(ctx.sbOvIdx[e])
+        else:
+          for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): accWs(ctx.sbIdx[e])
+        if wSum <= 1e-30: continue
+        let rho0i =
+          if isMulti: max(float64(ctx.phases[int(ctx.phaseId[i])].restDensity), 1e-9)
+          else: rhoRef
+        let muFallback =
+          if isMulti: max(float64(ctx.phases[int(ctx.phaseId[i])].rheology.viscosity), 1e-9)
+          else: muRef
+        let muI =
+          if hasRheoMu and float64(ctx.rheoMuEff[i]) > 0.0: float64(ctx.rheoMuEff[i])
+          else: muFallback
+        var depSum = 0.0
+        template accDep(bIdx: int32) =
+          let b = int(bIdx)
+          let w = flakeWallKernelW(addr ctx, i, b)
+          if w > 0.0:
+            let nrm = flakeWallNormal(addr ctx, i, b)
+            let vn = -(ctx.vpmX[i] * nrm.nx + ctx.vpmY[i] * nrm.ny + ctx.vpmZ[i] * nrm.nz)
+            let tauW = flakeLocalWallShear(addr ctx, i, b)
+            let vTurb = float64(flCfg.kTurbDep) * evalWoodTurbImpactionVel(ctx.rhoP, ctx.dP, rho0i, muI, tauW)
+            let vDep = max(vn, 0.0) + vTurb
+            let tW = if hasTemp: float64(ctx.sbTemp[b]) else: float64(flCfg.tWallStickRef)
+            let pStick = evalFlakeWallStickingProb(flCfg, tauW, tW)
+            let vb = max(float64(ctx.sbPsi[b]) * float64(ctx.invRho0Ref), 1e-18)
+            let aPatch = pow(vb, 2.0 / 3.0)
+            depSum += (w / wSum) * aPatch * vDep * pStick
+        if slabOk:
+          let cnt = int(ctx.sbCnt[i]); let base = i * int(ctx.sbMax); let lim = min(cnt, int(ctx.sbMax))
+          for m in 0 ..< lim: accDep(ctx.sbSlab[base + m])
+          if ctx.sbHasOv and cnt > int(ctx.sbMax):
+            for e in int(ctx.sbOvOff[i]) ..< int(ctx.sbOvOff[i + 1]): accDep(ctx.sbOvIdx[e])
+        else:
+          for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): accDep(ctx.sbIdx[e])
+        if depSum <= 1e-30: continue
+        template scatterW(bIdx: int32) =
+          let b = int(bIdx)
+          let w = flakeWallKernelW(addr ctx, i, b)
+          if w > 0.0:
+            let nrm = flakeWallNormal(addr ctx, i, b)
+            let vn = -(ctx.vpmX[i] * nrm.nx + ctx.vpmY[i] * nrm.ny + ctx.vpmZ[i] * nrm.nz)
+            let tauW = flakeLocalWallShear(addr ctx, i, b)
+            let vTurb = float64(flCfg.kTurbDep) * evalWoodTurbImpactionVel(ctx.rhoP, ctx.dP, rho0i, muI, tauW)
+            let vDep = max(vn, 0.0) + vTurb
+            let tW = if hasTemp: float64(ctx.sbTemp[b]) else: float64(flCfg.tWallStickRef)
+            let pStick = evalFlakeWallStickingProb(flCfg, tauW, tW)
+            let vb = max(float64(ctx.sbPsi[b]) * float64(ctx.invRho0Ref), 1e-18)
+            let aPatch = pow(vb, 2.0 / 3.0)
+            let contrib = (w / wSum) * aPatch * vDep * pStick
+            ctx.sbFoulVol[b] = T(float64(ctx.sbFoulVol[b]) + dW * (contrib / depSum))
+        if slabOk:
+          let cnt = int(ctx.sbCnt[i]); let base = i * int(ctx.sbMax); let lim = min(cnt, int(ctx.sbMax))
+          for m in 0 ..< lim: scatterW(ctx.sbSlab[base + m])
+          if ctx.sbHasOv and cnt > int(ctx.sbMax):
+            for e in int(ctx.sbOvOff[i]) ..< int(ctx.sbOvOff[i + 1]): scatterW(ctx.sbOvIdx[e])
+        else:
+          for e in int(ctx.sbOff[i]) ..< int(ctx.sbOff[i + 1]): scatterW(ctx.sbIdx[e])
+
+  if useBins:
+    for i in 0 ..< nf:
+      var sTot = 0.0
+      for k in 0 ..< nBins: sTot += float64(f.partFvBins[i][k])
+      f.partFv[i] = T(sTot)
 
 type
   BjerknesSubstepCtx[T: SomeFloat] = object
@@ -7523,8 +8065,11 @@ proc stepSubstepSlab[T: SomeFloat](
       applySootThermophoresisSubstep(f, subDt, true, poolPtr)
     if f.hasActiveWallSootOxidation():
       applyWallSootBurnOffSubstep(f, subDt, true, poolPtr)
-    if f.hasActiveWallSootSpallation():
+    let didSpall = f.hasActiveWallSootSpallation()
+    if didSpall:
       applyWallSootSpallationSubstep(f, subDt, true, poolPtr)
+    if f.hasActiveFlakeTransport():
+      applyFlakeTransportSubstep(f, subDt, f.cfg.gravity, true, didSpall, poolPtr)
     if f.hasActiveThermal():
       f.lastThermalIters = applyThermalImplicitPcg(f, subDt, true, poolPtr)
     else:
@@ -7708,8 +8253,11 @@ proc stepSubstepSlab[T: SomeFloat](
       applySootThermophoresisSubstep(f, subDt, true, poolPtr)
     if f.hasActiveWallSootOxidation():
       applyWallSootBurnOffSubstep(f, subDt, true, poolPtr)
-    if f.hasActiveWallSootSpallation():
+    let didSpall = f.hasActiveWallSootSpallation()
+    if didSpall:
       applyWallSootSpallationSubstep(f, subDt, true, poolPtr)
+    if f.hasActiveFlakeTransport():
+      applyFlakeTransportSubstep(f, subDt, f.cfg.gravity, true, didSpall, poolPtr)
     if f.hasActiveThermal():
       f.lastThermalIters = applyThermalImplicitPcg(f, subDt, true, poolPtr)
     else:
@@ -7961,8 +8509,11 @@ proc stepSubstepCsr[T: SomeFloat](
     applySootThermophoresisSubstep(f, subDt, false, poolPtr)
   if f.hasActiveWallSootOxidation():
     applyWallSootBurnOffSubstep(f, subDt, false, poolPtr)
-  if f.hasActiveWallSootSpallation():
+  let didSpall = f.hasActiveWallSootSpallation()
+  if didSpall:
     applyWallSootSpallationSubstep(f, subDt, false, poolPtr)
+  if f.hasActiveFlakeTransport():
+    applyFlakeTransportSubstep(f, subDt, f.cfg.gravity, false, didSpall, poolPtr)
   if f.hasActiveThermal():
     f.lastThermalIters = applyThermalImplicitPcg(f, subDt, false, poolPtr)
   else:
@@ -8149,15 +8700,19 @@ func fluidStateHash*[T: SomeFloat](f: PbfFluidSystem[T]): uint64 =
       h.update(f.sootFv[i])
       if f.fuelFrac.len == f.pos.len: h.update(f.fuelFrac[i])
       if f.oxFrac.len == f.pos.len: h.update(f.oxFrac[i])
-  if (f.hasActiveParticleCloud() or f.hasActiveWallSootSpallation()) and f.partFv.len == f.pos.len:
+  if (f.hasActiveParticleCloud() or f.hasActiveWallSootSpallation() or f.hasActiveFlakeTransport()) and f.partFv.len == f.pos.len:
     for i in 0 ..< f.pos.len:
       h.update(f.partFv[i])
+  if f.hasActiveFlakeTransport() and f.partFvBins.len == f.pos.len:
+    for i in 0 ..< f.pos.len:
+      for k in 0 ..< MaxFlakeSizeBins:
+        h.update(f.partFvBins[i][k])
   if f.hasActiveTwoStepCombustion() and f.coFrac.len == f.pos.len:
     for i in 0 ..< f.pos.len:
       h.update(f.coFrac[i])
       if f.co2Frac.len == f.pos.len: h.update(f.co2Frac[i])
       if f.h2oFrac.len == f.pos.len: h.update(f.h2oFrac[i])
-  if (f.hasActiveSootThermophoresis() or f.hasActiveWallSootOxidation() or f.hasActiveWallSootThermal() or f.hasActiveWallSootSpallation()) and f.sbFoulVol.len > 0:
+  if (f.hasActiveSootThermophoresis() or f.hasActiveWallSootOxidation() or f.hasActiveWallSootThermal() or f.hasActiveWallSootSpallation() or f.hasActiveFlakeTransport()) and f.sbFoulVol.len > 0:
     for b in 0 ..< f.sbFoulVol.len:
       h.update(f.sbFoulVol[b])
   if f.hasActiveBjerknes() and f.cavVdotMean.len == f.pos.len and f.cavSMeanPrev.len == f.pos.len:

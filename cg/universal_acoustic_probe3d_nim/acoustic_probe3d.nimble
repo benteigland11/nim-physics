@@ -1,5 +1,5 @@
 # Package
-version = "1.2.0"
+version = "1.3.0"
 author = "Cartograph Widget Author"
 description = "Generic 3D retarded-time monopole acoustic probe (ISO 18405)"
 license = "MIT"

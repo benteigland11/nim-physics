@@ -409,3 +409,27 @@ suite "Slice 36 Multi-Band Causal Acoustic DDA (v1.19.0)":
     check abs(res.ampTrans[1] - exp(-10.0)) < 1e-12
     check abs(res.ampTrans[2] - 1.0) < 1e-12
     check abs(res.tauArr[1] - 1.0 / 500.0) < 1e-12
+
+  test "Slice 37 mean cloud band attenuation & multi-segment folded DDA (v1.20.0)":
+    var cache: FcAcousticBandVoxelCache[float64]
+    ensureFcAcousticBandVoxelCache(cache, 4, 4, 4, 2, fcVec3(0.0, 0.0, 0.0), fcVec3(4.0, 4.0, 4.0))
+    for cid in 0 ..< 64:
+      cache.cellActive[cid] = 1'u8
+      cache.cArrBand[cid * 2 + 0] = 1500.0
+      cache.cArrBand[cid * 2 + 1] = 1200.0
+      cache.alphaBand[cid * 2 + 0] = 0.5
+      cache.alphaBand[cid * 2 + 1] = 2.0
+      cache.zBand[cid * 2 + 0] = 1.5e6
+      cache.zBand[cid * 2 + 1] = 1.2e6
+    var mArr: array[2, float64]
+    computeMeanFcCloudBandAttenuation(cache, mArr)
+    check abs(mArr[0] - 1.0) < 1e-12
+    check abs(mArr[1] - 4.0) < 1e-12
+    let pts = [fcVec3(1.0, 1.0, 2.0), fcVec3(2.0, 0.0, 2.0), fcVec3(3.0, 1.0, 2.0)]
+    var res: FcMultiBandPathResult
+    ddaFcAcousticPathMultiSegment(cache, 1500.0, 1000.0, pts, 3, res)
+    let expectedDist = 2.0 * sqrt(2.0)
+    check abs(res.optDepth[0] - 0.5 * expectedDist) < 1e-9
+    check abs(res.optDepth[1] - 2.0 * expectedDist) < 1e-9
+    check abs(res.tauArr[0] - expectedDist / 1500.0) < 1e-9
+    check abs(res.zProbe[1] - 1.2e6) < 1e-9

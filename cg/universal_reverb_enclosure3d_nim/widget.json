@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "id": "universal-reverb-enclosure3d-nim",
+    "name": "ReverbEnclosure3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "acoustics",
+      "reverberation",
+      "image-source",
+      "rt60",
+      "schroeder",
+      "3d-simulation"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency generic 3D reverberant enclosure acoustics engine parameterized over float32 and float64. Provides locally reacting wall impedance and closed-form Paris (1928) statistical absorption, Allen-Berkley (1979) shoebox image-source mirroring and exact folded interior bounce-path reconstruction, Borish (1984) planar-patch visibility and baffle occlusion, multi-band Sabine/Eyring-Norris RT60 and fluid-general Schroeder frequency metrics, impulse-invariant DiffuseReverbTank energy decay, and ISO 3382-1 Schroeder backward-integrated EDC metrics.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-23T17:43:46.585741+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

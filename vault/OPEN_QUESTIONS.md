@@ -1,5 +1,15 @@
 # Open Research Questions
 
+## Done: Cycle 147 (Slot 3) — Build Slice 37 (Reverberant Enclosure Acoustics & Spalled Flake Transport, Slip Settling & Secondary Re-Deposition)
+
+Implemented and verified in `148-slice37-build-results.md` (`tests/test_slice37_reverb_flake_transport.nim`, **38/38 `nimble test` suites / 598 `[OK]`, 0 `[FAILED]`**, `0 B` steady-state allocs in ARC & ORC, bitwise-exact `S==T1==T4==T8==ARC SSE2==ARC AVX2==ORC SSE2` suite hashes `0x126a8a9fe554b592` f64 / `0x2be5a0bb5a79c7f6` f32; Cartograph NEW `universal-reverb-enclosure3d-nim` v1.0.0 + upgraded `universal-acoustic-probe3d-nim` v1.3.0, `universal-rheology3d-nim` v1.18.0, `universal-pbf-fluid3d-nim` v1.19.0, `universal-fluid-coupling3d-nim` v1.20.0 validated & checked in).
+
+## Next Queue (Cycles 148–150 -> Build Slice 38)
+
+1. **Acoustic–Structural Vibro-Acoustics & Fluid-Loaded Wall Radiation:** Couple reverberant fluid enclosure pressures and bubble-cloud monopole loads to deformable/elastic container walls for two-way fluid–structure–acoustic radiation and structural damping.
+2. **Flake Population Balance (Smoluchowski Coagulation / Shear Breakup) & Shields Bed-Load Resuspension:** Extend the 4-bin polydisperse flake transport model with inter-bin flocculation/breakup kernels and critical Shields shear resuspension from settled sediment beds.
+3. **Full Suite Test-Runtime Optimization:** `nimble test` currently runs 38 suites in debug mode (~28 min wall time); design a parallel or release-mode test runner option without dropping any numerical invariant gate.
+
 ## Done: Cycle 143 (Slot 3) — Build Slice 36 (Multi-Frequency Broadband Acoustics, ISO 18405 Welch PSD & Dynamic Wall-Cake Spallation)
 
 Implemented and verified in `144-slice36-build-results.md` (`tests/test_slice36_broadband_spallation.nim`, **37/37 `nimble test` suites / 592 `[OK]`, 0 `[FAILED]`**, `(0, 0)` steady-state allocs in ARC & ORC, bitwise-exact `S==T1==T4==T8==ARC SSE2==ARC AVX2==ORC SSE2` hashes `0xef919809419e00ea` f64 / `0xea5fe3e58271b120` f32; Cartograph NEW `universal-spectral-psd-nim` v1.0.0 + upgraded `universal-acoustic-probe3d-nim` v1.2.0, `universal-rheology3d-nim` v1.17.0, `universal-pbf-fluid3d-nim` v1.18.0, `universal-fluid-coupling3d-nim` v1.19.0 validated & checked in).

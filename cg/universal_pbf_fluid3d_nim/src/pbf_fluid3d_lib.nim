@@ -4470,3 +4470,170 @@ func applyPbfWallSpallationExchange*[T: SomeFloat](
     if applyDragImpulse:
       let scale = T(mOld / (mOld + rhoC * dTot))
       fVel[i] = fVel[i] * scale
+
+# =============================================================================
+# Slice 37 (v1.19.0): Deterministic 2-Pass Upwind SPH Flake Drift & Re-Deposition
+# =============================================================================
+
+type
+  PbfFlakeDriftScratch* = object
+    scale*: seq[float64]
+    wallDepI*: seq[float64]
+    newAlpha*: seq[float64]
+
+func pbfWendlandC2W(r2, h: float64): float64 {.inline.} =
+  let h2 = h * h
+  if r2 >= h2 or h <= 0.0: return 0.0
+  let q = sqrt(r2) / h
+  let omq = 1.0 - q
+  let omq2 = omq * omq
+  (21.0 / (2.0 * PI * h * h * h)) * omq2 * omq2 * (1.0 + 4.0 * q)
+
+func pbfWendlandC2GradOverR(r2, h: float64): float64 {.inline.} =
+  let h2 = h * h
+  if r2 >= h2 or r2 <= 1e-24 or h <= 0.0: return 0.0
+  let q = sqrt(r2) / h
+  let omq = 1.0 - q
+  let sigma = 21.0 / (2.0 * PI * h * h * h)
+  sigma * (20.0 * omq * omq * omq) / (h * h)
+
+func applyPbfFlakeDriftExchange*[T: SomeFloat](
+  fPos: openArray[PbfVec3[T]];
+  fVol: openArray[T];
+  vpm: openArray[PbfVec3[T]];
+  alpha: var openArray[T];
+  wPos, wNormal: openArray[PbfVec3[T]];
+  wArea: openArray[T];
+  wTurbDepVel, wStickProb: openArray[float64];
+  wFoulVol: var openArray[T];
+  ffOff, ffIdx, sbOff, sbIdx: openArray[int32];
+  h, dt: float64;
+  enableRedeposition: bool;
+  scratch: var PbfFlakeDriftScratch;
+) =
+  ## Deterministic 2-pass upwind SPH drift-flux & wall re-deposition operator
+  ## with a single unified positivity-preserving flux limiter over fluid-fluid
+  ## and fluid-wall outflows (exact discrete volume conservation, 0 B steady-state allocs).
+  let nf = fPos.len
+  let ns = wPos.len
+  if nf == 0 or dt <= 0.0 or h <= 0.0: return
+  if scratch.scale.len != nf: scratch.scale.setLen(nf)
+  if scratch.wallDepI.len != nf: scratch.wallDepI.setLen(nf)
+  if scratch.newAlpha.len != nf: scratch.newAlpha.setLen(nf)
+
+  # Pass 1: total fluid-fluid + fluid-wall outflow & unified positivity limiter
+  for i in 0 ..< nf:
+    let ai = max(float64(alpha[i]), 0.0)
+    let vi = max(float64(fVol[i]), 1e-18)
+    if ai <= 0.0:
+      scratch.scale[i] = 1.0
+      scratch.wallDepI[i] = 0.0
+      continue
+    var outFluid = 0.0
+    for e in int(ffOff[i]) ..< int(ffOff[i + 1]):
+      let j = int(ffIdx[e])
+      let dx = float64(fPos[j].x) - float64(fPos[i].x)
+      let dy = float64(fPos[j].y) - float64(fPos[i].y)
+      let dz = float64(fPos[j].z) - float64(fPos[i].z)
+      let wgr = pbfWendlandC2GradOverR(dx * dx + dy * dy + dz * dz, h)
+      if wgr <= 0.0: continue
+      let vx = 0.5 * (float64(vpm[i].x) + float64(vpm[j].x))
+      let vy = 0.5 * (float64(vpm[i].y) + float64(vpm[j].y))
+      let vz = 0.5 * (float64(vpm[i].z) + float64(vpm[j].z))
+      let uij = 2.0 * vi * float64(fVol[j]) * wgr * (vx * dx + vy * dy + vz * dz)
+      if uij > 0.0:
+        outFluid += uij * ai
+    var outWall = 0.0
+    if enableRedeposition and ns > 0 and sbOff.len == nf + 1:
+      var wSum = 0.0
+      for e in int(sbOff[i]) ..< int(sbOff[i + 1]):
+        let b = int(sbIdx[e])
+        let dx = float64(wPos[b].x) - float64(fPos[i].x)
+        let dy = float64(wPos[b].y) - float64(fPos[i].y)
+        let dz = float64(wPos[b].z) - float64(fPos[i].z)
+        wSum += pbfWendlandC2W(dx * dx + dy * dy + dz * dz, h)
+      if wSum > 1e-30:
+        for e in int(sbOff[i]) ..< int(sbOff[i + 1]):
+          let b = int(sbIdx[e])
+          let dx = float64(wPos[b].x) - float64(fPos[i].x)
+          let dy = float64(wPos[b].y) - float64(fPos[i].y)
+          let dz = float64(wPos[b].z) - float64(fPos[i].z)
+          let w = pbfWendlandC2W(dx * dx + dy * dy + dz * dz, h)
+          if w <= 0.0: continue
+          let vn = -(float64(vpm[i].x) * float64(wNormal[b].x) +
+                     float64(vpm[i].y) * float64(wNormal[b].y) +
+                     float64(vpm[i].z) * float64(wNormal[b].z))
+          let vDep = max(vn, 0.0) + max(wTurbDepVel[b], 0.0)
+          outWall += (w / wSum) * float64(wArea[b]) * vDep * clamp(wStickProb[b], 0.0, 1.0) * ai
+    let outTot = outFluid + outWall
+    let capVol = vi * ai
+    let sc = if dt * outTot > capVol and outTot > 1e-30: capVol / (dt * outTot) else: 1.0
+    scratch.scale[i] = sc
+    scratch.wallDepI[i] = dt * outWall * sc
+
+  # Pass 2a: conservative fluid-fluid upwind update
+  for i in 0 ..< nf:
+    let ai = max(float64(alpha[i]), 0.0)
+    let vi = max(float64(fVol[i]), 1e-18)
+    var netVol = -scratch.wallDepI[i]
+    for e in int(ffOff[i]) ..< int(ffOff[i + 1]):
+      let j = int(ffIdx[e])
+      let dx = float64(fPos[j].x) - float64(fPos[i].x)
+      let dy = float64(fPos[j].y) - float64(fPos[i].y)
+      let dz = float64(fPos[j].z) - float64(fPos[i].z)
+      let wgr = pbfWendlandC2GradOverR(dx * dx + dy * dy + dz * dz, h)
+      if wgr <= 0.0: continue
+      let vx = 0.5 * (float64(vpm[i].x) + float64(vpm[j].x))
+      let vy = 0.5 * (float64(vpm[i].y) + float64(vpm[j].y))
+      let vz = 0.5 * (float64(vpm[i].z) + float64(vpm[j].z))
+      let uij = 2.0 * vi * float64(fVol[j]) * wgr * (vx * dx + vy * dy + vz * dz)
+      if uij > 0.0:
+        netVol -= dt * uij * ai * scratch.scale[i]
+      elif uij < 0.0:
+        let aj = max(float64(alpha[j]), 0.0)
+        netVol += dt * (-uij) * aj * scratch.scale[j]
+    scratch.newAlpha[i] = max(0.0, ai + netVol / vi)
+
+  for i in 0 ..< nf:
+    alpha[i] = T(scratch.newAlpha[i])
+
+  # Pass 2b: canonical deterministic wall scatter into wFoulVol
+  if enableRedeposition and ns > 0 and sbOff.len == nf + 1:
+    for i in 0 ..< nf:
+      let dW = scratch.wallDepI[i]
+      if dW <= 0.0: continue
+      var wSum = 0.0
+      for e in int(sbOff[i]) ..< int(sbOff[i + 1]):
+        let b = int(sbIdx[e])
+        let dx = float64(wPos[b].x) - float64(fPos[i].x)
+        let dy = float64(wPos[b].y) - float64(fPos[i].y)
+        let dz = float64(wPos[b].z) - float64(fPos[i].z)
+        wSum += pbfWendlandC2W(dx * dx + dy * dy + dz * dz, h)
+      if wSum <= 1e-30: continue
+      var depSum = 0.0
+      for e in int(sbOff[i]) ..< int(sbOff[i + 1]):
+        let b = int(sbIdx[e])
+        let dx = float64(wPos[b].x) - float64(fPos[i].x)
+        let dy = float64(wPos[b].y) - float64(fPos[i].y)
+        let dz = float64(wPos[b].z) - float64(fPos[i].z)
+        let w = pbfWendlandC2W(dx * dx + dy * dy + dz * dz, h)
+        if w <= 0.0: continue
+        let vn = -(float64(vpm[i].x) * float64(wNormal[b].x) +
+                   float64(vpm[i].y) * float64(wNormal[b].y) +
+                   float64(vpm[i].z) * float64(wNormal[b].z))
+        let vDep = max(vn, 0.0) + max(wTurbDepVel[b], 0.0)
+        depSum += (w / wSum) * float64(wArea[b]) * vDep * clamp(wStickProb[b], 0.0, 1.0)
+      if depSum <= 1e-30: continue
+      for e in int(sbOff[i]) ..< int(sbOff[i + 1]):
+        let b = int(sbIdx[e])
+        let dx = float64(wPos[b].x) - float64(fPos[i].x)
+        let dy = float64(wPos[b].y) - float64(fPos[i].y)
+        let dz = float64(wPos[b].z) - float64(fPos[i].z)
+        let w = pbfWendlandC2W(dx * dx + dy * dy + dz * dz, h)
+        if w <= 0.0: continue
+        let vn = -(float64(vpm[i].x) * float64(wNormal[b].x) +
+                   float64(vpm[i].y) * float64(wNormal[b].y) +
+                   float64(vpm[i].z) * float64(wNormal[b].z))
+        let vDep = max(vn, 0.0) + max(wTurbDepVel[b], 0.0)
+        let contrib = (w / wSum) * float64(wArea[b]) * vDep * clamp(wStickProb[b], 0.0, 1.0)
+        wFoulVol[b] = T(float64(wFoulVol[b]) + dW * (contrib / depSum))

@@ -559,3 +559,28 @@ suite "Slice 33 Lazy Cavitation Acoustic Telemetry & Morton Permutation (v1.15.0
     let pAfter = (fMass[0] + 1800.0 * (fSoot[0] + fPart[0]) * fVol[0]) * fVel[0].x +
                  (fMass[1] + 1800.0 * (fSoot[1] + fPart[1]) * fVol[1]) * fVel[1].x
     check abs(pAfter - pInit) / pInit < 1e-14
+
+  test "Slice 37 deterministic 2-pass upwind flake drift & wall re-deposition (v1.19.0)":
+    let h = 0.04
+    let fPos = @[pbfVec3(0.0, 0.03, 0.0), pbfVec3(0.0, 0.01, 0.0)]
+    let fVol = @[1e-6, 1e-6]
+    let vpm = @[pbfVec3(0.0, -0.05, 0.0), pbfVec3(0.0, -0.05, 0.0)]
+    var alpha = @[0.02, 0.01]
+    let wPos = @[pbfVec3(0.0, 0.0, 0.0)]
+    let wNrm = @[pbfVec3(0.0, 1.0, 0.0)]
+    let wArea = @[4e-4]
+    let wTurb = @[0.0]
+    let wStick = @[0.8]
+    var wFoul = @[0.0]
+    let ffOff = @[0'i32, 1'i32, 2'i32]
+    let ffIdx = @[1'i32, 0'i32]
+    let sbOff = @[0'i32, 0'i32, 1'i32]
+    let sbIdx = @[0'i32]
+    var sc: PbfFlakeDriftScratch
+    let vInit = fVol[0] * alpha[0] + fVol[1] * alpha[1]
+    for _ in 0 ..< 20:
+      applyPbfFlakeDriftExchange(fPos, fVol, vpm, alpha, wPos, wNrm, wArea, wTurb, wStick, wFoul, ffOff, ffIdx, sbOff, sbIdx, h, 0.01, true, sc)
+    let vEnd = fVol[0] * alpha[0] + fVol[1] * alpha[1] + wFoul[0]
+    check abs(vEnd - vInit) / vInit < 1e-14
+    check alpha[0] >= 0.0 and alpha[1] >= 0.0
+    check wFoul[0] > 0.0

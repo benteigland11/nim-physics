@@ -26,7 +26,7 @@ import ../collision/[shapes, analytic]
 import ../dynamics/[arena, spatial, articulation, contact_cache, world]
 import ../soft/[soft_body, xpbd, coupling]
 import ../parallel/pool
-import ./[kernels, boundary, pbf_solver, fluid_coupling, fluid_multiphysics, rheology, view_factors, acoustic_probes]
+import ./[kernels, boundary, pbf_solver, fluid_coupling, fluid_multiphysics, rheology, view_factors, acoustic_probes, reverb_enclosure]
 
 const
   MpKindRigid* = 0'u8
@@ -202,6 +202,14 @@ type
     alphaBand*: seq[T]
     zBand*: seq[T]
 
+  AcousticEnclosure3D*[T: SomeFloat] = object
+    enabled*: bool
+    shoebox*: ShoeboxEnclosure[T]
+    maxIsmOrder*: int
+    enableDiffuseTail*: bool
+    useCloudForIsm*: bool
+    baffles*: seq[AcousticWallPatch[T]]
+
   AcousticVoxelGrid*[T: SomeFloat] = object
     nx*, ny*, nz*: int
     bMin*, bMax*, invDx*: Vec3[T]
@@ -268,6 +276,8 @@ type
     acousticBandBank*: AcousticBandBank[T]
     acousticBandWeights*: array[MaxAcousticBands, float64]
     acousticBandCache*: AcousticBandVoxelCache[T]
+    acousticEnclosure*: AcousticEnclosure3D[T]
+    probeReverbTanks*: seq[DiffuseReverbTank]
     rPcgX, rPcgB, rPcgR, rPcgZ, rPcgP, rPcgAp: seq[SpatialVec[T]]
     rChol6: seq[Cholesky6[T]]
     rA6Buf: seq[SpatialInertia[T]]
@@ -6969,6 +6979,94 @@ proc setAcousticBandBank*[T: SomeFloat](
       let inv = 1.0 / wSum
       for b in 0 ..< nCopy: c.acousticBandWeights[b] *= inv
 
+
+func defaultAcousticEnclosure*[T: SomeFloat](enabled = false): AcousticEnclosure3D[T] {.inline.} =
+  AcousticEnclosure3D[T](
+    enabled: enabled,
+    maxIsmOrder: 2,
+    enableDiffuseTail: true,
+    useCloudForIsm: true,
+  )
+
+proc configureAcousticEnclosure*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  enc: AcousticEnclosure3D[T];
+) =
+  c.acousticEnclosure = enc
+  c.probeReverbTanks.setLen(0)
+
+func computeMeanCloudBandAttenuation*[T: SomeFloat](
+  cache: AcousticBandVoxelCache[T];
+  mAttenOut: var openArray[float64];
+) =
+  ## Slice 37: Computes volume-averaged energy attenuation m_b = 2 * alpha_bar_b
+  ## across all cells of AcousticBandVoxelCache (zero allocations).
+  let nb = min(cache.nBands, min(MaxAcousticBands, mAttenOut.len))
+  for b in 0 ..< nb:
+    mAttenOut[b] = 0.0
+  let nCells = cache.nx * cache.ny * cache.nz
+  if nCells <= 0 or nb <= 0:
+    return
+  for cid in 0 ..< nCells:
+    if cache.cellActive[cid] != 0'u8:
+      let base = cid * cache.nBands
+      for b in 0 ..< nb:
+        mAttenOut[b] += max(float64(cache.alphaBand[base + b]), 0.0)
+  let scale = 2.0 / float64(nCells)
+  for b in 0 ..< nb:
+    mAttenOut[b] *= scale
+
+proc ddaAcousticPathMultiSegment*[T: SomeFloat](
+  cache: AcousticBandVoxelCache[T];
+  cfg: BubbleCloudAcousticsDef[T];
+  pts: openArray[Vec3[T]];
+  nPts: int;
+  res: var MultiBandPathResult;
+) =
+  ## Slice 37 (Trap 4): Marches a piecewise-linear interior reflection path
+  ## P_0 -> P_1 -> ... -> P_{nPts-1} inside [bMin, bMax] through AcousticBandVoxelCache,
+  ## summing arrival times and optical depths across all legs and sampling zProbe at P_{nPts-1}.
+  let cLSafe = max(float64(cfg.cL), 1.0)
+  let zL = max(float64(cfg.rhoL), 1.0) * cLSafe
+  let nb = min(cache.nBands, MaxAcousticBands)
+  res.nBands = nb
+  for b in 0 ..< nb:
+    res.tauArr[b] = 0.0
+    res.optDepth[b] = 0.0
+    res.ampTrans[b] = 1.0
+    res.zProbe[b] = zL
+  let nUse = min(nPts, pts.len)
+  if nUse < 2 or nb <= 0:
+    return
+  var legRes: MultiBandPathResult
+  for k in 0 ..< (nUse - 1):
+    ddaAcousticPathMultiBand(cache, cfg, pts[k], pts[k + 1], legRes)
+    for b in 0 ..< nb:
+      res.tauArr[b] += legRes.tauArr[b]
+      res.optDepth[b] += legRes.optDepth[b]
+      if k == nUse - 2:
+        res.zProbe[b] = legRes.zProbe[b]
+  for b in 0 ..< nb:
+    res.ampTrans[b] = exp(-min(res.optDepth[b], 700.0))
+
+proc drainProbeDiffuseTanks*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  targetBin: int64;
+) =
+  ## Slice 37 (Trap 6): Monotonically drains each probe's DiffuseReverbTank up to
+  ## targetBin into AcousticProbe3D via depositDiffuseEnergyBin with zero double-counting.
+  let nP = min(c.acousticProbes.len, c.probeReverbTanks.len)
+  for pIdx in 0 ..< nP:
+    let startBin = max(c.acousticProbes[pIdx].baseBin, c.probeReverbTanks[pIdx].lastDrainedBin + 1)
+    if targetBin < startBin: continue
+    let nb = min(c.probeReverbTanks[pIdx].nBands, MaxAcousticProbeBands)
+    for binIdx in startBin .. targetBin:
+      for b in 0 ..< nb:
+        let dSel = stepDiffuseTankBin(c.probeReverbTanks[pIdx], b)
+        if dSel > 0.0:
+          depositDiffuseEnergyBin(c.acousticProbes[pIdx], binIdx, b, dSel)
+    c.probeReverbTanks[pIdx].lastDrainedBin = targetBin
+
 proc depositCavitationAcousticProbes*[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
   f: PbfFluidSystem[T];
@@ -7009,6 +7107,171 @@ proc depositCavitationAcousticProbes*[T: SomeFloat](
     var wSum = 0.0
     for b in 0 ..< c.acousticBandBank.nBands: wSum += max(c.acousticBandWeights[b], 0.0)
     hasUserWeights = wSum > 1e-30
+
+  if c.acousticEnclosure.enabled:
+    # Slice 37: Reverberant enclosure acoustics (broadband OR synthesized 1-band carrier, Trap 5)
+    let nBands = if useBroadband: clamp(c.acousticBandBank.nBands, 1, MaxReverbBands) else: 1
+    let maxOrder = clamp(c.acousticEnclosure.maxIsmOrder, 0, MaxIsmOrder)
+    var mAttenArr: array[MaxReverbBands, float64]
+    if useCloud and useBroadband:
+      computeMeanCloudBandAttenuation(c.acousticBandCache, mAttenArr)
+    let cDefault = if f.cfg.cavitation.enabled: max(float64(f.cfg.cavitation.soundSpeedL), 1.0) else: 1482.0
+    let rhoDefault = if f.cfg.cavitation.enabled: max(float64(f.cfg.cavitation.rhoL), 1.0) else: 998.0
+    var cArr, zArr: array[MaxReverbBands, float64]
+    for b in 0 ..< nBands:
+      cArr[b] = cDefault
+      zArr[b] = rhoDefault * cDefault
+    let revMet = computeShoeboxReverbMetrics(c.acousticEnclosure.shoebox, nBands, cArr, zArr, mAttenArr)
+    if c.acousticEnclosure.enableDiffuseTail:
+      if c.probeReverbTanks.len != c.acousticProbes.len:
+        c.probeReverbTanks.setLen(c.acousticProbes.len)
+        for pIdx in 0 ..< c.acousticProbes.len:
+          c.probeReverbTanks[pIdx] = initDiffuseReverbTank(nBands, revMet.gammaDecay, c.acousticProbes[pIdx].dtBin)
+      else:
+        for pIdx in 0 ..< c.acousticProbes.len:
+          c.probeReverbTanks[pIdx].nBands = nBands
+          let dtB = max(c.acousticProbes[pIdx].dtBin, 1e-12)
+          c.probeReverbTanks[pIdx].dtBin = dtB
+          for b in 0 ..< nBands:
+            c.probeReverbTanks[pIdx].decayFactor[b] = exp(-max(revMet.gammaDecay[b], 0.0) * dtB)
+
+    let bMinV = toVec3(c.acousticEnclosure.shoebox.bMin)
+    let bMaxV = toVec3(c.acousticEnclosure.shoebox.bMax)
+    var foldedPts: array[MaxFoldedWaypoints, Vec3[T]]
+    for i in 0 ..< nf:
+      let impS = float64(f.cavAcImpulseSigned[i])
+      let eAc = float64(f.cavEAcoustic[i])
+      let sPk = float64(f.cavSPeak[i])
+      if impS == 0.0 and eAc <= 0.0 and sPk <= 0.0:
+        continue
+      let cav =
+        if f.isMultiphase and f.phases.len > 0 and f.phaseId.len == nf:
+          f.phases[int(f.phaseId[i])].cavitation
+        else:
+          f.cfg.cavitation
+      if not cav.enabled:
+        continue
+      let tEmit = c.simTime + float64(f.cavTPeakRel[i])
+      let cSound = max(float64(cav.soundSpeedL), 1.0)
+      let rhoL = max(float64(cav.rhoL), 1.0)
+      let z0 = rhoL * cSound
+      let srcPos = f.pos[i]
+      var weights: array[MaxAcousticBands, float64]
+      if useBroadband:
+        if hasUserWeights:
+          for b in 0 ..< nBands: weights[b] = c.acousticBandWeights[b]
+        else:
+          let r0B =
+            if f.bubbleR0.len == nf and float64(f.bubbleR0[i]) > 1e-9: float64(f.bubbleR0[i])
+            else: 1e-4
+          evalCavitationBandWeights(c.acousticBandBank, r0B, float64(cav.pRef), rhoL, float64(cav.gammaGas), weights)
+      else:
+        weights[0] = 1.0
+      let cloudCfg = if useCloud: f.bubbleCloudAcousticsDefOf(i) else: activeCloudCfg
+      let useCloudForI = useCloud and useBroadband and cloudCfg.enabled
+      var pathRes: MultiBandPathResult
+      var ampSigned: array[MaxReverbBands, float64]
+      var specSel: array[MaxReverbBands, float64]
+      var zAtProbe: array[MaxReverbBands, float64]
+      for pIdx in 0 ..< c.acousticProbes.len:
+        let pPos = vec3(c.acousticProbes[pIdx].pos.x, c.acousticProbes[pIdx].pos.y, c.acousticProbes[pIdx].pos.z)
+        for b in 0 ..< nBands:
+          specSel[b] = 0.0
+          zAtProbe[b] = z0
+        for nx in -maxOrder .. maxOrder:
+          let remY = maxOrder - abs(nx)
+          for ny in -remY .. remY:
+            let remZ = remY - abs(ny)
+            for nz in -remZ .. remZ:
+              let ord = abs(nx) + abs(ny) + abs(nz)
+              let sImgX = mirrorCoord1D(float64(srcPos.x), float64(bMinV.x), float64(bMaxV.x), nx)
+              let sImgY = mirrorCoord1D(float64(srcPos.y), float64(bMinV.y), float64(bMaxV.y), ny)
+              let sImgZ = mirrorCoord1D(float64(srcPos.z), float64(bMinV.z), float64(bMaxV.z), nz)
+              let dx = float64(pPos.x) - sImgX
+              let dy = float64(pPos.y) - sImgY
+              let dz = float64(pPos.z) - sImgZ
+              let pathDist = sqrt(dx * dx + dy * dy + dz * dz)
+              let invD = if pathDist > 1e-12: 1.0 / pathDist else: 0.0
+              let cosX = abs(dx) * invD
+              let cosY = abs(dy) * invD
+              let cosZ = abs(dz) * invD
+              let bx = countFaceBounces1D(nx)
+              let by = countFaceBounces1D(ny)
+              let bz = countFaceBounces1D(nz)
+              let needFolded = (c.acousticEnclosure.baffles.len > 0) or (useCloudForI and (ord == 0 or c.acousticEnclosure.useCloudForIsm))
+              var nPts = 2
+              if needFolded:
+                nPts = buildShoeboxFoldedPath(srcPos, pPos, bMinV, bMaxV, nx, ny, nz, foldedPts)
+              var blocked = false
+              if c.acousticEnclosure.baffles.len > 0:
+                for leg in 0 ..< (nPts - 1):
+                  for baf in c.acousticEnclosure.baffles:
+                    var tH = 0.0
+                    var pH: Vec3[T]
+                    if rayIntersectsQuadPatch(foldedPts[leg], foldedPts[leg + 1], baf, tH, pH):
+                      blocked = true
+                      break
+                  if blocked: break
+              if blocked: continue
+              if useCloudForI and (ord == 0 or c.acousticEnclosure.useCloudForIsm):
+                ddaAcousticPathMultiSegment(c.acousticBandCache, cloudCfg, foldedPts, nPts, pathRes)
+              else:
+                let tau = pathDist / cSound
+                pathRes.nBands = nBands
+                for b in 0 ..< nBands:
+                  pathRes.tauArr[b] = tau; pathRes.optDepth[b] = 0.0
+                  pathRes.ampTrans[b] = 1.0; pathRes.zProbe[b] = z0
+              let rEff = max(pathDist, c.acousticProbes[pIdx].rMin)
+              let inv4piR2 = 1.0 / (4.0 * PI * rEff * rEff)
+              for b in 0 ..< nBands:
+                var rProd = 1.0
+                if bx.nMin > 0:
+                  let rf = evalWallPressureRefl(c.acousticEnclosure.shoebox.faces[0], b, cosX, z0).rSpec
+                  for _ in 0 ..< bx.nMin: rProd *= rf
+                if bx.nMax > 0:
+                  let rf = evalWallPressureRefl(c.acousticEnclosure.shoebox.faces[1], b, cosX, z0).rSpec
+                  for _ in 0 ..< bx.nMax: rProd *= rf
+                if by.nMin > 0:
+                  let rf = evalWallPressureRefl(c.acousticEnclosure.shoebox.faces[2], b, cosY, z0).rSpec
+                  for _ in 0 ..< by.nMin: rProd *= rf
+                if by.nMax > 0:
+                  let rf = evalWallPressureRefl(c.acousticEnclosure.shoebox.faces[3], b, cosY, z0).rSpec
+                  for _ in 0 ..< by.nMax: rProd *= rf
+                if bz.nMin > 0:
+                  let rf = evalWallPressureRefl(c.acousticEnclosure.shoebox.faces[4], b, cosZ, z0).rSpec
+                  for _ in 0 ..< bz.nMin: rProd *= rf
+                if bz.nMax > 0:
+                  let rf = evalWallPressureRefl(c.acousticEnclosure.shoebox.faces[5], b, cosZ, z0).rSpec
+                  for _ in 0 ..< bz.nMax: rProd *= rf
+                ampSigned[b] = clamp(rProd * pathRes.ampTrans[b], -1.0, 1.0)
+                if ord == 0:
+                  zAtProbe[b] = pathRes.zProbe[b]
+                elif eAc > 0.0 and weights[b] > 0.0:
+                  specSel[b] += pathRes.zProbe[b] * inv4piR2 * (ampSigned[b] * ampSigned[b]) * (weights[b] * eAc)
+              depositReflectedMultiBandEvent(
+                c.acousticProbes[pIdx], pathDist, tEmit, nBands,
+                pathRes.tauArr, ampSigned, pathRes.zProbe, weights, impS, eAc, sPk,
+              )
+        if c.acousticEnclosure.enableDiffuseTail and eAc > 0.0:
+          for b in 0 ..< nBands:
+            if weights[b] <= 0.0 or revMet.roomConst[b] >= 1e29: continue
+            let revSel = (4.0 * zAtProbe[b] / max(revMet.roomConst[b], 1e-12)) * (weights[b] * eAc)
+            let diffSel = max(0.0, revSel - specSel[b])
+            if diffSel > 0.0:
+              injectDiffuseEnergy(c.probeReverbTanks[pIdx], b, diffSel)
+    if c.acousticEnclosure.enableDiffuseTail:
+      for pIdx in 0 ..< c.acousticProbes.len:
+        let curBin = int64(floor(c.simTime / max(c.acousticProbes[pIdx].dtBin, 1e-12)))
+        let startBin = max(c.acousticProbes[pIdx].baseBin, c.probeReverbTanks[pIdx].lastDrainedBin + 1)
+        if curBin >= startBin:
+          for binIdx in startBin .. curBin:
+            for b in 0 ..< nBands:
+              let dSel = stepDiffuseTankBin(c.probeReverbTanks[pIdx], b)
+              if dSel > 0.0:
+                depositDiffuseEnergyBin(c.acousticProbes[pIdx], binIdx, b, dSel)
+          c.probeReverbTanks[pIdx].lastDrainedBin = curBin
+    return
+
   for i in 0 ..< nf:
     let impS = float64(f.cavAcImpulseSigned[i])
     let eAc = float64(f.cavEAcoustic[i])

@@ -2152,3 +2152,61 @@ func ddaFcAcousticPathMultiBand*[T: SomeFloat](
       for b in 0 ..< nb: res.zProbe[b] = float64(cache.zBand[pbase + b])
   for b in 0 ..< nb:
     res.ampTrans[b] = exp(-min(res.optDepth[b], 700.0))
+
+# =============================================================================
+# Slice 37 (v1.20.0): Volume-Averaged Cloud Attenuation & Folded Multi-Segment DDA
+# =============================================================================
+
+func computeMeanFcCloudBandAttenuation*[T: SomeFloat](
+  cache: FcAcousticBandVoxelCache[T];
+  mAttenOut: var openArray[float64];
+) =
+  ## Computes volume-averaged energy attenuation m_b = 2 * alpha_bar_b across
+  ## all cells of the acoustic band voxel cache (zero allocations).
+  let nb = min(cache.nBands, min(FcMaxAcousticBands, mAttenOut.len))
+  for b in 0 ..< nb:
+    mAttenOut[b] = 0.0
+  let nCells = cache.nx * cache.ny * cache.nz
+  if nCells <= 0 or nb <= 0:
+    return
+  for cid in 0 ..< nCells:
+    if cache.cellActive[cid] != 0'u8:
+      let base = cid * cache.nBands
+      for b in 0 ..< nb:
+        mAttenOut[b] += max(float64(cache.alphaBand[base + b]), 0.0)
+  let scale = 2.0 / float64(nCells)
+  for b in 0 ..< nb:
+    mAttenOut[b] *= scale
+
+func ddaFcAcousticPathMultiSegment*[T: SomeFloat](
+  cache: FcAcousticBandVoxelCache[T];
+  cL, rhoL: float64;
+  pts: openArray[FcVec3[T]];
+  nPts: int;
+  res: var FcMultiBandPathResult;
+) =
+  ## Marches a piecewise-linear interior reflection path pts[0] -> pts[1] -> ... -> pts[nPts-1]
+  ## through the heterogeneous multi-band bubble-cloud voxel cache, summing arrival
+  ## times and optical depths across all legs and sampling zProbe at pts[nPts-1].
+  let cLSafe = max(cL, 1.0)
+  let zL = max(rhoL, 1.0) * cLSafe
+  let nb = min(cache.nBands, FcMaxAcousticBands)
+  res.nBands = nb
+  for b in 0 ..< nb:
+    res.tauArr[b] = 0.0
+    res.optDepth[b] = 0.0
+    res.ampTrans[b] = 1.0
+    res.zProbe[b] = zL
+  let nUse = min(nPts, pts.len)
+  if nUse < 2 or nb <= 0:
+    return
+  var legRes: FcMultiBandPathResult
+  for k in 0 ..< (nUse - 1):
+    ddaFcAcousticPathMultiBand(cache, cLSafe, rhoL, pts[k], pts[k + 1], legRes)
+    for b in 0 ..< nb:
+      res.tauArr[b] += legRes.tauArr[b]
+      res.optDepth[b] += legRes.optDepth[b]
+      if k == nUse - 2:
+        res.zProbe[b] = legRes.zProbe[b]
+  for b in 0 ..< nb:
+    res.ampTrans[b] = exp(-min(res.optDepth[b], 700.0))

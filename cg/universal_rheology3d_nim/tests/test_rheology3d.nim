@@ -571,3 +571,19 @@ suite "Slice 33 Cavitation Acoustic Telemetry & Franc Erosion (v1.14.0)":
     ksCfg.mode = wseKernSeaton
     let rKs = evalWallSootSpallationStep(ksCfg, 1e-8, 4e-4, 15.0, 0.0, 0.01)
     check rKs.dvTotal > 0.0 and rKs.dvTotal <= 1e-8
+
+  test "Slice 37 non-spherical flake drag, hindered settling, Wood impaction & wall sticking (v1.18.0)":
+    let vSph = evalFlakeTerminalSpeed(fdmHaiderLevenspiel, 200e-6, 1800.0, 1.0, 998.0, 1e-3, 9.81)
+    let vFlk = evalFlakeTerminalSpeed(fdmHaiderLevenspiel, 200e-6, 1800.0, 0.45, 998.0, 1e-3, 9.81)
+    check vFlk.vTerm > 0.0 and vFlk.vTerm < vSph.vTerm
+    let nRz = evalRichardsonZakiExp(vFlk.reP)
+    check nRz > 2.35 and nRz <= 4.7
+    let aStar = 0.60 / (nRz + 2.0)
+    let jPeak = aStar * evalFlakeDriftVelScalar(vFlk.vTerm, 1800.0, 998.0, aStar, 0.60, nRz)
+    let jLeft = (0.7 * aStar) * evalFlakeDriftVelScalar(vFlk.vTerm, 1800.0, 998.0, 0.7 * aStar, 0.60, nRz)
+    let jRight = (1.3 * aStar) * evalFlakeDriftVelScalar(vFlk.vTerm, 1800.0, 998.0, 1.3 * aStar, 0.60, nRz)
+    check jPeak > jLeft and jPeak > jRight
+    let vWood = evalWoodTurbImpactionVel(1800.0, 50e-6, 998.0, 1e-3, 10.0)
+    check vWood > 0.0
+    let cfg = defaultFlakeTransport[float64](true)
+    check evalFlakeWallStickingProb(cfg, 0.1, 600.0) > evalFlakeWallStickingProb(cfg, 10.0, 600.0)

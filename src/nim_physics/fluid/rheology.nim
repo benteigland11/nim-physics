@@ -4890,3 +4890,150 @@ func evalWallSootSpallationStep*[T: SomeFloat](
     xiThermal: xiTh,
     deltaCake: deltaCake,
   )
+
+# =============================================================================
+# Slice 37 (v1.18.0): Non-Spherical Flake Drag, Hindered Settling & Re-Deposition
+# =============================================================================
+
+const MaxFlakeSizeBins* = 4
+
+type
+  FlakeDragModel* = enum
+    fdmSchillerNaumann
+    fdmHaiderLevenspiel
+
+  FlakeSizeBin*[T: SomeFloat] = object
+    diameter*: T
+    density*: T
+    sphericity*: T
+    spallFrac*: T
+
+  FlakeTransportDef*[T: SomeFloat] = object
+    enabled*: bool
+    dragModel*: FlakeDragModel
+    nBins*: int
+    bins*: array[MaxFlakeSizeBins, FlakeSizeBin[T]]
+    alphaPack*: T
+    cflMax*: T
+    enableRedeposition*: bool
+    tauStickCrit*: T
+    tWallStickRef*: T
+    stickTempGain*: T
+    kTurbDep*: T
+    cTurbFriction*: T
+    stickProbMax*: T
+
+  FlakeTerminalResult* = object
+    vTerm*, reP*, cd*, ar*: float64
+
+func defaultFlakeTransport*[T: SomeFloat](enabled = false): FlakeTransportDef[T] {.inline.} =
+  result = FlakeTransportDef[T](
+    enabled: enabled,
+    dragModel: fdmHaiderLevenspiel,
+    nBins: 1,
+    alphaPack: T(0.60),
+    cflMax: T(0.45),
+    enableRedeposition: true,
+    tauStickCrit: T(2.0),
+    tWallStickRef: T(600.0),
+    stickTempGain: T(0.0),
+    kTurbDep: T(1.0),
+    cTurbFriction: T(0.005),
+    stickProbMax: T(1.0),
+  )
+  result.bins[0] = FlakeSizeBin[T](
+    diameter: T(50e-6), density: T(1800.0), sphericity: T(0.55), spallFrac: T(1.0),
+  )
+
+func evalFlakeDragCoeff*(model: FlakeDragModel; rePIn, psiIn: float64): float64 {.inline.} =
+  ## Non-spherical particle drag coefficient C_D(Re_p, psi) via Schiller-Naumann
+  ## (1933) or Haider-Levenspiel (1989).
+  let re = max(rePIn, 1e-12)
+  case model
+  of fdmSchillerNaumann:
+    (24.0 / re) * (1.0 + 0.15 * pow(re, 0.687))
+  of fdmHaiderLevenspiel:
+    let psi = clamp(psiIn, 0.1, 1.0)
+    let a = exp(2.3288 - 6.4581 * psi + 2.4486 * psi * psi)
+    let b = 0.0964 + 0.5565 * psi
+    let c = exp(4.905 - 13.8944 * psi + 18.4222 * psi * psi - 10.2599 * psi * psi * psi)
+    let d = exp(1.4681 + 12.2584 * psi - 20.7322 * psi * psi + 15.8855 * psi * psi * psi)
+    (24.0 / re) * (1.0 + a * pow(re, b)) + c / (1.0 + d / re)
+
+func evalFlakeTerminalSpeed*(
+  model: FlakeDragModel;
+  dP, rhoP, psi, rhoF, muF, gMag: float64;
+): FlakeTerminalResult {.inline.} =
+  ## Exact isolated terminal settling speed by solving C_D(Re_p, psi) * Re_p^2 = (4/3) Ar
+  ## via monotone bisection with Stokes asymptote for Ar <= 1e-4.
+  let d = max(dP, 0.0)
+  let rF = max(rhoF, 1e-12)
+  let mu = max(muF, 1e-12)
+  let g = max(gMag, 0.0)
+  let drho = abs(rhoP - rF)
+  if d <= 0.0 or g <= 0.0 or drho <= 1e-15:
+    return
+  let ar = (g * d * d * d * rF * drho) / (mu * mu)
+  let rhs = (4.0 / 3.0) * ar
+  var re = ar / 18.0
+  if ar > 1e-4:
+    var lo = 0.0
+    var hi = max(1.0, sqrt(rhs / 0.1))
+    while evalFlakeDragCoeff(model, hi, psi) * hi * hi < rhs and hi < 1e12:
+      hi *= 2.0
+    re = min(re, hi)
+    for _ in 0 ..< 48:
+      let mid = 0.5 * (lo + hi)
+      let f = evalFlakeDragCoeff(model, mid, psi) * mid * mid
+      if f < rhs: lo = mid else: hi = mid
+      if hi - lo <= 1e-13 * max(1.0, hi): break
+    re = 0.5 * (lo + hi)
+  let cd = evalFlakeDragCoeff(model, re, psi)
+  result = FlakeTerminalResult(vTerm: (re * mu) / (rF * d), reP: re, cd: cd, ar: ar)
+
+func evalRichardsonZakiExp*(reP: float64): float64 {.inline.} =
+  ## Rowe (1987) smooth Richardson-Zaki hindered settling exponent n(Re_p).
+  let re = max(reP, 0.0)
+  let x = 0.175 * pow(re, 0.75)
+  (4.7 + 2.35 * x) / (1.0 + x)
+
+func evalFlakeDriftVelScalar*(
+  vTermInf, rhoP, rhoF, alphaTot, alphaPack, nRz: float64;
+): float64 {.inline.} =
+  ## Wallis-Kynch drift velocity magnitude relative to mixture velocity with
+  ## Richardson-Zaki hindrance and packing-limit cutoff at alphaPack.
+  let ap = clamp(alphaPack, 1e-6, 0.999)
+  let frac = max(0.0, 1.0 - max(alphaTot, 0.0) / ap)
+  if frac <= 0.0 or vTermInf <= 0.0:
+    return 0.0
+  let sgn = if rhoP > rhoF: 1.0 elif rhoP < rhoF: -1.0 else: 0.0
+  sgn * vTermInf * pow(frac, max(nRz, 0.0) + 1.0)
+
+func evalWoodTurbImpactionVel*(rhoP, dP, rhoF, muF, tauWall: float64): float64 {.inline.} =
+  ## Wood (1981) turbulent eddy-impaction wall deposition velocity.
+  if tauWall <= 1e-30 or rhoF <= 1e-12 or muF <= 1e-12 or dP <= 0.0 or rhoP <= 0.0:
+    return 0.0
+  let uStar = sqrt(tauWall / rhoF)
+  let tauP = (rhoP * dP * dP) / (18.0 * muF)
+  let tauPlus = tauP * (uStar * uStar) * (rhoF / muF)
+  let kPlus = min(4.5e-4 * tauPlus * tauPlus, 0.13)
+  kPlus * uStar
+
+func evalFlakeWallStickingProb*[T: SomeFloat](
+  cfg: FlakeTransportDef[T];
+  tauWall, tWall: float64;
+): float64 {.inline.} =
+  ## Shear- and temperature-modulated secondary wall sticking probability in [0, 1].
+  if not cfg.enableRedeposition:
+    return 0.0
+  let pMax = clamp(float64(cfg.stickProbMax), 0.0, 1.0)
+  let tCrit = max(float64(cfg.tauStickCrit), 1e-12)
+  let shearFac = 1.0 / (1.0 + pow(max(tauWall, 0.0) / tCrit, 2.0))
+  let tRef = max(float64(cfg.tWallStickRef), 1.0)
+  let gain = max(float64(cfg.stickTempGain), 0.0)
+  let tempFac =
+    if gain > 0.0 and tWall > 0.0:
+      clamp(1.0 + gain * (tRef - tWall) / tRef, 0.1, 2.0)
+    else:
+      1.0
+  clamp(pMax * shearFac * tempFac, 0.0, 1.0)
