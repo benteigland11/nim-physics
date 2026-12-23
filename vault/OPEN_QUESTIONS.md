@@ -1,5 +1,16 @@
 # Open Research Questions
 
+## Hardening & Usability Backlog (Odd Build Slices: 39, 41, 43, 45, ...)
+
+Alternates with Creative Physics Exploration on even build slices (40, 42, 44, ...). Every build slice must also pass end-to-end `step()` tests, adversarial parameter sweeps, and (once Item 1 lands) a clean `nimble install` + external `import nim_physics` gate.
+
+1. **[IN PROGRESS — Slice 39, Cycles 152–155] Fix `nimble install` packaging & Cartograph shadow copies:** Make `nimble install` + external `import nim_physics` pass in a clean temp `NIMBLE_DIR` (local & git-URL), and eliminate shadow duplication so `src/` imports extracted `cg/` widgets instead of keeping parallel copies.
+   - *Cycle 152 (Slot 0, Note 153) Done:* Reproduced failure, proved `before install` staging + `nim.cfg` on Nimble v0.28.1 (ruled out symlinks & `_cg`), and audited all 36 `cg/` widgets into Tiers 0/0b/A/B/C/D.
+   - *Cycle 153 (Slot 1) Next:* Diagnose `after install` cleanup & `nimble develop` & namespace collision; diff Tier A/B/C/D shadow widgets against `src/` for exact deduplication spec.
+2. **[QUEUED — Slice 41] Public API ergonomics, runnable `examples/`, and README quickstart:** Expose clean top-level constructors/getters by handle (without reaching into `w.arena.getSim(h)`), public contact lists/events, and overlap queries; add runnable `examples/` (falling boxes, stack, ragdoll, fluid dam break) and a concise README quickstart.
+3. **[QUEUED — Slice 43] Fix small-body CCD tunneling & 8-thread scaling regression:** Fix small fast spheres (`r = 0.05 m` and `0.10 m` at `60 m/s` vs `0.1 m` static wall) tunneling with CCD enabled; fix `nimble bench` 8-thread vs 4-thread regression (1,000-box pile `14.0 ms` -> `35.8 ms`; soft cube `n12` `2.4 ms` -> `36.3 ms`); add multi-radius/multi-speed and thread-scaling regression tests.
+4. **[QUEUED — Slice 45] External validation & up-to-date `benchmarks/`:** Validate core rigid-body, joint, and fluid scenes against published experimental datasets or external reference engines (Jolt, Rapier, MuJoCo), and update `benchmarks/` to cover post-Slice-16 systems.
+
 ## Done: Cycle 151 (Slot 3) — Build Slice 38 (Acoustic-Structural Vibro-Acoustics & Fluid-Loaded Wall Radiation, Flake Population Balance MPRK22 & Shields Bed-Load Resuspension)
 
 Implemented and verified in `152-slice38-build-results.md` (`tests/test_slice38_vibro_pbe_shields.nim`, **39/39 `nimble test` suites / 594 `[OK]`, 0 `[FAILED]`**, end-to-end `step()`/`stepMultiPhysics()` gate `E2E-1` + adversarial sweeps `ADV-1`, `0 B` steady-state allocs in ARC & ORC, bitwise-exact `S==T1==T4==T8==ARC SSE2==ARC AVX2==ORC SSE2` suite hashes `0x91004a3081493497` f64 / `0xa39941b40da629c2` f32; Cartograph NEW `universal-vibro-panel3d-nim` v1.0.0 + upgraded `universal-acoustic-probe3d-nim` v1.4.0, `universal-reverb-enclosure3d-nim` v1.1.0, `universal-rheology3d-nim` v1.19.0, `universal-pbf-fluid3d-nim` v1.20.0, `universal-fluid-coupling3d-nim` v1.21.0 validated & checked in).
