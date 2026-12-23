@@ -4742,3 +4742,380 @@ func evalFlakeWallStickingProb*[T: SomeFloat](
     else:
       1.0
   clamp(pMax * shearFac * tempFac, 0.0, 1.0)
+
+# =============================================================================
+# Slice 38: Flake Population Balance (Smoluchowski / Kumar-Ramkrishna Fixed-Pivot MPRK22)
+#           & Shields Bed-Load Resuspension (Soulsby-Whitehouse, van Rijn, Partheniades)
+# =============================================================================
+type
+  CoagShearModel* = enum
+    csmSmoluchowski   ## Laminar shear: (1/6) * G * (d_i + d_j)^3
+    csmSaffmanTurner  ## Isotropic turbulence: sqrt(pi/120) * G * (d_i + d_j)^3
+
+  BreakupModel* = enum
+    bmPowerLaw        ## Winterwerp/Spicer-Pratsinis: k_b * G^q * (d_eff/d_0)^p * max(0, 1 - G_crit/G)
+    bmExponential     ## Kusters/Babler: k_b * G * exp(-G_crit / G) * (d_eff/d_0)^p
+
+  DaughterMode* = enum
+    dmSymmetricBinary ## Parent v_k -> 2 daughters of v_k / 2
+    dmErosion         ## Parent v_k -> primary v_0 + remnant (v_k - v_0)
+
+  ResuspensionModel* = enum
+    rmPartheniades    ## E_k = (M_e / rho_p) * f_bed,k * max(0, tau_w / tau_c,k - 1)^n_e
+    rmVanRijn         ## E_k = 0.00033 * f_bed,k * sqrt((s-1)*g*d_k) * D_*^0.3 * T^1.5
+
+  FlakePbeDef*[T: SomeFloat] = object
+    enabled*: bool
+    coagShearModel*: CoagShearModel
+    breakupModel*: BreakupModel
+    daughterMode*: DaughterMode
+    enableBrownian*: bool
+    enableShearCoag*: bool
+    enableDiffSettling*: bool
+    enableBreakup*: bool
+    collisionEff*: T          ## Attachment efficiency alpha_c in [0, 1]
+    fractalDim*: T            ## Floc fractal dimension D_f in [1.8, 3.0] (3.0 = compact)
+    kBreakup*: T              ## Breakup rate prefactor k_b [s^(q-1)]
+    breakupShearExp*: T       ## Shear exponent q (default 1.0)
+    breakupSizeExp*: T        ## Size exponent p (default 1.0)
+    gBreakupCrit*: T          ## Critical shear rate G_crit [1/s] for breakup
+    useMprk2*: bool           ## true = 2nd-order MPRK22, false = 1st-order MPE
+
+  BedResuspensionDef*[T: SomeFloat] = object
+    enabled*: bool
+    model*: ResuspensionModel
+    erosionRate*: T           ## Partheniades M_e [kg/(m^2*s)]
+    erosionExp*: T            ## Partheniades exponent n_e (default 1.0)
+    tauCohesive*: T           ## Cohesive yield stress tau_coh [Pa] at d_ref (default 0.0)
+    dCohesiveRef*: T          ## Reference diameter d_ref [m] for cohesion scaling (default 50e-6)
+    cohesiveExp*: T           ## Cohesion diameter exponent beta_coh (default 1.0)
+    reposeAngleDeg*: T        ## Angle of repose phi_r [deg] for slope correction (default 32.0)
+
+
+func defaultFlakePbe*[T: SomeFloat](enabled = false): FlakePbeDef[T] {.inline.} =
+  FlakePbeDef[T](
+    enabled: enabled,
+    coagShearModel: csmSaffmanTurner,
+    breakupModel: bmPowerLaw,
+    daughterMode: dmSymmetricBinary,
+    enableBrownian: true,
+    enableShearCoag: true,
+    enableDiffSettling: true,
+    enableBreakup: true,
+    collisionEff: T(0.5),
+    fractalDim: T(3.0),
+    kBreakup: T(0.02),
+    breakupShearExp: T(1.0),
+    breakupSizeExp: T(1.0),
+    gBreakupCrit: T(50.0),
+    useMprk2: true,
+  )
+
+func defaultBedResuspension*[T: SomeFloat](enabled = false): BedResuspensionDef[T] {.inline.} =
+  BedResuspensionDef[T](
+    enabled: enabled,
+    model: rmVanRijn,
+    erosionRate: T(1.0e-3),
+    erosionExp: T(1.0),
+    tauCohesive: T(0.0),
+    dCohesiveRef: T(50e-6),
+    cohesiveExp: T(1.0),
+    reposeAngleDeg: T(32.0),
+  )
+
+const BoltzmannK = 1.380649e-23
+const SqrtPiOver120 = sqrt(PI / 120.0)
+
+func evalEffectiveDiameter*(dVol, dPrimary, fractalDim: float64): float64 {.inline.} =
+  let d = max(dVol, 1e-12)
+  let d0 = max(dPrimary, 1e-12)
+  let df = clamp(fractalDim, 1.5, 3.0)
+  if df >= 2.999999 or d <= d0:
+    return d
+  d0 * pow(d / d0, 3.0 / df)
+
+func evalCoagKernel*[T: SomeFloat](
+  cfg: FlakePbeDef[T];
+  diEff, djEff, vti, vtj, shearG, tempK, muF: float64;
+): float64 {.inline.} =
+  let ac = clamp(float64(cfg.collisionEff), 0.0, 1.0)
+  if ac <= 0.0: return 0.0
+  let dSum = diEff + djEff
+  var beta = 0.0
+  if cfg.enableBrownian and tempK > 0.0 and muF > 1e-12 and diEff > 0.0 and djEff > 0.0:
+    beta += (2.0 * BoltzmannK * tempK) / (3.0 * muF) * ((dSum * dSum) / (diEff * djEff))
+  if cfg.enableShearCoag and shearG > 0.0:
+    let cSh =
+      case cfg.coagShearModel
+      of csmSmoluchowski: 1.0 / 6.0
+      of csmSaffmanTurner: SqrtPiOver120
+    beta += cSh * shearG * dSum * dSum * dSum
+  if cfg.enableDiffSettling:
+    beta += 0.25 * PI * dSum * dSum * abs(vti - vtj)
+  ac * beta
+
+func evalBreakupRate*[T: SomeFloat](
+  cfg: FlakePbeDef[T];
+  binIdx: int;
+  dEff, d0Eff, shearG: float64;
+): float64 {.inline.} =
+  if (not cfg.enableBreakup) or binIdx <= 0 or shearG <= 0.0:
+    return 0.0
+  let kb = max(float64(cfg.kBreakup), 0.0)
+  if kb <= 0.0: return 0.0
+  let sizeRatio = max(dEff / max(d0Eff, 1e-12), 1.0)
+  let sizeFac = pow(sizeRatio, max(float64(cfg.breakupSizeExp), 0.0))
+  let gCrit = max(float64(cfg.gBreakupCrit), 0.0)
+  case cfg.breakupModel
+  of bmPowerLaw:
+    if gCrit > 0.0 and shearG <= gCrit:
+      return 0.0
+    let thresh = if gCrit > 0.0: 1.0 - gCrit / shearG else: 1.0
+    kb * pow(shearG, max(float64(cfg.breakupShearExp), 0.0)) * sizeFac * thresh
+  of bmExponential:
+    let barrier = if gCrit > 0.0: exp(-gCrit / shearG) else: 1.0
+    kb * shearG * barrier * sizeFac
+
+func buildPbeRateMatrix*[T: SomeFloat](
+  cfg: FlakePbeDef[T];
+  nBins: int;
+  vols: array[MaxFlakeSizeBins, float64];
+  beta: array[MaxFlakeSizeBins, array[MaxFlakeSizeBins, float64]];
+  sBreak: array[MaxFlakeSizeBins, float64];
+  alpha: array[MaxFlakeSizeBins, float64];
+  rMat: var array[MaxFlakeSizeBins, array[MaxFlakeSizeBins, float64]];
+) {.inline.} =
+  ## Builds non-negative off-diagonal volume transition rate matrix rMat[m][j] >= 0
+  ## (rate [1/s] of volume transfer from bin j to bin m) such that
+  ## d(alpha_m)/dt = sum_{j!=m} rMat[m][j]*alpha_j - (sum_{k!=m} rMat[k][m])*alpha_m
+  ## matches the exact Kumar-Ramkrishna (1996) fixed-pivot PBE with zero 0/0 divisions.
+  for m in 0 ..< MaxFlakeSizeBins:
+    for j in 0 ..< MaxFlakeSizeBins:
+      rMat[m][j] = 0.0
+
+  # 1. Coagulation pairs (i <= j)
+  for i in 0 ..< nBins:
+    for j in i ..< nBins:
+      let bij = beta[i][j]
+      if bij <= 0.0: continue
+      let sym = if i == j: 0.5 else: 1.0
+      let vSum = vols[i] + vols[j]
+      # Compute volume fractions phi into target bin(s)
+      var kLo = nBins - 1
+      var kHi = nBins - 1
+      var phiLo = 1.0
+      var phiHi = 0.0
+      if vSum < vols[nBins - 1]:
+        # Find bracket vols[k] <= vSum <= vols[k+1]
+        var k = j
+        while k + 1 < nBins and vols[k + 1] < vSum:
+          inc k
+        if k + 1 < nBins and vols[k + 1] > vols[k]:
+          kLo = k
+          kHi = k + 1
+          let etaLo = (vols[kHi] - vSum) / (vols[kHi] - vols[kLo])
+          let etaHi = (vSum - vols[kLo]) / (vols[kHi] - vols[kLo])
+          phiLo = (etaLo * vols[kLo]) / vSum
+          phiHi = (etaHi * vols[kHi]) / vSum
+      # Donor i -> kLo, kHi: rate per alpha_i is sym * bij * (alpha_j / vols[j])
+      let rateI = sym * bij * (max(alpha[j], 0.0) / vols[j])
+      if kLo != i and phiLo > 0.0: rMat[kLo][i] += phiLo * rateI
+      if kHi != i and phiHi > 0.0: rMat[kHi][i] += phiHi * rateI
+      # Donor j -> kLo, kHi: rate per alpha_j is sym * bij * (alpha_i / vols[i])
+      let rateJ = sym * bij * (max(alpha[i], 0.0) / vols[i])
+      if kLo != j and phiLo > 0.0: rMat[kLo][j] += phiLo * rateJ
+      if kHi != j and phiHi > 0.0: rMat[kHi][j] += phiHi * rateJ
+
+  # 2. Breakup from bin j >= 1
+  for j in 1 ..< nBins:
+    let sj = sBreak[j]
+    if sj <= 0.0: continue
+    case cfg.daughterMode
+    of dmSymmetricBinary:
+      let vd = 0.5 * vols[j]
+      if vd <= vols[0]:
+        rMat[0][j] += sj
+      else:
+        var m = 0
+        while m + 1 < j and vols[m + 1] < vd:
+          inc m
+        let etaLo = (vols[m + 1] - vd) / (vols[m + 1] - vols[m])
+        let etaHi = (vd - vols[m]) / (vols[m + 1] - vols[m])
+        let phiLo = (2.0 * etaLo * vols[m]) / vols[j]
+        let phiHi = (2.0 * etaHi * vols[m + 1]) / vols[j]
+        if m != j and phiLo > 0.0: rMat[m][j] += phiLo * sj
+        if (m + 1) != j and phiHi > 0.0: rMat[m + 1][j] += phiHi * sj
+    of dmErosion:
+      let phi0 = vols[0] / vols[j]
+      rMat[0][j] += phi0 * sj
+      let vr = vols[j] - vols[0]
+      if vr <= vols[0]:
+        rMat[0][j] += (vr / vols[j]) * sj
+      else:
+        var m = 0
+        while m + 1 < j and vols[m + 1] < vr:
+          inc m
+        let etaLo = (vols[m + 1] - vr) / (vols[m + 1] - vols[m])
+        let etaHi = (vr - vols[m]) / (vols[m + 1] - vols[m])
+        let phiLo = (etaLo * vols[m]) / vols[j]
+        let phiHi = (etaHi * vols[m + 1]) / vols[j]
+        if m != j and phiLo > 0.0: rMat[m][j] += phiLo * sj
+        if (m + 1) != j and phiHi > 0.0: rMat[m + 1][j] += phiHi * sj
+
+func solvePatankar4x4*(
+  nBins: int;
+  dt: float64;
+  rMat: array[MaxFlakeSizeBins, array[MaxFlakeSizeBins, float64]];
+  rhs: array[MaxFlakeSizeBins, float64];
+): array[MaxFlakeSizeBins, float64] {.inline.} =
+  ## Solves (I + dt * L) * x = rhs where L has non-positive off-diagonals -rMat[m][j]
+  ## and column sums of L equal 0 (exact M-matrix, unconditionally positive & conservative).
+  var a: array[MaxFlakeSizeBins, array[MaxFlakeSizeBins, float64]]
+  var b = rhs
+  for j in 0 ..< nBins:
+    var outSum = 0.0
+    for m in 0 ..< nBins:
+      if m != j:
+        let v = max(rMat[m][j], 0.0)
+        a[m][j] = -dt * v
+        outSum += v
+    a[j][j] = 1.0 + dt * outSum
+
+  # Gaussian elimination with partial pivoting on tiny nBins <= 4 matrix
+  for col in 0 ..< nBins:
+    var piv = col
+    var maxAbs = abs(a[col][col])
+    for row in col + 1 ..< nBins:
+      let v = abs(a[row][col])
+      if v > maxAbs:
+        maxAbs = v
+        piv = row
+    if piv != col:
+      for k in col ..< nBins:
+        swap(a[col][k], a[piv][k])
+      swap(b[col], b[piv])
+    let invPiv = 1.0 / a[col][col]
+    for row in col + 1 ..< nBins:
+      let fac = a[row][col] * invPiv
+      a[row][col] = 0.0
+      for k in col + 1 ..< nBins:
+        a[row][k] -= fac * a[col][k]
+      b[row] -= fac * b[col]
+
+  for i in countdown(nBins - 1, 0):
+    var s = b[i]
+    for k in i + 1 ..< nBins:
+      s -= a[i][k] * result[k]
+    result[i] = max(0.0, s / a[i][i])
+
+func stepFlakePbe*[T: SomeFloat](
+  cfg: FlakePbeDef[T];
+  nBins: int;
+  dt: float64;
+  vols: array[MaxFlakeSizeBins, float64];
+  beta: array[MaxFlakeSizeBins, array[MaxFlakeSizeBins, float64]];
+  sBreak: array[MaxFlakeSizeBins, float64];
+  alphaIn: array[MaxFlakeSizeBins, float64];
+): array[MaxFlakeSizeBins, float64] {.inline.} =
+  ## Unconditionally positive & volume-conserving MPE (1st-order) or MPRK22 (2nd-order)
+  ## step for the 4-bin fixed-pivot population balance equation.
+  if (not cfg.enabled) or nBins <= 1 or dt <= 0.0:
+    return alphaIn
+  var r1: array[MaxFlakeSizeBins, array[MaxFlakeSizeBins, float64]]
+  buildPbeRateMatrix(cfg, nBins, vols, beta, sBreak, alphaIn, r1)
+  let aStar = solvePatankar4x4(nBins, dt, r1, alphaIn)
+  if not cfg.useMprk2:
+    return aStar
+
+  # MPRK22 (Kopecz & Meister 2018, alpha=1):
+  # p_avg[m][j] = 0.5 * (r1[m][j]*alphaIn[j] + r2[m][j]*aStar[j])
+  # weighted by aStar[j]: rEff[m][j] = p_avg[m][j] / aStar[j]
+  # To avoid 0/0 when aStar[j] == 0 (which implies alphaIn[j] == 0 and no inflow),
+  # fall back to 0.5*(r1[m][j] + r2[m][j]) when aStar[j] <= 1e-300.
+  var r2: array[MaxFlakeSizeBins, array[MaxFlakeSizeBins, float64]]
+  buildPbeRateMatrix(cfg, nBins, vols, beta, sBreak, aStar, r2)
+  var rEff: array[MaxFlakeSizeBins, array[MaxFlakeSizeBins, float64]]
+  for j in 0 ..< nBins:
+    let aj0 = max(alphaIn[j], 0.0)
+    let ajS = max(aStar[j], 0.0)
+    for m in 0 ..< nBins:
+      if m == j: continue
+      if ajS > 1e-300:
+        let pAvg = 0.5 * (r1[m][j] * aj0 + r2[m][j] * ajS)
+        rEff[m][j] = pAvg / ajS
+      else:
+        rEff[m][j] = 0.5 * (r1[m][j] + r2[m][j])
+  solvePatankar4x4(nBins, dt, rEff, alphaIn)
+
+# =============================================================================
+# Shields Critical Shear Stress & Bed-Load Resuspension
+# =============================================================================
+
+func evalDimensionlessGrainDia*(dP, rhoP, rhoF, muF, gMag: float64): float64 {.inline.} =
+  if dP <= 0.0 or rhoP <= rhoF or rhoF <= 1e-12 or muF <= 1e-12 or gMag <= 0.0:
+    return 0.0
+  let sMinus1 = (rhoP - rhoF) / rhoF
+  let nu = muF / rhoF
+  dP * cbrt((sMinus1 * gMag) / (nu * nu))
+
+func evalCriticalShieldsSoulsby*(dStar: float64): float64 {.inline.} =
+  ## Soulsby & Whitehouse (1997) explicit critical Shields parameter theta_c(D_*).
+  let ds = max(dStar, 0.0)
+  0.30 / (1.0 + 1.2 * ds) + 0.055 * (1.0 - exp(-0.020 * ds))
+
+func evalCriticalBedShear*[T: SomeFloat](
+  cfg: BedResuspensionDef[T];
+  dP, rhoP, rhoF, muF, gMag: float64;
+  cosBedSlope: float64 = 1.0;
+): tuple[tauCrit, thetaCrit, dStar: float64] {.inline.} =
+  if dP <= 0.0 or rhoP <= rhoF or rhoF <= 1e-12 or muF <= 1e-12 or gMag <= 0.0:
+    return (0.0, 0.0, 0.0)
+  let dStar = evalDimensionlessGrainDia(dP, rhoP, rhoF, muF, gMag)
+  let thetaC = evalCriticalShieldsSoulsby(dStar)
+  var tauC = thetaC * (rhoP - rhoF) * gMag * dP
+  # Optional cohesive yield stress augmentation for fine flakes
+  let tauCoh = max(float64(cfg.tauCohesive), 0.0)
+  if tauCoh > 0.0:
+    let dRef = max(float64(cfg.dCohesiveRef), 1e-9)
+    let expCoh = max(float64(cfg.cohesiveExp), 0.0)
+    tauC += tauCoh * pow(dRef / dP, expCoh)
+  # Soulsby (1997) bed-slope factor for inclined floor (cosBedSlope = -n . gHat)
+  let cBeta = clamp(cosBedSlope, -1.0, 1.0)
+  if cBeta < 0.999999:
+    if cBeta <= 0.0:
+      tauC = 0.0  # vertical wall or overhang: gravity does not hold loose bed
+    else:
+      let betaRad = arccos(cBeta)
+      let phiRad = degToRad(clamp(float64(cfg.reposeAngleDeg), 5.0, 80.0))
+      let slopeFac = max(0.0, sin(phiRad - betaRad) / sin(phiRad))
+      tauC *= slopeFac
+  (tauC, thetaC, dStar)
+
+func evalBedResuspensionFlux*[T: SomeFloat](
+  cfg: BedResuspensionDef[T];
+  dP, rhoP, rhoF, muF, gMag, tauWall, bedFrac: float64;
+  cosBedSlope: float64 = 1.0;
+): float64 {.inline.} =
+  ## Volumetric solid pickup flux E_k [m^3_solid / (m^2 * s)] for bin k.
+  if (not cfg.enabled) or bedFrac <= 0.0 or tauWall <= 0.0:
+    return 0.0
+  let (tauC, _, dStar) = evalCriticalBedShear(cfg, dP, rhoP, rhoF, muF, gMag, cosBedSlope)
+  if tauC <= 1e-30:
+    return 0.0
+  let excess = tauWall / tauC - 1.0
+  if excess <= 0.0:
+    return 0.0
+  let fBed = clamp(bedFrac, 0.0, 1.0)
+  case cfg.model
+  of rmPartheniades:
+    let me = max(float64(cfg.erosionRate), 0.0)
+    let ne = max(float64(cfg.erosionExp), 0.1)
+    (me / max(rhoP, 1e-9)) * fBed * pow(excess, ne)
+  of rmVanRijn:
+    let sMinus1 = max((rhoP - rhoF) / max(rhoF, 1e-12), 0.0)
+    0.00033 * fBed * sqrt(sMinus1 * gMag * dP) * pow(max(dStar, 1e-12), 0.3) * pow(excess, 1.5)
+
+func evalMeyerPeterMullerPhi*(theta, thetaCrit: float64): float64 {.inline.} =
+  let ex = max(0.0, theta - thetaCrit)
+  8.0 * ex * sqrt(ex)
+

@@ -128,3 +128,13 @@ suite "AcousticProbe3D":
     depositDiffuseEnergyBin(pr, 50'i64, 0, 2.5)
     check abs((pr.eSelBand[0] - prevSel) - 2.5) < 1e-12
     check abs(pr.eSel[50] - 2.5) < 1e-12
+
+suite "AcousticProbe3D panel radiation":
+  test "baffled panel far-field radiation deposit and horizon overflow":
+    var pr = initAcousticProbe3D[float64](acousticVec3(2.0, 0.0, 0.0), 1e-4, 256)
+    depositPanelRadiationEvent(pr, acousticVec3(0.0, 0.0, 0.0), 0.0, 1e-4, 343.0, 1.225, 0.5, 1e-3)
+    check pr.totalDeposited == 1
+    let m = computeProbeMetrics(pr, 256)
+    check m.selTotal > 0.0 and m.pPeakMax > 0.0
+    depositPanelRadiationEvent(pr, acousticVec3(0.0, 0.0, 0.0), 10.0, 1e-4, 343.0, 1.225, 0.5, 1e-3)
+    check pr.overflowCount == 1

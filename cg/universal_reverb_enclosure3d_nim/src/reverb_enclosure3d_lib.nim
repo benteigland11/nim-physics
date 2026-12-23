@@ -382,3 +382,14 @@ func computeSchroederMetrics*(
   result.d50 = clamp(eEarly50 / e0, 0.0, 1.0)
   result.c80Db = 10.0 * log10(max(eEarly80, 1e-60) / eLate80)
   result.valid = f20.ok
+
+# Slice 38 (v1.1.0): Optional Elastic-Wall Vibro-Acoustic Absorption
+func evalEffectiveVibroWallAlpha*(alphaBase, tauField: float64): float64 {.inline.} =
+  ## Effective wall absorption when an elastic wall transmits a fraction `tauField`
+  ## of the incident diffuse sound energy (e.g. from field-incidence transmission loss):
+  ##   alpha_eff = 1 - (1 - alpha_base) * (1 - tau_field)
+  ## With tauField = 0 the base absorption is returned unchanged, so existing
+  ## `computeShoeboxReverbMetrics` defaults are unaffected.
+  let a = clamp(alphaBase, 0.0, 1.0)
+  let t = clamp(tauField, 0.0, 1.0)
+  clamp(1.0 - (1.0 - a) * (1.0 - t), 0.0, 1.0)

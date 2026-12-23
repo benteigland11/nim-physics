@@ -4637,3 +4637,81 @@ func applyPbfFlakeDriftExchange*[T: SomeFloat](
         let vDep = max(vn, 0.0) + max(wTurbDepVel[b], 0.0)
         let contrib = (w / wSum) * float64(wArea[b]) * vDep * clamp(wStickProb[b], 0.0, 1.0)
         wFoulVol[b] = T(float64(wFoulVol[b]) + dW * (contrib / depSum))
+
+# =============================================================================
+# Slice 38 (v1.20.0): Deterministic 2-Pass Packing-Limited Shields Bed Resuspension
+# =============================================================================
+
+const PbfMaxBedBins* = 4
+
+type
+  PbfBedResuspensionScratch* = object
+    wWsum*: seq[float64]
+    fReqSum*: seq[float64]
+    fScale*: seq[float64]
+
+func applyPbfShieldsBedPickup*[T: SomeFloat](
+  fVol: openArray[T];
+  fAlpha: var openArray[T];
+  fAlphaBins: var openArray[array[PbfMaxBedBins, T]];
+  bedBins: var openArray[array[PbfMaxBedBins, T]];
+  bedTotal: var openArray[T];
+  bedReq: openArray[array[PbfMaxBedBins, float64]];
+  sbOff, sbIdx: openArray[int32];
+  sbW: openArray[float64];
+  nBins: int;
+  alphaPack: float64;
+  scratch: var PbfBedResuspensionScratch;
+) =
+  ## Deterministic 2-pass bed -> fluid pickup in canonical fluid order.
+  ## `bedReq[b][k]` is the requested pickup solid volume for boundary patch b, bin k.
+  ## Pass 1 accumulates kernel-weighted requests per fluid particle and computes a
+  ## packing-headroom scale so fAlpha stays <= alphaPack; pass 2 transfers the exact
+  ## scaled volume out of `bedBins` / `bedTotal` into `fAlphaBins` / `fAlpha`.
+  ## Supports nBins == 1 (updates fAlpha only) and nBins >= 2 (updates bins too).
+  let nf = fAlpha.len
+  let ns = bedBins.len
+  let nb = clamp(nBins, 1, PbfMaxBedBins)
+  if nf == 0 or ns == 0 or sbOff.len != nf + 1: return
+  if scratch.wWsum.len != ns: scratch.wWsum.setLen(ns)
+  if scratch.fReqSum.len != nf: scratch.fReqSum.setLen(nf)
+  if scratch.fScale.len != nf: scratch.fScale.setLen(nf)
+  for b in 0 ..< ns: scratch.wWsum[b] = 0.0
+  for i in 0 ..< nf:
+    for e in int(sbOff[i]) ..< int(sbOff[i + 1]):
+      scratch.wWsum[int(sbIdx[e])] += sbW[e]
+  let useBins = nb > 1 and fAlphaBins.len == nf
+  let cap = clamp(alphaPack, 1e-6, 0.999)
+  for i in 0 ..< nf:
+    var req = 0.0
+    for e in int(sbOff[i]) ..< int(sbOff[i + 1]):
+      let b = int(sbIdx[e])
+      let ws = scratch.wWsum[b]
+      if ws > 1e-30:
+        var reqB = 0.0
+        for k in 0 ..< nb: reqB += max(bedReq[b][k], 0.0)
+        req += (sbW[e] / ws) * reqB
+    scratch.fReqSum[i] = req
+    let vi = max(float64(fVol[i]), 1e-18)
+    let headroom = max(0.0, (cap - max(float64(fAlpha[i]), 0.0)) * vi)
+    scratch.fScale[i] = if req > headroom and req > 1e-30: headroom / req else: 1.0
+  for i in 0 ..< nf:
+    let vi = max(float64(fVol[i]), 1e-18)
+    var dvTot = 0.0
+    for e in int(sbOff[i]) ..< int(sbOff[i + 1]):
+      let b = int(sbIdx[e])
+      let ws = scratch.wWsum[b]
+      if ws <= 1e-30: continue
+      let frac = (sbW[e] / ws) * scratch.fScale[i]
+      for k in 0 ..< nb:
+        let avail = max(float64(bedBins[b][k]), 0.0)
+        let dv = min(max(bedReq[b][k], 0.0) * frac, avail)
+        if dv <= 0.0: continue
+        bedBins[b][k] = T(avail - dv)
+        if bedTotal.len == ns:
+          bedTotal[b] = T(max(0.0, float64(bedTotal[b]) - dv))
+        if useBins:
+          fAlphaBins[i][k] = T(float64(fAlphaBins[i][k]) + dv / vi)
+        dvTot += dv
+    if dvTot > 0.0:
+      fAlpha[i] = T(float64(fAlpha[i]) + dvTot / vi)

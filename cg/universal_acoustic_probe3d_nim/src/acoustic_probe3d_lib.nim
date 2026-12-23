@@ -394,3 +394,33 @@ func depositDiffuseEnergyBin*[T: SomeFloat](
   let idx = int(binIdx and int64(pr.mask))
   pr.eSel[idx] += dSelB
   pr.eSelBand[bandIdx] += dSelB
+
+# Slice 38 (v1.4.0): Baffled Elastic-Wall Far-Field Radiation Deposition
+func depositPanelRadiationEvent*[T: SomeFloat](
+  pr: var AcousticProbe3D[T];
+  panelCenter: AcousticVec3[T];
+  tEmit, dtStep, cSound, rhoExt, qDdotVol, stepRadExt: float64;
+) {.inline.} =
+  ## Deposits baffled-wall far-field modal radiation pressure and energy onto an
+  ## AcousticProbe3D ring buffer. Baffled half-space spreading:
+  ##   p(r, t) = (rhoExt / (2*pi*r)) * qDdotVol(t - r/c)
+  ## with radiated energy density (rhoExt * c) * stepRadExt / (2*pi*r^2).
+  ## Arrivals beyond the ring horizon increment `overflowCount`.
+  let dx = float64(pr.pos.x) - float64(panelCenter.x)
+  let dy = float64(pr.pos.y) - float64(panelCenter.y)
+  let dz = float64(pr.pos.z) - float64(panelCenter.z)
+  let r = max(sqrt(dx*dx + dy*dy + dz*dz), pr.rMin)
+  let tau = r / max(cSound, 1.0)
+  let tArr = tEmit + tau
+  let bin = int64(floor(tArr / max(pr.dtBin, 1e-12)))
+  let cap = pr.mask + 1
+  if bin >= pr.baseBin and bin < pr.baseBin + int64(cap):
+    let slot = int(bin and int64(pr.mask))
+    let pRad = (rhoExt / (2.0 * PI * r)) * qDdotVol
+    pr.pWave[slot] += pRad * (dtStep / max(pr.dtBin, 1e-12))
+    if abs(pRad) > pr.pPeak[slot]: pr.pPeak[slot] = abs(pRad)
+    let dSel = (rhoExt * cSound) * max(stepRadExt, 0.0) / (2.0 * PI * r * r)
+    pr.eSel[slot] += dSel
+    inc pr.totalDeposited
+  elif bin >= pr.baseBin + int64(cap):
+    inc pr.overflowCount

@@ -1,5 +1,18 @@
 # Open Research Questions
 
+## Done: Cycle 151 (Slot 3) — Build Slice 38 (Acoustic-Structural Vibro-Acoustics & Fluid-Loaded Wall Radiation, Flake Population Balance MPRK22 & Shields Bed-Load Resuspension)
+
+Implemented and verified in `152-slice38-build-results.md` (`tests/test_slice38_vibro_pbe_shields.nim`, **39/39 `nimble test` suites / 594 `[OK]`, 0 `[FAILED]`**, end-to-end `step()`/`stepMultiPhysics()` gate `E2E-1` + adversarial sweeps `ADV-1`, `0 B` steady-state allocs in ARC & ORC, bitwise-exact `S==T1==T4==T8==ARC SSE2==ARC AVX2==ORC SSE2` suite hashes `0x91004a3081493497` f64 / `0xa39941b40da629c2` f32; Cartograph NEW `universal-vibro-panel3d-nim` v1.0.0 + upgraded `universal-acoustic-probe3d-nim` v1.4.0, `universal-reverb-enclosure3d-nim` v1.1.0, `universal-rheology3d-nim` v1.19.0, `universal-pbf-fluid3d-nim` v1.20.0, `universal-fluid-coupling3d-nim` v1.21.0 validated & checked in).
+
+## Next Queue (Cycles 152–154 -> Build Slice 39, Hardening & Usability Track)
+
+Cycle 152 (Slot 0) kicks off **Build Slice 39** on the **Hardening & Usability track**: from Slice 39 onward, odd build slices target hardening/usability/performance/external validation and even build slices continue creative physics exploration, keeping end-to-end `step()` tests, adversarial sweeps, and green `nimble install`.
+
+1. **Fix `nimble install` packaging & Cartograph shadow copies:** import extracted Cartograph widgets from `src/` instead of keeping duplicate copies.
+2. **Public API ergonomics, runnable `examples/`, and README quickstart.**
+3. **Fix small-body CCD tunneling & 8-thread scaling regression.**
+4. **External validation (published datasets / Jolt / Rapier / MuJoCo) & up-to-date `benchmarks/`.**
+
 ## Done: Cycle 147 (Slot 3) — Build Slice 37 (Reverberant Enclosure Acoustics & Spalled Flake Transport, Slip Settling & Secondary Re-Deposition)
 
 Implemented and verified in `148-slice37-build-results.md` (`tests/test_slice37_reverb_flake_transport.nim`, **38/38 `nimble test` suites / 598 `[OK]`, 0 `[FAILED]`**, `0 B` steady-state allocs in ARC & ORC, bitwise-exact `S==T1==T4==T8==ARC SSE2==ARC AVX2==ORC SSE2` suite hashes `0x126a8a9fe554b592` f64 / `0x2be5a0bb5a79c7f6` f32; Cartograph NEW `universal-reverb-enclosure3d-nim` v1.0.0 + upgraded `universal-acoustic-probe3d-nim` v1.3.0, `universal-rheology3d-nim` v1.18.0, `universal-pbf-fluid3d-nim` v1.19.0, `universal-fluid-coupling3d-nim` v1.20.0 validated & checked in).

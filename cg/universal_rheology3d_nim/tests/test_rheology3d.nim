@@ -587,3 +587,66 @@ suite "Slice 33 Cavitation Acoustic Telemetry & Franc Erosion (v1.14.0)":
     check vWood > 0.0
     let cfg = defaultFlakeTransport[float64](true)
     check evalFlakeWallStickingProb(cfg, 0.1, 600.0) > evalFlakeWallStickingProb(cfg, 10.0, 600.0)
+
+suite "Flake population balance & Shields resuspension":
+  test "constant-kernel Smoluchowski order (MPE vs MPRK22) and stiff positivity":
+    let v0C = 1.0e-15
+    let volsC = [v0C, 2.0 * v0C, 4.0 * v0C, 8.0 * v0C]
+    let beta0C = 1.0e-12
+    var betaC: array[MaxFlakeSizeBins, array[MaxFlakeSizeBins, float64]]
+    var sZero: array[MaxFlakeSizeBins, float64]
+    for i in 0 ..< 4:
+      for j in 0 ..< 4: betaC[i][j] = beta0C
+    var cfgMpe = defaultFlakePbe[float64](enabled = true)
+    cfgMpe.enableBreakup = false; cfgMpe.useMprk2 = false
+    var cfgMprk = defaultFlakePbe[float64](enabled = true)
+    cfgMprk.enableBreakup = false; cfgMprk.useMprk2 = true
+    let nInitC = 1.0e12
+    let aInitC = [nInitC * v0C, 0.0, 0.0, 0.0]
+    let tTotC = 0.25
+    let nExactC = nInitC / (1.0 + 0.5 * beta0C * nInitC * tTotC)
+    proc ntotErr(cfg: FlakePbeDef[float64]; nSteps: int): float64 =
+      var a = aInitC
+      let dt = tTotC / float64(nSteps)
+      for _ in 0 ..< nSteps: a = stepFlakePbe(cfg, 4, dt, volsC, betaC, sZero, a)
+      var nT = 0.0
+      for k in 0 ..< 4: nT += a[k] / volsC[k]
+      abs(nT - nExactC) / nExactC
+    let ordMpe = log2(ntotErr(cfgMpe, 10) / ntotErr(cfgMpe, 20))
+    check ordMpe > 0.90 and ordMpe < 1.15
+    var aRef = aInitC
+    for _ in 0 ..< 4000: aRef = stepFlakePbe(cfgMprk, 4, tTotC / 4000.0, volsC, betaC, sZero, aRef)
+    proc refErr(nSteps: int): float64 =
+      var a = aInitC
+      for _ in 0 ..< nSteps: a = stepFlakePbe(cfgMprk, 4, tTotC / float64(nSteps), volsC, betaC, sZero, a)
+      for k in 0 ..< 4: result = max(result, abs(a[k] - aRef[k]))
+    let ordMprk = log2(refErr(10) / refErr(20))
+    check ordMprk > 1.90 and ordMprk < 2.20
+
+    var stiff = defaultFlakePbe[float64](enabled = true)
+    stiff.kBreakup = 0.05
+    let d4 = [10e-6, 25e-6, 63e-6, 160e-6]
+    var v4, s4: array[MaxFlakeSizeBins, float64]
+    var b4: array[MaxFlakeSizeBins, array[MaxFlakeSizeBins, float64]]
+    for k in 0 ..< 4:
+      v4[k] = (PI / 6.0) * d4[k] * d4[k] * d4[k]
+      s4[k] = evalBreakupRate(stiff, k, d4[k], d4[0], 5000.0)
+      for j in 0 ..< 4: b4[k][j] = evalCoagKernel(stiff, d4[k], d4[j], 0.0, 0.0, 5000.0, 300.0, 1e-3)
+    var a = [0.005, 0.003, 0.001, 0.001]
+    for _ in 0 ..< 200:
+      a = stepFlakePbe(stiff, 4, 1.0, v4, b4, s4, a)
+      var sm = 0.0
+      for k in 0 ..< 4:
+        check a[k] > 0.0
+        sm += a[k]
+      check abs(sm - 0.010) / 0.010 < 1e-11
+
+  test "Soulsby-Whitehouse critical shear ordering and Meyer-Peter-Muller":
+    let bed = defaultBedResuspension[float64](enabled = true)
+    let t0 = evalCriticalBedShear(bed, 25e-6, 2650.0, 998.0, 1e-3, 9.81).tauCrit
+    let t1 = evalCriticalBedShear(bed, 80e-6, 2650.0, 998.0, 1e-3, 9.81).tauCrit
+    let t2 = evalCriticalBedShear(bed, 250e-6, 2650.0, 998.0, 1e-3, 9.81).tauCrit
+    check t0 < t1 and t1 < t2
+    check abs(evalMeyerPeterMullerPhi(0.15, 0.05) - 8.0 * pow(0.10, 1.5)) < 1e-14
+    check evalBedResuspensionFlux(bed, 250e-6, 2650.0, 998.0, 1e-3, 9.81, 0.5 * t2, 1.0) == 0.0
+    check evalBedResuspensionFlux(bed, 25e-6, 2650.0, 998.0, 1e-3, 9.81, 0.5 * (t1 + t2), 1.0) > 0.0

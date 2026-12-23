@@ -1,5 +1,5 @@
 ## Retarded-Time Far-Field Monopole Acoustic Probes (ISO 18405) & Broadband Spectral PSD
-## Re-exported from Cartograph widgets `universal-acoustic-probe3d-nim` (v1.3.0) and
+## Re-exported from Cartograph widgets `universal-acoustic-probe3d-nim` (v1.4.0) and
 ## `universal-spectral-psd-nim` (v1.0.0) with `Vec3[T]` overloads and Welch PSD glue.
 
 import ../math/vec3
@@ -70,3 +70,14 @@ func computeProbeWelchPsd*[T: SomeFloat](
   let n = min(min(max(nSamples, 0), pr.mask + 1), workBuf.len)
   extractProbeWaveform(pr, startOffset, n, workBuf)
   computeWelchPsd(workBuf.toOpenArray(0, max(n - 1, 0)), pr.dtBin, pr.pRef, bank, sc, summary, hopSamples)
+
+func depositPanelRadiationEvent*[T: SomeFloat](
+  pr: var AcousticProbe3D[T];
+  panelCenter: Vec3[T];
+  tEmit, dtStep, cSound, rhoExt, qDdotVol, stepRadExt: float64;
+) {.inline.} =
+  ## Slice 38: baffled elastic-wall far-field radiation deposition (`Vec3[T]` overload).
+  acoustic_probe3d_lib.depositPanelRadiationEvent(
+    pr, acousticVec3(panelCenter.x, panelCenter.y, panelCenter.z),
+    tEmit, dtStep, cSound, rhoExt, qDdotVol, stepRadExt
+  )

@@ -584,3 +584,23 @@ suite "Slice 33 Lazy Cavitation Acoustic Telemetry & Morton Permutation (v1.15.0
     check abs(vEnd - vInit) / vInit < 1e-14
     check alpha[0] >= 0.0 and alpha[1] >= 0.0
     check wFoul[0] > 0.0
+
+suite "Shields bed resuspension pickup":
+  test "conservative bed -> fluid pickup with packing headroom":
+    let fVol = @[1e-6, 1e-6]
+    var fAlpha = @[0.0, 0.0]
+    var fBins = newSeq[array[PbfMaxBedBins, float64]](2)
+    var bed = @[[1e-7, 1e-7, 1e-7, 0.0]]
+    var bedTot = @[3e-7]
+    let req = @[[1e-9, 1e-9, 0.0, 0.0]]
+    let sbOff = @[0'i32, 1, 2]
+    let sbIdx = @[0'i32, 0]
+    let sbW = @[1.0, 1.0]
+    var sc: PbfBedResuspensionScratch
+    let v0 = fVol[0]*fAlpha[0] + fVol[1]*fAlpha[1] + bedTot[0]
+    for _ in 0 ..< 5:
+      applyPbfShieldsBedPickup(fVol, fAlpha, fBins, bed, bedTot, req, sbOff, sbIdx, sbW, 3, 0.6, sc)
+    let v1 = fVol[0]*fAlpha[0] + fVol[1]*fAlpha[1] + bedTot[0]
+    check abs(v1 - v0) / v0 < 1e-14
+    check bed[0][0] < 1e-7 and bed[0][2] == 1e-7
+    check fBins[0][0] > 0.0 and abs(fBins[0][0] - fBins[1][0]) < 1e-18

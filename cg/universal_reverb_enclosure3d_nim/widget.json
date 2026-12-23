@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-reverb-enclosure3d-nim",
     "name": "ReverbEnclosure3D",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "domain": "universal",
     "tags": [
       "acoustics",
@@ -21,7 +21,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-23T17:43:46.585741+00:00",
+    "validated_at": "2026-12-23T20:48:09.630085+00:00",
     "runtime": "nim 2.4.4"
   }
 }

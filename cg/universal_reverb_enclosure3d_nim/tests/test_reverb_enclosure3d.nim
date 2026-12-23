@@ -77,3 +77,9 @@ suite "ReverbEnclosure3D":
     var pHit = reverbVec3(0.0, 0.0, 0.0)
     check rayIntersectsQuadPatch(reverbVec3(0.5, 1.0, 1.0), reverbVec3(2.5, 1.0, 1.0), baffle, tHit, pHit)
     check not rayIntersectsQuadPatch(reverbVec3(0.5, 2.5, 1.0), reverbVec3(2.5, 2.5, 1.0), baffle, tHit, pHit)
+
+  test "effective vibro-acoustic wall absorption":
+    check abs(evalEffectiveVibroWallAlpha(0.2, 0.0) - 0.2) < 1e-15
+    check abs(evalEffectiveVibroWallAlpha(0.2, 0.01) - (1.0 - 0.8 * 0.99)) < 1e-15
+    check evalEffectiveVibroWallAlpha(0.0, 1.0) == 1.0
+    check evalEffectiveVibroWallAlpha(-1.0, 2.0) == 1.0

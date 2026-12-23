@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-vibro-panel3d-nim",
+    "name": "Vibro Panel3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "vibro-acoustics",
+      "elastic-plate",
+      "radiation-efficiency",
+      "transmission-loss",
+      "3d-simulation"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency generic 3D elastic wall panel vibro-acoustics library over float32/float64: Kirchhoff-Love rectangular plate modal basis (simply-supported and Warburton/Blevins clamped), fluid-loaded wet eigenfrequencies via modal added mass, Wallace (1972) modal radiation efficiency with low-frequency asymptotes, Cremer/Fahy coincidence-aware field-incidence transmission loss, energy-conserving Newmark-beta trapezoidal and exact ZOH exponential modal integrators, fixed-capacity stack arrays (MaxWallModes = 36) with zero steady-state allocations, and canonical FNV-1a panel state hashing.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-23T20:47:44.609548+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

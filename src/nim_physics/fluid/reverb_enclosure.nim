@@ -1,6 +1,6 @@
 ## Reverberant Enclosure Acoustics (Allen-Berkley ISM, Borish Patches, Eyring-Norris RT60,
 ## Impulse-Invariant DiffuseReverbTank, ISO 3382-1 Schroeder EDC)
-## Re-exported from Cartograph widget `universal-reverb-enclosure3d-nim` (v1.0.0) with `Vec3[T]`
+## Re-exported from Cartograph widget `universal-reverb-enclosure3d-nim` (v1.1.0) with `Vec3[T]`
 ## overloads and `RadiativePatch[T]` conversion glue.
 
 import std/math

@@ -26,7 +26,7 @@ import ../collision/[shapes, analytic]
 import ../dynamics/[arena, spatial, articulation, contact_cache, world]
 import ../soft/[soft_body, xpbd, coupling]
 import ../parallel/pool
-import ./[kernels, boundary, pbf_solver, fluid_coupling, fluid_multiphysics, rheology, view_factors, acoustic_probes, reverb_enclosure]
+import ./[kernels, boundary, pbf_solver, fluid_coupling, fluid_multiphysics, rheology, view_factors, acoustic_probes, reverb_enclosure, vibro_panel]
 
 const
   MpKindRigid* = 0'u8
@@ -278,6 +278,9 @@ type
     acousticBandCache*: AcousticBandVoxelCache[T]
     acousticEnclosure*: AcousticEnclosure3D[T]
     probeReverbTanks*: seq[DiffuseReverbTank]
+    # Slice 38: fluid-loaded elastic wall panels & their acoustic centres (default empty)
+    elasticWalls*: seq[ElasticWallPanel[T]]
+    elasticWallCenters*: seq[Vec3[T]]
     rPcgX, rPcgB, rPcgR, rPcgZ, rPcgP, rPcgAp: seq[SpatialVec[T]]
     rChol6: seq[Cholesky6[T]]
     rA6Buf: seq[SpatialInertia[T]]
@@ -7601,6 +7604,122 @@ proc applyCoupledCavitationImpulse*[T: SomeFloat](
       for e in int(f.scratch.dbOff[i]) ..< int(f.scratch.dbOff[i + 1]): pass2(f.scratch.dbIdx[e])
     f.cavAcImpulse[i] = T(0)
 
+
+proc addElasticWallPanel*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  panel: ElasticWallPanel[T];
+  center: Vec3[T];
+): int {.discardable.} =
+  ## Slice 38: registers a fluid-loaded elastic wall panel at `center` (used as the
+  ## acoustic centre for external baffled far-field radiation).
+  result = c.elasticWalls.len
+  c.elasticWalls.add(panel)
+  c.elasticWallCenters.add(center)
+
+proc stepCouplerElasticWalls*[T: SomeFloat](
+  c: var MultiPhysicsCoupler[T];
+  f: PbfFluidSystem[T];
+  subDt: T;
+  projectCavitation: bool;
+) =
+  ## Slice 38: two-way vibro-acoustic wall step, executed unconditionally every substep
+  ## whenever `c.elasticWalls.len > 0` (Trap 4), so free ring-down, diffuse tank
+  ## feedback and external radiation continue without active cavitation.
+  ## - Loading: cavitation monopole impulses (when `projectCavitation`) are converted to
+  ##   an equivalent uniform panel pressure p = sum_i I_i / (dt * A_panel), plus the
+  ##   diffuse reverberant pressure sqrt(eSel * rho * c^2) fed back from the tanks.
+  ## - Internal radiation `stepRadInt` -> rho*c^2*E/V energy density injected into
+  ##   every `probeReverbTanks` band-0 tank.
+  ## - External radiation -> baffled far-field `depositPanelRadiationEvent` on probes
+  ##   outside the enclosure shoebox (all probes when no enclosure is configured).
+  let nW = c.elasticWalls.len
+  if nW == 0 or subDt <= T(0):
+    return
+  let dt = float64(subDt)
+  let nf = f.pos.len
+  var pCav = 0.0
+  if projectCavitation and nf > 0 and f.hasActiveCavitation() and f.cavAcImpulseSigned.len == nf:
+    var impSum = 0.0
+    for i in 0 ..< nf:
+      impSum += abs(float64(f.cavAcImpulseSigned[i]))
+    pCav = impSum / dt
+  let rhoInt = max(float64(f.cfg.restDensity), 1e-9)
+  let cInt = if float64(f.cfg.cavitation.soundSpeedL) > 0.0: float64(f.cfg.cavitation.soundSpeedL) else: 1482.0
+  var fModal: array[MaxWallModes, T]
+  let encOn = c.acousticEnclosure.enabled
+  let bMin = c.acousticEnclosure.shoebox.bMin
+  let bMax = c.acousticEnclosure.shoebox.bMax
+  var vCav = 1.0
+  if encOn:
+    vCav = max(float64(bMax.x - bMin.x), 1e-9) * max(float64(bMax.y - bMin.y), 1e-9) * max(float64(bMax.z - bMin.z), 1e-9)
+  for wIdx in 0 ..< nW:
+    var pDiff = 0.0
+    if c.probeReverbTanks.len > 0:
+      var p2Diff = 0.0
+      for t in 0 ..< c.probeReverbTanks.len:
+        if c.probeReverbTanks[t].nBands > 0:
+          # tank.energy[0] is remaining SEL [Pa^2 * s]; instantaneous mean-square
+          # diffuse pressure is energy * (1 - decayFactor) / dtBin [Pa^2].
+          let eSel = max(c.probeReverbTanks[t].energy[0], 0.0)
+          let frac = max(1.0 - c.probeReverbTanks[t].decayFactor[0], 0.0)
+          let dtB = max(c.probeReverbTanks[t].dtBin, 1e-12)
+          p2Diff += eSel * frac / dtB
+      p2Diff /= float64(c.probeReverbTanks.len)
+      pDiff = sqrt(max(p2Diff, 0.0))
+    let area = max(float64(c.elasticWalls[wIdx].area), 1e-12)
+    projectUniformPressure(c.elasticWalls[wIdx], pCav / area + pDiff, fModal)
+    var sRadI, sRadE = 0.0
+    stepPanelNewmarkTrapezoidal(c.elasticWalls[wIdx], fModal, dt, sRadI, sRadE)
+    if c.probeReverbTanks.len > 0 and sRadI > 0.0:
+      # Acoustic energy density dW = sRadI / vCav [J/m^3] -> d(p^2) = rho*c^2 * dW [Pa^2]
+      # -> step SEL contribution dSel = d(p^2) * dt [Pa^2 * s].
+      let dSelInt = (rhoInt * cInt * cInt) * (sRadI / vCav) * dt
+      for t in 0 ..< c.probeReverbTanks.len:
+        injectDiffuseEnergy(c.probeReverbTanks[t], 0, dSelInt)
+    if c.acousticProbes.len > 0:
+      let qDdot = evalPanelFarFieldAccel(c.elasticWalls[wIdx], fModal)
+      let center =
+        if wIdx < c.elasticWallCenters.len: c.elasticWallCenters[wIdx]
+        else: zeroVec3[T]()
+      let rhoExt = max(float64(c.elasticWalls[wIdx].spec.rhoFluidExt), 0.0)
+      let cExt = max(float64(c.elasticWalls[wIdx].spec.cFluidExt), 1.0)
+      for pIdx in 0 ..< c.acousticProbes.len:
+        let pp = c.acousticProbes[pIdx].pos
+        let inside = encOn and
+          float64(pp.x) >= float64(bMin.x) and float64(pp.x) <= float64(bMax.x) and
+          float64(pp.y) >= float64(bMin.y) and float64(pp.y) <= float64(bMax.y) and
+          float64(pp.z) >= float64(bMin.z) and float64(pp.z) <= float64(bMax.z)
+        if inside: continue
+        depositPanelRadiationEvent(
+          c.acousticProbes[pIdx], center, c.simTime, dt, cExt, rhoExt, qDdot, sRadE
+        )
+
+proc couplerVibroAcousticHash*[T: SomeFloat](c: MultiPhysicsCoupler[T]): uint64 =
+  ## Slice 38 (Trap 6): hashes elastic wall panels, acoustic probes and diffuse reverb
+  ## tanks without changing the `multiPhysicsStateHash` signature.
+  var h = initStateHasher()
+  h.updateUint64(uint64(c.elasticWalls.len))
+  for wIdx in 0 ..< c.elasticWalls.len:
+    h.updateUint64(vibroPanelStateHash(c.elasticWalls[wIdx]))
+    if wIdx < c.elasticWallCenters.len:
+      h.update(c.elasticWallCenters[wIdx])
+  h.updateUint64(uint64(c.acousticProbes.len))
+  for pIdx in 0 ..< c.acousticProbes.len:
+    let pr = c.acousticProbes[pIdx]
+    h.updateUint64(cast[uint64](pr.totalDeposited))
+    h.updateUint64(cast[uint64](pr.overflowCount))
+    for s in 0 ..< pr.pWave.len:
+      h.update(pr.pWave[s])
+    for s in 0 ..< pr.eSel.len:
+      h.update(pr.eSel[s])
+  h.updateUint64(uint64(c.probeReverbTanks.len))
+  for t in 0 ..< c.probeReverbTanks.len:
+    let tk = c.probeReverbTanks[t]
+    h.updateUint64(uint64(tk.lastDrainedBin + 1))
+    for b in 0 ..< tk.energy.len:
+      h.update(tk.energy[b])
+  h.finish()
+
 proc stepMultiPhysicsImpl[T: SomeFloat](
   c: var MultiPhysicsCoupler[T];
   f: var PbfFluidSystem[T];
@@ -8496,6 +8615,9 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
       if dbCount > 0:
         applyCavitationErosion(c, f, softs, dbCount, useSlab)
         applyCoupledCavitationImpulse(c, f, w, softs, arts, dbCount, useSlab)
+      # Slice 38 (Trap 4): project cavitation monopole loads onto elastic walls BEFORE zeroing
+      if c.elasticWalls.len > 0:
+        stepCouplerElasticWalls(c, f, subDt, projectCavitation = true)
       if f.cavAcImpulseSigned.len == nf:
         for i in 0 ..< nf:
           f.cavAcImpulse[i] = T(0)
@@ -8504,6 +8626,9 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
           f.cavEAcoustic[i] = T(0)
           f.cavSPeak[i] = T(0)
           f.cavTPeakRel[i] = T(0)
+    elif c.elasticWalls.len > 0:
+      # Slice 38 (Trap 4): unconditional free ring-down / diffuse feedback / external radiation
+      stepCouplerElasticWalls(c, f, subDt, projectCavitation = false)
 
     # 9. Apply accumulated rigid & articulation impulses
     for r in 0 ..< nr:

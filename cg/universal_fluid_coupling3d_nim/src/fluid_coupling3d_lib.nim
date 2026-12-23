@@ -2210,3 +2210,15 @@ func ddaFcAcousticPathMultiSegment*[T: SomeFloat](
         res.zProbe[b] = legRes.zProbe[b]
   for b in 0 ..< nb:
     res.ampTrans[b] = exp(-min(res.optDepth[b], 700.0))
+
+# Slice 38 (v1.21.0): elastic-wall vibro-acoustic coupling helpers
+func fcPanelRadiatedSelDensity*(rhoF, cF, stepRadiatedEnergy, volume: float64): float64 {.inline.} =
+  ## Converts a panel's radiated energy increment into an equivalent diffuse
+  ## sound-exposure energy density increment: rho*c^2 * E_rad / V.
+  if volume <= 0.0 or stepRadiatedEnergy <= 0.0:
+    return 0.0
+  rhoF * cF * cF * stepRadiatedEnergy / volume
+
+func fcMonopolePanelPressure*(rhoF, volumeAccel, dist, rMin: float64): float64 {.inline.} =
+  ## Baffled (half-space) monopole pressure p = rho * Qddot / (2*pi*r).
+  rhoF * volumeAccel / (2.0 * PI * max(dist, max(rMin, 1e-9)))
