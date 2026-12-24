@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-cosserat-rod3d-nim",
+    "name": "Cosserat Rod3D",
+    "version": "1.2.0",
+    "domain": "universal",
+    "tags": [
+      "cosserat-rod",
+      "xpbd",
+      "so3-lie-group",
+      "elastic-rod",
+      "narrowphase"
+    ]
+  },
+  "description": "Generic T: SomeFloat 3D Lie-theoretic XPBD Cosserat rod solver with exact SO(3) exp/log/right-Jacobian kinematics, Steiner transverse rotary inertia, J^-1-preconditioned implicit gyroscopic Euler, red-black 3x3 block and scalar Gauss-Seidel solvers, plane and self-contact, and zero-allocation segment-segment and segment-box narrowphase.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-24T04:28:21.929189+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

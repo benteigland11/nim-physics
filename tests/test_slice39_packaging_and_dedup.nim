@@ -272,7 +272,7 @@ suite "Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps":
     check run32A.topY > 2.0'f32 and run32A.topY < 3.0'f32
 
 suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
-  test "all 36 cg/ widgets accounted for; 17 active src/ + 1 bench = 18 live-imported, 18 deferred":
+  test "all 37 cg/ widgets accounted for; 18 active src/ + 1 bench = 19 live-imported, 18 deferred":
     let cgDir = RepoRoot / "cg"
     var allWidgets: seq[string] = @[]
     for kind, path in walkDir(cgDir):
@@ -281,7 +281,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         if name.startsWith("universal_") and name.endsWith("_nim"):
           allWidgets.add(name)
     allWidgets.sort()
-    check allWidgets.len == 36
+    check allWidgets.len == 37
 
     # Scan src/ for live cg/universal_*_nim imports
     var srcFiles = walkNimFiles(RepoRoot / "src" / "nim_physics")
@@ -300,11 +300,12 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         benchImported = true
 
     check benchImported
-    check activeSrc.len == 17
+    check activeSrc.len == 18
 
     const ExpectedActiveSrc = [
       "universal_acoustic_probe3d_nim",
       "universal_contact_manifold3d_nim",
+      "universal_cosserat_rod3d_nim",
       "universal_fork_join_pool_nim",
       "universal_fp_state_hash_nim",
       "universal_graph_coloring_nim",
@@ -329,4 +330,4 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
       if w notin activeSrc and w != "universal_bench_stats_nim":
         deferred.add(w)
     check deferred.len == 18
-    echo "Cartograph ledger: 36 total = ", activeSrc.len, " active src/ + 1 bench + ", deferred.len, " deferred shadow widgets"
+    echo "Cartograph ledger: 37 total = ", activeSrc.len, " active src/ + 1 bench + ", deferred.len, " deferred shadow widgets"

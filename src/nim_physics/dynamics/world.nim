@@ -22,6 +22,7 @@ import ./solver_simd
 import ./joints
 import ./spatial
 import ./articulation
+import ../soft/cosserat_rod
 
 type
   WorldRayHit*[T: SomeFloat] = object
@@ -140,6 +141,7 @@ type
     scratch*: WorldScratch[T]
     articulations*: seq[Articulation[T]]
     artGenCounter: uint32
+    cosseratRods*: seq[CosseratRod3D[T]]
     pairFrictionOverride*: proc(ia, ib: int32; muA, muB: T; userPtr: pointer): T {.nimcall, gcsafe.}
     pairFrictionUserPtr*: pointer
 
@@ -234,6 +236,7 @@ proc initWorld*[T: SomeFloat](
     sleepTrackers: newSeqOfCap[SleepTracker[T]](initialBodyCap),
     articulations: @[],
     artGenCounter: 1'u32,
+    cosseratRods: @[],
   )
   result.reserveScratch(initialBodyCap, initialBodyCap * 4, initialBodyCap * 4)
 
@@ -2599,6 +2602,238 @@ proc stepArticulationsSubstep[T: SomeFloat](
       continue
     w.articulations[ai].integrateArticulationPositions(h)
 
+# --- Cosserat Rod Two-Way Rigid Coupling (Lockstep Substep Integration) ---
+
+proc addCosseratRod*[T: SomeFloat](w: var PhysicsWorld[T]; rod: CosseratRod3D[T]): int32 =
+  ## Adds a 3D Lie-theoretic XPBD Cosserat rod to the world and returns its index.
+  let idx = int32(w.cosseratRods.len)
+  w.cosseratRods.add(rod)
+  idx
+
+func matMulDiagMatTWorld[T: SomeFloat](j: Mat3[T]; d: Vec3[T]): Mat3[T] {.inline.} =
+  let c0 = col(j, 0); let c1 = col(j, 1); let c2 = col(j, 2)
+  let jc0 = c0 * d.x; let jc1 = c1 * d.y; let jc2 = c2 * d.z
+  let r00 = jc0.x * c0.x + jc1.x * c1.x + jc2.x * c2.x
+  let r10 = jc0.y * c0.x + jc1.y * c1.x + jc2.y * c2.x
+  let r20 = jc0.z * c0.x + jc1.z * c1.x + jc2.z * c2.x
+  let r11 = jc0.y * c0.y + jc1.y * c1.y + jc2.y * c2.y
+  let r21 = jc0.z * c0.y + jc1.z * c1.y + jc2.z * c2.y
+  let r22 = jc0.z * c0.z + jc1.z * c1.z + jc2.z * c2.z
+  mat3FromColumns(vec3(r00, r10, r20), vec3(r10, r11, r21), vec3(r20, r21, r22))
+
+func addDiagWorld[T: SomeFloat](m: Mat3[T]; d: Vec3[T]): Mat3[T] {.inline.} =
+  let c0 = col(m, 0); let c1 = col(m, 1); let c2 = col(m, 2)
+  mat3FromColumns(
+    vec3(c0.x + d.x, c0.y, c0.z),
+    vec3(c1.x, c1.y + d.y, c1.z),
+    vec3(c2.x, c2.y, c2.z + d.z),
+  )
+
+func liveBodyPoseForRod[T: SomeFloat](
+  w: PhysicsWorld[T]; ib: int
+): tuple[pos: Vec3[T], rot: Quat[T], invIW: Mat3[T]] {.inline.} =
+  let sim = w.arena.sims[ib]
+  if sim.kind != btDynamic:
+    return (sim.pos, sim.rot, zeroMat3[T]())
+  let st = w.arena.states[ib]
+  let pos = sim.pos + st.deltaPos
+  let rot =
+    if lengthSq(st.deltaRotVec) > T(0):
+      normalize(quatFromRotationVector(st.deltaRotVec) * sim.rot)
+    else:
+      sim.rot
+  let rMat = toMat3(rot)
+  let invIW = matMulDiagMatTWorld(rMat, sim.invInertiaBody)
+  (pos, rot, invIW)
+
+proc applyBodyPosCorrectionForRod[T: SomeFloat](
+  w: var PhysicsWorld[T]; ib: int; dp, dThetaWorld: Vec3[T]; invH: T
+) {.inline.} =
+  if w.arena.sims[ib].kind != btDynamic: return
+  if w.arena.isSleeping(ib):
+    w.wakeIslandOf(ib)
+  w.arena.states[ib].deltaPos = w.arena.states[ib].deltaPos + dp
+  w.arena.states[ib].linVel = w.arena.states[ib].linVel + dp * invH
+  if lengthSq(dThetaWorld) > T(0):
+    let (_, curRot, _) = liveBodyPoseForRod(w, ib)
+    let newRot = normalize(expMapQuat(dThetaWorld) * curRot)
+    w.arena.states[ib].deltaRotVec = logMapQuat(newRot * conj(w.arena.sims[ib].rot))
+    w.arena.states[ib].angVel = w.arena.states[ib].angVel + dThetaWorld * invH
+
+proc solveRodAttachmentWorld[T: SomeFloat](
+  w: var PhysicsWorld[T]; ri, attIdx: int; h, invH: T
+) =
+  let att = w.cosseratRods[ri].attachments[attIdx]
+  let ib = int(w.arena.denseIndex(att.body))
+  if ib < 0: return
+  let k = int(att.nodeIdx)
+  let (bPos, bRot, invIW) = liveBodyPoseForRod(w, ib)
+  let bInvM = if w.arena.sims[ib].kind == btDynamic: w.arena.sims[ib].invMass else: T(0)
+  let rArm = rotate(bRot, att.localAnchor)
+  let pWorld = bPos + rArm
+  let pNode = fromRodVec3(w.cosseratRods[ri].core.pos[k])
+  let errP = pNode - pWorld
+  if lengthSq(errP) > T(0):
+    let wRod = w.cosseratRods[ri].core.invMass[k]
+    let rx = skew(rArm)
+    let kMat = identity3[T]() * (wRod + bInvM) - rx * invIW * rx
+    let alpha = att.compliance / (h * h)
+    let sMat = addDiagWorld(kMat, vec3(alpha, alpha, alpha))
+    let imp = solveSpd3(sMat, -errP)
+    if wRod > T(0):
+      w.cosseratRods[ri].core.pos[k] = toRodVec3(pNode + imp * wRod)
+    if bInvM > T(0):
+      let dpB = -imp * bInvM
+      let dThB = invIW * cross(rArm, -imp)
+      w.applyBodyPosCorrectionForRod(ib, dpB, dThB, invH)
+  if att.kind == rakWeld:
+    let (_, bRot2, invIW2) = liveBodyPoseForRod(w, ib)
+    let qTarget = normalize(bRot2 * att.localRotOffset)
+    let qRod = fromRodQuat(w.cosseratRods[ri].core.rot[k])
+    let errBody = boxminus(qRod, qTarget)
+    if lengthSq(errBody) > T(0):
+      let rRod = toMat3(qRod)
+      let errW = rRod * errBody
+      let wQ = fromRodVec3(w.cosseratRods[ri].core.invInertia[k])
+      let invIRodW = matMulDiagMatTWorld(rRod, wQ)
+      let alpha = att.compliance / (h * h)
+      let sMat = addDiagWorld(invIRodW + invIW2, vec3(alpha, alpha, alpha))
+      let tauW = solveSpd3(sMat, -errW)
+      let tauRod = transpose(rRod) * tauW
+      if wQ.x > T(0) or wQ.y > T(0) or wQ.z > T(0):
+        w.cosseratRods[ri].core.rot[k] = toRodQuat(boxplus(qRod, vec3(wQ.x * tauRod.x, wQ.y * tauRod.y, wQ.z * tauRod.z)))
+      if bInvM > T(0):
+        w.applyBodyPosCorrectionForRod(ib, zeroVec3[T](), invIW2 * (-tauW), invH)
+
+proc solveRodWorldContacts[T: SomeFloat](
+  w: var PhysicsWorld[T]; ri: int; h, invH: T
+) =
+  let nBodies = w.arena.len
+  let epsDist = when T is float32: T(1e-7) else: T(1e-12)
+  let epsSq = when T is float32: T(1e-12) else: T(1e-20)
+  for ib in 0 ..< nBodies:
+    if w.arena.sims[ib].colliderKind != ckConvex: continue
+    let shape = w.arena.sims[ib].shape
+    let (bPos, bRot, invIW) = liveBodyPoseForRod(w, ib)
+    let bInvM = if w.arena.sims[ib].kind == btDynamic: w.arena.sims[ib].invMass else: T(0)
+    let mu = sqrt(max(T(0), w.cosseratRods[ri].core.friction * w.arena.sims[ib].friction))
+    for e in 0 ..< w.cosseratRods[ri].core.nElems:
+      let a = e
+      let b = if w.cosseratRods[ri].core.closed: (e + 1) mod w.cosseratRods[ri].core.nNodes else: e + 1
+      var skipAtt = false
+      for ai in 0 ..< w.cosseratRods[ri].attachments.len:
+        if not w.cosseratRods[ri].attachments[ai].collideAttached and w.arena.denseIndex(w.cosseratRods[ri].attachments[ai].body) == int32(ib):
+          let ni = int(w.cosseratRods[ri].attachments[ai].nodeIdx)
+          if ni == a or ni == b:
+            skipAtt = true; break
+      if skipAtt: continue
+      let pa = fromRodVec3(w.cosseratRods[ri].core.pos[a])
+      let pb = fromRodVec3(w.cosseratRods[ri].core.pos[b])
+      var sParam = T(0); var nrm = zeroVec3[T](); var pen = T(0); var ptBody = zeroVec3[T]()
+      var hit = false
+      case shape.kind
+      of skSphere:
+        let ab = pb - pa; let abSq = lengthSq(ab)
+        sParam = if abSq > epsSq: clamp(dot(bPos - pa, ab) / abSq, T(0), T(1)) else: T(0)
+        let cSeg = pa + ab * sParam
+        let diff = cSeg - bPos; let dist = length(diff)
+        let minDist = w.cosseratRods[ri].core.radius + shape.radius
+        if dist < minDist and dist > epsDist:
+          nrm = diff / dist
+          pen = minDist - dist
+          ptBody = bPos + nrm * shape.radius
+          hit = true
+      of skBox:
+        let invRot = conj(bRot)
+        let p0L = rotate(invRot, pa - bPos)
+        let p1L = rotate(invRot, pb - bPos)
+        let (sL, segL, boxL) = closestSegmentBoxLocal(p0L, p1L, shape.halfExtents)
+        let diffL = segL - boxL; let dist = length(diffL)
+        if dist < w.cosseratRods[ri].core.radius and dist > epsDist:
+          sParam = sL
+          nrm = rotate(bRot, diffL / dist)
+          pen = w.cosseratRods[ri].core.radius - dist
+          ptBody = bPos + rotate(bRot, boxL)
+          hit = true
+      of skCapsule:
+        let capAxis = rotate(bRot, vec3(T(0), shape.halfHeight, T(0)))
+        let c0 = bPos - capAxis; let c1 = bPos + capAxis
+        let (sSeg, _, pSeg, pCap) = closestSegmentSegment(pa, pb, c0, c1)
+        let diff = pSeg - pCap; let dist = length(diff)
+        let minDist = w.cosseratRods[ri].core.radius + shape.capsuleRadius
+        if dist < minDist and dist > epsDist:
+          sParam = sSeg
+          nrm = diff / dist
+          pen = minDist - dist
+          ptBody = pCap + nrm * shape.capsuleRadius
+          hit = true
+      else:
+        continue
+      if not hit: continue
+      let w0 = T(1) - sParam; let w1 = sParam
+      let rArm = ptBody - bPos
+      let rn = cross(rArm, nrm)
+      let wBody = bInvM + dot(rn, invIW * rn)
+      let wTot = w0 * w0 * w.cosseratRods[ri].core.invMass[a] + w1 * w1 * w.cosseratRods[ri].core.invMass[b] + wBody
+      if wTot <= T(0): continue
+      let lamN = pen / wTot
+      if w.cosseratRods[ri].core.invMass[a] > T(0):
+        w.cosseratRods[ri].core.pos[a] = toRodVec3(fromRodVec3(w.cosseratRods[ri].core.pos[a]) + nrm * (lamN * w0 * w.cosseratRods[ri].core.invMass[a]))
+      if w.cosseratRods[ri].core.invMass[b] > T(0):
+        w.cosseratRods[ri].core.pos[b] = toRodVec3(fromRodVec3(w.cosseratRods[ri].core.pos[b]) + nrm * (lamN * w1 * w.cosseratRods[ri].core.invMass[b]))
+      if bInvM > T(0):
+        w.applyBodyPosCorrectionForRod(ib, -nrm * (lamN * bInvM), invIW * cross(rArm, -nrm * lamN), invH)
+      if mu > T(0):
+        let dpA = fromRodVec3(w.cosseratRods[ri].core.pos[a]) - fromRodVec3(w.cosseratRods[ri].core.prevPos[a])
+        let dpB = fromRodVec3(w.cosseratRods[ri].core.pos[b]) - fromRodVec3(w.cosseratRods[ri].core.prevPos[b])
+        let dpRod = dpA * w0 + dpB * w1
+        let dpBody = (w.arena.states[ib].linVel + cross(w.arena.states[ib].angVel, rArm)) * h
+        let dRel = dpRod - dpBody
+        let dT = dRel - nrm * dot(dRel, nrm)
+        let dTLen = length(dT)
+        if dTLen > epsDist:
+          let tDir = dT / dTLen
+          let rt = cross(rArm, tDir)
+          let wBodyT = bInvM + dot(rt, invIW * rt)
+          let wTotT = w0 * w0 * w.cosseratRods[ri].core.invMass[a] + w1 * w1 * w.cosseratRods[ri].core.invMass[b] + wBodyT
+          if wTotT > T(0):
+            let lamT = min(dTLen / wTotT, mu * lamN)
+            if w.cosseratRods[ri].core.invMass[a] > T(0):
+              w.cosseratRods[ri].core.pos[a] = toRodVec3(fromRodVec3(w.cosseratRods[ri].core.pos[a]) - tDir * (lamT * w0 * w.cosseratRods[ri].core.invMass[a]))
+            if w.cosseratRods[ri].core.invMass[b] > T(0):
+              w.cosseratRods[ri].core.pos[b] = toRodVec3(fromRodVec3(w.cosseratRods[ri].core.pos[b]) - tDir * (lamT * w1 * w.cosseratRods[ri].core.invMass[b]))
+            if bInvM > T(0):
+              w.applyBodyPosCorrectionForRod(ib, tDir * (lamT * bInvM), invIW * cross(rArm, tDir * lamT), invH)
+
+proc stepCosseratRodsSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
+  ## Advances all Cosserat rods by one substep h in lockstep with PhysicsWorld[T].
+  let nRods = w.cosseratRods.len
+  if nRods == 0: return
+  let invH = T(1) / h
+  let invH2 = invH * invH
+  let gRod = toRodVec3(w.cfg.gravity)
+  for ri in 0 ..< nRods:
+    predictRodNodes(w.cosseratRods[ri].core, h, gRod)
+    for e in 0 ..< w.cosseratRods[ri].core.nElems:
+      w.cosseratRods[ri].core.lambdaV[e] = zeroRodVec3[T]()
+      w.cosseratRods[ri].core.lambdaU[e] = zeroRodVec3[T]()
+    let iters = w.cosseratRods[ri].core.iterations
+    for _ in 0 ..< iters:
+      var e = 0
+      while e < w.cosseratRods[ri].core.nElems:
+        solveRodElement(w.cosseratRods[ri].core, e, invH2)
+        e += 2
+      e = 1
+      while e < w.cosseratRods[ri].core.nElems:
+        solveRodElement(w.cosseratRods[ri].core, e, invH2)
+        e += 2
+      solveRodPlanes(w.cosseratRods[ri].core)
+      solveRodSelfContacts(w.cosseratRods[ri].core)
+      for ai in 0 ..< w.cosseratRods[ri].attachments.len:
+        solveRodAttachmentWorld(w, ri, ai, h, invH)
+      solveRodWorldContacts(w, ri, h, invH)
+    updateRodVelocities(w.cosseratRods[ri].core, invH)
+
 proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   ## Advances the rigid-body world by dt seconds using TGS_Soft (zero steady-state allocs).
   if dt <= T(0):
@@ -2719,6 +2954,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
       accumulateJointSubstepImpulses(w.arena, w.joints)
       if w.articulations.len > 0:
         w.stepArticulationsSubstep(h, velIters)
+      if w.cosseratRods.len > 0:
+        w.stepCosseratRodsSubstep(h)
 
     applyRestitution(w.arena, w.scratch.contacts)
   of soColoredScalar:
@@ -2744,6 +2981,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
       accumulateJointSubstepImpulses(w.arena, w.joints)
       if w.articulations.len > 0:
         w.stepArticulationsSubstep(h, velIters)
+      if w.cosseratRods.len > 0:
+        w.stepCosseratRodsSubstep(h)
 
     runColorPhaseScalarSerial(w, soft, h, cpRestitution)
   of soColoredSimd:
@@ -2771,6 +3010,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         accumulateJointSubstepImpulses(w.arena, w.joints)
         if w.articulations.len > 0:
           w.stepArticulationsSubstep(h, velIters)
+        if w.cosseratRods.len > 0:
+          w.stepCosseratRodsSubstep(h)
 
       runColorPhaseSimdSerial(w, soft, h, cpRestitution)
       unpackColorBucketsWide4(w.scratch.contacts, w.scratch.simdScratch)
@@ -2797,6 +3038,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         accumulateJointSubstepImpulses(w.arena, w.joints)
         if w.articulations.len > 0:
           w.stepArticulationsSubstep(h, velIters)
+        if w.cosseratRods.len > 0:
+          w.stepCosseratRodsSubstep(h)
 
       runColorPhaseScalarSerial(w, soft, h, cpRestitution)
 
@@ -3309,7 +3552,7 @@ proc stepParallel*[T: SomeFloat](
         w.lastIslands.members[isl].len
       )
 
-  if w.articulations.len == 0 and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
+  if w.articulations.len == 0 and w.cosseratRods.len == 0 and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
     sortActiveIslandsLpt(w.scratch.activeIslands, w.scratch.islandWork)
     var iCtx = IslandTaskCtx[T](
       world: wPtr,
@@ -3339,6 +3582,8 @@ proc stepParallel*[T: SomeFloat](
         accumulateJointSubstepImpulses(w.arena, w.joints)
         if w.articulations.len > 0:
           w.stepArticulationsSubstep(h, velIters)
+        if w.cosseratRods.len > 0:
+          w.stepCosseratRodsSubstep(h)
       applyRestitution(w.arena, w.scratch.contacts)
     of soColoredScalar, soColoredSimd:
       let useWide4 = (w.cfg.solveOrder == soColoredSimd) and useWide4Kernel(T)
@@ -3360,6 +3605,8 @@ proc stepParallel*[T: SomeFloat](
           pool.parallelTeam(substepTeamWorker[T], addr sCtx)
           if w.articulations.len > 0:
             w.stepArticulationsSubstep(h, velIters)
+          if w.cosseratRods.len > 0:
+            w.stepCosseratRodsSubstep(h)
         runColorPhaseParallel(w, soft, h, cpRestitution, pool, pCfg)
       else:
         for s in 0 ..< substeps:
@@ -3388,6 +3635,8 @@ proc stepParallel*[T: SomeFloat](
           accumulateJointSubstepImpulses(w.arena, w.joints)
           if w.articulations.len > 0:
             w.stepArticulationsSubstep(h, velIters)
+          if w.cosseratRods.len > 0:
+            w.stepCosseratRodsSubstep(h)
         if useWide4:
           runColorPhaseSimdSerial(w, soft, h, cpRestitution)
         else:
@@ -3411,4 +3660,8 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     h.updateUint64(uint64(w.articulations.len))
     for i in 0 ..< w.articulations.len:
       hashArticulation(h, w.articulations[i])
+  if w.cosseratRods.len > 0:
+    h.updateUint64(uint64(w.cosseratRods.len))
+    for i in 0 ..< w.cosseratRods.len:
+      hashCosseratRod(h, w.cosseratRods[i])
   h.finish()
