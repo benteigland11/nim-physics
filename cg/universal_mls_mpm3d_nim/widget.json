@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-mls-mpm3d-nim",
+    "name": "MLS-MPM 3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "mls-mpm",
+      "elastoplasticity",
+      "svd",
+      "continuum-mechanics",
+      "granular"
+    ]
+  },
+  "description": "Generic T: SomeFloat 3D Moving Least Squares Material Point Method (MLS-MPM) continuum solver with zero-allocation exact signed 3x3 SVD, 1-SVD-per-step post-G2P yield projection, four constitutive models (fixed-corotated Elastic, Stomakhin Snow, Drucker-Prager Sand, Von Mises Metal), timestamped active-node dense grid, and CFL substep estimation.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-24T10:46:41.086975+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

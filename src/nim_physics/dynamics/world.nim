@@ -23,6 +23,7 @@ import ./joints
 import ./spatial
 import ./articulation
 import ../soft/cosserat_rod
+import ../soft/mls_mpm
 import cg/universal_pair_events_nim/src/pair_events_lib
 
 type
@@ -192,6 +193,7 @@ type
     articulations*: seq[Articulation[T]]
     artGenCounter: uint32
     cosseratRods*: seq[CosseratRod3D[T]]
+    mpmSystems*: seq[MlsMpmSystem[T]]
     pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
     lastContactEvents*: ContactEventBuffers[T]
     lastActiveContacts*: seq[ContactEvent[T]]
@@ -302,6 +304,7 @@ proc initWorld*[T: SomeFloat](
     articulations: @[],
     artGenCounter: 1'u32,
     cosseratRods: @[],
+    mpmSystems: @[],
     pairEventTracker: initPairEventTracker[ContactPairPayload[T]](initialBodyCap * 4),
   )
   result.reserveScratch(initialBodyCap, initialBodyCap * 4, initialBodyCap * 4)
@@ -3624,6 +3627,145 @@ proc stepCosseratRodsSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       solveRodWorldContacts(w, ri, h, invH)
     updateRodVelocities(w.cosseratRods[ri].core, invH)
 
+# --- MLS-MPM 3D Two-Way Rigid Coupling (Lockstep Substep Integration) ---
+
+proc addMlsMpmSystem*[T: SomeFloat](w: var PhysicsWorld[T]; sys: sink MlsMpmSystem[T]): int32 =
+  ## Adds a 3D MLS-MPM elastoplastic continuum system to the world and returns its index.
+  let idx = int32(w.mpmSystems.len)
+  w.mpmSystems.add(sys)
+  idx
+
+proc stepMlsMpmSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
+  ## Advances all MLS-MPM systems by one substep h with automatic CFL sub-substepping
+  ## and symmetric two-way Gauss-Seidel rigid-body coupling (zero steady-state allocs).
+  let nSys = w.mpmSystems.len
+  if nSys == 0: return
+  let nBodies = w.arena.len
+  let epsN = when T is float32: T(1e-7) else: T(1e-14)
+
+  for si in 0 ..< nSys:
+    if w.mpmSystems[si].core.particles.len == 0:
+      continue
+
+    # Snapshot live substep rigid poses once (zero-alloc after capacity warm-up)
+    if w.mpmSystems[si].snapPos.len < nBodies:
+      w.mpmSystems[si].snapPos.setLen(nBodies)
+      w.mpmSystems[si].snapRot.setLen(nBodies)
+      w.mpmSystems[si].snapInvIW.setLen(nBodies)
+      w.mpmSystems[si].snapWoke.setLen(nBodies)
+    for ib in 0 ..< nBodies:
+      let (bp, br, biw) = liveBodyPoseForRod(w, ib)
+      w.mpmSystems[si].snapPos[ib] = bp
+      w.mpmSystems[si].snapRot[ib] = br
+      w.mpmSystems[si].snapInvIW[ib] = biw
+      w.mpmSystems[si].snapWoke[ib] = 0'u8
+
+    let nSub = computeCflSubsteps(w.mpmSystems[si].core, h)
+    let dtSub = h / T(nSub)
+    let cfg = w.mpmSystems[si].core.cfg
+    let gridH = cfg.h
+    let nx = int(cfg.nx); let ny = int(cfg.ny)
+    let sweeps = max(1, int(cfg.couplingSweeps))
+
+    for _ in 0 ..< nSub:
+      # Phase 1: Fused P2G + Grid Gravity
+      p2gAndGridGravity(w.mpmSystems[si].core, dtSub)
+
+      # Phase 2: Two-way Rigid-Body <-> MPM Coupling (Gauss-Seidel sweeps)
+      for _ in 0 ..< sweeps:
+        let nAct = w.mpmSystems[si].core.activeNodes.len
+        for ai in 0 ..< nAct:
+          let idx = int(w.mpmSystems[si].core.activeNodes[ai])
+          let mNode = w.mpmSystems[si].core.gridM[idx]
+          if mNode <= T(0): continue
+          let ix = idx mod nx
+          let tmp = idx div nx
+          let iy = tmp mod ny
+          let iz = tmp div ny
+          let xNode = vec3(
+            cfg.origin.x + T(ix) * gridH,
+            cfg.origin.y + T(iy) * gridH,
+            cfg.origin.z + T(iz) * gridH,
+          )
+          var vNode = fromMpmVec3(w.mpmSystems[si].core.gridV[idx])
+
+          for ib in 0 ..< nBodies:
+            let sim = w.arena.sims[ib]
+            if sim.isSensor: continue
+            if (sim.collisionLayer and cfg.collisionMask) == 0'u32: continue
+            let ck = sim.colliderKind
+            if ck == ckTriMesh: continue
+
+            var phi = T(1e9)
+            var nrm = vec3(T(0), T(1), T(0))
+            if ck == ckConvex:
+              let res = convexShapeSdfWorld(sim.shape, w.mpmSystems[si].snapPos[ib], w.mpmSystems[si].snapRot[ib], xNode)
+              phi = res.phi; nrm = res.normal
+            elif ck == ckCompound:
+              let cIdx = int(sim.staticColliderIdx)
+              if cIdx >= 0 and cIdx < w.compounds.len:
+                let bp = w.mpmSystems[si].snapPos[ib]
+                let br = w.mpmSystems[si].snapRot[ib]
+                for ci in 0 ..< w.compounds[cIdx].children.len:
+                  let ch = w.compounds[cIdx].children[ci]
+                  let cPos = bp + rotate(br, ch.localXf.translation)
+                  let cRot = normalize(br * ch.localXf.rotation)
+                  let res = convexShapeSdfWorld(ch.shape, cPos, cRot, xNode)
+                  if res.phi < phi:
+                    phi = res.phi; nrm = res.normal
+            elif ck == ckHeightField:
+              let hIdx = int(sim.staticColliderIdx)
+              if hIdx >= 0 and hIdx < w.heightFields.len:
+                let res = heightFieldSdfWorld(w.heightFields[hIdx], w.mpmSystems[si].snapPos[ib], w.mpmSystems[si].snapRot[ib], xNode)
+                if res.hit:
+                  phi = res.phi; nrm = res.normal
+
+            if phi <= T(0):
+              let isDyn = sim.kind == btDynamic
+              let isKin = sim.kind == btKinematic
+              let bPos = w.mpmSystems[si].snapPos[ib]
+              let bVel = if isDyn or isKin: w.arena.states[ib].linVel else: zeroVec3[T]()
+              let bAng = if isDyn or isKin: w.arena.states[ib].angVel else: zeroVec3[T]()
+              let r = xNode - bPos
+              let vSurf = bVel + cross(bAng, r)
+              let vRel = vNode - vSurf
+              let vn = dot(vRel, nrm)
+              if vn < T(0):
+                let invM = if isDyn: sim.invMass else: T(0)
+                let invIW = w.mpmSystems[si].snapInvIW[ib]
+                let rXn = cross(r, nrm)
+                let angDenN = if isDyn: dot(nrm, cross(invIW * rXn, r)) else: T(0)
+                let wn = T(1) / mNode + invM + angDenN
+                let jn = -(T(1) + sim.restitution) * vn / wn
+                var J = nrm * jn
+                let vt = vRel - nrm * vn
+                let vtNorm = length(vt)
+                if vtNorm > epsN and sim.friction > T(0):
+                  let tDir = vt * (T(1) / vtNorm)
+                  let rXt = cross(r, tDir)
+                  let angDenT = if isDyn: dot(tDir, cross(invIW * rXt, r)) else: T(0)
+                  let wt = T(1) / mNode + invM + angDenT
+                  let jt = min(vtNorm / wt, sim.friction * jn)
+                  J = J - tDir * jt
+                vNode = vNode + J * (T(1) / mNode)
+                if isDyn:
+                  if w.arena.isSleeping(ib):
+                    w.mpmSystems[si].snapWoke[ib] = 1'u8
+                  w.arena.states[ib].linVel = w.arena.states[ib].linVel - J * invM
+                  w.arena.states[ib].angVel = w.arena.states[ib].angVel - invIW * cross(r, J)
+          w.mpmSystems[si].core.gridV[idx] = toMpmVec3(vNode)
+
+      # Phase 3: Domain Boundaries
+      applyDomainBoundaries(w.mpmSystems[si].core)
+
+      # Phase 4: APIC G2P + 1-SVD/step Post-G2P Projection & Tau Cache
+      g2pAndUpdateStress(w.mpmSystems[si].core, dtSub)
+
+    # Deferred wake of sleeping dynamic rigid bodies that received MPM impulse
+    for ib in 0 ..< nBodies:
+      if w.mpmSystems[si].snapWoke[ib] != 0'u8:
+        w.wakeIslandOf(ib)
+
 proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   ## Advances the rigid-body world by dt seconds using TGS_Soft (zero steady-state allocs).
   if dt <= T(0):
@@ -3751,6 +3893,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         w.stepArticulationsSubstep(h, velIters)
       if w.cosseratRods.len > 0:
         w.stepCosseratRodsSubstep(h)
+      if w.mpmSystems.len > 0:
+        w.stepMlsMpmSubstep(h)
 
     applyRestitution(w.arena, w.scratch.contacts)
   of soColoredScalar:
@@ -3778,6 +3922,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         w.stepArticulationsSubstep(h, velIters)
       if w.cosseratRods.len > 0:
         w.stepCosseratRodsSubstep(h)
+      if w.mpmSystems.len > 0:
+        w.stepMlsMpmSubstep(h)
 
     runColorPhaseScalarSerial(w, soft, h, cpRestitution)
   of soColoredSimd:
@@ -3807,6 +3953,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           w.stepArticulationsSubstep(h, velIters)
         if w.cosseratRods.len > 0:
           w.stepCosseratRodsSubstep(h)
+        if w.mpmSystems.len > 0:
+          w.stepMlsMpmSubstep(h)
 
       runColorPhaseSimdSerial(w, soft, h, cpRestitution)
       unpackColorBucketsWide4(w.scratch.contacts, w.scratch.simdScratch)
@@ -3835,6 +3983,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           w.stepArticulationsSubstep(h, velIters)
         if w.cosseratRods.len > 0:
           w.stepCosseratRodsSubstep(h)
+        if w.mpmSystems.len > 0:
+          w.stepMlsMpmSubstep(h)
 
       runColorPhaseScalarSerial(w, soft, h, cpRestitution)
 
@@ -4360,7 +4510,7 @@ proc stepParallel*[T: SomeFloat](
         w.lastIslands.members[isl].len
       )
 
-  if w.articulations.len == 0 and w.cosseratRods.len == 0 and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
+  if w.articulations.len == 0 and w.cosseratRods.len == 0 and w.mpmSystems.len == 0 and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
     sortActiveIslandsLpt(w.scratch.activeIslands, w.scratch.islandWork)
     var iCtx = IslandTaskCtx[T](
       world: wPtr,
@@ -4392,6 +4542,8 @@ proc stepParallel*[T: SomeFloat](
           w.stepArticulationsSubstep(h, velIters)
         if w.cosseratRods.len > 0:
           w.stepCosseratRodsSubstep(h)
+        if w.mpmSystems.len > 0:
+          w.stepMlsMpmSubstep(h)
       applyRestitution(w.arena, w.scratch.contacts)
     of soColoredScalar, soColoredSimd:
       let useWide4 = (w.cfg.solveOrder == soColoredSimd) and useWide4Kernel(T)
@@ -4415,6 +4567,8 @@ proc stepParallel*[T: SomeFloat](
             w.stepArticulationsSubstep(h, velIters)
           if w.cosseratRods.len > 0:
             w.stepCosseratRodsSubstep(h)
+          if w.mpmSystems.len > 0:
+            w.stepMlsMpmSubstep(h)
         runColorPhaseParallel(w, soft, h, cpRestitution, pool, pCfg)
       else:
         for s in 0 ..< substeps:
@@ -4445,6 +4599,8 @@ proc stepParallel*[T: SomeFloat](
             w.stepArticulationsSubstep(h, velIters)
           if w.cosseratRods.len > 0:
             w.stepCosseratRodsSubstep(h)
+          if w.mpmSystems.len > 0:
+            w.stepMlsMpmSubstep(h)
         if useWide4:
           runColorPhaseSimdSerial(w, soft, h, cpRestitution)
         else:
@@ -4472,4 +4628,8 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     h.updateUint64(uint64(w.cosseratRods.len))
     for i in 0 ..< w.cosseratRods.len:
       hashCosseratRod(h, w.cosseratRods[i])
+  if w.mpmSystems.len > 0:
+    h.updateUint64(uint64(w.mpmSystems.len))
+    for i in 0 ..< w.mpmSystems.len:
+      hashMpmSystem(h, w.mpmSystems[i])
   h.finish()

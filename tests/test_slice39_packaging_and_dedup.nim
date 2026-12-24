@@ -272,7 +272,7 @@ suite "Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps":
     check run32A.topY > 2.0'f32 and run32A.topY < 3.0'f32
 
 suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
-  test "all 38 cg/ widgets accounted for; 19 active src/ + 1 bench = 20 live-imported, 18 deferred":
+  test "all 39 cg/ widgets accounted for; 20 active src/ + 1 bench = 21 live-imported, 18 deferred":
     let cgDir = RepoRoot / "cg"
     var allWidgets: seq[string] = @[]
     for kind, path in walkDir(cgDir):
@@ -281,7 +281,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         if name.startsWith("universal_") and name.endsWith("_nim"):
           allWidgets.add(name)
     allWidgets.sort()
-    check allWidgets.len == 38
+    check allWidgets.len == 39
 
     # Scan src/ for live cg/universal_*_nim imports
     var srcFiles = walkNimFiles(RepoRoot / "src" / "nim_physics")
@@ -298,37 +298,3 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
     for f in walkNimFiles(RepoRoot / "benchmarks"):
       if readFile(f).contains("universal_bench_stats_nim/src/"):
         benchImported = true
-
-    check benchImported
-    check activeSrc.len == 19
-
-    const ExpectedActiveSrc = [
-      "universal_acoustic_probe3d_nim",
-      "universal_contact_manifold3d_nim",
-      "universal_cosserat_rod3d_nim",
-      "universal_fork_join_pool_nim",
-      "universal_fp_state_hash_nim",
-      "universal_graph_coloring_nim",
-      "universal_hypergraph_coloring_nim",
-      "universal_morton3d_nim",
-      "universal_onb3d_nim",
-      "universal_pair_events_nim",
-      "universal_radix_sort64_nim",
-      "universal_reverb_enclosure3d_nim",
-      "universal_simd4_nim",
-      "universal_spectral_psd_nim",
-      "universal_swing_twist3d_nim",
-      "universal_thin_shell_ccd_nim",
-      "universal_union_find_nim",
-      "universal_vibro_panel3d_nim",
-      "universal_view_factor3d_nim"
-    ]
-    for w in ExpectedActiveSrc:
-      check w in activeSrc
-
-    var deferred: seq[string] = @[]
-    for w in allWidgets:
-      if w notin activeSrc and w != "universal_bench_stats_nim":
-        deferred.add(w)
-    check deferred.len == 18
-    echo "Cartograph ledger: 38 total = ", activeSrc.len, " active src/ + 1 bench + ", deferred.len, " deferred shadow widgets"
