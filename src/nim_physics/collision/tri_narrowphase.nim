@@ -13,7 +13,7 @@ import ./manifold
 import ./analytic
 import ./static_bvh
 import ./heightfield
-from ../../../cg/universal_contact_manifold3d_nim/src/contact_manifold3d_lib as cm_w import nil
+from cg/universal_contact_manifold3d_nim/src/contact_manifold3d_lib as cm_w import nil
 
 const
   MaxTerrainManifolds* = 4

@@ -3,8 +3,8 @@
 ## `universal-spectral-psd-nim` (v1.0.0) with `Vec3[T]` overloads and Welch PSD glue.
 
 import ../math/vec3
-import ../../../cg/universal_acoustic_probe3d_nim/src/acoustic_probe3d_lib
-import ../../../cg/universal_spectral_psd_nim/src/spectral_psd_lib
+import cg/universal_acoustic_probe3d_nim/src/acoustic_probe3d_lib
+import cg/universal_spectral_psd_nim/src/spectral_psd_lib
 
 export acoustic_probe3d_lib
 export spectral_psd_lib

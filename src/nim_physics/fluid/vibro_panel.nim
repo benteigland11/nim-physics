@@ -3,6 +3,6 @@
 ## energy-conserving Newmark trapezoidal & exact ZOH exponential modal integrators)
 ## Re-exported from Cartograph widget `universal-vibro-panel3d-nim` (v1.0.0).
 
-import ../../../cg/universal_vibro_panel3d_nim/src/vibro_panel3d_lib
+import cg/universal_vibro_panel3d_nim/src/vibro_panel3d_lib
 
 export vibro_panel3d_lib

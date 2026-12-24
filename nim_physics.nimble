@@ -5,6 +5,8 @@ author        = "Ben Teigland (via Grok Bot)"
 description   = "Autonomous general-purpose 3D physics engine in Nim"
 license       = "MIT"
 srcDir        = "src"
+installDirs   = @["nim_physics", "cg"]
+installFiles  = @["nim_physics.nim"]
 
 # Dependencies
 
@@ -37,3 +39,137 @@ task bench, "Run reproducible benchmark suite (-d:release --mm:arc, no nimAllocS
 task bench_allocs, "Run steady-state allocation audit (-d:release -d:nimAllocStats --mm:arc)":
   mkDir("build/benchmarks")
   exec "nim c -r -d:release -d:nimAllocStats --mm:arc --hints:off --path:src -o:build/benchmarks/bench_suite_allocs benchmarks/bench_suite.nim --alloc-audit --warmup=10 --frames=20 --validate-hashes"
+
+task verify_pkg, "Verify clean nimble install (local, git-URL, develop) + external consumer step()":
+  proc qs(s: string): string = "'" & s.replace("'", "'\"'\"'") & "'"
+  let repoDir = thisDir()
+  let (gitBefore, gitBeforeCode) = gorgeEx("git -C " & qs(repoDir) & " status --porcelain")
+  if gitBeforeCode != 0:
+    echo "verify_pkg: git status failed"
+    quit(1)
+
+  let (tmpBaseRaw, mkTmpCode) = gorgeEx("mktemp -d /tmp/nim_physics_verify_pkg.XXXXXX")
+  if mkTmpCode != 0:
+    echo "verify_pkg: mktemp failed"
+    quit(1)
+  let tmpBase = tmpBaseRaw.strip()
+
+  let consumerNimble = """
+version       = "0.1.0"
+author        = "verify_pkg"
+description   = "External consumer verification package for nim_physics"
+license       = "MIT"
+srcDir        = "src"
+bin           = @["consumer"]
+requires "nim >= 2.0.0"
+requires "nim_physics"
+"""
+
+  let consumerSrc = """
+import nim_physics
+
+var w = initWorld[float64]()
+let floorShape = boxShape(vec3(20.0, 0.5, 20.0))
+discard w.createBody(defaultBodyDef[float64](
+  floorShape, btStatic,
+  pos = vec3(0.0, -0.5, 0.0), rot = identityQuat[float64](), mass = 0.0
+))
+let boxShapeObj = boxShape(vec3(0.5, 0.5, 0.5))
+let boxHandle = w.createBody(defaultBodyDef[float64](
+  boxShapeObj, btDynamic,
+  pos = vec3(0.0, 2.0, 0.0), rot = identityQuat[float64](), mass = 1.0
+))
+
+for _ in 0 ..< 60:
+  w.step(1.0 / 60.0)
+
+let dIdx = int(w.arena.denseIndex(boxHandle))
+let y = w.arena.sims[dIdx].pos.y
+doAssert y > 0.35 and y < 0.75, "Unexpected resting box y: " & $y
+
+let m = encodeMorton3D(1'u32, 2'u32, 3'u32)
+doAssert m == 53'u32, "Unexpected morton code: " & $m
+
+var h1 = initStateHasher()
+h1.update(-0.0'f64)
+h1.update(w.arena.sims[dIdx].pos)
+var h2 = initStateHasher()
+h2.update(0.0'f64)
+h2.update(w.arena.sims[dIdx].pos)
+doAssert h1.finish() == h2.finish(), "StateHasher -0.0 normalization failed"
+
+let isl = buildIslands(4, @[(0'i32, 1'i32), (2'i32, 3'i32)])
+doAssert isl.islandCount == 2, "Unexpected islandCount: " & $isl.islandCount
+
+let col = colorConstraints(4, @[(0'i32, 1'i32), (1'i32, 2'i32), (2'i32, -1'i32)])
+doAssert col.overflowCount == 0, "Unexpected overflowCount: " & $col.overflowCount
+doAssert col.colorOf[0] != col.colorOf[1], "Adjacent edges received same color"
+
+echo "VERIFY_PKG_CONSUMER_OK y=" & $y & " morton=" & $m & " hash=" & $h1.finish() & " islands=" & $isl.islandCount
+"""
+
+  proc runConsumer(modeName, nimbleDir, consumerDir: string) =
+    mkDir(consumerDir & "/src")
+    writeFile(consumerDir & "/consumer.nimble", consumerNimble)
+    writeFile(consumerDir & "/src/consumer.nim", consumerSrc)
+    let cmd = "NIMBLE_DIR=" & qs(nimbleDir) & " nimble build -y"
+    withDir(consumerDir):
+      exec cmd
+      let (outStr, rc) = gorgeEx(qs(consumerDir & "/consumer"))
+      if rc != 0 or not outStr.contains("VERIFY_PKG_CONSUMER_OK"):
+        echo "verify_pkg [" & modeName & "] consumer failed: " & outStr
+        quit(1)
+      echo "=== [" & modeName & "] " & outStr.strip() & " ==="
+
+  try:
+    # Mode (a): Local nimble install -y
+    echo "=== verify_pkg (a): Local nimble install -y ==="
+    let nimbleA = tmpBase & "/nimble_local"
+    let consumerA = tmpBase & "/consumer_local"
+    mkDir(nimbleA)
+    withDir(repoDir):
+      exec "NIMBLE_DIR=" & qs(nimbleA) & " nimble install -y"
+    runConsumer("local", nimbleA, consumerA)
+
+    # Mode (b): Git-URL nimble install -y file://<repo>
+    echo "=== verify_pkg (b): Git-URL nimble install -y ==="
+    let nimbleB = tmpBase & "/nimble_git"
+    let consumerB = tmpBase & "/consumer_git"
+    mkDir(nimbleB)
+    var gitSource = repoDir
+    if gitBefore.strip().len > 0:
+      echo "=== verify_pkg (b): working tree has uncommitted changes; snapshotting to temp git repo ==="
+      let snapDir = tmpBase & "/git_snap"
+      mkDir(snapDir)
+      exec "cp -a " & qs(repoDir & "/nim_physics.nimble") & " " &
+           qs(repoDir & "/config.nims") & " " &
+           qs(repoDir & "/src") & " " &
+           qs(repoDir & "/cg") & " " & qs(snapDir)
+      withDir(snapDir):
+        exec "git init -q && git config user.email verify@local && git config user.name verify && git add -A && git commit -q -m snapshot"
+      gitSource = snapDir
+    withDir(tmpBase):
+      exec "NIMBLE_DIR=" & qs(nimbleB) & " nimble install -y " & qs("file://" & gitSource)
+    runConsumer("git-url", nimbleB, consumerB)
+
+    # Mode (c): Editable nimble develop -a:<repo> -y
+    echo "=== verify_pkg (c): nimble develop -a:<repo> -y ==="
+    let nimbleC = tmpBase & "/nimble_dev"
+    let consumerC = tmpBase & "/consumer_dev"
+    mkDir(nimbleC)
+    mkDir(consumerC & "/src")
+    writeFile(consumerC & "/consumer.nimble", consumerNimble)
+    writeFile(consumerC & "/src/consumer.nim", consumerSrc)
+    withDir(consumerC):
+      exec "NIMBLE_DIR=" & qs(nimbleC) & " nimble develop -a:" & qs(repoDir) & " -y"
+    runConsumer("develop", nimbleC, consumerC)
+
+    let (gitAfter, gitAfterCode) = gorgeEx("git -C " & qs(repoDir) & " status --porcelain")
+    if gitAfterCode != 0 or gitAfter != gitBefore:
+      echo "verify_pkg: git status changed during packaging verification!"
+      echo "Before:\n" & gitBefore
+      echo "After:\n" & gitAfter
+      quit(1)
+    echo "=== verify_pkg: ALL 3 MODES PASSED (git status unchanged) ==="
+  finally:
+    rmDir(tmpBase)

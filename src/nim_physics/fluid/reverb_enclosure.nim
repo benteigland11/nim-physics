@@ -5,8 +5,8 @@
 
 import std/math
 import ../math/vec3
-import ../../../cg/universal_reverb_enclosure3d_nim/src/reverb_enclosure3d_lib
-import ../../../cg/universal_view_factor3d_nim/src/view_factor3d_lib
+import cg/universal_reverb_enclosure3d_nim/src/reverb_enclosure3d_lib
+import cg/universal_view_factor3d_nim/src/view_factor3d_lib
 
 export reverb_enclosure3d_lib
 

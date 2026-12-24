@@ -8,7 +8,7 @@
 
 import std/algorithm
 import ../math/[vec3, aabb]
-import ../../../cg/universal_radix_sort64_nim/src/radix_sort64_lib
+import cg/universal_radix_sort64_nim/src/radix_sort64_lib
 
 const
   NullNode* = -1'i32

@@ -17,7 +17,7 @@ import ../math/[vec3, quat, transform, aabb]
 import ../collision/[broadphase, queries]
 import ../parallel/pool
 import ./rheology
-import ../../../cg/universal_onb3d_nim/src/onb3d_lib
+import cg/universal_onb3d_nim/src/onb3d_lib
 
 type
   QmcSamplerKind* = enum

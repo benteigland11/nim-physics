@@ -17,7 +17,7 @@ import ../math/[scalar, vec3, mat3, quat, transform]
 import ../determinism
 import ../collision/shapes
 import ./spatial
-import ../../../cg/universal_swing_twist3d_nim/src/swing_twist3d_lib
+import cg/universal_swing_twist3d_nim/src/swing_twist3d_lib
 
 type
   ArtJointKind* = enum

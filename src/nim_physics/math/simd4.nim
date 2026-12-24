@@ -12,7 +12,7 @@
 import std/math
 import ./vec3
 import ./mat3
-from ../../../cg/universal_simd4_nim/src/simd4_lib as portable_simd4 import nil
+from cg/universal_simd4_nim/src/simd4_lib as portable_simd4 import nil
 
 when defined(amd64) and (defined(gcc) or defined(clang)) and not defined(simd4Scalar):
   const useSse2F32* = true

@@ -4,7 +4,7 @@
 ## bridging `nim_physics/math/vec3.Vec3[T]`.
 
 import ../math/vec3
-from ../../../cg/universal_thin_shell_ccd_nim/src/thin_shell_ccd_lib as ccd_w import nil
+from cg/universal_thin_shell_ccd_nim/src/thin_shell_ccd_lib as ccd_w import nil
 
 type
   ClosestTriResult*[T: SomeFloat] = object

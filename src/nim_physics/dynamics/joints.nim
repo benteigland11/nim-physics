@@ -22,7 +22,7 @@ import ../math/[scalar, vec3, mat3, quat, inertia]
 import ./arena
 import ./contact_cache
 import ./solver
-from ../../../cg/universal_swing_twist3d_nim/src/swing_twist3d_lib as st_w import nil
+from cg/universal_swing_twist3d_nim/src/swing_twist3d_lib as st_w import nil
 
 type
   JointKind* = enum

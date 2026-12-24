@@ -14,7 +14,7 @@ import ./static_bvh
 import ./heightfield
 import ./tri_narrowphase
 import ./compound
-from ../../../cg/universal_contact_manifold3d_nim/src/contact_manifold3d_lib import nil
+from cg/universal_contact_manifold3d_nim/src/contact_manifold3d_lib import nil
 
 const
   MaxPairManifolds* = MaxTerrainManifolds  ## 4
