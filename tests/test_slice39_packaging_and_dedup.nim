@@ -272,7 +272,7 @@ suite "Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps":
     check run32A.topY > 2.0'f32 and run32A.topY < 3.0'f32
 
 suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
-  test "all 39 cg/ widgets accounted for; 20 active src/ + 1 bench = 21 live-imported, 18 deferred":
+  test "all 40 cg/ widgets accounted for; 21 active src/ + 1 bench = 22 live-imported, 18 deferred":
     let cgDir = RepoRoot / "cg"
     var allWidgets: seq[string] = @[]
     for kind, path in walkDir(cgDir):
@@ -281,7 +281,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         if name.startsWith("universal_") and name.endsWith("_nim"):
           allWidgets.add(name)
     allWidgets.sort()
-    check allWidgets.len == 39
+    check allWidgets.len == 40
 
     # Scan src/ for live cg/universal_*_nim imports
     var srcFiles = walkNimFiles(RepoRoot / "src" / "nim_physics")

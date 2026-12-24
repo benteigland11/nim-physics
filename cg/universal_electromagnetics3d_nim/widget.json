@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-electromagnetics3d-nim",
+    "name": "Electromagnetics3D",
+    "version": "1.1.0",
+    "domain": "universal",
+    "tags": [
+      "electromagnetics",
+      "magnetostatics",
+      "eddy-currents",
+      "boris-pusher",
+      "3d-physics"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency generic 3D electromagnetics and magneto-mechanics library over float32/float64: Gauss AGM complete elliptic integrals K(m)/E(m), exact analytical magnetic field and gradient Jacobian J_B for magnetic dipoles, Hanson-Hirshman current filament segments, and circular current loops (with O(rho^2) near-axis Laplace Taylor blend), Helmholtz/Maxwell gradient/solenoid coil builders, Plummer-softened symmetric dipole-dipole interactions, closed-form 3D Reitz-Saslow thin conducting sheet eddy-current braking and levitation, Landau-Lifshitz section 59 exponential-Euler conducting sphere spin-down, and volume-preserving Boris and relativistic Higuera-Cary charged-particle pushers.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-24T17:53:21.762451+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

@@ -22,7 +22,7 @@ import ./nim_physics/[integrators, rotation_dynamics, determinism]
 import ./nim_physics/collision/[shapes, broadphase, manifold, gjk_epa, analytic, queries, static_bvh, heightfield, tri_narrowphase, compound, compound_narrowphase, rotational_ccd]
 import ./nim_physics/dynamics/[arena, islands, graph_color, sleeping, contact_cache, solver, joints, spatial, articulation, world]
 import ./nim_physics/soft/[mesh, spatial_hash, constraints, soft_body, xpbd, coupling, cosserat_rod, mls_mpm]
-import ./nim_physics/fields/fields
+import ./nim_physics/fields/[fields, electromagnetics]
 import ./nim_physics/parallel/[pool, hypergraph_color]
 import ./nim_physics/fluid/[kernels, boundary, rheology, view_factors, acoustic_probes, reverb_enclosure, vibro_panel, pbf_solver, fluid_coupling, fluid_multiphysics, multiphysics_world]
 
@@ -31,6 +31,6 @@ export integrators, rotation_dynamics, determinism
 export shapes, broadphase, manifold, gjk_epa, analytic, queries, static_bvh, heightfield, tri_narrowphase, compound, compound_narrowphase, rotational_ccd
 export arena, islands, graph_color, sleeping, contact_cache, solver, joints, spatial, articulation, world
 export mesh, spatial_hash, constraints, soft_body, xpbd, coupling, cosserat_rod, mls_mpm
-export fields
+export fields, electromagnetics
 export pool, hypergraph_color
 export kernels, boundary, rheology, view_factors, acoustic_probes, reverb_enclosure, vibro_panel, pbf_solver, fluid_coupling, fluid_multiphysics, multiphysics_world

@@ -24,6 +24,7 @@ import ./spatial
 import ./articulation
 import ../soft/cosserat_rod
 import ../soft/mls_mpm
+import ../fields/electromagnetics
 import cg/universal_pair_events_nim/src/pair_events_lib
 
 type
@@ -194,6 +195,7 @@ type
     artGenCounter: uint32
     cosseratRods*: seq[CosseratRod3D[T]]
     mpmSystems*: seq[MlsMpmSystem[T]]
+    emSystem*: EmSystem[T]
     pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
     lastContactEvents*: ContactEventBuffers[T]
     lastActiveContacts*: seq[ContactEvent[T]]
@@ -305,6 +307,7 @@ proc initWorld*[T: SomeFloat](
     artGenCounter: 1'u32,
     cosseratRods: @[],
     mpmSystems: @[],
+    emSystem: initEmSystem[T](),
     pairEventTracker: initPairEventTracker[ContactPairPayload[T]](initialBodyCap * 4),
   )
   result.reserveScratch(initialBodyCap, initialBodyCap * 4, initialBodyCap * 4)
@@ -3740,6 +3743,761 @@ proc stepCosseratRodsSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       solveRodWorldContacts(w, ri, h, invH)
     updateRodVelocities(w.cosseratRods[ri].core, invH)
 
+# --- 3D Electromagnetics & Magneto-Mechanical World Coupling (Slice 44) ---
+
+func emLivePose[T: SomeFloat](w: PhysicsWorld[T]; idx: int): tuple[pos: Vec3[T], rot: Quat[T]] {.inline.} =
+  let posCur = w.arena.sims[idx].pos + w.arena.states[idx].deltaPos
+  let dRot = w.arena.states[idx].deltaRotVec
+  let rotCur =
+    if lengthSq(dRot) > T(0):
+      normalize(quatFromRotationVector(dRot) * w.arena.sims[idx].rot)
+    else:
+      w.arena.sims[idx].rot
+  (pos: posCur, rot: rotCur)
+
+func emLiveInvInertiaWorld[T: SomeFloat](w: PhysicsWorld[T]; idx: int; rotCur: Quat[T]): Mat3[T] {.inline.} =
+  if w.arena.sims[idx].kind != btDynamic:
+    return zeroMat3[T]()
+  if lengthSq(w.arena.states[idx].deltaRotVec) > T(0):
+    let d = w.arena.sims[idx].invInertiaBody
+    let rMat = toMat3(rotCur)
+    inertiaWorldInv(diagonalInertia(d.x, d.y, d.z), rMat)
+  else:
+    w.arena.sims[idx].invInertiaWorld
+
+proc wakeAllEmDynamicBodies[T: SomeFloat](w: var PhysicsWorld[T]) =
+  for i in 0 ..< w.emSystem.dipoles.len:
+    if w.emSystem.dipoles[i].active:
+      w.wakeBody(w.emSystem.dipoles[i].body)
+  for i in 0 ..< w.emSystem.conductors.len:
+    if w.emSystem.conductors[i].active:
+      w.wakeBody(w.emSystem.conductors[i].body)
+  for i in 0 ..< w.emSystem.loops.len:
+    if w.emSystem.loops[i].active and w.emSystem.loops[i].body != InvalidBodyHandle:
+      w.wakeBody(w.emSystem.loops[i].body)
+  for i in 0 ..< w.emSystem.segments.len:
+    if w.emSystem.segments[i].active and w.emSystem.segments[i].body != InvalidBodyHandle:
+      w.wakeBody(w.emSystem.segments[i].body)
+  for i in 0 ..< w.emSystem.sheets.len:
+    if w.emSystem.sheets[i].active and w.emSystem.sheets[i].body != InvalidBodyHandle:
+      w.wakeBody(w.emSystem.sheets[i].body)
+
+proc addEmDipole*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  body: BodyHandle;
+  momentLocal: Vec3[T];
+  softening: T = T(0);
+): int32 =
+  let idx = int32(w.emSystem.dipoles.len)
+  w.emSystem.dipoles.add(EmRigidDipole[T](
+    body: body,
+    momentLocal: momentLocal,
+    softening: softening,
+    active: true,
+  ))
+  w.wakeAllEmDynamicBodies()
+  idx
+
+proc setEmDipoleMoment*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  idx: int32;
+  momentLocal: Vec3[T];
+) =
+  if idx >= 0 and int(idx) < w.emSystem.dipoles.len:
+    w.emSystem.dipoles[idx].momentLocal = momentLocal
+    w.wakeAllEmDynamicBodies()
+
+proc addEmConductingSphere*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  body: BodyHandle;
+  sigma, radius: T;
+): int32 =
+  let idx = int32(w.emSystem.conductors.len)
+  w.emSystem.conductors.add(EmConductingSphere[T](
+    body: body,
+    sigma: sigma,
+    radius: radius,
+    active: true,
+  ))
+  w.wakeAllEmDynamicBodies()
+  idx
+
+proc addEmConductingSheet*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  point, normal: Vec3[T];
+  v0: T;
+  softening: T = T(0);
+  body: BodyHandle = InvalidBodyHandle;
+): int32 =
+  let idx = int32(w.emSystem.sheets.len)
+  w.emSystem.sheets.add(EmConductingSheet[T](
+    body: body,
+    localPoint: point,
+    localNormal: normalize(normal),
+    v0: v0,
+    softening: softening,
+    active: true,
+  ))
+  w.wakeAllEmDynamicBodies()
+  idx
+
+proc addEmCircularLoop*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  center, axis: Vec3[T];
+  radius, current: T;
+  body: BodyHandle = InvalidBodyHandle;
+): int32 =
+  let idx = int32(w.emSystem.loops.len)
+  w.emSystem.loops.add(EmCircularLoop[T](
+    body: body,
+    localCenter: center,
+    localAxis: normalize(axis),
+    radius: radius,
+    current: current,
+    active: true,
+  ))
+  w.wakeAllEmDynamicBodies()
+  idx
+
+proc setEmLoopCurrent*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  idx: int32;
+  current: T;
+) =
+  if idx >= 0 and int(idx) < w.emSystem.loops.len:
+    w.emSystem.loops[idx].current = current
+    w.wakeAllEmDynamicBodies()
+
+proc addEmHelmholtzPair*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  center, axis: Vec3[T];
+  radius, current: T;
+  body: BodyHandle = InvalidBodyHandle;
+): array[2, int32] =
+  let specs = helmholtzPair(toEmVec3(center), toEmVec3(axis), radius, current)
+  result[0] = w.addEmCircularLoop(fromEmVec3(specs[0].center), fromEmVec3(specs[0].axis), specs[0].radius, specs[0].current, body)
+  result[1] = w.addEmCircularLoop(fromEmVec3(specs[1].center), fromEmVec3(specs[1].axis), specs[1].radius, specs[1].current, body)
+
+proc addEmMaxwellGradientPair*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  center, axis: Vec3[T];
+  radius, current: T;
+  body: BodyHandle = InvalidBodyHandle;
+): array[2, int32] =
+  let specs = maxwellGradientPair(toEmVec3(center), toEmVec3(axis), radius, current)
+  result[0] = w.addEmCircularLoop(fromEmVec3(specs[0].center), fromEmVec3(specs[0].axis), specs[0].radius, specs[0].current, body)
+  result[1] = w.addEmCircularLoop(fromEmVec3(specs[1].center), fromEmVec3(specs[1].axis), specs[1].radius, specs[1].current, body)
+
+proc addEmSolenoid*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  center, axis: Vec3[T];
+  radius, length, current: T;
+  turns: int;
+  body: BodyHandle = InvalidBodyHandle;
+): seq[int32] =
+  let specs = solenoidLoops(toEmVec3(center), toEmVec3(axis), radius, length, current, turns)
+  result = newSeqOfCap[int32](specs.len)
+  for sp in specs:
+    result.add(w.addEmCircularLoop(fromEmVec3(sp.center), fromEmVec3(sp.axis), sp.radius, sp.current, body))
+
+proc addEmCurrentSegment*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  p0, p1: Vec3[T];
+  current: T;
+  coreRadius: T = T(0);
+  body: BodyHandle = InvalidBodyHandle;
+): int32 =
+  let idx = int32(w.emSystem.segments.len)
+  w.emSystem.segments.add(EmCurrentSegment[T](
+    body: body,
+    localP0: p0,
+    localP1: p1,
+    current: current,
+    coreRadius: coreRadius,
+    active: true,
+  ))
+  w.wakeAllEmDynamicBodies()
+  idx
+
+proc addEmChargedParticle*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  pos, vel: Vec3[T];
+  qOverM: T;
+  pusher: EmPusherKind = epBoris;
+): int32 =
+  let idx = int32(w.emSystem.particles.len)
+  w.emSystem.particles.add(EmChargedParticle[T](
+    pos: pos,
+    vel: vel,
+    qOverM: qOverM,
+    pusher: pusher,
+    active: true,
+  ))
+  idx
+
+proc setEmUniformFields*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  B: Vec3[T];
+  E: Vec3[T] = zeroVec3[T]();
+) =
+  w.emSystem.uniformB = B
+  w.emSystem.uniformE = E
+  w.wakeAllEmDynamicBodies()
+
+proc evalEmFieldAndJacobian*[T: SomeFloat](
+  w: PhysicsWorld[T];
+  pos: Vec3[T];
+  excludeBody: BodyHandle = InvalidBodyHandle;
+): tuple[B: Vec3[T], J: Mat3[T]] =
+  ## Evaluates total magnetic field B and field Jacobian J_B = grad(B) at world position pos
+  ## from uniformB, all active circular loops, current segments, and rigid dipoles (excluding excludeBody).
+  var bTot = toEmVec3(w.emSystem.uniformB)
+  var jTot = zeroEmMat3[T]()
+  let rEm = toEmVec3(pos)
+
+  for i in 0 ..< w.emSystem.loops.len:
+    let lp = w.emSystem.loops[i]
+    if not lp.active or lp.current == T(0) or lp.radius <= T(0): continue
+    var cWorld = lp.localCenter
+    var aWorld = lp.localAxis
+    if lp.body != InvalidBodyHandle:
+      let dIdx = int(w.arena.denseIndex(lp.body))
+      if dIdx < 0: continue
+      let pose = w.emLivePose(dIdx)
+      cWorld = pose.pos + rotate(pose.rot, lp.localCenter)
+      aWorld = rotate(pose.rot, lp.localAxis)
+    let (b, j) = biotSavartCircularLoopAndJacobian(rEm, toEmVec3(cWorld), toEmVec3(aWorld), lp.radius, lp.current)
+    bTot = bTot + b
+    jTot = jTot + j
+
+  for i in 0 ..< w.emSystem.segments.len:
+    let sg = w.emSystem.segments[i]
+    if not sg.active or sg.current == T(0): continue
+    var p0W = sg.localP0
+    var p1W = sg.localP1
+    if sg.body != InvalidBodyHandle:
+      let dIdx = int(w.arena.denseIndex(sg.body))
+      if dIdx < 0: continue
+      let pose = w.emLivePose(dIdx)
+      p0W = pose.pos + rotate(pose.rot, sg.localP0)
+      p1W = pose.pos + rotate(pose.rot, sg.localP1)
+    let (b, j) = biotSavartSegmentAndJacobian(rEm, toEmVec3(p0W), toEmVec3(p1W), sg.current, sg.coreRadius)
+    bTot = bTot + b
+    jTot = jTot + j
+
+  for i in 0 ..< w.emSystem.dipoles.len:
+    let dp = w.emSystem.dipoles[i]
+    if not dp.active: continue
+    if excludeBody != InvalidBodyHandle and dp.body == excludeBody: continue
+    let dIdx = int(w.arena.denseIndex(dp.body))
+    if dIdx < 0: continue
+    let pose = w.emLivePose(dIdx)
+    let mWorld = rotate(pose.rot, dp.momentLocal)
+    let soft = max(dp.softening, w.emSystem.cfg.globalDipoleSoftening)
+    let (b, j) = dipoleFieldAndJacobian(rEm, toEmVec3(pose.pos), toEmVec3(mWorld), soft)
+    bTot = bTot + b
+    jTot = jTot + j
+
+  (B: fromEmVec3(bTot), J: fromEmMat3(jTot))
+
+proc stepEmSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
+  ## Advances 3D electromagnetics & magneto-mechanical world coupling by one substep h.
+  ## Zero steady-state heap allocations; uses live substep poses/inertia (Trap A),
+  ## sleep-aware wake semantics (Trap C), and exact Newton-III reactions on dynamic coils & sheets (Trap D).
+  if not w.emSystem.isActive():
+    return
+
+  let nDip = w.emSystem.dipoles.len
+  let nLoop = w.emSystem.loops.len
+  let nSeg = w.emSystem.segments.len
+  let nSheet = w.emSystem.sheets.len
+  let nCond = w.emSystem.conductors.len
+  let nPart = w.emSystem.particles.len
+  let wakeAcc = w.emSystem.cfg.wakeAccelThreshold
+  let wakeAngAcc = w.emSystem.cfg.wakeAngAccelThreshold
+  let wakeAccSq = wakeAcc * wakeAcc
+  let wakeAngAccSq = wakeAngAcc * wakeAngAcc
+  let globalSoft = w.emSystem.cfg.globalDipoleSoftening
+  let doCoilReact = w.emSystem.cfg.enableCoilReactions
+
+  w.emSystem.scratch.wakeList.setLen(0)
+
+  # 1. Gather live poses & states into pre-allocated scratch buffers
+  w.emSystem.scratch.dipoleDenseIdx.setLen(nDip)
+  w.emSystem.scratch.dipolePos.setLen(nDip)
+  w.emSystem.scratch.dipoleRot.setLen(nDip)
+  w.emSystem.scratch.dipoleMoment.setLen(nDip)
+  w.emSystem.scratch.dipoleLinVel.setLen(nDip)
+  w.emSystem.scratch.dipoleForce.setLen(nDip)
+  w.emSystem.scratch.dipoleTorque.setLen(nDip)
+  w.emSystem.scratch.dipoleSleeping.setLen(nDip)
+  w.emSystem.scratch.dipoleDynamic.setLen(nDip)
+
+  for i in 0 ..< nDip:
+    let dp = w.emSystem.dipoles[i]
+    w.emSystem.scratch.dipoleForce[i] = zeroVec3[T]()
+    w.emSystem.scratch.dipoleTorque[i] = zeroVec3[T]()
+    if not dp.active:
+      w.emSystem.scratch.dipoleDenseIdx[i] = -1'i32
+      w.emSystem.scratch.dipoleSleeping[i] = 1'u8
+      w.emSystem.scratch.dipoleDynamic[i] = 0'u8
+      continue
+    let dIdx = w.arena.denseIndex(dp.body)
+    w.emSystem.scratch.dipoleDenseIdx[i] = dIdx
+    if dIdx < 0:
+      w.emSystem.scratch.dipoleSleeping[i] = 1'u8
+      w.emSystem.scratch.dipoleDynamic[i] = 0'u8
+      continue
+    let idx = int(dIdx)
+    let pose = w.emLivePose(idx)
+    w.emSystem.scratch.dipolePos[i] = pose.pos
+    w.emSystem.scratch.dipoleRot[i] = pose.rot
+    w.emSystem.scratch.dipoleMoment[i] = rotate(pose.rot, dp.momentLocal)
+    w.emSystem.scratch.dipoleLinVel[i] = w.arena.states[idx].linVel
+    let isDyn = w.arena.sims[idx].kind == btDynamic
+    w.emSystem.scratch.dipoleDynamic[i] = if isDyn: 1'u8 else: 0'u8
+    w.emSystem.scratch.dipoleSleeping[i] = if (not isDyn) or w.arena.isSleeping(idx): 1'u8 else: 0'u8
+
+  w.emSystem.scratch.loopDenseIdx.setLen(nLoop)
+  w.emSystem.scratch.loopCenter.setLen(nLoop)
+  w.emSystem.scratch.loopAxis.setLen(nLoop)
+  w.emSystem.scratch.loopBodyPos.setLen(nLoop)
+  w.emSystem.scratch.loopBodyRot.setLen(nLoop)
+  w.emSystem.scratch.loopForce.setLen(nLoop)
+  w.emSystem.scratch.loopTorque.setLen(nLoop)
+  w.emSystem.scratch.loopDynamic.setLen(nLoop)
+  w.emSystem.scratch.loopSleeping.setLen(nLoop)
+
+  for i in 0 ..< nLoop:
+    let lp = w.emSystem.loops[i]
+    w.emSystem.scratch.loopForce[i] = zeroVec3[T]()
+    w.emSystem.scratch.loopTorque[i] = zeroVec3[T]()
+    if not lp.active or lp.current == T(0) or lp.radius <= T(0):
+      w.emSystem.scratch.loopDenseIdx[i] = -2'i32
+      w.emSystem.scratch.loopDynamic[i] = 0'u8
+      w.emSystem.scratch.loopSleeping[i] = 1'u8
+      continue
+    if lp.body == InvalidBodyHandle:
+      w.emSystem.scratch.loopDenseIdx[i] = -1'i32
+      w.emSystem.scratch.loopCenter[i] = lp.localCenter
+      w.emSystem.scratch.loopAxis[i] = lp.localAxis
+      w.emSystem.scratch.loopBodyPos[i] = zeroVec3[T]()
+      w.emSystem.scratch.loopBodyRot[i] = identityQuat[T]()
+      w.emSystem.scratch.loopDynamic[i] = 0'u8
+      w.emSystem.scratch.loopSleeping[i] = 1'u8
+    else:
+      let dIdx = w.arena.denseIndex(lp.body)
+      if dIdx < 0:
+        w.emSystem.scratch.loopDenseIdx[i] = -2'i32
+        w.emSystem.scratch.loopDynamic[i] = 0'u8
+        w.emSystem.scratch.loopSleeping[i] = 1'u8
+        continue
+      let idx = int(dIdx)
+      let pose = w.emLivePose(idx)
+      w.emSystem.scratch.loopDenseIdx[i] = dIdx
+      w.emSystem.scratch.loopBodyPos[i] = pose.pos
+      w.emSystem.scratch.loopBodyRot[i] = pose.rot
+      w.emSystem.scratch.loopCenter[i] = pose.pos + rotate(pose.rot, lp.localCenter)
+      w.emSystem.scratch.loopAxis[i] = rotate(pose.rot, lp.localAxis)
+      let isDyn = w.arena.sims[idx].kind == btDynamic
+      w.emSystem.scratch.loopDynamic[i] = if isDyn: 1'u8 else: 0'u8
+      w.emSystem.scratch.loopSleeping[i] = if (not isDyn) or w.arena.isSleeping(idx): 1'u8 else: 0'u8
+
+  w.emSystem.scratch.segDenseIdx.setLen(nSeg)
+  w.emSystem.scratch.segP0.setLen(nSeg)
+  w.emSystem.scratch.segP1.setLen(nSeg)
+  w.emSystem.scratch.segBodyPos.setLen(nSeg)
+  w.emSystem.scratch.segBodyRot.setLen(nSeg)
+  w.emSystem.scratch.segForce.setLen(nSeg)
+  w.emSystem.scratch.segTorque.setLen(nSeg)
+  w.emSystem.scratch.segDynamic.setLen(nSeg)
+  w.emSystem.scratch.segSleeping.setLen(nSeg)
+
+  for i in 0 ..< nSeg:
+    let sg = w.emSystem.segments[i]
+    w.emSystem.scratch.segForce[i] = zeroVec3[T]()
+    w.emSystem.scratch.segTorque[i] = zeroVec3[T]()
+    if not sg.active or sg.current == T(0):
+      w.emSystem.scratch.segDenseIdx[i] = -2'i32
+      w.emSystem.scratch.segDynamic[i] = 0'u8
+      w.emSystem.scratch.segSleeping[i] = 1'u8
+      continue
+    if sg.body == InvalidBodyHandle:
+      w.emSystem.scratch.segDenseIdx[i] = -1'i32
+      w.emSystem.scratch.segP0[i] = sg.localP0
+      w.emSystem.scratch.segP1[i] = sg.localP1
+      w.emSystem.scratch.segBodyPos[i] = zeroVec3[T]()
+      w.emSystem.scratch.segBodyRot[i] = identityQuat[T]()
+      w.emSystem.scratch.segDynamic[i] = 0'u8
+      w.emSystem.scratch.segSleeping[i] = 1'u8
+    else:
+      let dIdx = w.arena.denseIndex(sg.body)
+      if dIdx < 0:
+        w.emSystem.scratch.segDenseIdx[i] = -2'i32
+        w.emSystem.scratch.segDynamic[i] = 0'u8
+        w.emSystem.scratch.segSleeping[i] = 1'u8
+        continue
+      let idx = int(dIdx)
+      let pose = w.emLivePose(idx)
+      w.emSystem.scratch.segDenseIdx[i] = dIdx
+      w.emSystem.scratch.segBodyPos[i] = pose.pos
+      w.emSystem.scratch.segBodyRot[i] = pose.rot
+      w.emSystem.scratch.segP0[i] = pose.pos + rotate(pose.rot, sg.localP0)
+      w.emSystem.scratch.segP1[i] = pose.pos + rotate(pose.rot, sg.localP1)
+      let isDyn = w.arena.sims[idx].kind == btDynamic
+      w.emSystem.scratch.segDynamic[i] = if isDyn: 1'u8 else: 0'u8
+      w.emSystem.scratch.segSleeping[i] = if (not isDyn) or w.arena.isSleeping(idx): 1'u8 else: 0'u8
+
+  w.emSystem.scratch.sheetDenseIdx.setLen(nSheet)
+  w.emSystem.scratch.sheetPoint.setLen(nSheet)
+  w.emSystem.scratch.sheetNormal.setLen(nSheet)
+  w.emSystem.scratch.sheetBodyPos.setLen(nSheet)
+  w.emSystem.scratch.sheetBodyRot.setLen(nSheet)
+  w.emSystem.scratch.sheetLinVel.setLen(nSheet)
+  w.emSystem.scratch.sheetAngVel.setLen(nSheet)
+  w.emSystem.scratch.sheetForce.setLen(nSheet)
+  w.emSystem.scratch.sheetTorque.setLen(nSheet)
+  w.emSystem.scratch.sheetDynamic.setLen(nSheet)
+  w.emSystem.scratch.sheetSleeping.setLen(nSheet)
+
+  for i in 0 ..< nSheet:
+    let sh = w.emSystem.sheets[i]
+    w.emSystem.scratch.sheetForce[i] = zeroVec3[T]()
+    w.emSystem.scratch.sheetTorque[i] = zeroVec3[T]()
+    if not sh.active or sh.v0 <= T(0):
+      w.emSystem.scratch.sheetDenseIdx[i] = -2'i32
+      w.emSystem.scratch.sheetDynamic[i] = 0'u8
+      w.emSystem.scratch.sheetSleeping[i] = 1'u8
+      continue
+    if sh.body == InvalidBodyHandle:
+      w.emSystem.scratch.sheetDenseIdx[i] = -1'i32
+      w.emSystem.scratch.sheetPoint[i] = sh.localPoint
+      w.emSystem.scratch.sheetNormal[i] = sh.localNormal
+      w.emSystem.scratch.sheetBodyPos[i] = zeroVec3[T]()
+      w.emSystem.scratch.sheetBodyRot[i] = identityQuat[T]()
+      w.emSystem.scratch.sheetLinVel[i] = zeroVec3[T]()
+      w.emSystem.scratch.sheetAngVel[i] = zeroVec3[T]()
+      w.emSystem.scratch.sheetDynamic[i] = 0'u8
+      w.emSystem.scratch.sheetSleeping[i] = 1'u8
+    else:
+      let dIdx = w.arena.denseIndex(sh.body)
+      if dIdx < 0:
+        w.emSystem.scratch.sheetDenseIdx[i] = -2'i32
+        w.emSystem.scratch.sheetDynamic[i] = 0'u8
+        w.emSystem.scratch.sheetSleeping[i] = 1'u8
+        continue
+      let idx = int(dIdx)
+      let pose = w.emLivePose(idx)
+      w.emSystem.scratch.sheetDenseIdx[i] = dIdx
+      w.emSystem.scratch.sheetBodyPos[i] = pose.pos
+      w.emSystem.scratch.sheetBodyRot[i] = pose.rot
+      w.emSystem.scratch.sheetPoint[i] = pose.pos + rotate(pose.rot, sh.localPoint)
+      w.emSystem.scratch.sheetNormal[i] = rotate(pose.rot, sh.localNormal)
+      w.emSystem.scratch.sheetLinVel[i] = w.arena.states[idx].linVel
+      w.emSystem.scratch.sheetAngVel[i] = w.arena.states[idx].angVel
+      let isDyn = w.arena.sims[idx].kind == btDynamic
+      w.emSystem.scratch.sheetDynamic[i] = if isDyn: 1'u8 else: 0'u8
+      w.emSystem.scratch.sheetSleeping[i] = if (not isDyn) or w.arena.isSleeping(idx): 1'u8 else: 0'u8
+
+  # 2. Symmetric Dipole-Dipole interactions (with Trap C sleep-wake semantics)
+  if w.emSystem.cfg.enableDipoleDipole and nDip >= 2:
+    for i in 0 ..< nDip:
+      let idxA = w.emSystem.scratch.dipoleDenseIdx[i]
+      if idxA < 0: continue
+      let slpA = w.emSystem.scratch.dipoleSleeping[i] != 0'u8
+      let dynA = w.emSystem.scratch.dipoleDynamic[i] != 0'u8
+      let rA = toEmVec3(w.emSystem.scratch.dipolePos[i])
+      let mA = toEmVec3(w.emSystem.scratch.dipoleMoment[i])
+      let softA = max(w.emSystem.dipoles[i].softening, globalSoft)
+      for j in (i + 1) ..< nDip:
+        let idxB = w.emSystem.scratch.dipoleDenseIdx[j]
+        if idxB < 0 or idxB == idxA: continue
+        let slpB = w.emSystem.scratch.dipoleSleeping[j] != 0'u8
+        let dynB = w.emSystem.scratch.dipoleDynamic[j] != 0'u8
+        if slpA and slpB: continue
+        if (not dynA) and (not dynB): continue
+        let soft = max(softA, w.emSystem.dipoles[j].softening)
+        let res = dipolePairInteract(
+          rA, mA,
+          toEmVec3(w.emSystem.scratch.dipolePos[j]),
+          toEmVec3(w.emSystem.scratch.dipoleMoment[j]),
+          soft,
+        )
+        let fA = fromEmVec3(res.forceOnA)
+        let tA = fromEmVec3(res.torqueOnA)
+        let fB = fromEmVec3(res.forceOnB)
+        let tB = fromEmVec3(res.torqueOnB)
+        if dynA:
+          if not slpA:
+            w.emSystem.scratch.dipoleForce[i] = w.emSystem.scratch.dipoleForce[i] + fA
+            w.emSystem.scratch.dipoleTorque[i] = w.emSystem.scratch.dipoleTorque[i] + tA
+          else:
+            let im = w.arena.states[int(idxA)].invMass
+            let iI = w.emLiveInvInertiaWorld(int(idxA), w.emSystem.scratch.dipoleRot[i])
+            if lengthSq(fA) * im * im > wakeAccSq or lengthSq(iI * tA) > wakeAngAccSq:
+              w.emSystem.scratch.wakeList.add(idxA)
+              w.emSystem.scratch.dipoleForce[i] = w.emSystem.scratch.dipoleForce[i] + fA
+              w.emSystem.scratch.dipoleTorque[i] = w.emSystem.scratch.dipoleTorque[i] + tA
+        if dynB:
+          if not slpB:
+            w.emSystem.scratch.dipoleForce[j] = w.emSystem.scratch.dipoleForce[j] + fB
+            w.emSystem.scratch.dipoleTorque[j] = w.emSystem.scratch.dipoleTorque[j] + tB
+          else:
+            let im = w.arena.states[int(idxB)].invMass
+            let iI = w.emLiveInvInertiaWorld(int(idxB), w.emSystem.scratch.dipoleRot[j])
+            if lengthSq(fB) * im * im > wakeAccSq or lengthSq(iI * tB) > wakeAngAccSq:
+              w.emSystem.scratch.wakeList.add(idxB)
+              w.emSystem.scratch.dipoleForce[j] = w.emSystem.scratch.dipoleForce[j] + fB
+              w.emSystem.scratch.dipoleTorque[j] = w.emSystem.scratch.dipoleTorque[j] + tB
+
+  # 3. External Uniform B, Circular Loops, Current Segments, and Conducting Sheets on Dipoles
+  let hasUniformB = lengthSq(w.emSystem.uniformB) > T(0)
+  for i in 0 ..< nDip:
+    let idxA = w.emSystem.scratch.dipoleDenseIdx[i]
+    if idxA < 0: continue
+    let slpA = w.emSystem.scratch.dipoleSleeping[i] != 0'u8
+    let dynA = w.emSystem.scratch.dipoleDynamic[i] != 0'u8
+    let rA = w.emSystem.scratch.dipolePos[i]
+    let mA = w.emSystem.scratch.dipoleMoment[i]
+    let vA = w.emSystem.scratch.dipoleLinVel[i]
+    let rAEm = toEmVec3(rA)
+    let mAEm = toEmVec3(mA)
+
+    # 3a. Uniform B torque on awake dynamic dipole
+    if hasUniformB and dynA and not slpA:
+      w.emSystem.scratch.dipoleTorque[i] = w.emSystem.scratch.dipoleTorque[i] + cross(mA, w.emSystem.uniformB)
+
+    # 3b. Circular loops + exact Newton-III reaction on dynamic body-attached coils
+    for l in 0 ..< nLoop:
+      let idxL = w.emSystem.scratch.loopDenseIdx[l]
+      if idxL == -2'i32 or idxL == idxA: continue
+      let dynL = w.emSystem.scratch.loopDynamic[l] != 0'u8
+      let slpL = w.emSystem.scratch.loopSleeping[l] != 0'u8
+      if slpA and slpL: continue
+      if (not dynA) and (not dynL): continue
+      let (bEm, jEm) = biotSavartCircularLoopAndJacobian(
+        rAEm,
+        toEmVec3(w.emSystem.scratch.loopCenter[l]),
+        toEmVec3(w.emSystem.scratch.loopAxis[l]),
+        w.emSystem.loops[l].radius,
+        w.emSystem.loops[l].current,
+      )
+      let fI = fromEmVec3(emMat3TransposeMul(jEm, mAEm))
+      let tI = fromEmVec3(emCross(mAEm, bEm))
+      if dynA:
+        if not slpA:
+          w.emSystem.scratch.dipoleForce[i] = w.emSystem.scratch.dipoleForce[i] + fI
+          w.emSystem.scratch.dipoleTorque[i] = w.emSystem.scratch.dipoleTorque[i] + tI
+        else:
+          let im = w.arena.states[int(idxA)].invMass
+          let iI = w.emLiveInvInertiaWorld(int(idxA), w.emSystem.scratch.dipoleRot[i])
+          if lengthSq(fI) * im * im > wakeAccSq or lengthSq(iI * tI) > wakeAngAccSq:
+            w.emSystem.scratch.wakeList.add(idxA)
+            w.emSystem.scratch.dipoleForce[i] = w.emSystem.scratch.dipoleForce[i] + fI
+            w.emSystem.scratch.dipoleTorque[i] = w.emSystem.scratch.dipoleTorque[i] + tI
+      if doCoilReact and dynL:
+        let fReact = -fI
+        let tReact = -tI - cross(rA - w.emSystem.scratch.loopBodyPos[l], fI)
+        if not slpL:
+          w.emSystem.scratch.loopForce[l] = w.emSystem.scratch.loopForce[l] + fReact
+          w.emSystem.scratch.loopTorque[l] = w.emSystem.scratch.loopTorque[l] + tReact
+        else:
+          let im = w.arena.states[int(idxL)].invMass
+          let iI = w.emLiveInvInertiaWorld(int(idxL), w.emSystem.scratch.loopBodyRot[l])
+          if lengthSq(fReact) * im * im > wakeAccSq or lengthSq(iI * tReact) > wakeAngAccSq:
+            w.emSystem.scratch.wakeList.add(idxL)
+            w.emSystem.scratch.loopForce[l] = w.emSystem.scratch.loopForce[l] + fReact
+            w.emSystem.scratch.loopTorque[l] = w.emSystem.scratch.loopTorque[l] + tReact
+
+    # 3c. Current segments + exact Newton-III reaction on dynamic body-attached segments
+    for s in 0 ..< nSeg:
+      let idxS = w.emSystem.scratch.segDenseIdx[s]
+      if idxS == -2'i32 or idxS == idxA: continue
+      let dynS = w.emSystem.scratch.segDynamic[s] != 0'u8
+      let slpS = w.emSystem.scratch.segSleeping[s] != 0'u8
+      if slpA and slpS: continue
+      if (not dynA) and (not dynS): continue
+      let (bEm, jEm) = biotSavartSegmentAndJacobian(
+        rAEm,
+        toEmVec3(w.emSystem.scratch.segP0[s]),
+        toEmVec3(w.emSystem.scratch.segP1[s]),
+        w.emSystem.segments[s].current,
+        w.emSystem.segments[s].coreRadius,
+      )
+      let fI = fromEmVec3(emMat3TransposeMul(jEm, mAEm))
+      let tI = fromEmVec3(emCross(mAEm, bEm))
+      if dynA:
+        if not slpA:
+          w.emSystem.scratch.dipoleForce[i] = w.emSystem.scratch.dipoleForce[i] + fI
+          w.emSystem.scratch.dipoleTorque[i] = w.emSystem.scratch.dipoleTorque[i] + tI
+        else:
+          let im = w.arena.states[int(idxA)].invMass
+          let iI = w.emLiveInvInertiaWorld(int(idxA), w.emSystem.scratch.dipoleRot[i])
+          if lengthSq(fI) * im * im > wakeAccSq or lengthSq(iI * tI) > wakeAngAccSq:
+            w.emSystem.scratch.wakeList.add(idxA)
+            w.emSystem.scratch.dipoleForce[i] = w.emSystem.scratch.dipoleForce[i] + fI
+            w.emSystem.scratch.dipoleTorque[i] = w.emSystem.scratch.dipoleTorque[i] + tI
+      if doCoilReact and dynS:
+        let fReact = -fI
+        let tReact = -tI - cross(rA - w.emSystem.scratch.segBodyPos[s], fI)
+        if not slpS:
+          w.emSystem.scratch.segForce[s] = w.emSystem.scratch.segForce[s] + fReact
+          w.emSystem.scratch.segTorque[s] = w.emSystem.scratch.segTorque[s] + tReact
+        else:
+          let im = w.arena.states[int(idxS)].invMass
+          let iI = w.emLiveInvInertiaWorld(int(idxS), w.emSystem.scratch.segBodyRot[s])
+          if lengthSq(fReact) * im * im > wakeAccSq or lengthSq(iI * tReact) > wakeAngAccSq:
+            w.emSystem.scratch.wakeList.add(idxS)
+            w.emSystem.scratch.segForce[s] = w.emSystem.scratch.segForce[s] + fReact
+            w.emSystem.scratch.segTorque[s] = w.emSystem.scratch.segTorque[s] + tReact
+
+    # 3d. Reitz-Saslow thin conducting sheets + exact Newton-III reaction at projection point r_p
+    for k in 0 ..< nSheet:
+      let idxK = w.emSystem.scratch.sheetDenseIdx[k]
+      if idxK == -2'i32 or idxK == idxA: continue
+      let dynK = w.emSystem.scratch.sheetDynamic[k] != 0'u8
+      let slpK = w.emSystem.scratch.sheetSleeping[k] != 0'u8
+      if slpA and slpK: continue
+      if (not dynA) and (not dynK): continue
+      let nHat = w.emSystem.scratch.sheetNormal[k]
+      let z = dot(rA - w.emSystem.scratch.sheetPoint[k], nHat)
+      if z <= T(0): continue
+      let vRel =
+        if idxK >= 0:
+          let rProj = rA - nHat * z
+          let vSheet = w.emSystem.scratch.sheetLinVel[k] +
+                       cross(w.emSystem.scratch.sheetAngVel[k], rProj - w.emSystem.scratch.sheetBodyPos[k])
+          vA - vSheet
+        else:
+          vA
+      let eddy = eddyThinSheetClosedForm(
+        mAEm, z, toEmVec3(vRel), toEmVec3(nHat),
+        w.emSystem.sheets[k].v0, w.emSystem.sheets[k].softening,
+      )
+      let fI = fromEmVec3(eddy.force)
+      let tI = fromEmVec3(eddy.torque)
+      if dynA:
+        if not slpA:
+          w.emSystem.scratch.dipoleForce[i] = w.emSystem.scratch.dipoleForce[i] + fI
+          w.emSystem.scratch.dipoleTorque[i] = w.emSystem.scratch.dipoleTorque[i] + tI
+        else:
+          let im = w.arena.states[int(idxA)].invMass
+          let iI = w.emLiveInvInertiaWorld(int(idxA), w.emSystem.scratch.dipoleRot[i])
+          if lengthSq(fI) * im * im > wakeAccSq or lengthSq(iI * tI) > wakeAngAccSq:
+            w.emSystem.scratch.wakeList.add(idxA)
+            w.emSystem.scratch.dipoleForce[i] = w.emSystem.scratch.dipoleForce[i] + fI
+            w.emSystem.scratch.dipoleTorque[i] = w.emSystem.scratch.dipoleTorque[i] + tI
+      if doCoilReact and dynK:
+        let fReact = -fI
+        let tReact = -tI - cross(rA - w.emSystem.scratch.sheetBodyPos[k], fI)
+        if not slpK:
+          w.emSystem.scratch.sheetForce[k] = w.emSystem.scratch.sheetForce[k] + fReact
+          w.emSystem.scratch.sheetTorque[k] = w.emSystem.scratch.sheetTorque[k] + tReact
+        else:
+          let im = w.arena.states[int(idxK)].invMass
+          let iI = w.emLiveInvInertiaWorld(int(idxK), w.emSystem.scratch.sheetBodyRot[k])
+          if lengthSq(fReact) * im * im > wakeAccSq or lengthSq(iI * tReact) > wakeAngAccSq:
+            w.emSystem.scratch.wakeList.add(idxK)
+            w.emSystem.scratch.sheetForce[k] = w.emSystem.scratch.sheetForce[k] + fReact
+            w.emSystem.scratch.sheetTorque[k] = w.emSystem.scratch.sheetTorque[k] + tReact
+
+  # 4. Wake any triggered sleeping bodies before applying velocity impulses
+  for wIdx in w.emSystem.scratch.wakeList:
+    if wIdx >= 0 and int(wIdx) < w.arena.len and w.arena.isSleeping(int(wIdx)):
+      w.wakeIslandOf(int(wIdx))
+
+  # 5. Apply accumulated EM impulses to dipoles, dynamic loops, dynamic segments, and dynamic sheets
+  for i in 0 ..< nDip:
+    let dIdx = w.emSystem.scratch.dipoleDenseIdx[i]
+    if dIdx < 0 or w.emSystem.scratch.dipoleDynamic[i] == 0'u8: continue
+    let idx = int(dIdx)
+    if w.arena.isSleeping(idx): continue
+    let f = w.emSystem.scratch.dipoleForce[i]
+    let t = w.emSystem.scratch.dipoleTorque[i]
+    if lengthSq(f) > T(0):
+      w.arena.states[idx].linVel = w.arena.states[idx].linVel + f * (w.arena.states[idx].invMass * h)
+    if lengthSq(t) > T(0):
+      let iI = w.emLiveInvInertiaWorld(idx, w.emSystem.scratch.dipoleRot[i])
+      w.arena.states[idx].angVel = w.arena.states[idx].angVel + (iI * t) * h
+
+  for l in 0 ..< nLoop:
+    let dIdx = w.emSystem.scratch.loopDenseIdx[l]
+    if dIdx < 0 or w.emSystem.scratch.loopDynamic[l] == 0'u8: continue
+    let idx = int(dIdx)
+    if w.arena.isSleeping(idx): continue
+    let f = w.emSystem.scratch.loopForce[l]
+    let t = w.emSystem.scratch.loopTorque[l]
+    if lengthSq(f) > T(0):
+      w.arena.states[idx].linVel = w.arena.states[idx].linVel + f * (w.arena.states[idx].invMass * h)
+    if lengthSq(t) > T(0):
+      let iI = w.emLiveInvInertiaWorld(idx, w.emSystem.scratch.loopBodyRot[l])
+      w.arena.states[idx].angVel = w.arena.states[idx].angVel + (iI * t) * h
+
+  for s in 0 ..< nSeg:
+    let dIdx = w.emSystem.scratch.segDenseIdx[s]
+    if dIdx < 0 or w.emSystem.scratch.segDynamic[s] == 0'u8: continue
+    let idx = int(dIdx)
+    if w.arena.isSleeping(idx): continue
+    let f = w.emSystem.scratch.segForce[s]
+    let t = w.emSystem.scratch.segTorque[s]
+    if lengthSq(f) > T(0):
+      w.arena.states[idx].linVel = w.arena.states[idx].linVel + f * (w.arena.states[idx].invMass * h)
+    if lengthSq(t) > T(0):
+      let iI = w.emLiveInvInertiaWorld(idx, w.emSystem.scratch.segBodyRot[s])
+      w.arena.states[idx].angVel = w.arena.states[idx].angVel + (iI * t) * h
+
+  for k in 0 ..< nSheet:
+    let dIdx = w.emSystem.scratch.sheetDenseIdx[k]
+    if dIdx < 0 or w.emSystem.scratch.sheetDynamic[k] == 0'u8: continue
+    let idx = int(dIdx)
+    if w.arena.isSleeping(idx): continue
+    let f = w.emSystem.scratch.sheetForce[k]
+    let t = w.emSystem.scratch.sheetTorque[k]
+    if lengthSq(f) > T(0):
+      w.arena.states[idx].linVel = w.arena.states[idx].linVel + f * (w.arena.states[idx].invMass * h)
+    if lengthSq(t) > T(0):
+      let iI = w.emLiveInvInertiaWorld(idx, w.emSystem.scratch.sheetBodyRot[k])
+      w.arena.states[idx].angVel = w.arena.states[idx].angVel + (iI * t) * h
+
+  # 6. Landau-Lifshitz sec. 59 Conducting Sphere Exponential-Euler Spin-Down
+  for c in 0 ..< nCond:
+    let cond = w.emSystem.conductors[c]
+    if not cond.active or cond.sigma <= T(0) or cond.radius <= T(0): continue
+    let dIdx = w.arena.denseIndex(cond.body)
+    if dIdx < 0: continue
+    let idx = int(dIdx)
+    if w.arena.sims[idx].kind != btDynamic or w.arena.isSleeping(idx): continue
+    let dInv = w.arena.sims[idx].invInertiaBody
+    let invSum = dInv.x + dInv.y + dInv.z
+    if invSum <= T(0): continue
+    let inertia = T(3) / invSum
+    let pose = w.emLivePose(idx)
+    let (bTot, _) = w.evalEmFieldAndJacobian(pose.pos, cond.body)
+    if lengthSq(bTot) > T(0):
+      let wNew = eddySphereExpEuler(
+        toEmVec3(w.arena.states[idx].angVel),
+        toEmVec3(bTot),
+        cond.sigma, cond.radius, inertia, h,
+      )
+      w.arena.states[idx].angVel = fromEmVec3(wNew)
+
+  # 7. Charged-Particle Pushers (Boris & Relativistic Higuera-Cary)
+  if nPart > 0:
+    let eEm = toEmVec3(w.emSystem.uniformE)
+    let cLight = w.emSystem.cfg.speedOfLight
+    for p in 0 ..< nPart:
+      if not w.emSystem.particles[p].active: continue
+      let (bWorld, _) = w.evalEmFieldAndJacobian(w.emSystem.particles[p].pos)
+      var xEm = toEmVec3(w.emSystem.particles[p].pos)
+      var vEm = toEmVec3(w.emSystem.particles[p].vel)
+      case w.emSystem.particles[p].pusher
+      of epBoris:
+        stepBoris(xEm, vEm, w.emSystem.particles[p].qOverM, eEm, toEmVec3(bWorld), h)
+      of epHigueraCary:
+        discard stepHigueraCary(xEm, vEm, w.emSystem.particles[p].qOverM, eEm, toEmVec3(bWorld), h, cLight)
+      w.emSystem.particles[p].pos = fromEmVec3(xEm)
+      w.emSystem.particles[p].vel = fromEmVec3(vEm)
+
 # --- MLS-MPM 3D Two-Way Rigid Coupling (Lockstep Substep Integration) ---
 
 proc addMlsMpmSystem*[T: SomeFloat](w: var PhysicsWorld[T]; sys: sink MlsMpmSystem[T]): int32 =
@@ -3985,6 +4743,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
     for s in 0 ..< substeps:
       for i in 0 ..< nBodies:
         integrateBodyForces(w, i, h)
+      if w.emSystem.isActive():
+        w.stepEmSubstep(h)
 
       if w.cfg.enableWarmStarting:
         warmStartContacts(w.arena, w.scratch.contacts)
@@ -4015,6 +4775,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
     for s in 0 ..< substeps:
       for i in 0 ..< nBodies:
         integrateBodyForces(w, i, h)
+      if w.emSystem.isActive():
+        w.stepEmSubstep(h)
 
       if w.cfg.enableWarmStarting:
         runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
@@ -4048,6 +4810,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
       for s in 0 ..< substeps:
         for i in 0 ..< nBodies:
           integrateBodyForces(w, i, h)
+        if w.emSystem.isActive():
+          w.stepEmSubstep(h)
 
         if w.cfg.enableWarmStarting:
           runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
@@ -4080,6 +4844,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
       for s in 0 ..< substeps:
         for i in 0 ..< nBodies:
           integrateBodyForces(w, i, h)
+        if w.emSystem.isActive():
+          w.stepEmSubstep(h)
 
         if w.cfg.enableWarmStarting:
           runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
@@ -4317,6 +5083,11 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
   for i in bLo ..< bHi:
     integrateBodyForces(w[], i, h)
   bar[].wait(sense)
+
+  if w[].emSystem.isActive():
+    if tid == 0:
+      w[].stepEmSubstep(h)
+    bar[].wait(sense)
 
   if w[].cfg.enableWarmStarting:
     runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpWarmStart, useWide4, bar, sense)
@@ -4648,7 +5419,7 @@ proc stepParallel*[T: SomeFloat](
         w.lastIslands.members[isl].len
       )
 
-  if w.articulations.len == 0 and w.cosseratRods.len == 0 and w.mpmSystems.len == 0 and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
+  if w.articulations.len == 0 and w.cosseratRods.len == 0 and w.mpmSystems.len == 0 and not w.emSystem.isActive() and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
     sortActiveIslandsLpt(w.scratch.activeIslands, w.scratch.islandWork)
     var iCtx = IslandTaskCtx[T](
       world: wPtr,
@@ -4664,6 +5435,8 @@ proc stepParallel*[T: SomeFloat](
       for s in 0 ..< substeps:
         for i in 0 ..< nBodies:
           integrateBodyForces(w, i, h)
+        if w.emSystem.isActive():
+          w.stepEmSubstep(h)
         if w.cfg.enableWarmStarting:
           warmStartContacts(w.arena, w.scratch.contacts)
           warmStartJoints(w.arena, w.joints)
@@ -4712,6 +5485,8 @@ proc stepParallel*[T: SomeFloat](
         for s in 0 ..< substeps:
           for i in 0 ..< nBodies:
             integrateBodyForces(w, i, h)
+          if w.emSystem.isActive():
+            w.stepEmSubstep(h)
           if w.cfg.enableWarmStarting:
             if useWide4:
               runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
@@ -4770,4 +5545,6 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     h.updateUint64(uint64(w.mpmSystems.len))
     for i in 0 ..< w.mpmSystems.len:
       hashMpmSystem(h, w.mpmSystems[i])
+  if w.emSystem.isActive():
+    hashEmSystem(h, w.emSystem)
   h.finish()
