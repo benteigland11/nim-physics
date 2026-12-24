@@ -58,6 +58,9 @@ type
     linDamping*: T
     angDamping*: T
     gravityScale*: T
+    collisionLayer*: uint32
+    collisionMask*: uint32
+    isSensor*: bool
     handle*: BodyHandle
 
   BodyMeta* = object
@@ -84,6 +87,9 @@ type
     gravityScale*: T
     userData*: uint64
     ccdEnabled*: bool
+    collisionLayer*: uint32 = 0xFFFF_FFFF'u32
+    collisionMask*: uint32 = 0xFFFF_FFFF'u32
+    isSensor*: bool = false
 
   SlotEntry = object
     gen: uint32
@@ -110,6 +116,18 @@ func `==`*(a, b: BodyHandle): bool {.inline.} =
 func isValid*(h: BodyHandle): bool {.inline.} =
   h.index != high(uint32) and h.gen != 0'u32
 
+func packBodyHandle*(h: BodyHandle): uint64 {.inline.} =
+  ## Packs a generational BodyHandle into a unique 64-bit canonical key.
+  (uint64(h.index) shl 32) or uint64(h.gen)
+
+func unpackBodyHandle*(k: uint64): BodyHandle {.inline.} =
+  ## Unpacks a 64-bit canonical key back into a generational BodyHandle.
+  BodyHandle(index: uint32(k shr 32), gen: uint32(k and 0xFFFF_FFFF'u64))
+
+func layersCollide*(layerA, maskA, layerB, maskB: uint32): bool {.inline.} =
+  ## Symmetric 32-bit collision layer/mask filter predicate.
+  ((layerA and maskB) != 0'u32) and ((layerB and maskA) != 0'u32)
+
 func defaultBodyDef*[T: SomeFloat](
   shape: ConvexShape[T];
   kind: BodyType = btDynamic;
@@ -132,6 +150,9 @@ func defaultBodyDef*[T: SomeFloat](
     gravityScale: T(1.0),
     userData: 0'u64,
     ccdEnabled: false,
+    collisionLayer: 0xFFFF_FFFF'u32,
+    collisionMask: 0xFFFF_FFFF'u32,
+    isSensor: false,
   )
 
 func computeBodyInvInertia*[T: SomeFloat](shape: ConvexShape[T]; mass: T): Vec3[T] =
@@ -256,6 +277,9 @@ proc createBody*[T: SomeFloat](a: var BodyArena[T]; def: BodyDef[T]): BodyHandle
     linDamping: def.linDamping,
     angDamping: def.angDamping,
     gravityScale: def.gravityScale,
+    collisionLayer: def.collisionLayer,
+    collisionMask: def.collisionMask,
+    isSensor: def.isSensor,
     handle: handle,
   )
   sim.updateWorldInertia()

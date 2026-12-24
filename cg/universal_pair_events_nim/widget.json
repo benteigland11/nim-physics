@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-pair-events-nim",
+    "name": "Pair Events",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "pair-tracking",
+      "event-diff",
+      "zero-allocation",
+      "deterministic",
+      "sorted-merge"
+    ]
+  },
+  "description": "Zero-allocation canonical 128-bit pair-key tracker with in-place hybrid sort, duplicate-key merging, retained-pair filtering, and sorted merge-diff Begin/Persist/End lifecycle event generation.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-24T07:48:47.309755+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

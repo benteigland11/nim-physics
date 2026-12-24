@@ -23,6 +23,7 @@ import ./joints
 import ./spatial
 import ./articulation
 import ../soft/cosserat_rod
+import cg/universal_pair_events_nim/src/pair_events_lib
 
 type
   WorldRayHit*[T: SomeFloat] = object
@@ -40,6 +41,54 @@ type
     fraction*: T
     point*: Vec3[T]
     normal*: Vec3[T]
+
+  ContactEvent*[T: SomeFloat] = object
+    bodyA*, bodyB*: BodyHandle
+    normal*: Vec3[T]            ## Unit normal pointing bodyA -> bodyB (canonical packBodyHandle(A) <= packBodyHandle(B))
+    point*: Vec3[T]             ## Impulse-weighted (or deepest) world contact point
+    maxPenetration*: T
+    totalNormalImpulse*: T
+    pointCount*: uint8
+    isSensor*: bool
+
+  ContactHitEvent*[T: SomeFloat] = object
+    bodyA*, bodyB*: BodyHandle
+    normal*: Vec3[T]            ## Unit normal pointing bodyA -> bodyB
+    point*: Vec3[T]
+    approachSpeed*: T           ## Pre-solve closing speed >= w.cfg.hitEventThreshold
+    totalNormalImpulse*: T
+
+  ContactEventBuffers*[T: SomeFloat] = object
+    beginEvents*: seq[ContactEvent[T]]
+    persistEvents*: seq[ContactEvent[T]]
+    endEvents*: seq[ContactEvent[T]]
+    hitEvents*: seq[ContactHitEvent[T]]
+
+  QueryFilter* = object
+    layerMask*: uint32          ## Bitmask tested against body.collisionLayer (default: 0xFFFF_FFFF'u32)
+    ignoreBody*: BodyHandle     ## Optional body handle to exclude (default: InvalidBodyHandle)
+    includeSensors*: bool       ## Whether to include isSensor=true bodies (default: true)
+
+  OverlapHit* = object
+    body*: BodyHandle
+    subShapeIdx*: int32         ## -1 for non-compound; child index for ckCompound
+
+  SensorContact*[T: SomeFloat] = object
+    bodyA*, bodyB*: int32
+    normal*: Vec3[T]
+    point*: Vec3[T]
+    maxPenetration*: T
+    pointCount*: uint8
+
+  ContactPairPayload*[T: SomeFloat] = object
+    normal*: Vec3[T]
+    point*: Vec3[T]
+    maxPenetration*: T
+    totalNormalImpulse*: T
+    approachSpeed*: T
+    weightSum*: T
+    pointCount*: uint8
+    isSensor*: bool
 
   ParallelWorldConfig* = object
     minParallelPairs*: int
@@ -93,6 +142,7 @@ type
     pairs*: seq[BodyPair]
     bvhStack*: seq[int32]
     contacts*: seq[SolverContact[T]]
+    sensorContacts*: seq[SensorContact[T]]
     islandEdges*: seq[tuple[a, b: int32]]
     colorEdges*: seq[tuple[a, b: int32]]
     ufParent*: seq[int32]
@@ -142,6 +192,9 @@ type
     articulations*: seq[Articulation[T]]
     artGenCounter: uint32
     cosseratRods*: seq[CosseratRod3D[T]]
+    pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
+    lastContactEvents*: ContactEventBuffers[T]
+    lastActiveContacts*: seq[ContactEvent[T]]
     pairFrictionOverride*: proc(ia, ib: int32; muA, muB: T; userPtr: pointer): T {.nimcall, gcsafe.}
     pairFrictionUserPtr*: pointer
 
@@ -170,6 +223,18 @@ proc reserveScratch*[T: SomeFloat](
   w.scratch.pairs = newSeqOfCap[BodyPair](pCap)
   w.scratch.bvhStack = newSeqOfCap[int32](max(64, bCap * 2))
   w.scratch.contacts = newSeqOfCap[SolverContact[T]](cCap)
+  w.scratch.sensorContacts = newSeqOfCap[SensorContact[T]](cCap)
+  w.pairEventTracker.reserve(cCap)
+  if w.lastContactEvents.beginEvents.len == 0:
+    w.lastContactEvents.beginEvents = newSeqOfCap[ContactEvent[T]](cCap)
+  if w.lastContactEvents.persistEvents.len == 0:
+    w.lastContactEvents.persistEvents = newSeqOfCap[ContactEvent[T]](cCap)
+  if w.lastContactEvents.endEvents.len == 0:
+    w.lastContactEvents.endEvents = newSeqOfCap[ContactEvent[T]](cCap)
+  if w.lastContactEvents.hitEvents.len == 0:
+    w.lastContactEvents.hitEvents = newSeqOfCap[ContactHitEvent[T]](cCap)
+  if w.lastActiveContacts.len == 0:
+    w.lastActiveContacts = newSeqOfCap[ContactEvent[T]](cCap)
   w.scratch.islandEdges = newSeqOfCap[tuple[a, b: int32]](cCap)
   w.scratch.colorEdges = newSeqOfCap[tuple[a, b: int32]](cCap)
   w.scratch.ufParent = newSeqOfCap[int32](bCap)
@@ -237,6 +302,7 @@ proc initWorld*[T: SomeFloat](
     articulations: @[],
     artGenCounter: 1'u32,
     cosseratRods: @[],
+    pairEventTracker: initPairEventTracker[ContactPairPayload[T]](initialBodyCap * 4),
   )
   result.reserveScratch(initialBodyCap, initialBodyCap * 4, initialBodyCap * 4)
 
@@ -433,6 +499,265 @@ proc applyImpulse*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; impulse:
   if dIdx >= 0 and w.arena.sims[dIdx].kind == btDynamic:
     w.wakeIslandOf(dIdx)
     w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + impulse * w.arena.states[dIdx].invMass
+
+func defaultQueryFilter*(): QueryFilter {.inline.} =
+  QueryFilter(
+    layerMask: 0xFFFF_FFFF'u32,
+    ignoreBody: InvalidBodyHandle,
+    includeSensors: true,
+  )
+
+func contactEvents*[T: SomeFloat](w: PhysicsWorld[T]): lent ContactEventBuffers[T] {.inline.} =
+  ## Zero-copy view of Begin, Persist, End, and Hit contact events from the last step.
+  w.lastContactEvents
+
+func activeContacts*[T: SomeFloat](w: PhysicsWorld[T]): lent seq[ContactEvent[T]] {.inline.} =
+  ## Zero-copy view of all currently active contact pairs (including sleeping pairs).
+  w.lastActiveContacts
+
+proc createStaticBox*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  halfExtents, pos: Vec3[T];
+  rot: Quat[T] = identityQuat[T]();
+  friction: T = T(0.5);
+  restitution: T = T(0);
+  userData: uint64 = 0'u64;
+  collisionLayer: uint32 = 0xFFFF_FFFF'u32;
+  collisionMask: uint32 = 0xFFFF_FFFF'u32;
+  isSensor: bool = false;
+): BodyHandle =
+  var def = defaultBodyDef[T](boxShape(halfExtents), btStatic, pos = pos, rot = rot, mass = T(0))
+  def.friction = friction
+  def.restitution = restitution
+  def.userData = userData
+  def.collisionLayer = collisionLayer
+  def.collisionMask = collisionMask
+  def.isSensor = isSensor
+  w.createBody(def)
+
+proc createBoxBody*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  halfExtents, pos: Vec3[T];
+  mass: T = T(1);
+  kind: BodyType = btDynamic;
+  rot: Quat[T] = identityQuat[T]();
+  linVel: Vec3[T] = zeroVec3[T]();
+  angVel: Vec3[T] = zeroVec3[T]();
+  friction: T = T(0.5);
+  restitution: T = T(0);
+  userData: uint64 = 0'u64;
+  ccdEnabled: bool = false;
+  collisionLayer: uint32 = 0xFFFF_FFFF'u32;
+  collisionMask: uint32 = 0xFFFF_FFFF'u32;
+  isSensor: bool = false;
+): BodyHandle =
+  var def = defaultBodyDef[T](boxShape(halfExtents), kind, pos = pos, rot = rot, mass = mass)
+  def.linVel = linVel
+  def.angVel = angVel
+  def.friction = friction
+  def.restitution = restitution
+  def.userData = userData
+  def.ccdEnabled = ccdEnabled
+  def.collisionLayer = collisionLayer
+  def.collisionMask = collisionMask
+  def.isSensor = isSensor
+  w.createBody(def)
+
+proc createSphereBody*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  radius: T;
+  pos: Vec3[T];
+  mass: T = T(1);
+  kind: BodyType = btDynamic;
+  rot: Quat[T] = identityQuat[T]();
+  linVel: Vec3[T] = zeroVec3[T]();
+  angVel: Vec3[T] = zeroVec3[T]();
+  friction: T = T(0.5);
+  restitution: T = T(0);
+  userData: uint64 = 0'u64;
+  ccdEnabled: bool = false;
+  collisionLayer: uint32 = 0xFFFF_FFFF'u32;
+  collisionMask: uint32 = 0xFFFF_FFFF'u32;
+  isSensor: bool = false;
+): BodyHandle =
+  var def = defaultBodyDef[T](sphereShape(radius), kind, pos = pos, rot = rot, mass = mass)
+  def.linVel = linVel
+  def.angVel = angVel
+  def.friction = friction
+  def.restitution = restitution
+  def.userData = userData
+  def.ccdEnabled = ccdEnabled
+  def.collisionLayer = collisionLayer
+  def.collisionMask = collisionMask
+  def.isSensor = isSensor
+  w.createBody(def)
+
+proc createCapsuleBody*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  halfHeight, radius: T;
+  pos: Vec3[T];
+  mass: T = T(1);
+  kind: BodyType = btDynamic;
+  rot: Quat[T] = identityQuat[T]();
+  linVel: Vec3[T] = zeroVec3[T]();
+  angVel: Vec3[T] = zeroVec3[T]();
+  friction: T = T(0.5);
+  restitution: T = T(0);
+  userData: uint64 = 0'u64;
+  ccdEnabled: bool = false;
+  collisionLayer: uint32 = 0xFFFF_FFFF'u32;
+  collisionMask: uint32 = 0xFFFF_FFFF'u32;
+  isSensor: bool = false;
+): BodyHandle =
+  var def = defaultBodyDef[T](capsuleShape(halfHeight, radius), kind, pos = pos, rot = rot, mass = mass)
+  def.linVel = linVel
+  def.angVel = angVel
+  def.friction = friction
+  def.restitution = restitution
+  def.userData = userData
+  def.ccdEnabled = ccdEnabled
+  def.collisionLayer = collisionLayer
+  def.collisionMask = collisionMask
+  def.isSensor = isSensor
+  w.createBody(def)
+
+func isBodyAlive*[T: SomeFloat](w: PhysicsWorld[T]; h: BodyHandle): bool {.inline.} =
+  w.arena.isAlive(h)
+
+func bodyPos*[T: SomeFloat](w: PhysicsWorld[T]; h: BodyHandle): Vec3[T] {.inline.} =
+  let d = w.arena.denseIndex(h)
+  if d < 0: zeroVec3[T]() else: w.arena.sims[d].pos
+
+func bodyRot*[T: SomeFloat](w: PhysicsWorld[T]; h: BodyHandle): Quat[T] {.inline.} =
+  let d = w.arena.denseIndex(h)
+  if d < 0: identityQuat[T]() else: w.arena.sims[d].rot
+
+func bodyTransform*[T: SomeFloat](w: PhysicsWorld[T]; h: BodyHandle): Transform[T] {.inline.} =
+  let d = w.arena.denseIndex(h)
+  if d < 0: transform(identityQuat[T](), zeroVec3[T]())
+  else: transform(w.arena.sims[d].rot, w.arena.sims[d].pos)
+
+func bodyLinVel*[T: SomeFloat](w: PhysicsWorld[T]; h: BodyHandle): Vec3[T] {.inline.} =
+  let d = w.arena.denseIndex(h)
+  if d < 0: zeroVec3[T]() else: w.arena.states[d].linVel
+
+func bodyAngVel*[T: SomeFloat](w: PhysicsWorld[T]; h: BodyHandle): Vec3[T] {.inline.} =
+  let d = w.arena.denseIndex(h)
+  if d < 0: zeroVec3[T]() else: w.arena.states[d].angVel
+
+func bodyType*[T: SomeFloat](w: PhysicsWorld[T]; h: BodyHandle): BodyType {.inline.} =
+  let d = w.arena.denseIndex(h)
+  if d < 0: btStatic else: w.arena.sims[d].kind
+
+func bodyMass*[T: SomeFloat](w: PhysicsWorld[T]; h: BodyHandle): T {.inline.} =
+  let d = w.arena.denseIndex(h)
+  if d < 0 or w.arena.sims[d].kind != btDynamic or w.arena.sims[d].invMass <= T(0):
+    T(0)
+  else:
+    T(1) / w.arena.sims[d].invMass
+
+func bodyUserData*[T: SomeFloat](w: PhysicsWorld[T]; h: BodyHandle): uint64 {.inline.} =
+  let d = w.arena.denseIndex(h)
+  if d < 0: 0'u64 else: w.arena.metas[d].userData
+
+func isBodySleeping*[T: SomeFloat](w: PhysicsWorld[T]; h: BodyHandle): bool {.inline.} =
+  let d = w.arena.denseIndex(h)
+  if d < 0: false else: w.arena.isSleeping(int(d))
+
+func isBodySensor*[T: SomeFloat](w: PhysicsWorld[T]; h: BodyHandle): bool {.inline.} =
+  let d = w.arena.denseIndex(h)
+  if d < 0: false else: w.arena.sims[d].isSensor
+
+func bodyCollisionFilter*[T: SomeFloat](w: PhysicsWorld[T]; h: BodyHandle): tuple[layer, mask: uint32] {.inline.} =
+  let d = w.arena.denseIndex(h)
+  if d < 0: (0'u32, 0'u32)
+  else: (w.arena.sims[d].collisionLayer, w.arena.sims[d].collisionMask)
+
+proc syncBodyProxyAfterTransform[T: SomeFloat](w: var PhysicsWorld[T]; dIdx: int; disp: Vec3[T]) {.inline.} =
+  var ab = w.computeBodyAabb(dIdx)
+  if w.arena.sims[dIdx].kind == btDynamic and w.cfg.speculativeMargin > T(0):
+    let m = w.cfg.speculativeMargin
+    ab.min = ab.min - vec3(m, m, m)
+    ab.max = ab.max + vec3(m, m, m)
+  if w.arena.metas[dIdx].proxyId != NullProxy:
+    discard w.bvh.update(w.arena.metas[dIdx].proxyId, ab, disp)
+
+proc setBodyPos*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; pos: Vec3[T]): bool =
+  let d = int(w.arena.denseIndex(h))
+  if d < 0: return false
+  let disp = pos - w.arena.sims[d].pos
+  w.arena.sims[d].pos = pos
+  w.syncBodyProxyAfterTransform(d, disp)
+  if w.arena.sims[d].kind == btDynamic:
+    w.wakeIslandOf(d)
+  true
+
+proc setBodyRot*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; rot: Quat[T]): bool =
+  let d = int(w.arena.denseIndex(h))
+  if d < 0: return false
+  w.arena.sims[d].rot = normalize(rot)
+  w.arena.sims[d].updateWorldInertia()
+  w.syncBodyProxyAfterTransform(d, zeroVec3[T]())
+  if w.arena.sims[d].kind == btDynamic:
+    w.wakeIslandOf(d)
+  true
+
+proc setBodyTransform*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; pos: Vec3[T]; rot: Quat[T]): bool =
+  let d = int(w.arena.denseIndex(h))
+  if d < 0: return false
+  let disp = pos - w.arena.sims[d].pos
+  w.arena.sims[d].pos = pos
+  w.arena.sims[d].rot = normalize(rot)
+  w.arena.sims[d].updateWorldInertia()
+  w.syncBodyProxyAfterTransform(d, disp)
+  if w.arena.sims[d].kind == btDynamic:
+    w.wakeIslandOf(d)
+  true
+
+proc setBodyLinVel*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; vel: Vec3[T]): bool =
+  let d = int(w.arena.denseIndex(h))
+  if d < 0: return false
+  w.arena.states[d].linVel = vel
+  if w.arena.sims[d].kind == btDynamic and lengthSq(vel) > T(0):
+    w.wakeIslandOf(d)
+  true
+
+proc setBodyAngVel*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; vel: Vec3[T]): bool =
+  let d = int(w.arena.denseIndex(h))
+  if d < 0: return false
+  w.arena.states[d].angVel = vel
+  if w.arena.sims[d].kind == btDynamic and lengthSq(vel) > T(0):
+    w.wakeIslandOf(d)
+  true
+
+proc setBodyUserData*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; userData: uint64): bool =
+  let d = int(w.arena.denseIndex(h))
+  if d < 0: return false
+  w.arena.metas[d].userData = userData
+  true
+
+proc setBodyCollisionFilter*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; layer, mask: uint32): bool =
+  let d = int(w.arena.denseIndex(h))
+  if d < 0: return false
+  w.arena.sims[d].collisionLayer = layer
+  w.arena.sims[d].collisionMask = mask
+  if w.arena.sims[d].kind == btDynamic:
+    w.wakeIslandOf(d)
+  true
+
+proc applyTorque*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; torque: Vec3[T]) =
+  let dIdx = int(w.arena.denseIndex(h))
+  if dIdx >= 0 and w.arena.sims[dIdx].kind == btDynamic:
+    w.wakeIslandOf(dIdx)
+    w.arena.sims[dIdx].torque = w.arena.sims[dIdx].torque + torque
+
+proc applyAngularImpulse*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; angImpulse: Vec3[T]) =
+  let dIdx = int(w.arena.denseIndex(h))
+  if dIdx >= 0 and w.arena.sims[dIdx].kind == btDynamic:
+    w.wakeIslandOf(dIdx)
+    let iI = w.arena.sims[dIdx].invInertiaWorld
+    w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + (iI * angImpulse)
+
 
 proc addJoint*[T: SomeFloat](w: var PhysicsWorld[T]; def: JointDef[T]): JointHandle =
   var resolvedDef = def
@@ -903,6 +1228,270 @@ proc sweepShapeRotational*[T: SomeFloat](
 
 # --- Shared Single-Body Helpers (Guarantee Bitwise Equality Across Serial & Parallel) ---
 
+
+func overlapHitLess(a, b: OverlapHit): bool {.inline.} =
+  if a.body.index != b.body.index:
+    return a.body.index < b.body.index
+  if a.body.gen != b.body.gen:
+    return a.body.gen < b.body.gen
+  a.subShapeIdx < b.subShapeIdx
+
+func siftDownOverlapHit(arr: var openArray[OverlapHit]; startIdx, endIdx: int) {.inline.} =
+  var root = startIdx
+  while true:
+    let left = root * 2 + 1
+    if left > endIdx:
+      break
+    var largest = root
+    if overlapHitLess(arr[largest], arr[left]):
+      largest = left
+    let right = left + 1
+    if right <= endIdx and overlapHitLess(arr[largest], arr[right]):
+      largest = right
+    if largest == root:
+      break
+    swap(arr[root], arr[largest])
+    root = largest
+
+func sortOverlapHitsInPlace(arr: var openArray[OverlapHit]) =
+  let n = arr.len
+  if n <= 1:
+    return
+  if n <= 32:
+    for i in 1 ..< n:
+      let item = arr[i]
+      var j = i - 1
+      while j >= 0 and overlapHitLess(item, arr[j]):
+        arr[j + 1] = arr[j]
+        dec j
+      arr[j + 1] = item
+  else:
+    var start = (n - 2) div 2
+    while start >= 0:
+      siftDownOverlapHit(arr, start, n - 1)
+      dec start
+    var endIdx = n - 1
+    while endIdx > 0:
+      swap(arr[endIdx], arr[0])
+      dec endIdx
+      siftDownOverlapHit(arr, 0, endIdx)
+
+func passesQueryFilter[T: SomeFloat](
+  w: PhysicsWorld[T];
+  dIdx: int;
+  filter: QueryFilter;
+): bool {.inline.} =
+  let h = w.arena.sims[dIdx].handle
+  if filter.ignoreBody.isValid and h == filter.ignoreBody:
+    return false
+  if not filter.includeSensors and w.arena.sims[dIdx].isSensor:
+    return false
+  if (w.arena.sims[dIdx].collisionLayer and filter.layerMask) == 0'u32:
+    return false
+  true
+
+proc overlapAabbInto*[T: SomeFloat](
+  w: PhysicsWorld[T];
+  queryBounds: Aabb[T];
+  outHits: var seq[OverlapHit];
+  filter: QueryFilter = defaultQueryFilter();
+) =
+  ## Zero-allocation AABB overlap query returning deterministic handle-sorted hits.
+  outHits.setLen(0)
+  for leafId in w.bvh.queryAabbLeaves(queryBounds):
+    let dIdx = int(leafId)
+    if dIdx >= 0 and dIdx < w.arena.len and w.passesQueryFilter(dIdx, filter):
+      if overlaps(queryBounds, w.computeBodyAabb(dIdx)):
+        outHits.add(OverlapHit(body: w.arena.sims[dIdx].handle, subShapeIdx: -1'i32))
+  sortOverlapHitsInPlace(outHits)
+
+proc overlapAabb*[T: SomeFloat](
+  w: PhysicsWorld[T];
+  queryBounds: Aabb[T];
+  filter: QueryFilter = defaultQueryFilter();
+): seq[OverlapHit] =
+  result = @[]
+  w.overlapAabbInto(queryBounds, result, filter)
+
+proc pointOverlapsConvex[T: SomeFloat](
+  shape: ConvexShape[T];
+  xf: Transform[T];
+  point: Vec3[T];
+  surfaceTol: T;
+): bool {.inline.} =
+  let lp = transformPoint(inverse(xf), point)
+  case shape.kind
+  of skSphere:
+    let r = shape.radius + surfaceTol
+    lengthSq(lp) <= r * r
+  of skBox:
+    abs(lp.x) <= shape.halfExtents.x + surfaceTol and
+    abs(lp.y) <= shape.halfExtents.y + surfaceTol and
+    abs(lp.z) <= shape.halfExtents.z + surfaceTol
+  of skCapsule:
+    let cy = clamp(lp.y, -shape.halfHeight, shape.halfHeight)
+    let d = vec3(lp.x, lp.y - cy, lp.z)
+    let r = shape.capsuleRadius + surfaceTol
+    lengthSq(d) <= r * r
+  of skConvexHull:
+    let ptShape = sphereShape[T](surfaceTol)
+    let res = gjkClosestShapes(ptShape, transform(identityQuat[T](), point), shape, xf)
+    res.intersecting or res.distance <= T(0)
+
+proc pointOverlapsHeightField[T: SomeFloat](
+  hf: HeightField[T];
+  xf: Transform[T];
+  point: Vec3[T];
+  surfaceTol: T;
+): bool {.inline.} =
+  let lp = transformPoint(inverse(xf), point)
+  let maxX = hf.origin.x + T(hf.nx - 1) * hf.cellSizeX
+  let maxZ = hf.origin.z + T(hf.nz - 1) * hf.cellSizeZ
+  if lp.x < hf.origin.x or lp.x > maxX or lp.z < hf.origin.z or lp.z > maxZ:
+    return false
+  let fx = (lp.x - hf.origin.x) * hf.invCellSizeX
+  let fz = (lp.z - hf.origin.z) * hf.invCellSizeZ
+  let cx = clamp(int32(floor(fx)), 0'i32, hf.nx - 2'i32)
+  let cz = clamp(int32(floor(fz)), 0'i32, hf.nz - 2'i32)
+  let u = clamp(fx - T(cx), T(0), T(1))
+  let v = clamp(fz - T(cz), T(0), T(1))
+  let stride = int(hf.nx)
+  let h00 = hf.heights[int(cz) * stride + int(cx)]
+  let h10 = hf.heights[int(cz) * stride + int(cx + 1'i32)]
+  let h01 = hf.heights[int(cz + 1'i32) * stride + int(cx)]
+  let h11 = hf.heights[int(cz + 1'i32) * stride + int(cx + 1'i32)]
+  let h =
+    if u <= v:
+      h00 + u * (h11 - h01) + v * (h01 - h00)
+    else:
+      h00 + u * (h10 - h00) + v * (h11 - h10)
+  lp.y <= hf.origin.y + h + surfaceTol and lp.y >= hf.origin.y + hf.minH - surfaceTol
+
+proc pointOverlapsTriMesh[T: SomeFloat](
+  mesh: StaticTriMesh[T];
+  xf: Transform[T];
+  point: Vec3[T];
+  surfaceTol: T;
+): bool =
+  let lp = transformPoint(inverse(xf), point)
+  let tolV = vec3(surfaceTol, surfaceTol, surfaceTol)
+  let localQ = aabb(lp - tolV, lp + tolV)
+  var tris: array[256, int32]
+  let nTris = queryAabbInto(mesh, localQ, tris)
+  let tolSq = surfaceTol * surfaceTol
+  for i in 0 ..< nTris:
+    let idx = mesh.indices[int(tris[i])]
+    let (cp, _) = closestPointOnTriangle(lp, mesh.verts[idx[0]], mesh.verts[idx[1]], mesh.verts[idx[2]])
+    if lengthSq(lp - cp) <= tolSq:
+      return true
+  false
+
+proc overlapPointInto*[T: SomeFloat](
+  w: PhysicsWorld[T];
+  point: Vec3[T];
+  outHits: var seq[OverlapHit];
+  filter: QueryFilter = defaultQueryFilter();
+  surfaceTol: T = T(1e-3);
+) =
+  ## Zero-allocation exact point overlap query across all 4 ColliderKinds.
+  outHits.setLen(0)
+  let tol = max(T(0), surfaceTol)
+  let tolV = vec3(tol, tol, tol)
+  let qBounds = aabb(point - tolV, point + tolV)
+  for leafId in w.bvh.queryAabbLeaves(qBounds):
+    let dIdx = int(leafId)
+    if dIdx >= 0 and dIdx < w.arena.len and w.passesQueryFilter(dIdx, filter):
+      let sim = w.arena.sims[dIdx]
+      let xf = transform(sim.rot, sim.pos)
+      case sim.colliderKind
+      of ckConvex:
+        if pointOverlapsConvex(sim.shape, xf, point, tol):
+          outHits.add(OverlapHit(body: sim.handle, subShapeIdx: -1'i32))
+      of ckCompound:
+        let compIdx = int(sim.staticColliderIdx)
+        for ci in 0 ..< w.compounds[compIdx].children.len:
+          let cXf = xf * w.compounds[compIdx].children[ci].localXf
+          if pointOverlapsConvex(w.compounds[compIdx].children[ci].shape, cXf, point, tol):
+            outHits.add(OverlapHit(body: sim.handle, subShapeIdx: int32(ci)))
+      of ckTriMesh:
+        if pointOverlapsTriMesh(w.staticMeshes[int(sim.staticColliderIdx)], xf, point, tol):
+          outHits.add(OverlapHit(body: sim.handle, subShapeIdx: -1'i32))
+      of ckHeightField:
+        if pointOverlapsHeightField(w.heightFields[int(sim.staticColliderIdx)], xf, point, tol):
+          outHits.add(OverlapHit(body: sim.handle, subShapeIdx: -1'i32))
+  sortOverlapHitsInPlace(outHits)
+
+proc overlapPoint*[T: SomeFloat](
+  w: PhysicsWorld[T];
+  point: Vec3[T];
+  filter: QueryFilter = defaultQueryFilter();
+  surfaceTol: T = T(1e-3);
+): seq[OverlapHit] =
+  result = @[]
+  w.overlapPointInto(point, result, filter, surfaceTol)
+
+proc overlapShapeInto*[T: SomeFloat](
+  w: PhysicsWorld[T];
+  shape: ConvexShape[T];
+  xf: Transform[T];
+  outHits: var seq[OverlapHit];
+  filter: QueryFilter = defaultQueryFilter();
+) =
+  ## Zero-allocation exact convex shape overlap query across all 4 ColliderKinds.
+  outHits.setLen(0)
+  let qBounds = computeAabb(shape, xf)
+  for leafId in w.bvh.queryAabbLeaves(qBounds):
+    let dIdx = int(leafId)
+    if dIdx >= 0 and dIdx < w.arena.len and w.passesQueryFilter(dIdx, filter):
+      let sim = w.arena.sims[dIdx]
+      let bXf = transform(sim.rot, sim.pos)
+      case sim.colliderKind
+      of ckConvex:
+        let res = gjkClosestShapes(shape, xf, sim.shape, bXf)
+        if res.intersecting:
+          outHits.add(OverlapHit(body: sim.handle, subShapeIdx: -1'i32))
+      of ckCompound:
+        let compIdx = int(sim.staticColliderIdx)
+        for ci in 0 ..< w.compounds[compIdx].children.len:
+          let cXf = bXf * w.compounds[compIdx].children[ci].localXf
+          let res = gjkClosestShapes(shape, xf, w.compounds[compIdx].children[ci].shape, cXf)
+          if res.intersecting:
+            outHits.add(OverlapHit(body: sim.handle, subShapeIdx: int32(ci)))
+      of ckTriMesh:
+        var ms: array[MaxTerrainManifolds, ContactManifold[T]]
+        let nM = collideConvexVsTriMesh(shape, xf, w.staticMeshes[int(sim.staticColliderIdx)], bXf, T(0), ms)
+        var hitMesh = false
+        for mi in 0 ..< nM:
+          for pi in 0 ..< ms[mi].count:
+            if ms[mi].points[pi].penetration >= T(0):
+              hitMesh = true
+              break
+          if hitMesh: break
+        if hitMesh:
+          outHits.add(OverlapHit(body: sim.handle, subShapeIdx: -1'i32))
+      of ckHeightField:
+        var ms: array[MaxTerrainManifolds, ContactManifold[T]]
+        let nM = collideConvexVsHeightField(shape, xf, w.heightFields[int(sim.staticColliderIdx)], bXf, T(0), ms)
+        var hitHf = false
+        for mi in 0 ..< nM:
+          for pi in 0 ..< ms[mi].count:
+            if ms[mi].points[pi].penetration >= T(0):
+              hitHf = true
+              break
+          if hitHf: break
+        if hitHf:
+          outHits.add(OverlapHit(body: sim.handle, subShapeIdx: -1'i32))
+  sortOverlapHitsInPlace(outHits)
+
+proc overlapShape*[T: SomeFloat](
+  w: PhysicsWorld[T];
+  shape: ConvexShape[T];
+  xf: Transform[T];
+  filter: QueryFilter = defaultQueryFilter();
+): seq[OverlapHit] =
+  result = @[]
+  w.overlapShapeInto(shape, xf, result, filter)
+
 proc integrateBodyForces*[T: SomeFloat](w: var PhysicsWorld[T]; i: int; h: T) {.inline.} =
   if w.arena.sims[i].kind != btDynamic or w.arena.isSleeping(i):
     return
@@ -997,6 +1586,12 @@ proc evalNarrowPairMulti[T: SomeFloat](
   if not dynA and not dynB:
     return 0
   if (not dynA or w[].arena.isSleeping(ia)) and (not dynB or w[].arena.isSleeping(ib)):
+    return 0
+
+  if not layersCollide(
+    w[].arena.sims[ia].collisionLayer, w[].arena.sims[ia].collisionMask,
+    w[].arena.sims[ib].collisionLayer, w[].arena.sims[ib].collisionMask,
+  ):
     return 0
 
   if isPairBlockedByJoint(w, ia, ib):
@@ -1715,6 +2310,200 @@ proc runRotationalCcd[T: SomeFloat](w: var PhysicsWorld[T]) =
   if w.scratch.ccdHits.len > 0:
     discard w.processCcdHits(isPass2 = true)
 
+
+proc mergeContactPairPayload[T: SomeFloat](dst: var ContactPairPayload[T]; src: ContactPairPayload[T]) {.nimcall, gcsafe.} =
+  let totalW = dst.weightSum + src.weightSum
+  if totalW > T(0):
+    dst.point = (dst.point * dst.weightSum + src.point * src.weightSum) * (T(1) / totalW)
+    let blendedN = dst.normal * dst.weightSum + src.normal * src.weightSum
+    let (unitN, ok) = tryNormalize(blendedN)
+    if ok:
+      dst.normal = unitN
+    dst.weightSum = totalW
+  elif src.maxPenetration > dst.maxPenetration:
+    dst.point = src.point
+    dst.normal = src.normal
+  if src.maxPenetration > dst.maxPenetration:
+    dst.maxPenetration = src.maxPenetration
+  if src.approachSpeed > dst.approachSpeed:
+    dst.approachSpeed = src.approachSpeed
+  dst.totalNormalImpulse += src.totalNormalImpulse
+  dst.pointCount = uint8(min(255, int(dst.pointCount) + int(src.pointCount)))
+  dst.isSensor = dst.isSensor or src.isSensor
+
+proc keepSleepingContactPair[T: SomeFloat](key: PairKey128; ctx: pointer): bool {.nimcall, gcsafe.} =
+  let w = cast[ptr PhysicsWorld[T]](ctx)
+  let hA = unpackBodyHandle(key.a)
+  let hB = unpackBodyHandle(key.b)
+  let ia = w[].arena.denseIndex(hA)
+  let ib = w[].arena.denseIndex(hB)
+  if ia < 0 or ib < 0:
+    return false
+  let simA = w[].arena.sims[ia]
+  let simB = w[].arena.sims[ib]
+  if not layersCollide(simA.collisionLayer, simA.collisionMask, simB.collisionLayer, simB.collisionMask):
+    return false
+  let dynA = simA.kind == btDynamic
+  let dynB = simB.kind == btDynamic
+  (not dynA or w[].arena.isSleeping(int(ia))) and (not dynB or w[].arena.isSleeping(int(ib)))
+
+func toContactEvent[T: SomeFloat](ap: ActivePair[ContactPairPayload[T]]): ContactEvent[T] {.inline.} =
+  ContactEvent[T](
+    bodyA: unpackBodyHandle(ap.key.a),
+    bodyB: unpackBodyHandle(ap.key.b),
+    normal: ap.payload.normal,
+    point: ap.payload.point,
+    maxPenetration: ap.payload.maxPenetration,
+    totalNormalImpulse: ap.payload.totalNormalImpulse,
+    pointCount: ap.payload.pointCount,
+    isSensor: ap.payload.isSensor,
+  )
+
+proc collectContactEvents[T: SomeFloat](w: var PhysicsWorld[T]) =
+  const touchEps = T(1e-4)
+  w.pairEventTracker.beginFrame()
+
+  # Non-sensor solved contacts
+  for ci in 0 ..< w.scratch.contacts.len:
+    let c = w.scratch.contacts[ci]
+    let cIdx = c.cacheIdx
+    var touchCount = 0
+    var maxPen = T(-1e30)
+    var totalImp = T(0)
+    var maxApproach = T(0)
+    var impSum = T(0)
+    var weightedPt = zeroVec3[T]()
+    var deepPt = zeroVec3[T]()
+    for pi in 0 ..< c.count:
+      let pt = c.points[pi]
+      if pt.sep0 <= touchEps or pt.normalImpulse > T(0):
+        inc touchCount
+        let pen = -pt.sep0
+        let mp = w.cache.curr[cIdx].manifold.points[pi]
+        let worldPt = (mp.worldA + mp.worldB) * T(0.5)
+        if pen > maxPen:
+          maxPen = pen
+          deepPt = worldPt
+        totalImp += pt.normalImpulse
+        if pt.normalImpulse > T(0):
+          weightedPt = weightedPt + worldPt * pt.normalImpulse
+          impSum += pt.normalImpulse
+        let approach = max(-pt.vn0, T(0))
+        if approach > maxApproach:
+          maxApproach = approach
+    if touchCount > 0:
+      let hA = w.arena.handleAt(int(c.bodyA))
+      let hB = w.arena.handleAt(int(c.bodyB))
+      let kA = packBodyHandle(hA)
+      let kB = packBodyHandle(hB)
+      let nCanon = if kA <= kB: c.normal else: -c.normal
+      let ptOut = if impSum > T(0): weightedPt * (T(1) / impSum) else: deepPt
+      w.pairEventTracker.addPair(
+        makeCanonicalPairKey(kA, kB),
+        ContactPairPayload[T](
+          normal: nCanon,
+          point: ptOut,
+          maxPenetration: max(T(0), maxPen),
+          totalNormalImpulse: totalImp,
+          approachSpeed: maxApproach,
+          weightSum: impSum,
+          pointCount: uint8(touchCount),
+          isSensor: false,
+        )
+      )
+
+  # Sensor contacts (isolated from solver/islands/cache)
+  for si in 0 ..< w.scratch.sensorContacts.len:
+    let sc = w.scratch.sensorContacts[si]
+    let hA = w.arena.handleAt(int(sc.bodyA))
+    let hB = w.arena.handleAt(int(sc.bodyB))
+    let kA = packBodyHandle(hA)
+    let kB = packBodyHandle(hB)
+    let nCanon = if kA <= kB: sc.normal else: -sc.normal
+    w.pairEventTracker.addPair(
+      makeCanonicalPairKey(kA, kB),
+      ContactPairPayload[T](
+        normal: nCanon,
+        point: sc.point,
+        maxPenetration: max(T(0), sc.maxPenetration),
+        totalNormalImpulse: T(0),
+        approachSpeed: T(0),
+        weightSum: T(0),
+        pointCount: sc.pointCount,
+        isSensor: true,
+      )
+    )
+
+  w.pairEventTracker.finishFrame(
+    mergeContactPairPayload[T],
+    keepSleepingContactPair[T],
+    addr w,
+  )
+
+  w.lastContactEvents.beginEvents.setLen(0)
+  w.lastContactEvents.persistEvents.setLen(0)
+  w.lastContactEvents.endEvents.setLen(0)
+  w.lastContactEvents.hitEvents.setLen(0)
+  w.lastActiveContacts.setLen(0)
+
+  let thresh = w.cfg.hitEventThreshold
+  for i in 0 ..< w.pairEventTracker.events.beginEvents.len:
+    let ap = w.pairEventTracker.events.beginEvents[i]
+    w.lastContactEvents.beginEvents.add(toContactEvent(ap))
+    if not ap.payload.isSensor and ap.payload.approachSpeed >= thresh:
+      w.lastContactEvents.hitEvents.add(ContactHitEvent[T](
+        bodyA: unpackBodyHandle(ap.key.a),
+        bodyB: unpackBodyHandle(ap.key.b),
+        normal: ap.payload.normal,
+        point: ap.payload.point,
+        approachSpeed: ap.payload.approachSpeed,
+        totalNormalImpulse: ap.payload.totalNormalImpulse,
+      ))
+
+  for i in 0 ..< w.pairEventTracker.events.persistEvents.len:
+    let ap = w.pairEventTracker.events.persistEvents[i]
+    w.lastContactEvents.persistEvents.add(toContactEvent(ap))
+    if not ap.payload.isSensor and ap.payload.approachSpeed >= thresh:
+      w.lastContactEvents.hitEvents.add(ContactHitEvent[T](
+        bodyA: unpackBodyHandle(ap.key.a),
+        bodyB: unpackBodyHandle(ap.key.b),
+        normal: ap.payload.normal,
+        point: ap.payload.point,
+        approachSpeed: ap.payload.approachSpeed,
+        totalNormalImpulse: ap.payload.totalNormalImpulse,
+      ))
+
+  for i in 0 ..< w.pairEventTracker.events.endEvents.len:
+    w.lastContactEvents.endEvents.add(toContactEvent(w.pairEventTracker.events.endEvents[i]))
+
+  for i in 0 ..< w.pairEventTracker.prev.len:
+    w.lastActiveContacts.add(toContactEvent(w.pairEventTracker.prev[i]))
+
+proc recordSensorManifold[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  ia, ib: int32;
+  m: ContactManifold[T];
+) {.inline.} =
+  const touchEps = T(1e-4)
+  var touchCount = 0
+  var maxPen = T(-1e30)
+  var deepPt = zeroVec3[T]()
+  for pi in 0 ..< m.count:
+    if m.points[pi].penetration >= -touchEps:
+      inc touchCount
+      if m.points[pi].penetration > maxPen:
+        maxPen = m.points[pi].penetration
+        deepPt = (m.points[pi].worldA + m.points[pi].worldB) * T(0.5)
+  if touchCount > 0:
+    w.scratch.sensorContacts.add(SensorContact[T](
+      bodyA: ia,
+      bodyB: ib,
+      normal: m.normal,
+      point: deepPt,
+      maxPenetration: maxPen,
+      pointCount: uint8(touchCount),
+    ))
+
 proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   let nBodies = w.arena.len
 
@@ -1751,6 +2540,7 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
       w.cache.curr[cIdx].manifold.points[pi].normalImpulse = w.scratch.contacts[ci].points[pi].normalImpulse
       w.cache.curr[cIdx].manifold.points[pi].tangentImpulse1 = w.scratch.contacts[ci].points[pi].tImpulse1
       w.cache.curr[cIdx].manifold.points[pi].tangentImpulse2 = w.scratch.contacts[ci].points[pi].tImpulse2
+  w.collectContactEvents()
   w.cache.endFrame()
 
   # 6b. Evaluate substep-invariant breakable joints (|sum_s lambda_s| / dt)
@@ -2852,6 +3642,7 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   # 2. Narrowphase + sorted-merge contact cache + waking across contact edges
   w.cache.beginFrame()
   w.scratch.contacts.setLen(0)
+  w.scratch.sensorContacts.setLen(0)
   w.scratch.islandEdges.setLen(0)
   w.scratch.colorEdges.setLen(0)
 
@@ -2863,6 +3654,10 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
       continue
     let ia = w.scratch.pairs[k].a
     let ib = w.scratch.pairs[k].b
+    if w.arena.sims[ia].isSensor or w.arena.sims[ib].isSensor:
+      for c in 0 ..< nM:
+        w.recordSensorManifold(ia, ib, ms[c])
+      continue
     let dynA = w.arena.sims[ia].kind == btDynamic
     let dynB = w.arena.sims[ib].kind == btDynamic
 
@@ -3136,20 +3931,24 @@ proc narrowTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
       let ia = w[].scratch.pairs[k].a
       let ib = w[].scratch.pairs[k].b
       let baseSlot = k * MaxTerrainManifolds
-      for ci in 0 ..< nM:
-        if warm:
-          let prevIdx = w[].cache.lookupPrevIndex(makePairKey(ia, ib, uint8(ci)))
-          if prevIdx >= 0:
-            applyWarmStartFromEntry(w[].cache.prev[prevIdx], ms[ci])
-        w[].scratch.narrowManifolds[baseSlot + ci] = ms[ci]
-        let muOv =
-          if w[].pairFrictionOverride != nil:
-            w[].pairFrictionOverride(ia, ib, w[].arena.sims[ia].friction, w[].arena.sims[ib].friction, w[].pairFrictionUserPtr)
-          else:
-            T(-1)
-        w[].scratch.narrowContacts[baseSlot + ci] = buildSolverContact(
-          w[].arena, ia, ib, ms[ci], 0, w[].cfg, muOv
-        )
+      if w[].arena.sims[ia].isSensor or w[].arena.sims[ib].isSensor:
+        for ci in 0 ..< nM:
+          w[].scratch.narrowManifolds[baseSlot + ci] = ms[ci]
+      else:
+        for ci in 0 ..< nM:
+          if warm:
+            let prevIdx = w[].cache.lookupPrevIndex(makePairKey(ia, ib, uint8(ci)))
+            if prevIdx >= 0:
+              applyWarmStartFromEntry(w[].cache.prev[prevIdx], ms[ci])
+          w[].scratch.narrowManifolds[baseSlot + ci] = ms[ci]
+          let muOv =
+            if w[].pairFrictionOverride != nil:
+              w[].pairFrictionOverride(ia, ib, w[].arena.sims[ia].friction, w[].arena.sims[ib].friction, w[].pairFrictionUserPtr)
+            else:
+              T(-1)
+          w[].scratch.narrowContacts[baseSlot + ci] = buildSolverContact(
+            w[].arena, ia, ib, ms[ci], 0, w[].cfg, muOv
+          )
 
 proc runSubstepColorPhase[T: SomeFloat](
   w: ptr PhysicsWorld[T];
@@ -3369,6 +4168,7 @@ proc stepParallel*[T: SomeFloat](
   let nPairs = w.scratch.pairs.len
   w.cache.beginFrame()
   w.scratch.contacts.setLen(0)
+  w.scratch.sensorContacts.setLen(0)
   w.scratch.islandEdges.setLen(0)
   w.scratch.colorEdges.setLen(0)
 
@@ -3392,6 +4192,11 @@ proc stepParallel*[T: SomeFloat](
           continue
         let ia = w.scratch.pairs[k].a
         let ib = w.scratch.pairs[k].b
+        let baseSlot = k * MaxTerrainManifolds
+        if w.arena.sims[ia].isSensor or w.arena.sims[ib].isSensor:
+          for c in 0 ..< nM:
+            w.recordSensorManifold(ia, ib, w.scratch.narrowManifolds[baseSlot + c])
+          continue
         let dynA = w.arena.sims[ia].kind == btDynamic
         let dynB = w.arena.sims[ib].kind == btDynamic
         if dynA and dynB:
@@ -3402,7 +4207,6 @@ proc stepParallel*[T: SomeFloat](
             w.sleepTrackers[ib].resetSleepTracker()
           w.scratch.islandEdges.add((ia, ib))
 
-        let baseSlot = k * MaxTerrainManifolds
         for c in 0 ..< nM:
           if dynA and dynB:
             w.scratch.colorEdges.add((ia, ib))
@@ -3429,6 +4233,10 @@ proc stepParallel*[T: SomeFloat](
           continue
         let ia = w.scratch.pairs[k].a
         let ib = w.scratch.pairs[k].b
+        if w.arena.sims[ia].isSensor or w.arena.sims[ib].isSensor:
+          for c in 0 ..< nM:
+            w.recordSensorManifold(ia, ib, ms[c])
+          continue
         let dynA = w.arena.sims[ia].kind == btDynamic
         let dynB = w.arena.sims[ib].kind == btDynamic
         if dynA and dynB:

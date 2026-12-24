@@ -34,6 +34,7 @@ type
     contactDampingRatio*: T
     maxPenetrationBias*: T
     restitutionThreshold*: T
+    hitEventThreshold*: T
     speculativeMargin*: T
     enableWarmStarting*: bool
     enableRelaxation*: bool
@@ -49,6 +50,7 @@ type
     normalMass*: T
     k11*, k12*, k22*: T
     restitutionBias*: T
+    vn0*: T
     featureId*: uint64
 
   SolverContact*[T: SomeFloat] = object
@@ -69,6 +71,7 @@ func defaultSolverConfig*[T: SomeFloat](): SolverConfig[T] {.inline.} =
     contactDampingRatio: T(1.0),
     maxPenetrationBias: T(4.0),
     restitutionThreshold: T(1.0),
+    hitEventThreshold: T(1.0),
     speculativeMargin: T(0.02),
     enableWarmStarting: true,
     enableRelaxation: true,
@@ -168,6 +171,7 @@ proc buildSolverContact*[T: SomeFloat](
       k12: k12,
       k22: k22,
       restitutionBias: restBias,
+      vn0: vn0,
       featureId: pt.featureId,
     )
 

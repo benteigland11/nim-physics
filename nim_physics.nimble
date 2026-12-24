@@ -32,6 +32,22 @@ task test, "Run all unit and physics invariant tests":
     echo "No tests/test_*.nim files found!"
     quit(1)
 
+task examples, "Compile and run all runnable examples/*.nim":
+  mkDir("build/examples")
+  var files = listFiles("examples")
+  files.sort()
+  var ran = 0
+  for path in files:
+    let fileName = path.split({'/', '\\'})[^1]
+    if fileName.endsWith(".nim"):
+      let binName = "build/examples/" & fileName[0 .. ^5]
+      echo "=== Running " & path & " ==="
+      exec "nim c -r --hints:off --path:src -o:" & binName & " " & path
+      inc ran
+  if ran == 0:
+    echo "No examples/*.nim files found!"
+    quit(1)
+
 task bench, "Run reproducible benchmark suite (-d:release --mm:arc, no nimAllocStats)":
   mkDir("build/benchmarks")
   exec "nim c -r -d:release --mm:arc --hints:off --path:src -o:build/benchmarks/bench_suite benchmarks/bench_suite.nim --validate-hashes"
@@ -69,33 +85,41 @@ requires "nim_physics"
 import nim_physics
 
 var w = initWorld[float64]()
-let floorShape = boxShape(vec3(20.0, 0.5, 20.0))
-discard w.createBody(defaultBodyDef[float64](
-  floorShape, btStatic,
-  pos = vec3(0.0, -0.5, 0.0), rot = identityQuat[float64](), mass = 0.0
-))
-let boxShapeObj = boxShape(vec3(0.5, 0.5, 0.5))
-let boxHandle = w.createBody(defaultBodyDef[float64](
-  boxShapeObj, btDynamic,
-  pos = vec3(0.0, 2.0, 0.0), rot = identityQuat[float64](), mass = 1.0
-))
+let floorH = w.createStaticBox(vec3(20.0, 0.5, 20.0), vec3(0.0, -0.5, 0.0))
+let boxHandle = w.createBoxBody(vec3(0.5, 0.5, 0.5), vec3(0.0, 2.0, 0.0), mass = 1.0)
 
+var totalBegins = 0
+var totalHits = 0
 for _ in 0 ..< 60:
   w.step(1.0 / 60.0)
+  totalBegins += w.contactEvents.beginEvents.len
+  totalHits += w.contactEvents.hitEvents.len
 
-let dIdx = int(w.arena.denseIndex(boxHandle))
-let y = w.arena.sims[dIdx].pos.y
+let pos = w.bodyPos(boxHandle)
+let y = pos.y
 doAssert y > 0.35 and y < 0.75, "Unexpected resting box y: " & $y
+doAssert totalBegins == 1, "Expected 1 Begin contact event, got " & $totalBegins
+doAssert totalHits >= 1, "Expected >= 1 Hit contact event, got " & $totalHits
+doAssert w.activeContacts.len == 1, "Expected 1 active contact, got " & $w.activeContacts.len
+
+var fNoFloor = defaultQueryFilter()
+fNoFloor.ignoreBody = floorH
+let aabbHits = w.overlapAabb(aabb(vec3(-1.0, 0.0, -1.0), vec3(1.0, 2.0, 1.0)), fNoFloor)
+doAssert aabbHits.len == 1 and aabbHits[0].body == boxHandle, "overlapAabb failed"
+let ptHits = w.overlapPoint(pos, fNoFloor)
+doAssert ptHits.len == 1 and ptHits[0].body == boxHandle, "overlapPoint failed"
+let shHits = w.overlapShape(sphereShape(0.25), transform(identityQuat[float64](), pos), fNoFloor)
+doAssert shHits.len == 1 and shHits[0].body == boxHandle, "overlapShape failed"
 
 let m = encodeMorton3D(1'u32, 2'u32, 3'u32)
 doAssert m == 53'u32, "Unexpected morton code: " & $m
 
 var h1 = initStateHasher()
 h1.update(-0.0'f64)
-h1.update(w.arena.sims[dIdx].pos)
+h1.update(pos)
 var h2 = initStateHasher()
 h2.update(0.0'f64)
-h2.update(w.arena.sims[dIdx].pos)
+h2.update(pos)
 doAssert h1.finish() == h2.finish(), "StateHasher -0.0 normalization failed"
 
 let isl = buildIslands(4, @[(0'i32, 1'i32), (2'i32, 3'i32)])
@@ -105,7 +129,7 @@ let col = colorConstraints(4, @[(0'i32, 1'i32), (1'i32, 2'i32), (2'i32, -1'i32)]
 doAssert col.overflowCount == 0, "Unexpected overflowCount: " & $col.overflowCount
 doAssert col.colorOf[0] != col.colorOf[1], "Adjacent edges received same color"
 
-echo "VERIFY_PKG_CONSUMER_OK y=" & $y & " morton=" & $m & " hash=" & $h1.finish() & " islands=" & $isl.islandCount
+echo "VERIFY_PKG_CONSUMER_OK y=" & $y & " begins=" & $totalBegins & " hits=" & $totalHits & " morton=" & $m & " hash=" & $h1.finish() & " islands=" & $isl.islandCount
 """
 
   proc runConsumer(modeName, nimbleDir, consumerDir: string) =

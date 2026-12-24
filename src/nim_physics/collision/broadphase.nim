@@ -379,6 +379,27 @@ proc queryAabb*[T: SomeFloat](tree: DynamicBvh[T]; bounds: Aabb[T]; outIds: var 
   var stack = newSeqOfCap[int32](64)
   queryAabb(tree, bounds, outIds, stack)
 
+iterator queryAabbLeaves*[T: SomeFloat](tree: DynamicBvh[T]; bounds: Aabb[T]): int32 {.inline.} =
+  ## Zero-allocation inline iterator yielding every active leaf `userId` whose fat AABB overlaps `bounds`.
+  if tree.root != NullNode:
+    var stack: array[256, int32]
+    var sp = 0
+    stack[sp] = tree.root
+    inc sp
+    while sp > 0:
+      dec sp
+      let idx = stack[sp]
+      if not overlaps(tree.nodes[idx].bounds, bounds):
+        continue
+      if tree.nodes[idx].isLeaf:
+        yield tree.nodes[idx].userId
+      else:
+        if sp + 2 <= stack.len:
+          stack[sp] = tree.nodes[idx].right
+          inc sp
+          stack[sp] = tree.nodes[idx].left
+          inc sp
+
 func bodyPairKey(p: BodyPair): uint64 {.nimcall, gcsafe.} =
   (uint64(uint32(p.a)) shl 32) or uint64(uint32(p.b))
 
