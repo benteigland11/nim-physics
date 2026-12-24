@@ -1179,6 +1179,443 @@ proc runPbfMortonMixedBench[T: SomeFloat](
         hashHex: toHex(h, 16),
       ))
 
+
+proc runMultiPhysicsWorld6WayBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildScene(): tuple[
+    c: MultiPhysicsCoupler[T],
+    f: PbfFluidSystem[T],
+    w: PhysicsWorld[T],
+    softs: seq[SoftBody[T]],
+    arts: seq[Articulation[T]],
+  ] =
+    var fCfg = defaultPbfConfig[T]()
+    fCfg.particleSpacing = T(0.08)
+    fCfg.substeps = 2
+    fCfg.iterations = 3
+    fCfg.xsphViscosity = T(0.02)
+    fCfg.vorticityEps = T(0.0)
+    var f = initPbfFluid[T](fCfg, particleCap = 256)
+    let tank = sampleTankBoundary[T](
+      vec3(T(0.0), T(0.0), T(0.0)),
+      vec3(T(0.96), T(0.80), T(0.64)),
+      fCfg.particleSpacing,
+      layers = 1,
+    )
+    f.setStaticBoundaries(tank)
+    f.addFluidBox(vec3(T(0.08), T(0.08), T(0.08)), 5, 5, 5)
+
+    var wCfg = defaultSolverConfig[T]()
+    wCfg.enableSleeping = false
+    wCfg.substeps = 2
+    var w = initWorld[T](cfg = wCfg, initialBodyCap = 16)
+    w.reserveScratch(16, 128, 256)
+    discard w.createStaticBox(vec3(T(2.0), T(0.1), T(2.0)), vec3(T(0.5), T(-0.1), T(0.3)))
+    discard w.createBoxBody(vec3(T(0.08), T(0.08), T(0.08)), vec3(T(0.65), T(0.30), T(0.32)), mass = T(0.4))
+
+    let mesh = boxTetMesh[T](2, 2, 2, vec3(T(0.16), T(0.16), T(0.16)), vec3(T(0.55), T(0.45), T(0.20)))
+    let sb = initTetSoftBody[T](mesh, T(600.0), T(2e4), T(0.3))
+    var softs = @[sb]
+    var arts: seq[Articulation[T]] = @[]
+    var mpCfg = defaultMultiPhysicsConfig[T]()
+    var c = initMultiPhysicsCoupler[T](mpCfg)
+    (c, f, w, softs, arts)
+
+  let dt = T(1.0 / 60.0)
+  let grav = vec3(T(0), T(-9.81), T(0))
+  let warmup = max(opt.warmup, 8)
+  let frames = opt.frames
+
+  var sc = buildScene()
+  for _ in 0 ..< warmup:
+    stepMultiPhysics(sc.c, sc.f, sc.w, sc.softs, sc.arts, grav, dt)
+  var samples = newSeq[float64](frames)
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      stepMultiPhysics(sc.c, sc.f, sc.w, sc.softs, sc.arts, grav, dt)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  let refHash = multiPhysicsStateHash(sc.f, sc.w, sc.softs, sc.arts)
+
+  if opt.validateHashes:
+    var sc2 = buildScene()
+    for _ in 0 ..< (warmup + frames):
+      stepMultiPhysics(sc2.c, sc2.f, sc2.w, sc2.softs, sc2.arts, grav, dt)
+    let h2 = multiPhysicsStateHash(sc2.f, sc2.w, sc2.softs, sc2.arts)
+    if h2 != refHash:
+      echo "HASH MISMATCH multiphysics_world_6way (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "multiphysics_world_6way",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
+
+proc runCosseratRodsWorldBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildScene(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.enableSleeping = false
+    cfg.gravity = vec3(T(0), T(-9.81), T(0))
+    cfg.substeps = 4
+    result = initWorld[T](cfg = cfg, initialBodyCap = 16)
+    result.reserveScratch(16, 128, 256)
+    discard result.createStaticBox(vec3(T(10), T(0.5), T(10)), vec3(T(0), T(-1.5), T(0)))
+    for k in 0 ..< 4:
+      let x = T(k) * T(0.6) - T(0.9)
+      let bh = result.createBody(defaultBodyDef[T](
+        sphereShape(T(0.08)), btDynamic,
+        pos = vec3(x, T(0.0), T(1.0)), rot = identityQuat[T](), mass = T(0.5),
+      ))
+      var rod = initStraightRod[T](12, T(1.0), T(0.015), T(1000.0), T(5e6), T(0.3), iterations = 8)
+      for i in 0 ..< rod.core.pos.len:
+        rod.core.pos[i].x += x
+      rod.clampNode(0)
+      rod.attachPin(12'i32, bh)
+      discard result.addCosseratRod(rod)
+
+  let dt = T(1.0 / 60.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+
+  var w = buildScene()
+  for _ in 0 ..< warmup:
+    w.step(dt)
+  var samples = newSeq[float64](frames)
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  let refHash = worldStateHash(w)
+
+  if opt.validateHashes:
+    var w2 = buildScene()
+    for _ in 0 ..< (warmup + frames):
+      w2.step(dt)
+    let h2 = worldStateHash(w2)
+    if h2 != refHash:
+      echo "HASH MISMATCH cosserat_rods_world (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "cosserat_rods_world",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
+
+proc runPublicApiQueriesEventsBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildScene(): tuple[w: PhysicsWorld[T], probeBody: BodyHandle] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.enableSleeping = false
+    cfg.substeps = 4
+    var w = initWorld[T](cfg = cfg, initialBodyCap = 48)
+    w.reserveScratch(48, 256, 512)
+    discard w.createStaticBox(vec3(T(10), T(0.5), T(10)), vec3(T(0), T(-0.5), T(0)))
+    var probe = InvalidBodyHandle
+    for k in 0 ..< 24:
+      let gx = T(k mod 6) * T(0.65) - T(1.625)
+      let gz = T((k div 6) mod 4) * T(0.65) - T(0.975)
+      let gy = T(0.30) + T(k mod 3) * T(0.55)
+      let h =
+        if (k and 1) == 0:
+          w.createBoxBody(vec3(T(0.22), T(0.22), T(0.22)), vec3(gx, gy, gz), mass = T(1.0))
+        else:
+          w.createSphereBody(T(0.22), vec3(gx, gy, gz), mass = T(1.0))
+      if k == 0:
+        probe = h
+    (w, probe)
+
+  proc stepAndQuery(w: var PhysicsWorld[T]; probe: BodyHandle; hits: var seq[OverlapHit]; dt: T): uint64 =
+    w.step(dt)
+    var acc = uint64(w.contactEvents.beginEvents.len) +
+              uint64(w.contactEvents.persistEvents.len) * 3'u64 +
+              uint64(w.contactEvents.endEvents.len) * 7'u64 +
+              uint64(w.contactEvents.hitEvents.len) * 13'u64
+    let p = w.bodyPos(probe)
+    let v = w.bodyLinVel(probe)
+    if lengthSq(v) >= T(0):
+      acc += 1'u64
+    w.overlapAabbInto(aabb(p - vec3(T(1.0), T(1.0), T(1.0)), p + vec3(T(1.0), T(1.0), T(1.0))), hits)
+    acc += uint64(hits.len) * 17'u64
+    w.overlapShapeInto(sphereShape(T(0.9)), transform(identityQuat[T](), p), hits)
+    acc += uint64(hits.len) * 31'u64
+    w.overlapPointInto(p, hits)
+    acc += uint64(hits.len) * 53'u64
+    acc
+
+  let dt = T(1.0 / 60.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+
+  var sc = buildScene()
+  var hits = newSeqOfCap[OverlapHit](64)
+  for _ in 0 ..< warmup:
+    discard stepAndQuery(sc.w, sc.probeBody, hits, dt)
+  var samples = newSeq[float64](frames)
+  var qAcc = 0'u64
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      qAcc = qAcc xor (stepAndQuery(sc.w, sc.probeBody, hits, dt) * 2654435761'u64)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  var sh = initStateHasher()
+  sh.updateUint64(worldStateHash(sc.w))
+  sh.updateUint64(qAcc)
+  let refHash = sh.finish()
+
+  if opt.validateHashes:
+    var sc2 = buildScene()
+    var hits2 = newSeqOfCap[OverlapHit](64)
+    for _ in 0 ..< warmup:
+      discard stepAndQuery(sc2.w, sc2.probeBody, hits2, dt)
+    var qAcc2 = 0'u64
+    for _ in 0 ..< frames:
+      qAcc2 = qAcc2 xor (stepAndQuery(sc2.w, sc2.probeBody, hits2, dt) * 2654435761'u64)
+    var sh2 = initStateHasher()
+    sh2.updateUint64(worldStateHash(sc2.w))
+    sh2.updateUint64(qAcc2)
+    let h2 = sh2.finish()
+    if h2 != refHash:
+      echo "HASH MISMATCH public_api_queries_events (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "public_api_queries_events",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
+
+proc runMlsMpmContinuumBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildScene(): PhysicsWorld[T] =
+    var wCfg = defaultSolverConfig[T]()
+    wCfg.enableSleeping = false
+    wCfg.gravity = vec3(T(0), T(-9.81), T(0))
+    wCfg.substeps = 1
+    result = initWorld[T](cfg = wCfg, initialBodyCap = 16)
+    result.reserveScratch(16, 64, 128)
+    discard result.createStaticBox(vec3(T(2.0), T(0.1), T(2.0)), vec3(T(0.4), T(-0.1), T(0.4)))
+    discard result.createSphereBody(T(0.08), vec3(T(0.42), T(0.50), T(0.42)), mass = T(0.5))
+
+    var mpm = initMlsMpmSystem[T](
+      nx = 16'i32, ny = 16'i32, nz = 16'i32, h = T(0.05),
+      origin = zeroVec3[T](), gravity = vec3(T(0), T(-9.81), T(0)),
+      boundaryPad = 2'i32, maxSubsteps = 4'i32,
+    )
+    let mEl = mpm.addMpmMaterial(mpmElastic[T](T(4e4), T(0.3)))
+    let mSand = mpm.addMpmMaterial(mpmSand[T](T(5e4), T(0.25), T(30.0)))
+    discard mpm.addMpmBox(
+      vec3(T(0.20), T(0.16), T(0.28)),
+      vec3(T(0.36), T(0.32), T(0.44)),
+      zeroVec3[T](), T(1000.0), T(0.025), mEl,
+    )
+    discard mpm.addMpmBox(
+      vec3(T(0.44), T(0.16), T(0.28)),
+      vec3(T(0.60), T(0.32), T(0.44)),
+      zeroVec3[T](), T(1500.0), T(0.025), mSand,
+    )
+    discard result.addMlsMpmSystem(mpm)
+
+  let dt = T(1.0 / 120.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+
+  var w = buildScene()
+  for _ in 0 ..< warmup:
+    w.step(dt)
+  var samples = newSeq[float64](frames)
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  let refHash = worldStateHash(w)
+
+  if opt.validateHashes:
+    var w2 = buildScene()
+    for _ in 0 ..< (warmup + frames):
+      w2.step(dt)
+    let h2 = worldStateHash(w2)
+    if h2 != refHash:
+      echo "HASH MISMATCH mls_mpm_continuum (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "mls_mpm_continuum",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
+
+proc runCcdSmallBulletsBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildScene(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.enableSleeping = false
+    cfg.gravity = vec3(T(0), T(-9.81), T(0))
+    cfg.substeps = 4
+    result = initWorld[T](cfg = cfg, initialBodyCap = 32)
+    result.reserveScratch(32, 128, 256)
+    discard result.createStaticBox(vec3(T(10), T(0.5), T(10)), vec3(T(0), T(-0.5), T(0)))
+    # Two thin static walls at x = -2 and x = +2 so bullets bounce repeatedly with CCD
+    var wallR = defaultBodyDef[T](boxShape(vec3(T(0.02), T(3.0), T(6.0))), btStatic, pos = vec3(T(2.0), T(3.0), T(0)))
+    wallR.restitution = T(0.9)
+    discard result.createBody(wallR)
+    var wallL = defaultBodyDef[T](boxShape(vec3(T(0.02), T(3.0), T(6.0))), btStatic, pos = vec3(T(-2.0), T(3.0), T(0)))
+    wallL.restitution = T(0.9)
+    discard result.createBody(wallL)
+
+    let bulletShape = sphereShape(T(0.05))
+    for k in 0 ..< 16:
+      let z = T(k mod 4) * T(0.6) - T(0.9)
+      let y = T(0.6) + T(k div 4) * T(0.5)
+      let dir = if (k and 1) == 0: T(1) else: T(-1)
+      var bd = defaultBodyDef[T](bulletShape, btDynamic, pos = vec3(T(0), y, z), mass = T(0.05))
+      bd.linVel = vec3(dir * T(60.0), T(0.5), T(0))
+      bd.restitution = T(0.9)
+      bd.friction = T(0.1)
+      bd.ccdEnabled = true
+      discard result.createBody(bd)
+
+  let dt = T(1.0 / 60.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+
+  var w = buildScene()
+  for _ in 0 ..< warmup:
+    w.step(dt)
+  var samples = newSeq[float64](frames)
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  let refHash = worldStateHash(w)
+
+  if opt.validateHashes:
+    var w2 = buildScene()
+    for _ in 0 ..< (warmup + frames):
+      w2.step(dt)
+    let h2 = worldStateHash(w2)
+    if h2 != refHash:
+      echo "HASH MISMATCH ccd_small_bullets (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "ccd_small_bullets",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
+
+proc runElectromagneticsWorldBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildScene(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.enableSleeping = false
+    cfg.gravity = vec3(T(0), T(-9.81), T(0))
+    cfg.substeps = 4
+    result = initWorld[T](cfg = cfg, initialBodyCap = 16)
+    result.reserveScratch(16, 128, 256)
+    discard result.createStaticBox(vec3(T(5), T(0.5), T(5)), vec3(T(0), T(-0.5), T(0)))
+    let hA = result.createSphereBody(T(0.03), vec3(T(-0.06), T(0.05), T(0)), mass = T(0.1))
+    let hB = result.createSphereBody(T(0.03), vec3(T(0.06), T(0.05), T(0)), mass = T(0.1))
+    let hC = result.createSphereBody(T(0.02), vec3(T(0), T(0.20), T(0)), mass = T(0.2))
+    let hCh = result.createBoxBody(vec3(T(0.2), T(0.2), T(0.2)), vec3(T(0), T(0.5), T(0)), mass = T(1.0))
+    discard result.addEmDipole(hA, vec3(T(1.2), T(0), T(0)), softening = T(0.005))
+    discard result.addEmDipole(hB, vec3(T(1.2), T(0), T(0)), softening = T(0.005))
+    discard result.addEmConductingSphere(hC, T(5.8e7), T(0.02))
+    discard result.addEmMaxwellGradientPair(zeroVec3[T](), vec3(T(1), T(0), T(0)), T(0.25), T(100), body = hCh)
+    discard result.addEmCurrentSegment(vec3(T(-0.2), T(0.3), T(0)), vec3(T(0.2), T(0.3), T(0)), T(50))
+    discard result.addEmConductingSheet(zeroVec3[T](), vec3(T(0), T(1), T(0)), T(13.72), softening = T(0.005))
+    discard result.addEmChargedParticle(vec3(T(0), T(0.1), T(0)), vec3(T(1e4), T(0), T(0)), T(1e7), epBoris)
+    result.setEmUniformFields(vec3(T(0), T(0.2), T(0)))
+
+  let dt = T(1.0 / 120.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+
+  var w = buildScene()
+  for _ in 0 ..< warmup:
+    w.step(dt)
+  var samples = newSeq[float64](frames)
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  let refHash = worldStateHash(w)
+
+  if opt.validateHashes:
+    var w2 = buildScene()
+    for _ in 0 ..< (warmup + frames):
+      w2.step(dt)
+    let h2 = worldStateHash(w2)
+    if h2 != refHash:
+      echo "HASH MISMATCH electromagnetics_world (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "electromagnetics_world",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -1223,6 +1660,18 @@ proc runAllForPrec[T: SomeFloat](
     runPbfMortonMixedBench[T](precName, 32, 32, 16, "pbf_morton_mixed_16k", opt, records, hashOk)
   if shouldRunScene(opt, "pbf_morton_mixed_32k"):
     runPbfMortonMixedBench[T](precName, 32, 32, 32, "pbf_morton_mixed_32k", opt, records, hashOk)
+  if shouldRunScene(opt, "multiphysics_world_6way"):
+    runMultiPhysicsWorld6WayBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "cosserat_rods_world"):
+    runCosseratRodsWorldBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "public_api_queries_events"):
+    runPublicApiQueriesEventsBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "mls_mpm_continuum"):
+    runMlsMpmContinuumBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "ccd_small_bullets"):
+    runCcdSmallBulletsBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "electromagnetics_world"):
+    runElectromagneticsWorldBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

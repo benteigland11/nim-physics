@@ -499,7 +499,7 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 ### Shipped Build Slice 44 — 3D Electromagnetics & Magneto-Mechanical World Coupling (Cycle 175, Note 176)
 - **Cartograph Widget (`universal-electromagnetics3d-nim` v1.1.0):** Pure-Nim generic `float32`/`float64` library (`cg/universal_electromagnetics3d_nim/src/electromagnetics3d_lib.nim`, live-imported via `src/nim_physics/fields/electromagnetics.nim`, Gate 4 ledger `40 total / 22 live-imported, 18 deferred`).
 
-## Validation & Benchmarking Layer (Slice 45 Spec — Frozen Cycle 178)
+## Validation & Benchmarking Layer (Shipped Build Slice 45 — Cycle 179, Note 180)
 - `src/nim_physics/validation.nim`: Thin zero-duplication re-export of Cartograph widget `universal-curve-validation-nim` (`DataPoint[T]`, `ReferenceCurve[T]`, `evalCurve`, `CurveErrorMetrics[T]`, `validateAgainstCurve`, `ConvergenceFit[T]`, `estimateConvergenceOrder`), re-exported by `src/nim_physics.nim`.
 - `src/nim_physics/fluid/pbf_solver.nim`: Opt-in laboratory-scale lattice-normalization helpers (`computeCubicLatticeKernelSum`, `normalizeLatticeParticleMass`, `setUniformStaticBoundaries`) preserving 100% bit-exact backward compatibility for default `initPbfFluid`.
 - `benchmarks/bench_suite.nim`: Covers post-Slice-16 systems (`multiphysics_world_6way`, `cosserat_rods_world`, `public_api_queries_events`, `mls_mpm_continuum`, `ccd_small_bullets`, `electromagnetics_world`) with `f32`/`f64`, `--validate-hashes`, and `--alloc-audit` (`0.00` allocs/step).

@@ -1797,6 +1797,53 @@ proc setStaticBoundaries*[T: SomeFloat](f: var PbfFluidSystem[T]; pts: openArray
     f.staticGrid = initFluidHashGrid[T](f.kernel.h, max(256, f.staticBoundaryPos.len))
   f.staticGridDirty = true
 
+func computeCubicLatticeKernelSum*[T: SomeFloat](
+  supportScale: T;
+  kernelKind: FluidKernelKind = fkWendlandC2;
+): T =
+  ## Evaluates the dimensionless 3D cubic-lattice kernel sum
+  ## `sum_{k in Z^3, |k| < supportScale} W(|k|, supportScale)`.
+  ## Strictly opt-in helper for lattice-normalized PBF initialization.
+  assert supportScale > T(0), "supportScale must be positive"
+  let k = initFluidKernel[T](supportScale, kernelKind)
+  let rMax = int(ceil(float64(supportScale)))
+  var sum = T(0)
+  for ix in -rMax .. rMax:
+    let fx = T(ix)
+    for iy in -rMax .. rMax:
+      let fy = T(iy)
+      for iz in -rMax .. rMax:
+        let fz = T(iz)
+        let r2 = fx * fx + fy * fy + fz * fz
+        if r2 < supportScale * supportScale:
+          sum += evalW(k, sqrt(r2))
+  sum
+
+proc normalizeLatticeParticleMass*[T: SomeFloat](f: var PbfFluidSystem[T]) =
+  ## Opt-in lattice mass normalization: scales `particleMass` by `1 / lSum` so an
+  ## infinite uniform cubic lattice starts at exact `restDensity` with zero initial
+  ## geometric pushout velocity. Leaves default `initPbfFluid` behavior unchanged.
+  let lSum = computeCubicLatticeKernelSum[T](f.cfg.supportScale, f.cfg.kernelKind)
+  let sp = f.cfg.particleSpacing
+  f.particleMass = (f.cfg.restDensity * sp * sp * sp) / lSum
+  f.invParticleMass = T(1) / f.particleMass
+
+proc setUniformStaticBoundaries*[T: SomeFloat](
+  f: var PbfFluidSystem[T];
+  pts: openArray[Vec3[T]];
+  psiValue: T;
+) =
+  ## Opt-in uniform-volume static boundary setter for multi-layer tank walls:
+  ## assigns constant volume weight `psiValue` (typically `f.particleMass`) to every
+  ## static boundary particle and marks `staticGridDirty = true`.
+  f.staticBoundaryPos = @pts
+  f.staticBoundaryPsi = newSeq[T](pts.len)
+  for i in 0 ..< pts.len:
+    f.staticBoundaryPsi[i] = psiValue
+  if f.staticGrid.tableSize < f.staticBoundaryPos.len * 2:
+    f.staticGrid = initFluidHashGrid[T](f.kernel.h, max(256, f.staticBoundaryPos.len))
+  f.staticGridDirty = true
+
 proc appendStaticBoundaries*[T: SomeFloat](f: var PbfFluidSystem[T]; pts: openArray[Vec3[T]]) =
   for p in pts:
     f.staticBoundaryPos.add(p)
