@@ -1,6 +1,7 @@
-## Persistent fork-join thread pool with livelock-free spin-then-park barrier,
-## dynamic atomic work claiming, 1:1 parallelTeam dispatch, reusable SenseBarrier,
-## and serial fallback when compiled with --threads:off.
+## Persistent fork-join thread pool with cache-line-padded atomics,
+## three-phase spin -> yield -> park synchronization, dynamic atomic work claiming,
+## 1:1 parallelTeam dispatch, reusable SenseBarrier, and serial fallback when
+## compiled with --threads:off.
 
 type
   BarrierMode* = enum
@@ -9,38 +10,57 @@ type
 
   ParallelTaskFn* = proc(startIdx, endIdx: int; ctx: pointer) {.nimcall, gcsafe.}
   ParallelTeamFn* = proc(tid, numThreads: int; ctx: pointer) {.nimcall, gcsafe.}
+  YieldFn* = proc() {.nimcall, gcsafe.}
 
 when compileOption("threads"):
   import std/[atomics, cpuinfo, locks]
 
   type
+    CachePad = array[56, uint8]
+
     SenseBarrierState = object
       numThreads: int
+      barrierMode: BarrierMode
       spinIters: int
+      yieldIters: int
+      yieldFn: YieldFn
       lock: Lock
       cond: Cond
+      pad0: CachePad
       arrived: Atomic[int]
+      pad1: CachePad
       sense: Atomic[bool]
+      pad2: CachePad
       parked: Atomic[int]
+      pad3: CachePad
 
     SenseBarrier* = object
       ## Centralized sense-reversing barrier (Mellor-Crummey & Scott 1991)
-      ## with bounded spin-then-park on a condvar.
+      ## with cache-line-padded atomics and three-phase spin -> yield -> park.
       state: ptr SenseBarrierState
 
     PoolState = object
       numWorkers: int
       barrierMode: BarrierMode
       spinIters: int
+      yieldIters: int
+      yieldFn: YieldFn
       lock: Lock
       workCond: Cond
       doneCond: Cond
+      pad0: CachePad
       epoch: Atomic[int]
+      pad1: CachePad
       stopFlag: Atomic[bool]
+      pad2: CachePad
       parkedWorkers: Atomic[int]
+      pad3: CachePad
       doneWorkers: Atomic[int]
+      pad4: CachePad
       callerParked: Atomic[bool]
+      pad5: CachePad
       nextIdx: Atomic[int]
+      pad6: CachePad
       isTeamEpoch: bool
       totalCount: int
       chunkSize: int
@@ -62,7 +82,19 @@ when compileOption("threads"):
   proc `=copy`*(dest: var SenseBarrier; src: SenseBarrier) {.error.}
   proc `=copy`*(dest: var ForkJoinPool; src: ForkJoinPool) {.error.}
 
-  proc initSenseBarrier*(numThreads: int; spinIters: int = 2_000): SenseBarrier =
+  proc defaultPhysicsThreadCount*(): int =
+    ## Recommended default worker count for physics workloads:
+    ## leaves one core for OS/scheduler jitter when >= 4 cores are present.
+    let n = countProcessors()
+    if n >= 4: n - 1 else: max(1, n)
+
+  proc initSenseBarrier*(
+    numThreads: int;
+    spinIters: int = 256;
+    yieldIters: int = 16;
+    barrierMode: BarrierMode = bmSpinPark;
+    yieldFn: YieldFn = nil;
+  ): SenseBarrier =
     ## Creates a reusable sense-reversing barrier for `numThreads` threads.
     ## When `numThreads <= 1`, `wait` is a zero-cost no-op.
     if numThreads <= 1:
@@ -70,7 +102,10 @@ when compileOption("threads"):
       return
     let s = createShared(SenseBarrierState)
     s.numThreads = numThreads
+    s.barrierMode = barrierMode
     s.spinIters = max(0, spinIters)
+    s.yieldIters = max(0, yieldIters)
+    s.yieldFn = yieldFn
     initLock(s.lock)
     initCond(s.cond)
     s.arrived.store(0, moRelaxed)
@@ -107,24 +142,32 @@ when compileOption("threads"):
     if prev + 1 == s.numThreads:
       s.arrived.store(0, moRelaxed)
       s.sense.store(localSense, moSequentiallyConsistent)
-      if s.parked.load(moSequentiallyConsistent) > 0:
+      if s.barrierMode == bmCond or s.parked.load(moSequentiallyConsistent) > 0:
         acquire(s.lock)
         broadcast(s.cond)
         release(s.lock)
     else:
-      var spins = 0
-      while s.sense.load(moAcquire) != localSense:
-        if spins < s.spinIters:
+      if s.barrierMode == bmSpinPark:
+        var spins = 0
+        while spins < s.spinIters:
+          if s.sense.load(moAcquire) == localSense:
+            return
           cpuRelax()
           inc spins
-        else:
-          acquire(s.lock)
-          discard s.parked.fetchAdd(1, moSequentiallyConsistent)
-          while s.sense.load(moSequentiallyConsistent) != localSense:
-            wait(s.cond, s.lock)
-          discard s.parked.fetchSub(1, moAcquireRelease)
-          release(s.lock)
-          break
+        if s.yieldFn != nil:
+          var yields = 0
+          while yields < s.yieldIters:
+            if s.sense.load(moAcquire) == localSense:
+              return
+            s.yieldFn()
+            inc yields
+      if s.sense.load(moAcquire) != localSense:
+        acquire(s.lock)
+        discard s.parked.fetchAdd(1, moSequentiallyConsistent)
+        while s.sense.load(moSequentiallyConsistent) != localSense:
+          wait(s.cond, s.lock)
+        discard s.parked.fetchSub(1, moAcquireRelease)
+        release(s.lock)
 
   proc executeWork(s: ptr PoolState) {.inline, gcsafe.} =
     let total = s.totalCount
@@ -156,6 +199,16 @@ when compileOption("threads"):
               break
             cpuRelax()
             inc spins
+          if curEpoch == seenEpoch and s.yieldFn != nil:
+            var yields = 0
+            while yields < s.yieldIters:
+              if s.stopFlag.load(moAcquire):
+                return
+              curEpoch = s.epoch.load(moAcquire)
+              if curEpoch != seenEpoch:
+                break
+              s.yieldFn()
+              inc yields
         if curEpoch == seenEpoch:
           acquire(s.lock)
           discard s.parkedWorkers.fetchAdd(1, moSequentiallyConsistent)
@@ -191,23 +244,32 @@ when compileOption("threads"):
       release(s.lock)
     else:
       var spins = 0
-      while s.doneWorkers.load(moAcquire) < s.numWorkers:
-        if spins < s.spinIters:
-          cpuRelax()
-          inc spins
-        else:
-          acquire(s.lock)
-          s.callerParked.store(true, moSequentiallyConsistent)
-          while s.doneWorkers.load(moSequentiallyConsistent) < s.numWorkers:
-            wait(s.doneCond, s.lock)
-          s.callerParked.store(false, moRelaxed)
-          release(s.lock)
-          break
+      while spins < s.spinIters:
+        if s.doneWorkers.load(moAcquire) >= s.numWorkers:
+          return
+        cpuRelax()
+        inc spins
+      if s.yieldFn != nil:
+        var yields = 0
+        while yields < s.yieldIters:
+          if s.doneWorkers.load(moAcquire) >= s.numWorkers:
+            return
+          s.yieldFn()
+          inc yields
+      if s.doneWorkers.load(moAcquire) < s.numWorkers:
+        acquire(s.lock)
+        s.callerParked.store(true, moSequentiallyConsistent)
+        while s.doneWorkers.load(moSequentiallyConsistent) < s.numWorkers:
+          wait(s.doneCond, s.lock)
+        s.callerParked.store(false, moRelaxed)
+        release(s.lock)
 
   proc initForkJoinPool*(
     numThreads: int = 0;
     barrierMode: BarrierMode = bmSpinPark;
-    spinIters: int = 10_000;
+    spinIters: int = 256;
+    yieldIters: int = 16;
+    yieldFn: YieldFn = nil;
   ): ForkJoinPool =
     ## Initializes a persistent fork-join pool. numThreads <= 0 auto-detects CPU count.
     ## numThreads == 1 spawns 0 background workers and runs tasks inline on the calling thread.
@@ -215,8 +277,8 @@ when compileOption("threads"):
       if numThreads > 0: numThreads
       else: max(1, countProcessors())
     result.numThreadsVal = target
-    let numWorkers = max(0, target - 1)
-    if numWorkers == 0:
+    let numWorkers = target - 1
+    if numWorkers <= 0:
       result.state = nil
       return
 
@@ -224,6 +286,8 @@ when compileOption("threads"):
     s.numWorkers = numWorkers
     s.barrierMode = barrierMode
     s.spinIters = max(0, spinIters)
+    s.yieldIters = max(0, yieldIters)
+    s.yieldFn = yieldFn
     initLock(s.lock)
     initCond(s.workCond)
     initCond(s.doneCond)
@@ -236,7 +300,7 @@ when compileOption("threads"):
     s.isTeamEpoch = false
 
     result.state = s
-    result.teamBar = initSenseBarrier(target, 2_000)
+    result.teamBar = initSenseBarrier(target, s.spinIters, s.yieldIters, barrierMode, yieldFn)
     result.workers = newSeq[Thread[WorkerArg]](numWorkers)
     for i in 0 ..< numWorkers:
       createThread(result.workers[i], workerMain, WorkerArg(state: s, workerId: i + 1))
@@ -263,11 +327,21 @@ when compileOption("threads"):
   func threadCount*(pool: ForkJoinPool): int {.inline.} =
     pool.numThreadsVal
 
-  proc teamBarrier*(pool: var ForkJoinPool; spinIters: int = 2_000): ptr SenseBarrier {.inline.} =
+  proc teamBarrier*(
+    pool: var ForkJoinPool;
+    spinIters: int = -1;
+    yieldIters: int = -1;
+  ): ptr SenseBarrier {.inline.} =
     ## Returns a zero-allocation reusable SenseBarrier owned by the pool,
-    ## reset and configured with `spinIters` for the next parallelTeam epoch.
-    if pool.teamBar.state != nil:
-      pool.teamBar.state.spinIters = max(0, spinIters)
+    ## reset and configured for the next parallelTeam epoch.
+    ## Negative spinIters/yieldIters inherit the pool's configured values.
+    if pool.teamBar.state != nil and pool.state != nil:
+      pool.teamBar.state.barrierMode = pool.state.barrierMode
+      pool.teamBar.state.spinIters =
+        if spinIters < 0: pool.state.spinIters else: spinIters
+      pool.teamBar.state.yieldIters =
+        if yieldIters < 0: pool.state.yieldIters else: yieldIters
+      pool.teamBar.state.yieldFn = pool.state.yieldFn
       pool.teamBar.reset()
     addr pool.teamBar
 
@@ -308,7 +382,7 @@ when compileOption("threads"):
     # Calling thread participates in work stealing.
     executeWork(s)
 
-    # Wait for all workers to finish this epoch (bounded spin-then-park).
+    # Wait for all workers to finish this epoch (three-phase spin -> yield -> park).
     waitWorkersDone(s)
 
   proc parallelTeam*(
@@ -350,8 +424,20 @@ else:
       numThreadsVal: int
       teamBar: SenseBarrier
 
-  proc initSenseBarrier*(numThreads: int; spinIters: int = 2_000): SenseBarrier =
+  proc defaultPhysicsThreadCount*(): int =
+    1
+
+  proc initSenseBarrier*(
+    numThreads: int;
+    spinIters: int = 256;
+    yieldIters: int = 16;
+    barrierMode: BarrierMode = bmSpinPark;
+    yieldFn: YieldFn = nil;
+  ): SenseBarrier =
     discard spinIters
+    discard yieldIters
+    discard barrierMode
+    discard yieldFn
     result.numThreadsVal = max(1, numThreads)
 
   proc reset*(b: var SenseBarrier) {.inline.} =
@@ -367,10 +453,14 @@ else:
   proc initForkJoinPool*(
     numThreads: int = 0;
     barrierMode: BarrierMode = bmSpinPark;
-    spinIters: int = 10_000;
+    spinIters: int = 256;
+    yieldIters: int = 16;
+    yieldFn: YieldFn = nil;
   ): ForkJoinPool =
     discard barrierMode
     discard spinIters
+    discard yieldIters
+    discard yieldFn
     result.numThreadsVal = 1
 
   proc shutdown*(pool: var ForkJoinPool) =
@@ -379,8 +469,13 @@ else:
   func threadCount*(pool: ForkJoinPool): int {.inline.} =
     pool.numThreadsVal
 
-  proc teamBarrier*(pool: var ForkJoinPool; spinIters: int = 2_000): ptr SenseBarrier {.inline.} =
+  proc teamBarrier*(
+    pool: var ForkJoinPool;
+    spinIters: int = -1;
+    yieldIters: int = -1;
+  ): ptr SenseBarrier {.inline.} =
     discard spinIters
+    discard yieldIters
     addr pool.teamBar
 
   proc parallelFor*(

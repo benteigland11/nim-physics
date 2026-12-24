@@ -121,3 +121,42 @@ suite "universal-fork-join-pool-nim v1.1.0 (parallelTeam & SenseBarrier)":
       check phaseSums[0] == 10
     bar.deinit()
     pool.shutdown()
+
+  test "v1.3.0: bmCond teamBarrier propagation and defaultPhysicsThreadCount":
+    check defaultPhysicsThreadCount() >= 1
+    var pool = initForkJoinPool(4, bmCond, spinIters = 128, yieldIters = 8)
+    let bar = pool.teamBarrier()
+    var slots = newSeq[int](pool.threadCount())
+    var phaseSums = newSeq[int](2)
+    var ctx = TeamBarrierCtx(
+      barrier: bar,
+      phases: 2,
+      slots: cast[ptr UncheckedArray[int]](addr slots[0]),
+      phaseSums: cast[ptr UncheckedArray[int]](addr phaseSums[0]),
+    )
+    for epoch in 0 ..< 15:
+      discard pool.teamBarrier()
+      pool.parallelTeam(teamBarrierWorker, addr ctx)
+      check phaseSums[0] == 10
+      check phaseSums[1] == 20
+    pool.shutdown()
+
+  test "v1.3.0: bmSpinPark three-phase spin-yield-park 8-thread stress":
+    var pool = initForkJoinPool(8, bmSpinPark, spinIters = 256, yieldIters = 16)
+    let bar = pool.teamBarrier()
+    var slots = newSeq[int](pool.threadCount())
+    var phaseSums = newSeq[int](3)
+    var ctx = TeamBarrierCtx(
+      barrier: bar,
+      phases: 3,
+      slots: cast[ptr UncheckedArray[int]](addr slots[0]),
+      phaseSums: cast[ptr UncheckedArray[int]](addr phaseSums[0]),
+    )
+    let expected = (pool.threadCount() * (pool.threadCount() + 1)) div 2
+    for epoch in 0 ..< 25:
+      discard pool.teamBarrier()
+      pool.parallelTeam(teamBarrierWorker, addr ctx)
+      check phaseSums[0] == expected
+      check phaseSums[1] == 2 * expected
+      check phaseSums[2] == 3 * expected
+    pool.shutdown()

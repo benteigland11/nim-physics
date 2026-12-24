@@ -17,6 +17,7 @@ type
     rA*, rB*: Vec3x4[T]
     sep0*: Float4[T]
     normalImpulse*: Float4[T]
+    totalNormalImpulse*: Float4[T]
     tImpulse1*, tImpulse2*: Float4[T]
     normalMass*: Float4[T]
     k11*, k12*, k22*: Float4[T]
@@ -94,7 +95,7 @@ proc packOneWide4*[T: SomeFloat](
 
   for pi in 0 ..< maxCnt:
     var rA, rB: array[4, Vec3[T]]
-    var sep0, nImp, tI1, tI2, nMass, k11, k12, k22, rBias: array[4, T]
+    var sep0, nImp, totNImp, tI1, tI2, nMass, k11, k12, k22, rBias: array[4, T]
     var act: array[4, bool]
     for k in 0 ..< 4:
       let ci = int(cIds[k])
@@ -104,6 +105,7 @@ proc packOneWide4*[T: SomeFloat](
         rB[k] = contacts[ci].points[pi].rB
         sep0[k] = contacts[ci].points[pi].sep0
         nImp[k] = contacts[ci].points[pi].normalImpulse
+        totNImp[k] = contacts[ci].points[pi].totalNormalImpulse
         tI1[k] = contacts[ci].points[pi].tImpulse1
         tI2[k] = contacts[ci].points[pi].tImpulse2
         nMass[k] = contacts[ci].points[pi].normalMass
@@ -117,6 +119,7 @@ proc packOneWide4*[T: SomeFloat](
         rB[k] = zeroVec3[T]()
         sep0[k] = T(0)
         nImp[k] = T(0)
+        totNImp[k] = T(0)
         tI1[k] = T(0)
         tI2[k] = T(0)
         nMass[k] = T(0)
@@ -130,6 +133,7 @@ proc packOneWide4*[T: SomeFloat](
       rB: packVec3x4(rB[0], rB[1], rB[2], rB[3]),
       sep0: pack4(sep0),
       normalImpulse: pack4(nImp),
+      totalNormalImpulse: pack4(totNImp),
       tImpulse1: pack4(tI1),
       tImpulse2: pack4(tI2),
       normalMass: pack4(nMass),
@@ -208,6 +212,9 @@ proc warmStartColorChunkWide4*[T: SomeFloat](
     let nImp = maskZero4(act, w.points[pi].normalImpulse)
     let tI1 = maskZero4(act, w.points[pi].tImpulse1)
     let tI2 = maskZero4(act, w.points[pi].tImpulse2)
+    w.points[pi].normalImpulse = nImp
+    w.points[pi].tImpulse1 = tI1
+    w.points[pi].tImpulse2 = tI2
     let vpAB = vA + cross4(wA, rA)
     let vpBB = vB + cross4(wB, rB)
     let vRelB = vpBB - vpAB
@@ -239,6 +246,13 @@ proc warmStartColorChunkWide4*[T: SomeFloat](
       arena.states[ib].linVel = vBu[k]
       arena.states[ib].angVel = wBu[k]
 
+proc resetColorChunkWide4*[T: SomeFloat](w: var SolverContactWide4[T]) {.inline.} =
+  let zeroV = splat4(T(0))
+  for pi in 0 ..< w.maxCount:
+    w.points[pi].normalImpulse = zeroV
+    w.points[pi].tImpulse1 = zeroV
+    w.points[pi].tImpulse2 = zeroV
+
 proc solveColorChunkWide4*[T: SomeFloat](
   arena: var BodyArena[T];
   w: var SolverContactWide4[T];
@@ -255,12 +269,10 @@ proc solveColorChunkWide4*[T: SomeFloat](
   var vB = packVec3x4(arena.states[ib0].linVel, arena.states[ib1].linVel, arena.states[ib2].linVel, arena.states[ib3].linVel)
   var wB = packVec3x4(arena.states[ib0].angVel, arena.states[ib1].angVel, arena.states[ib2].angVel, arena.states[ib3].angVel)
 
-  var dpA, drA, dpB, drB: Vec3x4[T]
-  if useBias:
-    dpA = packVec3x4(arena.states[ia0].deltaPos, arena.states[ia1].deltaPos, arena.states[ia2].deltaPos, arena.states[ia3].deltaPos)
-    drA = packVec3x4(arena.states[ia0].deltaRotVec, arena.states[ia1].deltaRotVec, arena.states[ia2].deltaRotVec, arena.states[ia3].deltaRotVec)
-    dpB = packVec3x4(arena.states[ib0].deltaPos, arena.states[ib1].deltaPos, arena.states[ib2].deltaPos, arena.states[ib3].deltaPos)
-    drB = packVec3x4(arena.states[ib0].deltaRotVec, arena.states[ib1].deltaRotVec, arena.states[ib2].deltaRotVec, arena.states[ib3].deltaRotVec)
+  let dpA = packVec3x4(arena.states[ia0].deltaPos, arena.states[ia1].deltaPos, arena.states[ia2].deltaPos, arena.states[ia3].deltaPos)
+  let drA = packVec3x4(arena.states[ia0].deltaRotVec, arena.states[ia1].deltaRotVec, arena.states[ia2].deltaRotVec, arena.states[ia3].deltaRotVec)
+  let dpB = packVec3x4(arena.states[ib0].deltaPos, arena.states[ib1].deltaPos, arena.states[ib2].deltaPos, arena.states[ib3].deltaPos)
+  let drB = packVec3x4(arena.states[ib0].deltaRotVec, arena.states[ib1].deltaRotVec, arena.states[ib2].deltaRotVec, arena.states[ib3].deltaRotVec)
 
   let zeroV = splat4(T(0))
   let oneV = splat4(T(1))
@@ -288,22 +300,25 @@ proc solveColorChunkWide4*[T: SomeFloat](
     var bias = zeroV
     var mCoeff = oneV
     var iCoeff = zeroV
+    let dA = dpA + cross4(drA, rA)
+    let dB = dpB + cross4(drB, rB)
+    let sep = w.points[pi].sep0 + dot4(dB - dA, n)
+    let posMask = cmpGt4(sep, zeroV)
+    let specBias = sep / hV
     if useBias:
-      let dA = dpA + cross4(drA, rA)
-      let dB = dpB + cross4(drB, rB)
-      let sep = w.points[pi].sep0 + dot4(dB - dA, n)
-      let posMask = cmpGt4(sep, zeroV)
-      let specBias = sep / hV
       let penBias = max4(biasRateV * sep, negMaxPenV)
       bias = select4(posMask, specBias, penBias)
       mCoeff = select4(posMask, oneV, softMassV)
       iCoeff = select4(posMask, zeroV, softImpV)
+    else:
+      bias = select4(posMask, specBias, zeroV)
 
     let oldN = w.points[pi].normalImpulse
     let dLambdaN = neg4(w.points[pi].normalMass) * mCoeff * (vn + bias) - iCoeff * oldN
     let newN = max4(oldN + dLambdaN, zeroV)
     let deltaN = maskZero4(act, newN - oldN)
     w.points[pi].normalImpulse = select4(act, newN, oldN)
+    w.points[pi].totalNormalImpulse = select4(act, max4(w.points[pi].totalNormalImpulse, newN), w.points[pi].totalNormalImpulse)
 
     let pN = n * deltaN
     vA = vA - pN * w.imA
@@ -405,7 +420,7 @@ proc applyRestitutionColorChunkWide4*[T: SomeFloat](
     let restBias = w.points[pi].restitutionBias
     let eligible = and4(
       w.points[pi].activeMask,
-      and4(cmpGt4(restBias, zeroV), cmpGt4(w.points[pi].normalImpulse, zeroV)),
+      and4(cmpGt4(restBias, zeroV), cmpGt4(w.points[pi].totalNormalImpulse, zeroV)),
     )
     let midCur = (pAcur + w.points[pi].rA + pBcur + w.points[pi].rB) * halfV
     let rA = midCur - pAcur
@@ -453,6 +468,7 @@ proc unpackColorBucketsWide4*[T: SomeFloat](
       contacts[int(w.contactIdx[k])].frictionEnergyJ = fE[k]
     for pi in 0 ..< w.maxCount:
       let nImp = unpack4(w.points[pi].normalImpulse)
+      let totNImp = unpack4(w.points[pi].totalNormalImpulse)
       let tI1 = unpack4(w.points[pi].tImpulse1)
       let tI2 = unpack4(w.points[pi].tImpulse2)
       let rBias = unpack4(w.points[pi].restitutionBias)
@@ -460,6 +476,7 @@ proc unpackColorBucketsWide4*[T: SomeFloat](
         if pi < int(w.pointCount[k]):
           let ci = int(w.contactIdx[k])
           contacts[ci].points[pi].normalImpulse = nImp[k]
+          contacts[ci].points[pi].totalNormalImpulse = totNImp[k]
           contacts[ci].points[pi].tImpulse1 = tI1[k]
           contacts[ci].points[pi].tImpulse2 = tI2[k]
           contacts[ci].points[pi].restitutionBias = rBias[k]

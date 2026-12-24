@@ -813,6 +813,118 @@ proc solveConstraintsColoredParallel[T: SomeFloat](
           let ti = int(sb.tetColors.buckets[c][k])
           solveStableNeoHookeanCoupled(sb.localPos, sb.invMass, sb.tets[ti], sb.snhGamma, h, invStiffScale, invThermalStretch)
 
+type
+  SoftTetTeamCtx[T: SomeFloat] = object
+    sb: ptr SoftBody[T]
+    bar: ptr SenseBarrier
+    gravity: Vec3[T]
+    planes: ptr UncheckedArray[SoftPlane[T]]
+    nPlanes: int
+    friction: T
+    velDamping: T
+    substeps: int
+    passes: int
+    h: T
+    useSimdSnh: bool
+    invStiffScale: T
+    invThermalStretch: T
+
+proc stepSoftBodyTetTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimcall, gcsafe.} =
+  ## Fused single-parallelTeam XPBD tet-mesh solver: runs all substeps, color buckets,
+  ## plane collisions, positional friction, and velocity update inside 1 parallelTeam epoch
+  ## with 100% bitwise parity against serial and parallelFor paths.
+  let c = cast[ptr SoftTetTeamCtx[T]](ctx)
+  let sb = c.sb
+  let bar = c.bar
+  let n = sb[].localPos.len
+  let h = c.h
+  let invH = T(1) / h
+  let dampFactor = if c.velDamping > T(0): max(T(0), T(1) - c.velDamping * h) else: T(1)
+  let hasPlanes = c.nPlanes > 0
+  let vLo = (tid * n) div numThreads
+  let vHi = ((tid + 1) * n) div numThreads
+  let nColors = sb[].tetColors.buckets.len
+  var sense = false
+
+  for _ in 0 ..< c.substeps:
+    for i in vLo ..< vHi:
+      sb[].prevLocalPos[i] = sb[].localPos[i]
+      if sb[].invMass[i] > T(0):
+        let acc = c.gravity + sb[].extAccel[i]
+        sb[].vel[i] = sb[].vel[i] + acc * h
+        sb[].localPos[i] = sb[].localPos[i] + sb[].vel[i] * h
+      if hasPlanes:
+        sb[].scratch.penAccum[i] = T(0)
+    bar[].wait(sense)
+
+    for _ in 0 ..< c.passes:
+      if c.useSimdSnh:
+        for col in 0 ..< nColors:
+          let chStart = int(sb[].tetWide4ColorOffsets[col])
+          let chEnd = int(sb[].tetWide4ColorOffsets[col + 1])
+          let chCount = chEnd - chStart
+          let bLen = sb[].tetColors.buckets[col].len
+          if chCount > 0:
+            let cLo = (tid * chCount) div numThreads
+            let cHi = ((tid + 1) * chCount) div numThreads
+            for k in cLo ..< cHi:
+              solveTetChunkWide4(sb[].localPos, sb[].invMass, sb[].tetWide4[chStart + k], sb[].snhGamma, h, c.invStiffScale, c.invThermalStretch)
+          let tStart = int(sb[].tetWide4TailStart[col])
+          let tCount = bLen - tStart
+          if tCount > 0:
+            let tLo = (tid * tCount) div numThreads
+            let tHi = ((tid + 1) * tCount) div numThreads
+            for k in tLo ..< tHi:
+              let ti = int(sb[].tetColors.buckets[col][tStart + k])
+              solveStableNeoHookeanCoupled(sb[].localPos, sb[].invMass, sb[].tets[ti], sb[].snhGamma, h, c.invStiffScale, c.invThermalStretch)
+          bar[].wait(sense)
+      else:
+        for col in 0 ..< nColors:
+          let bLen = sb[].tetColors.buckets[col].len
+          if bLen == 0:
+            continue
+          let kLo = (tid * bLen) div numThreads
+          let kHi = ((tid + 1) * bLen) div numThreads
+          for k in kLo ..< kHi:
+            let ti = int(sb[].tetColors.buckets[col][k])
+            solveStableNeoHookeanCoupled(sb[].localPos, sb[].invMass, sb[].tets[ti], sb[].snhGamma, h, c.invStiffScale, c.invThermalStretch)
+          bar[].wait(sense)
+
+      if hasPlanes:
+        for pi in 0 ..< c.nPlanes:
+          let pl = c.planes[pi]
+          let mu = max(T(0), min(pl.friction, c.friction))
+          for i in vLo ..< vHi:
+            if sb[].invMass[i] <= T(0):
+              continue
+            let pw = sb[].origin + sb[].localPos[i]
+            let sd = dot(pl.normal, pw) - pl.offset - sb[].vertexRadius
+            if sd < T(0):
+              let pen = -sd
+              sb[].localPos[i] = sb[].localPos[i] + pl.normal * pen
+              sb[].scratch.penAccum[i] += pen
+              sb[].scratch.penNormal[i] = pl.normal
+              sb[].scratch.penMu[i] = mu
+        bar[].wait(sense)
+
+    if hasPlanes:
+      for i in vLo ..< vHi:
+        if sb[].invMass[i] > T(0) and sb[].scratch.penAccum[i] > T(0):
+          applyPositionalFriction(
+            sb[].localPos[i],
+            sb[].prevLocalPos[i],
+            sb[].scratch.penNormal[i],
+            sb[].scratch.penAccum[i],
+            sb[].scratch.penMu[i],
+          )
+
+    for i in vLo ..< vHi:
+      if sb[].invMass[i] > T(0):
+        sb[].vel[i] = (sb[].localPos[i] - sb[].prevLocalPos[i]) * invH * dampFactor
+      else:
+        sb[].vel[i] = zeroVec3[T]()
+    bar[].wait(sense)
+
 proc stepSoftBodyParallel*[T: SomeFloat](
   sb: var SoftBody[T];
   dt: T;
@@ -840,6 +952,27 @@ proc stepSoftBodyParallel*[T: SomeFloat](
     sb.packTetColorsWide4()
 
   ensureSoftScratch(sb, n, hasPlanes, doSelf, doSweptCcd)
+
+  if pool.threadCount() > 1 and sb.tets.len > 0 and sb.edges.len == 0 and
+     sb.hinges.len == 0 and sb.lra.len == 0 and not doSelf and not doSweptCcd:
+    let barPtr = pool.teamBarrier()
+    var tCtx = SoftTetTeamCtx[T](
+      sb: addr sb,
+      bar: barPtr,
+      gravity: gravity,
+      planes: if hasPlanes: cast[ptr UncheckedArray[SoftPlane[T]]](unsafeAddr planes[0]) else: nil,
+      nPlanes: planes.len,
+      friction: cfg.friction,
+      velDamping: cfg.velDamping,
+      substeps: substeps,
+      passes: passes,
+      h: h,
+      useSimdSnh: cfg.useSimdSnh,
+      invStiffScale: invStiffScale,
+      invThermalStretch: invThermalStretch,
+    )
+    pool.parallelTeam(stepSoftBodyTetTeamWorker[T], addr tCtx)
+    return
 
   for _ in 0 ..< substeps:
     for i in 0 ..< n:

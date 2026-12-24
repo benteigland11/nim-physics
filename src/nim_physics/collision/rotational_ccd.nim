@@ -536,13 +536,25 @@ proc toiQApca*[T: SomeFloat; SA, SB](
     let gjk = gjkClosestDirect(sA, xfA, sB, xfB, warmDir)
 
     if gjk.intersecting or gjk.distance <= targetDist:
-      if iter == 1 and gjk.intersecting:
-        result.status = tsOverlapping
-        result.toi = T(0)
-        result.normal = gjk.normal
-        result.pointA = gjk.pointA
-        result.pointB = gjk.pointB
-        return
+      if iter == 1:
+        if gjk.intersecting:
+          result.status = tsOverlapping
+          result.toi = T(0)
+          result.normal = gjk.normal
+          result.pointA = gjk.pointA
+          result.pointB = gjk.pointB
+          return
+        # Within targetDist at t = 0: only treat as a hit if approaching.
+        let n0 = gjk.normal
+        var vApca0 = dot(relDisp, n0)
+        if wLenA > eps[T]():
+          vApca0 += rBoundA * length(cross(n0, mA.dTheta))
+        if wLenB > eps[T]():
+          vApca0 += rBoundB * length(cross(mB.dTheta, n0))
+        if vApca0 <= T(0):
+          result.status = tsSeparated
+          result.toi = tMax
+          return
       result.status = tsHit
       result.toi = t
       result.normal = gjk.normal

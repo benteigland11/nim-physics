@@ -70,5 +70,32 @@ proc runSuite[T: SomeFloat](label: string) =
       check r.status == tsSeparated
       check r.iterations < 40
 
+
+    test "v1.1.0: touching within targetDist at t=0 approaching vs separating gate":
+      let sA = sphereShape(T(0.1))
+      let sB = boxShape(vec3(T(0.1), T(1.0), T(1.0)))
+      let mB = RigidMotion[T](
+        pos0: zeroVec3[T](), rot0: identityQuat[T](),
+        disp: zeroVec3[T](), dTheta: zeroVec3[T](),
+        localXf: identityTransform[T](),
+      )
+      # Gap = 5e-5 <= targetDist (1e-4)
+      let mApproach = RigidMotion[T](
+        pos0: vec3(T(-0.20005), T(0), T(0)), rot0: identityQuat[T](),
+        disp: vec3(T(1.0), T(0), T(0)), dTheta: zeroVec3[T](),
+        localXf: identityTransform[T](),
+      )
+      let rApp = toiQApca(sA, mApproach, sB, mB)
+      check rApp.status == tsHit
+      check rApp.toi == T(0)
+
+      let mSep = RigidMotion[T](
+        pos0: vec3(T(-0.20005), T(0), T(0)), rot0: identityQuat[T](),
+        disp: vec3(T(-1.0), T(0), T(0)), dTheta: zeroVec3[T](),
+        localXf: identityTransform[T](),
+      )
+      let rSep = toiQApca(sA, mSep, sB, mB)
+      check rSep.status == tsSeparated
+
 runSuite[float32]("float32")
 runSuite[float64]("float64")

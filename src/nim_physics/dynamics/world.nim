@@ -208,7 +208,7 @@ func defaultParallelWorldConfig*(): ParallelWorldConfig {.inline.} =
     minIntraIslandContacts: 128,
     minColorBucketParallel: 32,
     minParallelBroadphaseLeaves: 128,
-    substepBarrierSpinIters: 2_000,
+    substepBarrierSpinIters: -1,
   )
 
 proc reserveScratch*[T: SomeFloat](
@@ -911,7 +911,8 @@ proc collideWithSpeculative[T: SomeFloat](
   let origin = xfA.translation
   let xfALoc = transform(xfA.rotation, zeroVec3[T]())
   let xfBLoc = transform(xfB.rotation, xfB.translation - origin)
-  let gjk = gjkClosestShapes(sA, xfALoc, sB, xfBLoc)
+  let aTol = when sizeof(T) == 4: T(1e-5) else: T(1e-8)
+  let gjk = gjkClosestShapes(sA, xfALoc, sB, xfBLoc, absTol = aTol)
   if not gjk.intersecting and gjk.distance <= specMargin and gjk.distance > T(0):
     let pA = gjk.pointA + origin
     let pB = gjk.pointB + origin
@@ -1846,7 +1847,7 @@ proc evalCcdConvexVsTriMesh[T: SomeFloat](
     let v2 = mesh.verts[tri[2]]
     let ts = triShape(v0, v1, v2)
     let r = toiQApca(shapeA, mA, ts, mB, bestU)
-    if r.status == tsHit and (tStart > T(0) or r.toi > T(0)) and r.toi < bestU:
+    if r.status == tsHit and r.toi < bestU:
       var fixedN: Vec3[T]
       if filterTerrainCcdHit(w, ia, ib, mA, xfB, v0, v1, v2, mesh.faceNormals[tid], mesh.activeEdges[tid], r, fixedN):
         bestU = r.toi
@@ -1889,7 +1890,7 @@ proc evalCcdConvexVsHeightField[T: SomeFloat](
         let tri = cellTriangles(hf, cx, cz, upper)
         let ts = triShape(tri[0], tri[1], tri[2])
         let r = toiQApca(shapeA, mA, ts, mB, bestU)
-        if r.status == tsHit and (tStart > T(0) or r.toi > T(0)) and r.toi < bestU:
+        if r.status == tsHit and r.toi < bestU:
           let (fn, ok) = tryNormalize(cross(tri[1] - tri[0], tri[2] - tri[0]))
           let faceN = if ok: fn else: vec3(T(0), T(1), T(0))
           let mask = activeEdgeMaskAt(hf, cx, cz, upper)
@@ -1904,6 +1905,68 @@ proc evalCcdConvexVsHeightField[T: SomeFloat](
             )
             found = true
   found
+
+proc evalOverlappingCcdHit[T: SomeFloat](
+  w: PhysicsWorld[T];
+  ia, ib: int32;
+  subA, subB: int32;
+  shapeA: ConvexShape[T]; mA: RigidMotion[T];
+  shapeB: ConvexShape[T]; mB: RigidMotion[T];
+  tStart: T;
+  frozenA, frozenB: bool;
+  outHit: var CcdHit[T];
+): bool =
+  ## Handles CCD pairs already overlapping or grazing (sep <= 1e-3) at t = tStart.
+  ## Computes a reliable contact normal (with -relDisp * 1e-3 grazing backup) and
+  ## returns a t = tStart hit only when the pair is actively approaching.
+  let a = int(ia)
+  let b = int(ib)
+  let xfA = evalTransform(mA, T(0))
+  let xfB = evalTransform(mB, T(0))
+  var m = collideWithSpeculative(shapeA, xfA, shapeB, xfB, T(1e-3))
+  var n: Vec3[T]
+  var pA, pB: Vec3[T]
+  if m.count > 0:
+    var bestIdx = 0
+    for i in 1 ..< m.count:
+      if m.points[i].penetration > m.points[bestIdx].penetration:
+        bestIdx = i
+    n = m.normal
+    pA = m.points[bestIdx].worldA
+    pB = m.points[bestIdx].worldB
+  else:
+    let relDisp = mA.disp - mB.disp
+    let (dUnit, ok) = tryNormalize(relDisp)
+    if not ok:
+      return false
+    let xfBack = transform(xfA.rotation, xfA.translation - dUnit * T(1e-3))
+    m = collideWithSpeculative(shapeA, xfBack, shapeB, xfB, T(2e-3))
+    if m.count > 0:
+      n = m.normal
+      pA = m.points[0].worldA
+      pB = m.points[0].worldB
+    else:
+      n = dUnit
+      pA = xfA.translation
+      pB = xfB.translation
+
+  let p = (pA + pB) * T(0.5)
+  let dA =
+    if frozenA or w.arena.sims[a].kind != btDynamic: zeroVec3[T]()
+    else: mA.disp + cross(mA.dTheta, p - mA.pos0)
+  let dB =
+    if frozenB or w.arena.sims[b].kind != btDynamic: zeroVec3[T]()
+    else: mB.disp + cross(mB.dTheta, p - mB.pos0)
+  if dot(dB - dA, n) >= T(0):
+    return false
+
+  outHit = CcdHit[T](
+    toi: tStart,
+    bodyA: ia, bodyB: ib,
+    subA: subA, subB: subB,
+    normal: n, pointA: pA, pointB: pB,
+  )
+  true
 
 proc evalCcdPair[T: SomeFloat](
   w: PhysicsWorld[T];
@@ -1937,15 +2000,20 @@ proc evalCcdPair[T: SomeFloat](
     let mA = makeCcdMotion(w, a, tStart, tEnd, frozenA, identityTransform[T]())
     case ckB
     of ckConvex:
+      let shapeB = w.arena.sims[b].shape
       let mB = makeCcdMotion(w, b, tStart, tEnd, frozenB, identityTransform[T]())
-      let r = toiQApca(shapeA, mA, w.arena.sims[b].shape, mB, T(1))
-      if r.status == tsHit and (tStart > T(0) or r.toi > T(0)):
+      let r = toiQApca(shapeA, mA, shapeB, mB, T(1))
+      if r.status == tsHit:
         outHit = CcdHit[T](
           toi: tStart + r.toi * (tEnd - tStart),
           bodyA: ia, bodyB: ib, subA: -1'i32, subB: -1'i32,
           normal: r.normal, pointA: r.pointA, pointB: r.pointB,
         )
         return true
+      if r.status == tsOverlapping or
+         (r.status == tsSeparated and r.iterations == 1 and
+          collideShapes(shapeA, evalTransform(mA, T(0)), shapeB, evalTransform(mB, T(0))).count > 0):
+        return evalOverlappingCcdHit(w, ia, ib, -1'i32, -1'i32, shapeA, mA, shapeB, mB, tStart, frozenA, frozenB, outHit)
       return false
     of ckTriMesh:
       return evalCcdConvexVsTriMesh(w, a, b, -1'i32, shapeA, mA, tStart, tEnd, bestU, outHit)
@@ -1964,7 +2032,7 @@ proc evalCcdPair[T: SomeFloat](
           let cid = int(cands[ci])
           let mB = makeCcdMotion(w, b, tStart, tEnd, frozenB, cmpB.children[cid].localXf)
           let r = toiQApca(shapeA, mA, cmpB.children[cid].shape, mB, min(T(1), bestU))
-          if r.status == tsHit and (tStart > T(0) or r.toi > T(0)) and r.toi < bestU:
+          if r.status == tsHit and r.toi < bestU:
             bestU = r.toi
             outHit = CcdHit[T](
               toi: tStart + r.toi * (tEnd - tStart),
@@ -1972,6 +2040,14 @@ proc evalCcdPair[T: SomeFloat](
               normal: r.normal, pointA: r.pointA, pointB: r.pointB,
             )
             found = true
+          elif bestU > T(0) and (r.status == tsOverlapping or
+               (r.status == tsSeparated and r.iterations == 1 and
+                collideShapes(shapeA, evalTransform(mA, T(0)), cmpB.children[cid].shape, evalTransform(mB, T(0))).count > 0)):
+            var ovHit: CcdHit[T]
+            if evalOverlappingCcdHit(w, ia, ib, -1'i32, int32(cid), shapeA, mA, cmpB.children[cid].shape, mB, tStart, frozenA, frozenB, ovHit):
+              bestU = T(0)
+              outHit = ovHit
+              found = true
       else:
         let abA = sweptRotationalAabb(shapeA, mA)
         for cid in 0 ..< cmpB.children.len:
@@ -1979,7 +2055,7 @@ proc evalCcdPair[T: SomeFloat](
           let abB = sweptRotationalAabb(cmpB.children[cid].shape, mB)
           if not overlaps(abA, abB): continue
           let r = toiQApca(shapeA, mA, cmpB.children[cid].shape, mB, min(T(1), bestU))
-          if r.status == tsHit and (tStart > T(0) or r.toi > T(0)) and r.toi < bestU:
+          if r.status == tsHit and r.toi < bestU:
             bestU = r.toi
             outHit = CcdHit[T](
               toi: tStart + r.toi * (tEnd - tStart),
@@ -1998,7 +2074,7 @@ proc evalCcdPair[T: SomeFloat](
       of ckConvex:
         let mB = makeCcdMotion(w, b, tStart, tEnd, frozenB, identityTransform[T]())
         let r = toiQApca(shapeA, mA, w.arena.sims[b].shape, mB, min(T(1), bestU))
-        if r.status == tsHit and (tStart > T(0) or r.toi > T(0)) and r.toi < bestU:
+        if r.status == tsHit and r.toi < bestU:
           bestU = r.toi
           outHit = CcdHit[T](
             toi: tStart + r.toi * (tEnd - tStart),
@@ -2020,7 +2096,7 @@ proc evalCcdPair[T: SomeFloat](
           let abB = sweptRotationalAabb(cmpB.children[cj].shape, mB)
           if not overlaps(abA, abB): continue
           let r = toiQApca(shapeA, mA, cmpB.children[cj].shape, mB, min(T(1), bestU))
-          if r.status == tsHit and (tStart > T(0) or r.toi > T(0)) and r.toi < bestU:
+          if r.status == tsHit and r.toi < bestU:
             bestU = r.toi
             outHit = CcdHit[T](
               toi: tStart + r.toi * (tEnd - tStart),
@@ -2267,6 +2343,12 @@ proc runRotationalCcd[T: SomeFloat](w: var PhysicsWorld[T]) =
     if uniqueLen > 0 and w.scratch.ccdPairs[uniqueLen - 1] == p:
       continue
     if isPairBlockedByJoint(wPtr, p.a, p.b):
+      continue
+    let simA = w.arena.sims[int(p.a)]
+    let simB = w.arena.sims[int(p.b)]
+    if simA.isSensor or simB.isSensor:
+      continue
+    if not layersCollide(simA.collisionLayer, simA.collisionMask, simB.collisionLayer, simB.collisionMask):
       continue
     w.scratch.ccdPairs[uniqueLen] = p
     inc uniqueLen
@@ -2607,6 +2689,7 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
 type
   ColorPhase = enum
     cpWarmStart
+    cpResetImpulses
     cpSolveBias
     cpSolveRelax
     cpRestitution
@@ -2635,6 +2718,10 @@ proc colorScalarWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimc
     for k in startIdx ..< endIdx:
       let ci = int(c.bucket[k])
       warmStartOneContact(w[].arena, w[].scratch.contacts[ci])
+  of cpResetImpulses:
+    for k in startIdx ..< endIdx:
+      let ci = int(c.bucket[k])
+      resetContactImpulsesOne(w[].scratch.contacts[ci])
   of cpSolveBias:
     for k in startIdx ..< endIdx:
       let ci = int(c.bucket[k])
@@ -2656,6 +2743,9 @@ proc colorSimdWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcal
   of cpWarmStart:
     for k in startIdx ..< endIdx:
       warmStartColorChunkWide4(w[].arena, w[].scratch.simdScratch.chunks[base + k])
+  of cpResetImpulses:
+    for k in startIdx ..< endIdx:
+      resetColorChunkWide4(w[].scratch.simdScratch.chunks[base + k])
   of cpSolveBias:
     for k in startIdx ..< endIdx:
       solveColorChunkWide4(w[].arena, w[].scratch.simdScratch.chunks[base + k], c.soft, c.h, c.maxPenBias, true)
@@ -2680,6 +2770,9 @@ proc runColorPhaseScalarSerial[T: SomeFloat](
     of cpWarmStart:
       for k in 0 ..< bLen:
         warmStartOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])])
+    of cpResetImpulses:
+      for k in 0 ..< bLen:
+        resetContactImpulsesOne(w.scratch.contacts[int(w.lastColors.buckets[c][k])])
     of cpSolveBias:
       for k in 0 ..< bLen:
         solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])], soft, h, maxPen, true)
@@ -2709,6 +2802,11 @@ proc runColorPhaseSimdSerial[T: SomeFloat](
         warmStartColorChunkWide4(w.arena, w.scratch.simdScratch.chunks[chStart + k])
       for k in tStart ..< tStart + tCount:
         warmStartOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])])
+    of cpResetImpulses:
+      for k in 0 ..< chCount:
+        resetColorChunkWide4(w.scratch.simdScratch.chunks[chStart + k])
+      for k in tStart ..< tStart + tCount:
+        resetContactImpulsesOne(w.scratch.contacts[int(w.lastColors.buckets[c][k])])
     of cpSolveBias:
       for k in 0 ..< chCount:
         solveColorChunkWide4(w.arena, w.scratch.simdScratch.chunks[chStart + k], soft, h, maxPen, true)
@@ -2731,6 +2829,9 @@ proc runColorPhaseSimdSerial[T: SomeFloat](
   of cpWarmStart:
     for k in 0 ..< ovLen:
       warmStartOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[ov][k])])
+  of cpResetImpulses:
+    for k in 0 ..< ovLen:
+      resetContactImpulsesOne(w.scratch.contacts[int(w.lastColors.buckets[ov][k])])
   of cpSolveBias:
     for k in 0 ..< ovLen:
       solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[ov][k])], soft, h, maxPen, true)
@@ -2788,6 +2889,9 @@ proc runColorPhaseParallel[T: SomeFloat](
           of cpWarmStart:
             for k in 0 ..< chCount:
               warmStartColorChunkWide4(w.arena, w.scratch.simdScratch.chunks[chStart + k])
+          of cpResetImpulses:
+            for k in 0 ..< chCount:
+              resetColorChunkWide4(w.scratch.simdScratch.chunks[chStart + k])
           of cpSolveBias:
             for k in 0 ..< chCount:
               solveColorChunkWide4(w.arena, w.scratch.simdScratch.chunks[chStart + k], soft, h, maxPen, true)
@@ -2802,6 +2906,9 @@ proc runColorPhaseParallel[T: SomeFloat](
         of cpWarmStart:
           for k in tStart ..< tStart + tCount:
             warmStartOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])])
+        of cpResetImpulses:
+          for k in tStart ..< tStart + tCount:
+            resetContactImpulsesOne(w.scratch.contacts[int(w.lastColors.buckets[c][k])])
         of cpSolveBias:
           for k in tStart ..< tStart + tCount:
             solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])], soft, h, maxPen, true)
@@ -2832,6 +2939,9 @@ proc runColorPhaseParallel[T: SomeFloat](
         of cpWarmStart:
           for k in 0 ..< bLen:
             warmStartOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])])
+        of cpResetImpulses:
+          for k in 0 ..< bLen:
+            resetContactImpulsesOne(w.scratch.contacts[int(w.lastColors.buckets[c][k])])
         of cpSolveBias:
           for k in 0 ..< bLen:
             solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[c][k])], soft, h, maxPen, true)
@@ -2848,6 +2958,9 @@ proc runColorPhaseParallel[T: SomeFloat](
   of cpWarmStart:
     for k in 0 ..< ovLen:
       warmStartOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[ov][k])])
+  of cpResetImpulses:
+    for k in 0 ..< ovLen:
+      resetContactImpulsesOne(w.scratch.contacts[int(w.lastColors.buckets[ov][k])])
   of cpSolveBias:
     for k in 0 ..< ovLen:
       solveOneContact(w.arena, w.scratch.contacts[int(w.lastColors.buckets[ov][k])], soft, h, maxPen, true)
@@ -3876,11 +3989,12 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
       if w.cfg.enableWarmStarting:
         warmStartContacts(w.arena, w.scratch.contacts)
         warmStartJoints(w.arena, w.joints)
+      else:
+        resetContactImpulses(w.scratch.contacts)
 
       for iter in 0 ..< velIters:
         solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, true)
         solveJoints(w.arena, w.joints, h, true)
-
       for i in 0 ..< nBodies:
         integrateBodyPosition(w, i, h)
 
@@ -3905,6 +4019,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
       if w.cfg.enableWarmStarting:
         runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
         warmStartJoints(w.arena, w.joints)
+      else:
+        runColorPhaseScalarSerial(w, soft, h, cpResetImpulses)
 
       for iter in 0 ..< velIters:
         runColorPhaseScalarSerial(w, soft, h, cpSolveBias)
@@ -3936,6 +4052,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         if w.cfg.enableWarmStarting:
           runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
           warmStartJoints(w.arena, w.joints)
+        else:
+          runColorPhaseSimdSerial(w, soft, h, cpResetImpulses)
 
         for iter in 0 ..< velIters:
           runColorPhaseSimdSerial(w, soft, h, cpSolveBias)
@@ -4129,6 +4247,12 @@ proc runSubstepColorPhase[T: SomeFloat](
         if tid == 0 and tCount > 0:
           for k in 0 ..< tCount:
             warmStartOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[c][tStart + k])])
+      of cpResetImpulses:
+        for k in cLo ..< cHi:
+          resetColorChunkWide4(w[].scratch.simdScratch.chunks[chStart + k])
+        if tid == 0 and tCount > 0:
+          for k in 0 ..< tCount:
+            resetContactImpulsesOne(w[].scratch.contacts[int(w[].lastColors.buckets[c][tStart + k])])
       of cpSolveBias:
         for k in cLo ..< cHi:
           solveColorChunkWide4(w[].arena, w[].scratch.simdScratch.chunks[chStart + k], soft, h, maxPen, true)
@@ -4159,6 +4283,9 @@ proc runSubstepColorPhase[T: SomeFloat](
       of cpWarmStart:
         for k in kLo ..< kHi:
           warmStartOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[c][k])])
+      of cpResetImpulses:
+        for k in kLo ..< kHi:
+          resetContactImpulsesOne(w[].scratch.contacts[int(w[].lastColors.buckets[c][k])])
       of cpSolveBias:
         for k in kLo ..< kHi:
           solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[c][k])], soft, h, maxPen, true)
@@ -4181,6 +4308,7 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
   let nBodies = w[].arena.len
   let ov = w[].lastColors.overflowColor
   let ovLen = w[].lastColors.buckets[ov].len
+  let hasSerialTail = ovLen > 0 or w[].joints.len > 0
   var sense = false
 
   let bLo = (tid * nBodies) div numThreads
@@ -4192,19 +4320,28 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
 
   if w[].cfg.enableWarmStarting:
     runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpWarmStart, useWide4, bar, sense)
-    if tid == 0:
-      for k in 0 ..< ovLen:
-        warmStartOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])])
-      warmStartJoints(w[].arena, w[].joints)
-    bar[].wait(sense)
+    if hasSerialTail:
+      if tid == 0:
+        for k in 0 ..< ovLen:
+          warmStartOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])])
+        warmStartJoints(w[].arena, w[].joints)
+      bar[].wait(sense)
+  else:
+    runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpResetImpulses, useWide4, bar, sense)
+    if ovLen > 0:
+      if tid == 0:
+        for k in 0 ..< ovLen:
+          resetContactImpulsesOne(w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])])
+      bar[].wait(sense)
 
   for iter in 0 ..< c.velIters:
     runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpSolveBias, useWide4, bar, sense)
-    if tid == 0:
-      for k in 0 ..< ovLen:
-        solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])], soft, h, maxPen, true)
-      solveJoints(w[].arena, w[].joints, h, true)
-    bar[].wait(sense)
+    if hasSerialTail:
+      if tid == 0:
+        for k in 0 ..< ovLen:
+          solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])], soft, h, maxPen, true)
+        solveJoints(w[].arena, w[].joints, h, true)
+      bar[].wait(sense)
 
   for i in bLo ..< bHi:
     integrateBodyPosition(w[], i, h)
@@ -4212,11 +4349,12 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
 
   if w[].cfg.enableRelaxation:
     runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpSolveRelax, useWide4, bar, sense)
-    if tid == 0:
-      for k in 0 ..< ovLen:
-        solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])], soft, h, maxPen, false)
-      solveJoints(w[].arena, w[].joints, h, false)
-    bar[].wait(sense)
+    if hasSerialTail:
+      if tid == 0:
+        for k in 0 ..< ovLen:
+          solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])], soft, h, maxPen, false)
+        solveJoints(w[].arena, w[].joints, h, false)
+      bar[].wait(sense)
 
   if tid == 0:
     accumulateJointSubstepImpulses(w[].arena, w[].joints)

@@ -46,6 +46,7 @@ type
     rA*, rB*: Vec3[T]
     sep0*: T
     normalImpulse*: T
+    totalNormalImpulse*: T
     tImpulse1*, tImpulse2*: T
     normalMass*: T
     k11*, k12*, k22*: T
@@ -164,6 +165,7 @@ proc buildSolverContact*[T: SomeFloat](
       rB: rB,
       sep0: -pt.penetration,
       normalImpulse: pt.normalImpulse,
+      totalNormalImpulse: T(0),
       tImpulse1: pt.tangentImpulse1,
       tImpulse2: pt.tangentImpulse2,
       normalMass: normalMass,
@@ -193,6 +195,9 @@ proc warmStartOneContact*[T: SomeFloat](
 
   for pi in 0 ..< c.count:
     if c.points[pi].sep0 > T(0):
+      c.points[pi].normalImpulse = T(0)
+      c.points[pi].tImpulse1 = T(0)
+      c.points[pi].tImpulse2 = T(0)
       continue
     let rA = c.points[pi].rA
     let rB = c.points[pi].rB
@@ -227,6 +232,16 @@ proc warmStartContacts*[T: SomeFloat](
   for ci in 0 ..< contacts.len:
     warmStartOneContact(arena, contacts[ci])
 
+proc resetContactImpulsesOne*[T: SomeFloat](c: var SolverContact[T]) {.inline.} =
+  for pi in 0 ..< c.count:
+    c.points[pi].normalImpulse = T(0)
+    c.points[pi].tImpulse1 = T(0)
+    c.points[pi].tImpulse2 = T(0)
+
+proc resetContactImpulses*[T: SomeFloat](contacts: var openArray[SolverContact[T]]) =
+  for ci in 0 ..< contacts.len:
+    resetContactImpulsesOne(contacts[ci])
+
 proc solveOneContact*[T: SomeFloat](
   arena: var BodyArena[T];
   c: var SolverContact[T];
@@ -260,18 +275,17 @@ proc solveOneContact*[T: SomeFloat](
     var mCoeff = T(1)
     var iCoeff = T(0)
 
-    if useBias:
-      let dA = arena.states[ia].deltaPos + cross(arena.states[ia].deltaRotVec, rA)
-      let dB = arena.states[ib].deltaPos + cross(arena.states[ib].deltaRotVec, rB)
-      let sep = c.points[pi].sep0 + dot(dB - dA, n)
-      if sep > T(0):
-        bias = sep / h
-        mCoeff = T(1)
-        iCoeff = T(0)
-      else:
-        bias = max(soft.biasRate * sep, -maxPenetrationBias)
-        mCoeff = soft.massCoeff
-        iCoeff = soft.impulseCoeff
+    let dA = arena.states[ia].deltaPos + cross(arena.states[ia].deltaRotVec, rA)
+    let dB = arena.states[ib].deltaPos + cross(arena.states[ib].deltaRotVec, rB)
+    let sep = c.points[pi].sep0 + dot(dB - dA, n)
+    if sep > T(0):
+      bias = sep / h
+      mCoeff = T(1)
+      iCoeff = T(0)
+    elif useBias:
+      bias = max(soft.biasRate * sep, -maxPenetrationBias)
+      mCoeff = soft.massCoeff
+      iCoeff = soft.impulseCoeff
 
     # Mandatory dimensionless impulse damping form (Trap 1, Note 015)
     let dLambdaN = -c.points[pi].normalMass * mCoeff * (vn + bias) -
@@ -280,6 +294,7 @@ proc solveOneContact*[T: SomeFloat](
     let newN = max(oldN + dLambdaN, T(0))
     let deltaN = newN - oldN
     c.points[pi].normalImpulse = newN
+    c.points[pi].totalNormalImpulse = max(c.points[pi].totalNormalImpulse, newN)
 
     let pN = n * deltaN
     if dynA:
@@ -367,7 +382,7 @@ proc applyRestitutionOneContact*[T: SomeFloat](
 
   for pi in 0 ..< c.count:
     let restBias = c.points[pi].restitutionBias
-    if restBias > T(0) and c.points[pi].normalImpulse > T(0):
+    if restBias > T(0) and c.points[pi].totalNormalImpulse > T(0):
       let pAcur = arena.sims[ia].pos + arena.states[ia].deltaPos
       let pBcur = arena.sims[ib].pos + arena.states[ib].deltaPos
       let midCur = (pAcur + c.points[pi].rA + pBcur + c.points[pi].rB) * T(0.5)
