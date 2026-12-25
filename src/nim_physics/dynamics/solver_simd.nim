@@ -431,6 +431,7 @@ proc applyRestitutionColorChunkWide4*[T: SomeFloat](
     let dLambda = neg4(w.points[pi].normalMass) * (vn - restBias)
     let applyMask = and4(eligible, cmpGt4(dLambda, zeroV))
     let dL = maskZero4(applyMask, dLambda)
+    w.points[pi].totalNormalImpulse = w.points[pi].totalNormalImpulse + dL
     let pN = n * dL
     vA = vA - pN * w.imA
     wA = wA - mulMatVec4(w.iIA, cross4(rA, pN))

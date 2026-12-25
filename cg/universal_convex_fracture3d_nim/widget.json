@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-convex-fracture3d-nim",
+    "name": "Convex Fracture3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "fracture",
+      "voronoi",
+      "convex-polyhedron",
+      "3d-geometry",
+      "physics"
+    ]
+  },
+  "description": "Zero-dependency generic 3D convex polyhedron half-space clipping, bounded 3D Voronoi tessellation with uniform/impact-radial/plane-slice seeding, exact Kallay signed-tetrahedron mass properties with principal-axis diagonalization, Griffith surface energy budgeting, and 6-DoF zero-momentum blast velocity projection.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-25T00:45:20.311026+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

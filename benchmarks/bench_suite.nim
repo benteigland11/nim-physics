@@ -1616,6 +1616,80 @@ proc runElectromagneticsWorldBench[T: SomeFloat](
     hashHex: toHex(refHash, 16),
   ))
 
+
+proc runBrittleFractureWorldBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildScene(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.gravity = vec3(T(0), T(-9.81), T(0))
+    cfg.substeps = 2
+    cfg.enableSleeping = false
+    result = initWorld[T](cfg = cfg, initialBodyCap = 48)
+    result.reserveScratch(48, 256, 512)
+    discard result.createStaticBox(vec3(T(20), T(0.5), T(20)), vec3(T(0), T(-0.5), T(0)))
+
+    # 16 resting skConvexHull brittle blocks (pre-threshold steady state -> 0.00 allocs/step)
+    let basePoly = makeBoxPolyhedron(cfVec3(T(0.25), T(0.25), T(0.25)))
+    let baseTris = triangulatePolyhedron(basePoly)
+    var baseVerts = newSeq[Vec3[T]](basePoly.vertices.len)
+    for vi in 0 ..< basePoly.vertices.len:
+      baseVerts[vi] = fromCfVec3(basePoly.vertices[vi])
+    for i in 0 ..< 16:
+      let gx = T((i mod 4) - 2) * T(0.8) + T(0.4)
+      let gz = T((i div 4) - 2) * T(0.8) + T(0.4)
+      let h = result.createBody(BodyDef[T](
+        kind: btDynamic,
+        pos: vec3(gx, T(0.26), gz),
+        rot: identityQuat[T](),
+        mass: T(10.0),
+        shape: convexHullShape(baseVerts, baseTris, T(0)),
+        friction: T(0.5),
+        restitution: T(0.05),
+        gravityScale: T(1),
+      ))
+      var d = defaultBrittleBodyDesc[T](impulseThreshold = T(1000.0), fragmentCount = 8, density = T(80.0))
+      d.fractureToughnessGc = T(500.0)
+      discard result.registerBrittleBody(h, d)
+
+  let dt = T(1.0 / 60.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+
+  var w = buildScene()
+  for _ in 0 ..< warmup:
+    w.step(dt)
+  var samples = newSeq[float64](frames)
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  let refHash = worldStateHash(w)
+
+  if opt.validateHashes:
+    var w2 = buildScene()
+    for _ in 0 ..< (warmup + frames):
+      w2.step(dt)
+    let h2 = worldStateHash(w2)
+    if h2 != refHash:
+      echo "HASH MISMATCH brittle_fracture_world (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "brittle_fracture_world",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -1672,6 +1746,8 @@ proc runAllForPrec[T: SomeFloat](
     runCcdSmallBulletsBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "electromagnetics_world"):
     runElectromagneticsWorldBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "brittle_fracture_world"):
+    runBrittleFractureWorldBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

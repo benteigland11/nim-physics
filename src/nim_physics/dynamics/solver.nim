@@ -106,8 +106,8 @@ proc buildSolverContact*[T: SomeFloat](
   frictionOverride: T = T(-1);
 ): SolverContact[T] =
   let (t1, t2) = duffOnb(m.normal)
-  let simA = arena.sims[ia]
-  let simB = arena.sims[ib]
+  let simA = unsafeAddr arena.sims[ia]
+  let simB = unsafeAddr arena.sims[ib]
   let stA = arena.states[ia]
   let stB = arena.states[ib]
   let effFriction =
@@ -393,6 +393,7 @@ proc applyRestitutionOneContact*[T: SomeFloat](
       let vn = dot(vB - vA, n)
       let dLambda = -c.points[pi].normalMass * (vn - restBias)
       if dLambda > T(0):
+        c.points[pi].totalNormalImpulse += dLambda
         let pN = n * dLambda
         if dynA:
           arena.states[ia].linVel = arena.states[ia].linVel - pN * imA

@@ -25,6 +25,7 @@ import ./articulation
 import ../soft/cosserat_rod
 import ../soft/mls_mpm
 import ../fields/electromagnetics
+import ../fracture/brittle_fracture
 import cg/universal_pair_events_nim/src/pair_events_lib
 
 type
@@ -196,6 +197,7 @@ type
     cosseratRods*: seq[CosseratRod3D[T]]
     mpmSystems*: seq[MlsMpmSystem[T]]
     emSystem*: EmSystem[T]
+    fractureSystem*: BrittleFractureSystem[T]
     pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
     lastContactEvents*: ContactEventBuffers[T]
     lastActiveContacts*: seq[ContactEvent[T]]
@@ -308,6 +310,7 @@ proc initWorld*[T: SomeFloat](
     cosseratRods: @[],
     mpmSystems: @[],
     emSystem: initEmSystem[T](),
+    fractureSystem: initBrittleFractureSystem[T](),
     pairEventTracker: initPairEventTracker[ContactPairPayload[T]](initialBodyCap * 4),
   )
   result.reserveScratch(initialBodyCap, initialBodyCap * 4, initialBodyCap * 4)
@@ -316,7 +319,7 @@ proc bodyCount*[T: SomeFloat](w: PhysicsWorld[T]): int {.inline.} =
   w.arena.len
 
 func computeBodyAabb*[T: SomeFloat](w: PhysicsWorld[T]; denseIdx: int): Aabb[T] {.inline, gcsafe.} =
-  let sim = w.arena.sims[denseIdx]
+  let sim = unsafeAddr w.arena.sims[denseIdx]
   let xf = transform(sim.rot, sim.pos)
   case sim.colliderKind
   of ckConvex:
@@ -1999,13 +2002,13 @@ proc evalCcdPair[T: SomeFloat](
   var found = false
 
   if ckA == ckConvex:
-    let shapeA = w.arena.sims[a].shape
+    let shapeA = unsafeAddr w.arena.sims[a].shape
     let mA = makeCcdMotion(w, a, tStart, tEnd, frozenA, identityTransform[T]())
     case ckB
     of ckConvex:
-      let shapeB = w.arena.sims[b].shape
+      let shapeB = unsafeAddr w.arena.sims[b].shape
       let mB = makeCcdMotion(w, b, tStart, tEnd, frozenB, identityTransform[T]())
-      let r = toiQApca(shapeA, mA, shapeB, mB, T(1))
+      let r = toiQApca(shapeA[], mA, shapeB[], mB, T(1))
       if r.status == tsHit:
         outHit = CcdHit[T](
           toi: tStart + r.toi * (tEnd - tStart),
@@ -2015,26 +2018,26 @@ proc evalCcdPair[T: SomeFloat](
         return true
       if r.status == tsOverlapping or
          (r.status == tsSeparated and r.iterations == 1 and
-          collideShapes(shapeA, evalTransform(mA, T(0)), shapeB, evalTransform(mB, T(0))).count > 0):
-        return evalOverlappingCcdHit(w, ia, ib, -1'i32, -1'i32, shapeA, mA, shapeB, mB, tStart, frozenA, frozenB, outHit)
+          collideShapes(shapeA[], evalTransform(mA, T(0)), shapeB[], evalTransform(mB, T(0))).count > 0):
+        return evalOverlappingCcdHit(w, ia, ib, -1'i32, -1'i32, shapeA[], mA, shapeB[], mB, tStart, frozenA, frozenB, outHit)
       return false
     of ckTriMesh:
-      return evalCcdConvexVsTriMesh(w, a, b, -1'i32, shapeA, mA, tStart, tEnd, bestU, outHit)
+      return evalCcdConvexVsTriMesh(w, a, b, -1'i32, shapeA[], mA, tStart, tEnd, bestU, outHit)
     of ckHeightField:
-      return evalCcdConvexVsHeightField(w, a, b, -1'i32, shapeA, mA, tStart, tEnd, bestU, outHit)
+      return evalCcdConvexVsHeightField(w, a, b, -1'i32, shapeA[], mA, tStart, tEnd, bestU, outHit)
     of ckCompound:
-      let cmpB = w.compounds[int(w.arena.sims[b].staticColliderIdx)]
+      let cmpB = unsafeAddr w.compounds[int(w.arena.sims[b].staticColliderIdx)]
       let bMoving = not frozenB and w.arena.sims[b].kind == btDynamic and not w.arena.isSleeping(b)
       if not bMoving:
-        let simB = w.arena.sims[b]
+        let simB = unsafeAddr w.arena.sims[b]
         let xfB = transform(simB.rot, simB.pos)
-        let localSwept = transformed(sweptRotationalAabb(shapeA, mA), inverse(xfB))
+        let localSwept = transformed(sweptRotationalAabb(shapeA[], mA), inverse(xfB))
         var cands: array[MaxCandidateChildren, int32]
-        let nCand = queryCompoundAabbInto(cmpB, localSwept, cands)
+        let nCand = queryCompoundAabbInto(cmpB[], localSwept, cands)
         for ci in 0 ..< nCand:
           let cid = int(cands[ci])
           let mB = makeCcdMotion(w, b, tStart, tEnd, frozenB, cmpB.children[cid].localXf)
-          let r = toiQApca(shapeA, mA, cmpB.children[cid].shape, mB, min(T(1), bestU))
+          let r = toiQApca(shapeA[], mA, cmpB.children[cid].shape, mB, min(T(1), bestU))
           if r.status == tsHit and r.toi < bestU:
             bestU = r.toi
             outHit = CcdHit[T](
@@ -2045,19 +2048,19 @@ proc evalCcdPair[T: SomeFloat](
             found = true
           elif bestU > T(0) and (r.status == tsOverlapping or
                (r.status == tsSeparated and r.iterations == 1 and
-                collideShapes(shapeA, evalTransform(mA, T(0)), cmpB.children[cid].shape, evalTransform(mB, T(0))).count > 0)):
+                collideShapes(shapeA[], evalTransform(mA, T(0)), cmpB.children[cid].shape, evalTransform(mB, T(0))).count > 0)):
             var ovHit: CcdHit[T]
-            if evalOverlappingCcdHit(w, ia, ib, -1'i32, int32(cid), shapeA, mA, cmpB.children[cid].shape, mB, tStart, frozenA, frozenB, ovHit):
+            if evalOverlappingCcdHit(w, ia, ib, -1'i32, int32(cid), shapeA[], mA, cmpB.children[cid].shape, mB, tStart, frozenA, frozenB, ovHit):
               bestU = T(0)
               outHit = ovHit
               found = true
       else:
-        let abA = sweptRotationalAabb(shapeA, mA)
+        let abA = sweptRotationalAabb(shapeA[], mA)
         for cid in 0 ..< cmpB.children.len:
           let mB = makeCcdMotion(w, b, tStart, tEnd, frozenB, cmpB.children[cid].localXf)
           let abB = sweptRotationalAabb(cmpB.children[cid].shape, mB)
           if not overlaps(abA, abB): continue
-          let r = toiQApca(shapeA, mA, cmpB.children[cid].shape, mB, min(T(1), bestU))
+          let r = toiQApca(shapeA[], mA, cmpB.children[cid].shape, mB, min(T(1), bestU))
           if r.status == tsHit and r.toi < bestU:
             bestU = r.toi
             outHit = CcdHit[T](
@@ -2269,7 +2272,7 @@ proc runRotationalCcd[T: SomeFloat](w: var PhysicsWorld[T]) =
     w.scratch.ccdBodyClamped[i] = 0'u8
     if w.arena.sims[i].kind != btDynamic or w.arena.isSleeping(i):
       continue
-    let sim = w.arena.sims[i]
+    let sim = unsafeAddr w.arena.sims[i]
     let disp = w.arena.states[i].deltaPos
     let dTheta = w.arena.states[i].deltaRotVec
     let dispLen = length(disp)
@@ -2347,8 +2350,8 @@ proc runRotationalCcd[T: SomeFloat](w: var PhysicsWorld[T]) =
       continue
     if isPairBlockedByJoint(wPtr, p.a, p.b):
       continue
-    let simA = w.arena.sims[int(p.a)]
-    let simB = w.arena.sims[int(p.b)]
+    let simA = unsafeAddr w.arena.sims[int(p.a)]
+    let simB = unsafeAddr w.arena.sims[int(p.b)]
     if simA.isSensor or simB.isSensor:
       continue
     if not layersCollide(simA.collisionLayer, simA.collisionMask, simB.collisionLayer, simB.collisionMask):
@@ -2427,8 +2430,8 @@ proc keepSleepingContactPair[T: SomeFloat](key: PairKey128; ctx: pointer): bool 
   let ib = w[].arena.denseIndex(hB)
   if ia < 0 or ib < 0:
     return false
-  let simA = w[].arena.sims[ia]
-  let simB = w[].arena.sims[ib]
+  let simA = unsafeAddr w[].arena.sims[ia]
+  let simB = unsafeAddr w[].arena.sims[ib]
   if not layersCollide(simA.collisionLayer, simA.collisionMask, simB.collisionLayer, simB.collisionMask):
     return false
   let dynA = simA.kind == btDynamic
@@ -2464,7 +2467,8 @@ proc collectContactEvents[T: SomeFloat](w: var PhysicsWorld[T]) =
     var deepPt = zeroVec3[T]()
     for pi in 0 ..< c.count:
       let pt = c.points[pi]
-      if pt.sep0 <= touchEps or pt.normalImpulse > T(0):
+      let ptImp = max(pt.normalImpulse, pt.totalNormalImpulse)
+      if pt.sep0 <= touchEps or ptImp > T(0):
         inc touchCount
         let pen = -pt.sep0
         let mp = w.cache.curr[cIdx].manifold.points[pi]
@@ -2472,10 +2476,10 @@ proc collectContactEvents[T: SomeFloat](w: var PhysicsWorld[T]) =
         if pen > maxPen:
           maxPen = pen
           deepPt = worldPt
-        totalImp += pt.normalImpulse
-        if pt.normalImpulse > T(0):
-          weightedPt = weightedPt + worldPt * pt.normalImpulse
-          impSum += pt.normalImpulse
+        totalImp += ptImp
+        if ptImp > T(0):
+          weightedPt = weightedPt + worldPt * ptImp
+          impSum += ptImp
         let approach = max(-pt.vn0, T(0))
         if approach > maxApproach:
           maxApproach = approach
@@ -2592,6 +2596,352 @@ proc recordSensorManifold[T: SomeFloat](
       pointCount: uint8(touchCount),
     ))
 
+
+# --- 3D Brittle Fracture & Convex Voronoi Fragmentation (Slice 46) ---
+
+proc registerBrittleBody*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  h: BodyHandle;
+  desc: BrittleBodyDesc[T];
+  generation: int = 0;
+  cooldown: int = 0;
+): bool =
+  ## Registers an existing rigid body (`skBox` or `skConvexHull`) as brittle.
+  ## If `desc.poly` has no faces, automatically constructs the convex polyhedron
+  ## from the body's shape.
+  if not w.arena.isAlive(h):
+    return false
+  let dIdx = int(w.arena.denseIndex(h))
+  var d = desc
+  if d.poly.faces.len < 4:
+    if w.arena.sims[dIdx].colliderKind != ckConvex:
+      return false
+    d.poly = polyFromConvexShape(w.arena.sims[dIdx].shape)
+    if d.poly.faces.len < 4:
+      return false
+  if d.fragmentCount < 2:
+    d.fragmentCount = 2
+  if d.density <= T(0):
+    let props = polyMassProperties(d.poly, T(1))
+    if props.volume > T(0) and w.arena.sims[dIdx].invMass > T(0):
+      d.density = (T(1) / w.arena.sims[dIdx].invMass) / props.volume
+    else:
+      d.density = T(2500)
+  for i in 0 ..< w.fractureSystem.bodies.len:
+    if w.fractureSystem.bodies[i].handle == h:
+      w.fractureSystem.bodies[i] = BrittleBodyEntry[T](
+        handle: h,
+        desc: d,
+        generation: generation,
+        cooldownRemaining: max(0, cooldown),
+        active: true,
+      )
+      w.fractureSystem.enabled = true
+      return true
+  w.fractureSystem.bodies.add(BrittleBodyEntry[T](
+    handle: h,
+    desc: d,
+    generation: generation,
+    cooldownRemaining: max(0, cooldown),
+    active: true,
+  ))
+  w.fractureSystem.enabled = true
+  true
+
+proc unregisterBrittleBody*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle): bool =
+  for i in 0 ..< w.fractureSystem.bodies.len:
+    if w.fractureSystem.bodies[i].handle == h:
+      w.fractureSystem.bodies[i].active = false
+      return true
+  false
+
+proc clearBrittleFracture*[T: SomeFloat](w: var PhysicsWorld[T]) =
+  w.fractureSystem.bodies.setLen(0)
+  w.fractureSystem.lastEvents.setLen(0)
+  w.fractureSystem.enabled = false
+
+func fractureEvents*[T: SomeFloat](w: PhysicsWorld[T]): lent seq[FractureEvent[T]] {.inline.} =
+  w.fractureSystem.lastEvents
+
+func brittleBodyCount*[T: SomeFloat](w: PhysicsWorld[T]): int {.inline.} =
+  for i in 0 ..< w.fractureSystem.bodies.len:
+    if w.fractureSystem.bodies[i].active:
+      inc result
+
+proc stepBrittleFracture[T: SomeFloat](w: var PhysicsWorld[T]) =
+  ## Evaluates impulse and Griffith energy gates for all registered brittle
+  ## bodies after solve & contact event collection, atomically replacing
+  ## fractured parents with principal-axis `skConvexHull` Voronoi children.
+  w.fractureSystem.lastEvents.setLen(0)
+  if not w.fractureSystem.enabled or w.fractureSystem.bodies.len == 0:
+    return
+
+  let nBodies = w.arena.len
+  let nEntries = w.fractureSystem.bodies.len
+
+  # Resize reusable scratch buffers only when needed (0 allocs in steady state)
+  if w.fractureSystem.scratch.denseToEntry.len < nBodies:
+    w.fractureSystem.scratch.denseToEntry.setLen(nBodies)
+  for i in 0 ..< nBodies:
+    w.fractureSystem.scratch.denseToEntry[i] = -1'i32
+
+  if w.fractureSystem.scratch.totalImpulse.len < nEntries:
+    w.fractureSystem.scratch.totalImpulse.setLen(nEntries)
+    w.fractureSystem.scratch.peakContactImp.setLen(nEntries)
+    w.fractureSystem.scratch.peakApproach.setLen(nEntries)
+    w.fractureSystem.scratch.impactPoint.setLen(nEntries)
+    w.fractureSystem.scratch.impactNormal.setLen(nEntries)
+  w.fractureSystem.scratch.triggered.setLen(0)
+
+  var anyEligible = false
+  for ei in 0 ..< nEntries:
+    w.fractureSystem.scratch.totalImpulse[ei] = T(0)
+    w.fractureSystem.scratch.peakContactImp[ei] = T(-1)
+    w.fractureSystem.scratch.peakApproach[ei] = T(0)
+    w.fractureSystem.scratch.impactPoint[ei] = zeroVec3[T]()
+    w.fractureSystem.scratch.impactNormal[ei] = vec3(T(0), T(1), T(0))
+    if not w.fractureSystem.bodies[ei].active:
+      continue
+    let h = w.fractureSystem.bodies[ei].handle
+    if not w.arena.isAlive(h):
+      w.fractureSystem.bodies[ei].active = false
+      continue
+    if w.fractureSystem.bodies[ei].cooldownRemaining > 0:
+      dec w.fractureSystem.bodies[ei].cooldownRemaining
+      continue
+    if w.fractureSystem.bodies[ei].generation >= w.fractureSystem.bodies[ei].desc.maxGeneration:
+      continue
+    let dIdx = int(w.arena.denseIndex(h))
+    if dIdx >= 0 and dIdx < nBodies:
+      w.fractureSystem.scratch.denseToEntry[dIdx] = int32(ei)
+      anyEligible = true
+
+  if not anyEligible:
+    return
+
+  # Accumulate per-body normal impulse from canonical sorted active contacts
+  for ci in 0 ..< w.lastActiveContacts.len:
+    let ev = w.lastActiveContacts[ci]
+    if ev.isSensor or ev.totalNormalImpulse <= T(0):
+      continue
+    let ia = int(w.arena.denseIndex(ev.bodyA))
+    let ib = int(w.arena.denseIndex(ev.bodyB))
+    if ia >= 0 and ia < nBodies:
+      let ei = int(w.fractureSystem.scratch.denseToEntry[ia])
+      if ei >= 0:
+        w.fractureSystem.scratch.totalImpulse[ei] += ev.totalNormalImpulse
+        if ev.totalNormalImpulse > w.fractureSystem.scratch.peakContactImp[ei]:
+          w.fractureSystem.scratch.peakContactImp[ei] = ev.totalNormalImpulse
+          w.fractureSystem.scratch.impactPoint[ei] = ev.point
+          w.fractureSystem.scratch.impactNormal[ei] = ev.normal
+    if ib >= 0 and ib < nBodies:
+      let ei = int(w.fractureSystem.scratch.denseToEntry[ib])
+      if ei >= 0:
+        w.fractureSystem.scratch.totalImpulse[ei] += ev.totalNormalImpulse
+        if ev.totalNormalImpulse > w.fractureSystem.scratch.peakContactImp[ei]:
+          w.fractureSystem.scratch.peakContactImp[ei] = ev.totalNormalImpulse
+          w.fractureSystem.scratch.impactPoint[ei] = ev.point
+          w.fractureSystem.scratch.impactNormal[ei] = -ev.normal
+
+  # Gather peak pre-solve approach speed from hitEvents
+  for hi in 0 ..< w.lastContactEvents.hitEvents.len:
+    let hev = w.lastContactEvents.hitEvents[hi]
+    let ia = int(w.arena.denseIndex(hev.bodyA))
+    let ib = int(w.arena.denseIndex(hev.bodyB))
+    if ia >= 0 and ia < nBodies:
+      let ei = int(w.fractureSystem.scratch.denseToEntry[ia])
+      if ei >= 0 and hev.approachSpeed > w.fractureSystem.scratch.peakApproach[ei]:
+        w.fractureSystem.scratch.peakApproach[ei] = hev.approachSpeed
+    if ib >= 0 and ib < nBodies:
+      let ei = int(w.fractureSystem.scratch.denseToEntry[ib])
+      if ei >= 0 and hev.approachSpeed > w.fractureSystem.scratch.peakApproach[ei]:
+        w.fractureSystem.scratch.peakApproach[ei] = hev.approachSpeed
+
+  # Collect entries exceeding impulse threshold
+  for ei in 0 ..< nEntries:
+    if not w.fractureSystem.bodies[ei].active:
+      continue
+    let imp = w.fractureSystem.scratch.totalImpulse[ei]
+    if imp >= w.fractureSystem.bodies[ei].desc.impulseThreshold and imp > T(0):
+      w.fractureSystem.scratch.triggered.add(ei)
+
+  if w.fractureSystem.scratch.triggered.len == 0:
+    return
+
+  # Process triggered fractures deterministically in registration order
+  for ti in 0 ..< w.fractureSystem.scratch.triggered.len:
+    let ei = w.fractureSystem.scratch.triggered[ti]
+    let entry = w.fractureSystem.bodies[ei]
+    let parentH = entry.handle
+    if not w.arena.isAlive(parentH):
+      w.fractureSystem.bodies[ei].active = false
+      continue
+
+    let pIdx = int(w.arena.denseIndex(parentH))
+    let pKind = w.arena.sims[pIdx].kind
+    let pPos = w.arena.sims[pIdx].pos
+    let pRot = w.arena.sims[pIdx].rot
+    let pLinVel = w.arena.states[pIdx].linVel
+    let pAngVel = w.arena.states[pIdx].angVel
+    let pFriction = w.arena.sims[pIdx].friction
+    let pRestitution = w.arena.sims[pIdx].restitution
+    let pLinDamp = w.arena.sims[pIdx].linDamping
+    let pAngDamp = w.arena.sims[pIdx].angDamping
+    let pGravScale = w.arena.sims[pIdx].gravityScale
+    let pLayer = w.arena.sims[pIdx].collisionLayer
+    let pMask = w.arena.sims[pIdx].collisionMask
+    let pCcd = w.arena.metas[pIdx].ccdEnabled
+    let pUserData = w.arena.metas[pIdx].userData
+    let pMass =
+      if w.arena.sims[pIdx].invMass > T(0): T(1) / w.arena.sims[pIdx].invMass
+      else: polyMassProperties(entry.desc.poly, entry.desc.density).mass
+
+    let impTot = w.fractureSystem.scratch.totalImpulse[ei]
+    let vApp = w.fractureSystem.scratch.peakApproach[ei]
+    let hitWorld = w.fractureSystem.scratch.impactPoint[ei]
+    let hitNormal = w.fractureSystem.scratch.impactNormal[ei]
+    let invPRot = inverse(pRot)
+    let hitLocal = rotate(invPRot, hitWorld - pPos)
+    let sliceLocal =
+      if lengthSq(entry.desc.sliceNormal) > T(0): entry.desc.sliceNormal
+      else: rotate(invPRot, hitNormal)
+
+    let fracSeed = entry.desc.seed xor w.fractureSystem.nextSeed
+    w.fractureSystem.nextSeed += 0x9E3779B97F4A7C15'u64
+
+    let vCfg = CfVoronoiConfig[T](
+      seedMode: entry.desc.seedMode,
+      fragmentCount: entry.desc.fragmentCount,
+      seed: fracSeed,
+      impactLocal: toCfVec3(hitLocal),
+      radialPower: entry.desc.radialPower,
+      radialFraction: entry.desc.radialFraction,
+      sliceNormal: toCfVec3(sliceLocal),
+      density: entry.desc.density,
+      minFragmentVolume: entry.desc.minFragmentVolume,
+      skinInset: entry.desc.skinInset,
+    )
+
+    let fRes = voronoiFracturePolyhedron(entry.desc.poly, vCfg)
+    if fRes.fragments.len < 2:
+      continue
+
+    let eAvail = availableImpactEnergy(impTot, vApp, pMass, pRestitution)
+    let eGriffith = griffithSurfaceEnergy(entry.desc.fractureToughnessGc, fRes.crackArea)
+    if entry.desc.fractureToughnessGc > T(0) and eAvail < eGriffith:
+      continue
+
+    # Optional 6-DoF zero-momentum blast velocity for dynamic parents
+    let nFrag = fRes.fragments.len
+    var blastVels = newSeq[Vec3[T]](nFrag)
+    if pKind == btDynamic and entry.desc.blastSpeed > T(0):
+      var masses = newSeq[T](nFrag)
+      var relPos = newSeq[CfVec3[T]](nFrag)
+      var rawVel = newSeq[CfVec3[T]](nFrag)
+      for fi in 0 ..< nFrag:
+        masses[fi] = fRes.fragments[fi].mass
+        let rWorld = rotate(pRot, fromCfVec3(fRes.fragments[fi].localCom))
+        relPos[fi] = toCfVec3(rWorld)
+        let dirVec = (pPos + rWorld) - hitWorld
+        let (dirN, ok) = tryNormalize(dirVec)
+        let vOut = if ok: dirN * entry.desc.blastSpeed else: zeroVec3[T]()
+        rawVel[fi] = toCfVec3(vOut)
+      let maxE =
+        if entry.desc.fractureToughnessGc > T(0): max(T(0), eAvail - eGriffith)
+        else: T(-1)
+      let projected = projectZeroMomentumBlast(masses, relPos, rawVel, maxE)
+      for fi in 0 ..< nFrag:
+        blastVels[fi] = fromCfVec3(projected[fi])
+
+    # Destroy parent body and mark entry inactive
+    w.fractureSystem.bodies[ei].active = false
+    discard w.destroyBody(parentH)
+
+    # Spawn principal-axis convex-hull children
+    let useAnchor = lengthSq(entry.desc.anchorPlaneNormal) > T(0)
+    let (anchorN, _) = tryNormalize(entry.desc.anchorPlaneNormal)
+    var childHandles = newSeqOfCap[BodyHandle](nFrag)
+    let childGen = entry.generation + 1
+
+    for fi in 0 ..< nFrag:
+      let frag = fRes.fragments[fi]
+      let rWorld = rotate(pRot, fromCfVec3(frag.localCom))
+      let childPos = pPos + rWorld
+      let childRot = normalize(pRot * fromCfQuat(frag.principalRot))
+
+      let isAnchored = useAnchor and (dot(anchorN, childPos) <= entry.desc.anchorPlaneDist)
+      let childKind = if isAnchored: btStatic else: btDynamic
+
+      var childLinVel = zeroVec3[T]()
+      var childAngVel = zeroVec3[T]()
+      if childKind == btDynamic:
+        if pKind == btDynamic:
+          childLinVel = pLinVel + cross(pAngVel, rWorld) + blastVels[fi]
+          childAngVel = pAngVel
+        elif entry.desc.staticBlastSpeed > T(0):
+          let (dirN, ok) = tryNormalize(childPos - hitWorld)
+          if ok:
+            childLinVel = dirN * entry.desc.staticBlastSpeed
+
+      var bDef = BodyDef[T](
+        kind: childKind,
+        pos: childPos,
+        rot: childRot,
+        linVel: childLinVel,
+        angVel: childAngVel,
+        mass: frag.mass,
+        shape: convexShapeFromFragment(frag),
+        friction: pFriction,
+        restitution: pRestitution,
+        linDamping: pLinDamp,
+        angDamping: pAngDamp,
+        gravityScale: pGravScale,
+        userData: pUserData,
+        ccdEnabled: pCcd,
+        collisionLayer: pLayer,
+        collisionMask: pMask,
+      )
+      let ch = w.createBody(bDef)
+      # Set exact principal inertia directly so it matches frag.principalInertia to machine precision
+      if childKind == btDynamic:
+        let cIdx = int(w.arena.denseIndex(ch))
+        if cIdx >= 0:
+          let pi = frag.principalInertia
+          w.arena.sims[cIdx].invInertiaBody = vec3(
+            if pi.x > T(0): T(1) / pi.x else: T(0),
+            if pi.y > T(0): T(1) / pi.y else: T(0),
+            if pi.z > T(0): T(1) / pi.z else: T(0),
+          )
+          w.arena.sims[cIdx].updateWorldInertia()
+      childHandles.add(ch)
+
+      # Register child for next-generation fracture if eligible
+      if childKind == btDynamic and childGen < entry.desc.maxGeneration and
+         frag.mass >= entry.desc.minFragmentMass and frag.volume >= entry.desc.minFragmentVolume:
+        var childDesc = entry.desc
+        childDesc.poly = frag.poly
+        childDesc.fragmentCount = max(2, min(entry.desc.fragmentCount, 6))
+        childDesc.seed = fracSeed xor (uint64(fi + 1) * 0xBF58476D1CE4E5B9'u64)
+        discard w.registerBrittleBody(
+          ch,
+          childDesc,
+          generation = childGen,
+          cooldown = entry.desc.cooldownSteps,
+        )
+
+    inc w.fractureSystem.totalEvents
+    w.fractureSystem.lastEvents.add(FractureEvent[T](
+      parentHandle: parentH,
+      childHandles: childHandles,
+      impactPoint: hitWorld,
+      impactNormal: hitNormal,
+      totalImpulse: impTot,
+      availableEnergy: eAvail,
+      griffithEnergy: eGriffith,
+      crackArea: fRes.crackArea,
+      generation: childGen,
+    ))
+
 proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   let nBodies = w.arena.len
 
@@ -2685,6 +3035,9 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           let i = int(w.lastIslands.members[isl][k])
           if w.arena.sims[i].kind == btDynamic:
             w.arena.setSleeping(i)
+
+  # 8. Opt-in 3D brittle fracture & convex Voronoi fragmentation
+  w.stepBrittleFracture()
 
 
 # --- Graph-Colored Scalar & Wide-4 SIMD Contact Dispatch Helpers ---
@@ -5547,4 +5900,6 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
       hashMpmSystem(h, w.mpmSystems[i])
   if w.emSystem.isActive():
     hashEmSystem(h, w.emSystem)
+  if w.fractureSystem.enabled and w.fractureSystem.bodies.len > 0:
+    hashFractureSystem(h, w.fractureSystem)
   h.finish()

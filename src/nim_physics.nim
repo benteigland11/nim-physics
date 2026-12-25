@@ -36,3 +36,5 @@ export pool, hypergraph_color
 export kernels, boundary, rheology, view_factors, acoustic_probes, reverb_enclosure, vibro_panel, pbf_solver, fluid_coupling, fluid_multiphysics, multiphysics_world
 import ./nim_physics/validation
 export validation
+import ./nim_physics/fracture/brittle_fracture
+export brittle_fracture

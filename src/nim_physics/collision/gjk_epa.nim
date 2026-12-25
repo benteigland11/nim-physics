@@ -16,6 +16,11 @@ import ./shapes
 
 type
   SupportFn*[T: SomeFloat] = proc (dir: Vec3[T]): Vec3[T] {.closure.}
+  SupportCtxFn[T: SomeFloat] = proc (dir: Vec3[T]; ctx: pointer): Vec3[T] {.nimcall, gcsafe.}
+  ShapeSupportCtx[T: SomeFloat] = object
+    shape: ptr ConvexShape[T]
+    xf: Transform[T]
+    origin: Vec3[T]
 
   GjkSimplexVertex*[T: SomeFloat] = object
     p*, pA*, pB*: Vec3[T]
@@ -46,12 +51,25 @@ func toVec64[T: SomeFloat](v: Vec3[T]): Vec3[float64] {.inline.} =
 func fromVec64[T: SomeFloat](v: Vec3[float64]): Vec3[T] {.inline.} =
   vec3(T(v.x), T(v.y), T(v.z))
 
-proc queryMinkowski[T: SomeFloat](
-  suppA, suppB: SupportFn[T];
+proc closureSupportShim[T: SomeFloat](dir: Vec3[T]; ctx: pointer): Vec3[T] {.nimcall, gcsafe.} =
+  let fn = cast[ptr SupportFn[T]](ctx)
+  fn[](dir)
+
+proc shapeCoreSupportShim[T: SomeFloat](dir: Vec3[T]; ctx: pointer): Vec3[T] {.nimcall, gcsafe.} =
+  let c = cast[ptr ShapeSupportCtx[T]](ctx)
+  supportCoreWorld(c[].shape[], c[].xf, dir, c[].origin)
+
+proc shapeOuterSupportShim[T: SomeFloat](dir: Vec3[T]; ctx: pointer): Vec3[T] {.nimcall, gcsafe.} =
+  let c = cast[ptr ShapeSupportCtx[T]](ctx)
+  supportWorld(c[].shape[], c[].xf, dir, c[].origin)
+
+proc queryMinkowskiCtx[T: SomeFloat](
+  suppA: SupportCtxFn[T]; ctxA: pointer;
+  suppB: SupportCtxFn[T]; ctxB: pointer;
   dir: Vec3[T];
 ): GjkSimplexVertex[T] {.inline.} =
-  let pA = suppA(dir)
-  let pB = suppB(-dir)
+  let pA = suppA(dir, ctxA)
+  let pB = suppB(-dir, ctxB)
   GjkSimplexVertex[T](p: pA - pB, pA: pA, pB: pB)
 
 func closestOnSegment[T: SomeFloat](
@@ -246,8 +264,9 @@ func closestOnTetrahedron[T: SomeFloat](
   result.weights = bestWeights
   result.count = bestCount
 
-proc gjkClosestPoints*[T: SomeFloat](
-  suppA, suppB: SupportFn[T];
+proc gjkClosestPointsCtx[T: SomeFloat](
+  suppA: SupportCtxFn[T]; ctxA: pointer;
+  suppB: SupportCtxFn[T]; ctxB: pointer;
   initDir: Vec3[T] = zeroVec3[T]();
   relTol: T = T(0);
   absTol: T = T(0);
@@ -265,7 +284,7 @@ proc gjkClosestPoints*[T: SomeFloat](
   var dir = if lengthSq(initDir) > T(0): initDir else: vec3(T(1), T(0), T(0))
   var simplex: array[4, GjkSimplexVertex[T]]
   var weights: array[4, T]
-  simplex[0] = queryMinkowski(suppA, suppB, dir)
+  simplex[0] = queryMinkowskiCtx(suppA, ctxA, suppB, ctxB, dir)
   weights[0] = T(1)
   var count = 1
   var v = simplex[0].p
@@ -287,7 +306,7 @@ proc gjkClosestPoints*[T: SomeFloat](
   while iter < maxIter:
     inc iter
     let searchDir = -v
-    let w = queryMinkowski(suppA, suppB, searchDir)
+    let w = queryMinkowskiCtx(suppA, ctxA, suppB, ctxB, searchDir)
 
     # Duplicate vertex guard
     var dup = false
@@ -432,16 +451,30 @@ func barycentricOnTriangle64(p, a, b, c: Vec3[float64]): tuple[u, v, w: float64]
   let s = u + v + w
   if s > 0.0: (u / s, v / s, w / s) else: (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
 
-proc queryMinkowski64[T: SomeFloat](
+
+proc gjkClosestPoints*[T: SomeFloat](
   suppA, suppB: SupportFn[T];
+  initDir: Vec3[T] = zeroVec3[T]();
+  relTol: T = T(0);
+  absTol: T = T(0);
+  maxIter: int = 64;
+): GjkResult[T] =
+  var fA = suppA
+  var fB = suppB
+  gjkClosestPointsCtx(closureSupportShim[T], addr fA, closureSupportShim[T], addr fB, initDir, relTol, absTol, maxIter)
+
+proc queryMinkowski64Ctx[T: SomeFloat](
+  suppA: SupportCtxFn[T]; ctxA: pointer;
+  suppB: SupportCtxFn[T]; ctxB: pointer;
   dir64: Vec3[float64];
 ): EpaVert {.inline.} =
   let dT = fromVec64[T](dir64)
-  let v = queryMinkowski(suppA, suppB, dT)
+  let v = queryMinkowskiCtx(suppA, ctxA, suppB, ctxB, dT)
   EpaVert(p: toVec64(v.p), pA: toVec64(v.pA), pB: toVec64(v.pB))
 
-proc epaPenetration*[T: SomeFloat](
-  suppA, suppB: SupportFn[T];
+proc epaPenetrationCtx[T: SomeFloat](
+  suppA: SupportCtxFn[T]; ctxA: pointer;
+  suppB: SupportCtxFn[T]; ctxB: pointer;
   gjk: GjkResult[T];
   tol: T = T(0);
   maxIter: int = 64;
@@ -467,12 +500,12 @@ proc epaPenetration*[T: SomeFloat](
   ]
 
   if vLen == 0:
-    verts[vLen] = queryMinkowski64(suppA, suppB, cardinalAxes[0])
+    verts[vLen] = queryMinkowski64Ctx(suppA, ctxA, suppB, ctxB, cardinalAxes[0])
     inc vLen
 
   if vLen == 1:
     for ax in cardinalAxes:
-      let cand = queryMinkowski64(suppA, suppB, ax)
+      let cand = queryMinkowski64Ctx(suppA, ctxA, suppB, ctxB, ax)
       if lengthSq(cand.p - verts[0].p) > 1e-18:
         verts[vLen] = cand
         inc vLen
@@ -488,7 +521,7 @@ proc epaPenetration*[T: SomeFloat](
       let dir = cross(e, ax)
       if lengthSq(dir) <= 1e-18: continue
       for sgn in [1.0, -1.0]:
-        let cand = queryMinkowski64(suppA, suppB, dir * sgn)
+        let cand = queryMinkowski64Ctx(suppA, ctxA, suppB, ctxB, dir * sgn)
         let areaSq = lengthSq(cross(e, cand.p - verts[0].p))
         if areaSq > bestAreaSq:
           bestAreaSq = areaSq
@@ -503,8 +536,8 @@ proc epaPenetration*[T: SomeFloat](
     let (nUnit, nOk) = tryNormalize(n)
     if not nOk:
       return EpaResult[T](status: esDegenerate, normal: vec3(T(1), T(0), T(0)), depth: T(0))
-    let cPos = queryMinkowski64(suppA, suppB, nUnit)
-    let cNeg = queryMinkowski64(suppA, suppB, -nUnit)
+    let cPos = queryMinkowski64Ctx(suppA, ctxA, suppB, ctxB, nUnit)
+    let cNeg = queryMinkowski64Ctx(suppA, ctxA, suppB, ctxB, -nUnit)
     let hPos = abs(dot(cPos.p - verts[0].p, nUnit))
     let hNeg = abs(dot(cNeg.p - verts[0].p, nUnit))
     if max(hPos, hNeg) <= 1e-14:
@@ -545,7 +578,7 @@ proc epaPenetration*[T: SomeFloat](
 
     bestFace = faces[bestIdx]
     hasBest = true
-    let w = queryMinkowski64(suppA, suppB, bestFace.normal)
+    let w = queryMinkowski64Ctx(suppA, ctxA, suppB, ctxB, bestFace.normal)
     let wDist = dot(w.p, bestFace.normal)
 
     if wDist - bestFace.dist <= tol64:
@@ -639,6 +672,17 @@ proc epaPenetration*[T: SomeFloat](
     iterations: iter,
   )
 
+
+proc epaPenetration*[T: SomeFloat](
+  suppA, suppB: SupportFn[T];
+  gjk: GjkResult[T];
+  tol: T = T(0);
+  maxIter: int = 64;
+): EpaResult[T] =
+  var fA = suppA
+  var fB = suppB
+  epaPenetrationCtx(closureSupportShim[T], addr fA, closureSupportShim[T], addr fB, gjk, tol, maxIter)
+
 proc gjkEpaConvexMargin*[T: SomeFloat](
   shapeA: ConvexShape[T];
   xfA: Transform[T];
@@ -664,13 +708,15 @@ proc gjkEpaConvexMargin*[T: SomeFloat](
   let rB = shapeB.convexRadius
   let rSum = rA + rB
 
-  if rSum > T(0):
-    let coreA: SupportFn[T] = proc (d: Vec3[T]): Vec3[T] =
-      supportCoreWorld(shapeA, xfA, d, origin)
-    let coreB: SupportFn[T] = proc (d: Vec3[T]): Vec3[T] =
-      supportCoreWorld(shapeB, xfB, d, origin)
+  var ctxA = ShapeSupportCtx[T](shape: unsafeAddr shapeA, xf: xfA, origin: origin)
+  var ctxB = ShapeSupportCtx[T](shape: unsafeAddr shapeB, xf: xfB, origin: origin)
 
-    let gjkCore = gjkClosestPoints(coreA, coreB, initDir, maxIter = maxIter)
+  if rSum > T(0):
+    let gjkCore = gjkClosestPointsCtx(
+      shapeCoreSupportShim[T], addr ctxA,
+      shapeCoreSupportShim[T], addr ctxB,
+      initDir, maxIter = maxIter,
+    )
     if not gjkCore.intersecting:
       if gjkCore.distance > rSum:
         return (false, false, gjkCore.normal, T(0), gjkCore.pointA + origin, gjkCore.pointB + origin, esConverged)
@@ -681,16 +727,19 @@ proc gjkEpaConvexMargin*[T: SomeFloat](
       return (true, false, gjkCore.normal, depth, pA, pB, esConverged)
 
   # Stage 2: Deep penetration (or zero convex margin) -> run GJK + float64 EPA on outer shapes.
-  let outerA: SupportFn[T] = proc (d: Vec3[T]): Vec3[T] =
-    supportWorld(shapeA, xfA, d, origin)
-  let outerB: SupportFn[T] = proc (d: Vec3[T]): Vec3[T] =
-    supportWorld(shapeB, xfB, d, origin)
-
-  let gjk = gjkClosestPoints(outerA, outerB, initDir, maxIter = maxIter)
+  let gjk = gjkClosestPointsCtx(
+    shapeOuterSupportShim[T], addr ctxA,
+    shapeOuterSupportShim[T], addr ctxB,
+    initDir, maxIter = maxIter,
+  )
   if not gjk.intersecting:
     return (false, false, gjk.normal, T(0), gjk.pointA + origin, gjk.pointB + origin, esConverged)
 
-  let epa = epaPenetration(outerA, outerB, gjk, maxIter = maxIter)
+  let epa = epaPenetrationCtx(
+    shapeOuterSupportShim[T], addr ctxA,
+    shapeOuterSupportShim[T], addr ctxB,
+    gjk, maxIter = maxIter,
+  )
   (true, true, epa.normal, epa.depth, epa.pointA + origin, epa.pointB + origin, epa.status)
 
 proc gjkClosestShapes*[T: SomeFloat](
