@@ -91,14 +91,6 @@ func toVec64[T: SomeFloat](v: Vec3[T]): Vec3[float64] {.inline.} =
 func fromVec64[T: SomeFloat](v: Vec3[float64]): Vec3[T] {.inline.} =
   vec3(T(v.x), T(v.y), T(v.z))
 
-proc queryMinkowski[T: SomeFloat](
-  suppA, suppB: SupportFn[T];
-  dir: Vec3[T];
-): GjkSimplexVertex[T] {.inline.} =
-  let pA = suppA(dir)
-  let pB = suppB(-dir)
-  GjkSimplexVertex[T](p: pA - pB, pA: pA, pB: pB)
-
 func closestOnSegment[T: SomeFloat](
   a, b: GjkSimplexVertex[T];
 ): tuple[v: Vec3[T], verts: array[4, GjkSimplexVertex[T]], weights: array[4, T], count: int] =
@@ -241,8 +233,25 @@ func closestOnTetrahedron[T: SomeFloat](
     return (true, zeroVec3[T](), [a, b, c, d], [T(0.25), T(0.25), T(0.25), T(0.25)], 4)
   (false, bestV, bestVerts, bestWeights, bestCount)
 
-proc gjkClosestPoints*[T: SomeFloat](
-  suppA, suppB: SupportFn[T];
+type
+  SupportCtxFn*[T: SomeFloat] = proc (dir: Vec3[T]; ctx: pointer): Vec3[T] {.nimcall.}
+
+proc closureSupportShim[T: SomeFloat](dir: Vec3[T]; ctx: pointer): Vec3[T] {.nimcall.} =
+  let fn = cast[ptr SupportFn[T]](ctx)
+  fn[](dir)
+
+proc queryMinkowskiCtx[T: SomeFloat](
+  suppA: SupportCtxFn[T]; ctxA: pointer;
+  suppB: SupportCtxFn[T]; ctxB: pointer;
+  dir: Vec3[T];
+): GjkSimplexVertex[T] {.inline.} =
+  let pA = suppA(dir, ctxA)
+  let pB = suppB(-dir, ctxB)
+  GjkSimplexVertex[T](p: pA - pB, pA: pA, pB: pB)
+
+proc gjkClosestPointsCtx*[T: SomeFloat](
+  suppA: SupportCtxFn[T]; ctxA: pointer;
+  suppB: SupportCtxFn[T]; ctxB: pointer;
   initDir: Vec3[T] = zeroVec3[T]();
   relTol: T = T(0);
   absTol: T = T(0);
@@ -257,7 +266,7 @@ proc gjkClosestPoints*[T: SomeFloat](
   let dir = if lengthSq(initDir) > T(0): initDir else: vec3(T(1), T(0), T(0))
   var simplex: array[4, GjkSimplexVertex[T]]
   var weights: array[4, T]
-  simplex[0] = queryMinkowski(suppA, suppB, dir)
+  simplex[0] = queryMinkowskiCtx(suppA, ctxA, suppB, ctxB, dir)
   weights[0] = T(1)
   var count = 1
   var v = simplex[0].p
@@ -273,7 +282,7 @@ proc gjkClosestPoints*[T: SomeFloat](
   var iter = 0
   while iter < maxIter:
     inc iter
-    let w = queryMinkowski(suppA, suppB, -v)
+    let w = queryMinkowskiCtx(suppA, ctxA, suppB, ctxB, -v)
     var dup = false
     for i in 0 ..< count:
       if lengthSq(w.p - simplex[i].p) <= aTolSq * T(0.01):
@@ -334,6 +343,27 @@ proc gjkClosestPoints*[T: SomeFloat](
     normal: if ok: n else: normalizeSafe(-v),
     simplex: simplex, simplexCount: count, iterations: iter,
   )
+
+## ---- closure API (v1.1.1 signatures, unchanged; delegates to ctx core) ----
+proc queryMinkowski[T: SomeFloat](
+  suppA, suppB: SupportFn[T];
+  dir: Vec3[T];
+): GjkSimplexVertex[T] {.inline.} =
+  let pA = suppA(dir)
+  let pB = suppB(-dir)
+  GjkSimplexVertex[T](p: pA - pB, pA: pA, pB: pB)
+
+proc gjkClosestPoints*[T: SomeFloat](
+  suppA, suppB: SupportFn[T];
+  initDir: Vec3[T] = zeroVec3[T]();
+  relTol: T = T(0);
+  absTol: T = T(0);
+  maxIter: int = 64;
+): GjkResult[T] =
+  ## Backward-compatible closure API: delegates to the v1.2.0 nimcall ctx core.
+  var fA = suppA
+  var fB = suppB
+  gjkClosestPointsCtx(closureSupportShim[T], addr fA, closureSupportShim[T], addr fB, initDir, relTol, absTol, maxIter)
 
 const
   MaxEpaVerts* = 72     ## 4 initial + up to 64 iterations = 68 <= 72
@@ -398,16 +428,18 @@ func barycentric64(p, a, b, c: Vec3[float64]): tuple[u, v, w: float64] =
   let s = u + v + w
   if s > 0.0: (u / s, v / s, w / s) else: (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
 
-proc queryMinkowski64[T: SomeFloat](
-  suppA, suppB: SupportFn[T];
+proc queryMinkowski64Ctx[T: SomeFloat](
+  suppA: SupportCtxFn[T]; ctxA: pointer;
+  suppB: SupportCtxFn[T]; ctxB: pointer;
   dir64: Vec3[float64];
 ): EpaVert {.inline.} =
   let dT = fromVec64[T](dir64)
-  let v = queryMinkowski(suppA, suppB, dT)
+  let v = queryMinkowskiCtx(suppA, ctxA, suppB, ctxB, dT)
   EpaVert(p: toVec64(v.p), pA: toVec64(v.pA), pB: toVec64(v.pB))
 
-proc epaPenetration*[T: SomeFloat](
-  suppA, suppB: SupportFn[T];
+proc epaPenetrationCtx*[T: SomeFloat](
+  suppA: SupportCtxFn[T]; ctxA: pointer;
+  suppB: SupportCtxFn[T]; ctxB: pointer;
   gjk: GjkResult[T];
   tol: T = T(0);
   maxIter: int = 64;
@@ -433,12 +465,12 @@ proc epaPenetration*[T: SomeFloat](
   ]
 
   if vLen == 0:
-    verts[vLen] = queryMinkowski64(suppA, suppB, cardinalAxes[0])
+    verts[vLen] = queryMinkowski64Ctx(suppA, ctxA, suppB, ctxB, cardinalAxes[0])
     inc vLen
 
   if vLen == 1:
     for ax in cardinalAxes:
-      let cand = queryMinkowski64(suppA, suppB, ax)
+      let cand = queryMinkowski64Ctx(suppA, ctxA, suppB, ctxB, ax)
       if lengthSq(cand.p - verts[0].p) > 1e-18:
         verts[vLen] = cand
         inc vLen
@@ -454,7 +486,7 @@ proc epaPenetration*[T: SomeFloat](
       let dir = cross(e, ax)
       if lengthSq(dir) <= 1e-18: continue
       for sgn in [1.0, -1.0]:
-        let cand = queryMinkowski64(suppA, suppB, dir * sgn)
+        let cand = queryMinkowski64Ctx(suppA, ctxA, suppB, ctxB, dir * sgn)
         let areaSq = lengthSq(cross(e, cand.p - verts[0].p))
         if areaSq > bestAreaSq:
           bestAreaSq = areaSq
@@ -469,8 +501,8 @@ proc epaPenetration*[T: SomeFloat](
     let (nUnit, nOk) = tryNormalize(n)
     if not nOk:
       return EpaResult[T](status: esDegenerate, normal: vec3(T(1), T(0), T(0)), depth: T(0))
-    let cPos = queryMinkowski64(suppA, suppB, nUnit)
-    let cNeg = queryMinkowski64(suppA, suppB, -nUnit)
+    let cPos = queryMinkowski64Ctx(suppA, ctxA, suppB, ctxB, nUnit)
+    let cNeg = queryMinkowski64Ctx(suppA, ctxA, suppB, ctxB, -nUnit)
     let hPos = abs(dot(cPos.p - verts[0].p, nUnit))
     let hNeg = abs(dot(cNeg.p - verts[0].p, nUnit))
     if max(hPos, hNeg) <= 1e-14:
@@ -511,7 +543,7 @@ proc epaPenetration*[T: SomeFloat](
 
     bestFace = faces[bestIdx]
     hasBest = true
-    let w = queryMinkowski64(suppA, suppB, bestFace.normal)
+    let w = queryMinkowski64Ctx(suppA, ctxA, suppB, ctxB, bestFace.normal)
     let wDist = dot(w.p, bestFace.normal)
 
     if wDist - bestFace.dist <= tol64:
@@ -602,5 +634,159 @@ proc epaPenetration*[T: SomeFloat](
     depth: max(T(0), T(bestFace.dist)),
     pointA: fromVec64[T](pA64),
     pointB: fromVec64[T](pB64),
+    iterations: iter,
+  )
+
+proc queryMinkowski64[T: SomeFloat](
+  suppA, suppB: SupportFn[T];
+  dir64: Vec3[float64];
+): EpaVert {.inline.} =
+  let dT = fromVec64[T](dir64)
+  let v = queryMinkowski(suppA, suppB, dT)
+  EpaVert(p: toVec64(v.p), pA: toVec64(v.pA), pB: toVec64(v.pB))
+
+proc epaPenetration*[T: SomeFloat](
+  suppA, suppB: SupportFn[T];
+  gjk: GjkResult[T];
+  tol: T = T(0);
+  maxIter: int = 64;
+): EpaResult[T] =
+  ## Backward-compatible closure API: delegates to the v1.2.0 nimcall ctx core.
+  var fA = suppA
+  var fB = suppB
+  epaPenetrationCtx(closureSupportShim[T], addr fA, closureSupportShim[T], addr fB, gjk, tol, maxIter)
+
+# ---------------------------------------------------------------------------
+# Cycle 194 candidate: duck-typed shape bridge for the engine's direct
+# (template-inlined support) gjkClosestShapes. Shape/transform types are the
+# caller's; supportWorld is resolved via mixin at the instantiation site, so the
+# support calls stay direct (no nimcall indirection). Mirrors src gjkClosestShapes.
+# ---------------------------------------------------------------------------
+proc bridgeGjkClosestShapes*[T: SomeFloat; SA, SB, X](
+  sA: SA;
+  xfA: X;
+  sB: SB;
+  xfB: X;
+  initDir: Vec3[T] = zeroVec3[T]();
+  relTol: T = T(0);
+  absTol: T = T(0);
+  maxIter: int = 64;
+): GjkResult[T] =
+  mixin supportWorld
+  type V = typeof(xfA.translation)
+  let rTol = if relTol > T(0): relTol else: sqrt(epsilon(T)) * T(10)
+  let aTol = if absTol > T(0): absTol else: sqrt(epsilon(T))
+  let aTolSq = aTol * aTol
+  let rTolSq = rTol * rTol
+
+  template bv(v: untyped): Vec3[T] = vec3(v.x, v.y, v.z)
+  template queryShapes(d: Vec3[T]): GjkSimplexVertex[T] =
+    let dd = d
+    let pA = bv(supportWorld(sA, xfA, V(x: dd.x, y: dd.y, z: dd.z)))
+    let nd = -dd
+    let pB = bv(supportWorld(sB, xfB, V(x: nd.x, y: nd.y, z: nd.z)))
+    GjkSimplexVertex[T](p: pA - pB, pA: pA, pB: pB)
+
+  var dir = if lengthSq(initDir) > T(0): initDir else: vec3(T(1), T(0), T(0))
+  var simplex: array[4, GjkSimplexVertex[T]]
+  var weights: array[4, T]
+  simplex[0] = queryShapes(dir)
+  weights[0] = T(1)
+  var count = 1
+  var v = simplex[0].p
+  var vLenSq = lengthSq(v)
+
+  if vLenSq <= aTolSq:
+    return GjkResult[T](
+      intersecting: true,
+      distance: T(0),
+      pointA: simplex[0].pA,
+      pointB: simplex[0].pB,
+      normal: zeroVec3[T](),
+      simplex: simplex,
+      simplexCount: 1,
+      iterations: 1,
+    )
+
+  var iter = 0
+  while iter < maxIter:
+    inc iter
+    let searchDir = -v
+    let w = queryShapes(searchDir)
+
+    var dup = false
+    for i in 0 ..< count:
+      if lengthSq(w.p - simplex[i].p) <= aTolSq * T(0.01):
+        dup = true
+        break
+
+    let vw = dot(v, w.p)
+    if dup or (vLenSq - vw <= rTolSq * vLenSq):
+      break
+
+    simplex[count] = w
+    inc count
+
+    var inside = false
+    var nextV = v
+    var nextVerts = simplex
+    var nextWeights = weights
+    var nextCount = count
+
+    case count
+    of 2:
+      let r = closestOnSegment(simplex[0], simplex[1])
+      nextV = r.v; nextVerts = r.verts; nextWeights = r.weights; nextCount = r.count
+    of 3:
+      let r = closestOnTriangle(simplex[0], simplex[1], simplex[2])
+      nextV = r.v; nextVerts = r.verts; nextWeights = r.weights; nextCount = r.count
+    of 4:
+      let r = closestOnTetrahedron(simplex[0], simplex[1], simplex[2], simplex[3])
+      inside = r.inside
+      nextV = r.v; nextVerts = r.verts; nextWeights = r.weights; nextCount = r.count
+    else:
+      discard
+
+    let nextLenSq = lengthSq(nextV)
+    if inside or nextLenSq <= aTolSq:
+      return GjkResult[T](
+        intersecting: true,
+        distance: T(0),
+        pointA: nextVerts[0].pA,
+        pointB: nextVerts[0].pB,
+        normal: zeroVec3[T](),
+        simplex: nextVerts,
+        simplexCount: nextCount,
+        iterations: iter,
+      )
+
+    if nextLenSq >= vLenSq * (T(1) - epsilon(T) * T(4)):
+      break
+
+    v = nextV
+    vLenSq = nextLenSq
+    simplex = nextVerts
+    weights = nextWeights
+    count = nextCount
+
+  var pA = zeroVec3[T]()
+  var pB = zeroVec3[T]()
+  for i in 0 ..< count:
+    pA = pA + simplex[i].pA * weights[i]
+    pB = pB + simplex[i].pB * weights[i]
+
+  let diff = pB - pA
+  let dist = length(diff)
+  let (n, ok) = tryNormalize(diff)
+  let normal = if ok: n else: normalizeSafe(-v)
+
+  GjkResult[T](
+    intersecting: false,
+    distance: dist,
+    pointA: pA,
+    pointB: pB,
+    normal: normal,
+    simplex: simplex,
+    simplexCount: count,
     iterations: iter,
   )

@@ -97,5 +97,35 @@ proc runSuite[T: SomeFloat](label: string) =
       let rSep = toiQApca(sA, mSep, sB, mB)
       check rSep.status == tsSeparated
 
+
+    test "v1.2.0: zero-copy mixin bridge procs match direct rotational CCD":
+      let sA = sphereShape(T(0.1))
+      let sB = boxShape(vec3(T(0.1), T(1.0), T(1.0)))
+      let mA = RigidMotion[T](
+        pos0: vec3(T(-1.0), T(0), T(0)), rot0: identityQuat[T](),
+        disp: vec3(T(2.0), T(0), T(0)), dTheta: vec3(T(0), T(0.5), T(0)),
+        localXf: identityTransform[T](),
+      )
+      let mB = RigidMotion[T](
+        pos0: zeroVec3[T](), rot0: identityQuat[T](),
+        disp: zeroVec3[T](), dTheta: zeroVec3[T](),
+        localXf: identityTransform[T](),
+      )
+      let xfRef = evalTransform(mA, T(0.5))
+      let xfBr = bridgeEvalTransform[T, RigidMotion[T]](mA, T(0.5))
+      check xfRef.translation == xfBr.translation
+      let gjkRef = gjkClosestDirect(sA, evalTransform(mA, T(0)), sB, evalTransform(mB, T(0)), vec3(T(1), T(0), T(0)))
+      let gjkBr = bridgeGjkClosestDirect[T, ConvexShape[T], ConvexShape[T], Transform[T]](
+        sA, evalTransform(mA, T(0)), sB, evalTransform(mB, T(0)), vec3(T(1), T(0), T(0)))
+      check gjkRef.distance == gjkBr.distance
+      let toiRef = toiQApca(sA, mA, sB, mB)
+      let toiBr = bridgeToiQApca[T, ConvexShape[T], ConvexShape[T], RigidMotion[T]](sA, mA, sB, mB)
+      check toiRef.status == toiBr.status
+      check toiRef.toi == toiBr.toi
+      let aabbRef = sweptRotationalAabb(sA, mA)
+      let aabbBr = bridgeSweptRotationalAabb[T, ConvexShape[T], RigidMotion[T]](sA, mA)
+      check aabbRef.min == aabbBr.min
+      check aabbRef.max == aabbBr.max
+
 runSuite[float32]("float32")
 runSuite[float64]("float64")

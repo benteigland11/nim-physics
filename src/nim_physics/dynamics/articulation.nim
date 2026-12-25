@@ -17,7 +17,8 @@ import ../math/[scalar, vec3, mat3, quat, transform]
 import ../determinism
 import ../collision/shapes
 import ./spatial
-import cg/universal_swing_twist3d_nim/src/swing_twist3d_lib
+from cg/universal_swing_twist3d_nim/src/swing_twist3d_lib as cgSt import nil
+from cg/universal_featherstone_aba_nim/src/featherstone_aba_lib as cgAba import nil
 
 type
   ArtJointKind* = enum
@@ -386,6 +387,40 @@ proc recomputeLinkVelocities*[T: SomeFloat](art: var Articulation[T]) =
       else:
         art.v[i] = applyMotion(art.xParent[i], art.v[link.parent]) + vJ
 
+static:
+  doAssert sizeof(SpatialVec[float32]) == sizeof(cgAba.SpatialVec[float32])
+  doAssert sizeof(SpatialVec[float64]) == sizeof(cgAba.SpatialVec[float64])
+  doAssert sizeof(SpatialTransform[float32]) == sizeof(cgAba.SpatialTransform[float32])
+  doAssert sizeof(SpatialTransform[float64]) == sizeof(cgAba.SpatialTransform[float64])
+  doAssert sizeof(SpatialInertia[float32]) == sizeof(cgAba.SpatialInertia[float32])
+  doAssert sizeof(SpatialInertia[float64]) == sizeof(cgAba.SpatialInertia[float64])
+  doAssert sizeof(Cholesky6[float32]) == sizeof(cgAba.Cholesky6[float32])
+  doAssert sizeof(Cholesky6[float64]) == sizeof(cgAba.Cholesky6[float64])
+  doAssert offsetOf(SpatialVec[float32], lin) == offsetOf(cgAba.SpatialVec[float32], lin)
+  doAssert offsetOf(SpatialVec[float64], lin) == offsetOf(cgAba.SpatialVec[float64], lin)
+  doAssert offsetOf(SpatialTransform[float32], r) == offsetOf(cgAba.SpatialTransform[float32], r)
+  doAssert offsetOf(SpatialTransform[float64], r) == offsetOf(cgAba.SpatialTransform[float64], r)
+  doAssert offsetOf(SpatialInertia[float32], M) == offsetOf(cgAba.SpatialInertia[float32], M)
+  doAssert offsetOf(SpatialInertia[float64], M) == offsetOf(cgAba.SpatialInertia[float64], M)
+  doAssert ord(ajFixed) == ord(cgAba.ajFixed)
+  doAssert ord(ajRevolute) == ord(cgAba.ajRevolute)
+  doAssert ord(ajPrismatic) == ord(cgAba.ajPrismatic)
+  doAssert ord(ajSpherical) == ord(cgAba.ajSpherical)
+
+proc computeAba32(art: var Articulation[float32]; gravity: Vec3[float32];
+                  outBaseAcc: var SpatialVec[float32]; outDdq: var seq[float32]; dtImplicit: float32) {.inline.} =
+  var cgBaseAcc: cgAba.SpatialVec[float32]
+  cgAba.bridgeComputeAba[float32, Articulation[float32]](
+    art, cast[cgAba.FVec3[float32]](gravity), cgBaseAcc, outDdq, dtImplicit)
+  outBaseAcc = cast[SpatialVec[float32]](cgBaseAcc)
+
+proc computeAba64(art: var Articulation[float64]; gravity: Vec3[float64];
+                  outBaseAcc: var SpatialVec[float64]; outDdq: var seq[float64]; dtImplicit: float64) {.inline.} =
+  var cgBaseAcc: cgAba.SpatialVec[float64]
+  cgAba.bridgeComputeAba[float64, Articulation[float64]](
+    art, cast[cgAba.FVec3[float64]](gravity), cgBaseAcc, outDdq, dtImplicit)
+  outBaseAcc = cast[SpatialVec[float64]](cgBaseAcc)
+
 proc computeAba*[T: SomeFloat](
   art: var Articulation[T];
   gravity: Vec3[T];
@@ -394,127 +429,28 @@ proc computeAba*[T: SomeFloat](
   dtImplicit: T = T(0);
 ) =
   ## Featherstone O(n) Articulated Body Algorithm (forward dynamics).
-  ## Caches U1/D1/U3/D3inv/cholBase in `art` for O(d)/O(n) impulse propagation.
-  ## When `dtImplicit > 0`, incorporates implicit joint PD stiffness/damping into D.
+  ## Delegates to Cartograph widget `universal-featherstone-aba-nim` v1.2.0.
   art.ensureScratch()
-  if outDdq.len != art.nV:
-    outDdq.setLen(art.nV)
-  outBaseAcc = zeroSpatialVec[T]()
-  let n = art.links.len
-  if n == 0:
-    return
+  when T is float32: computeAba32(art, gravity, outBaseAcc, outDdq, dtImplicit)
+  else: computeAba64(art, gravity, outBaseAcc, outDdq, dtImplicit)
 
-  # Pass 1: Forward kinematics, spatial velocities, Coriolis terms, bias wrenches
-  art.forwardKinematics()
-  for i in 0 ..< n:
-    let Ii = art.linkInertia[i]
-    art.IA[i] = Ii
-    art.pA[i] = crossForce(art.v[i], Ii * art.v[i]) - art.fExt[i]
+proc computeRnea32(art: var Articulation[float32]; gravity: Vec3[float32];
+                   baseAcc: SpatialVec[float32]; ddq: openArray[float32];
+                   outBaseForce: var SpatialVec[float32]; outTau: var seq[float32]) {.inline.} =
+  var cgBaseForce: cgAba.SpatialVec[float32]
+  cgAba.bridgeComputeRnea[float32, Articulation[float32]](
+    art, cast[cgAba.FVec3[float32]](gravity), cast[cgAba.SpatialVec[float32]](baseAcc),
+    ddq, cgBaseForce, outTau)
+  outBaseForce = cast[SpatialVec[float32]](cgBaseForce)
 
-  # Pass 2: Backward articulated-body inertia & bias-force sweep
-  for i in countdown(n - 1, 0):
-    let link = art.links[i]
-    if i == 0 and art.floatingBase:
-      art.cholBase = factorSpd6(art.IA[0])
-      break
-
-    var IaParent = art.IA[i]
-    var paParent = art.pA[i]
-
-    case link.jointKind
-    of ajFixed:
-      paParent = art.pA[i] + art.IA[i] * art.c[i]
-    of ajRevolute, ajPrismatic:
-      let qOff = art.qOffset[i]
-      let vOff = art.vOffset[i]
-      let S = jointSubspace1(link)
-      let U = art.IA[i] * S
-      let qv = art.q[qOff]
-      let dqv = art.dq[vOff]
-      var tauEff = art.tau[vOff] - link.damping * dqv - link.stiffness * (qv - link.targetPos)
-      var D = dot(S, U) + link.armature
-      if dtImplicit > T(0):
-        tauEff -= link.stiffness * dtImplicit * dqv
-        D += dtImplicit * link.damping + dtImplicit * dtImplicit * link.stiffness
-      let u = tauEff - dot(S, art.pA[i])
-      art.U1[i] = U
-      art.D1[i] = D
-      art.u1[i] = u
-
-      if link.parent >= 0:
-        let invD = T(1) / D
-        let uOuterI = outer(U.ang, U.ang) * invD
-        let uOuterH = outer(U.ang, U.lin) * invD
-        let uOuterM = outer(U.lin, U.lin) * invD
-        IaParent = art.IA[i] - SpatialInertia[T](I: uOuterI, H: uOuterH, M: uOuterM)
-        paParent = art.pA[i] + IaParent * art.c[i] + U * (u * invD)
-    of ajSpherical:
-      let vOff = art.vOffset[i]
-      let Ht = transpose(art.IA[i].H)
-      let U0 = spatialVec(art.IA[i].I.cols[0], Ht.cols[0])
-      let U1 = spatialVec(art.IA[i].I.cols[1], Ht.cols[1])
-      let U2 = spatialVec(art.IA[i].I.cols[2], Ht.cols[2])
-      art.U3[i] = [U0, U1, U2]
-      let diagAdd = link.armature + (if dtImplicit > T(0): dtImplicit * link.damping else: T(0))
-      let D3 = art.IA[i].I + mat3FromColumns(
-        vec3(diagAdd, T(0), T(0)),
-        vec3(T(0), diagAdd, T(0)),
-        vec3(T(0), T(0), diagAdd),
-      )
-      let D3i = invSpd3(D3)
-      art.D3inv[i] = D3i
-      let dq3 = vec3(art.dq[vOff], art.dq[vOff + 1], art.dq[vOff + 2])
-      let tau3 = vec3(art.tau[vOff], art.tau[vOff + 1], art.tau[vOff + 2]) - dq3 * link.damping
-      let u3 = tau3 - art.pA[i].ang
-      art.u3[i] = u3
-
-      if link.parent >= 0:
-        let idInv = art.IA[i].I * D3i
-        let subI = idInv * art.IA[i].I
-        let subH = idInv * art.IA[i].H
-        let subM = Ht * D3i * art.IA[i].H
-        IaParent = art.IA[i] - SpatialInertia[T](I: subI, H: subH, M: subM)
-        let dInvU = D3i * u3
-        let uTerm = U0 * dInvU.x + U1 * dInvU.y + U2 * dInvU.z
-        paParent = art.pA[i] + IaParent * art.c[i] + uTerm
-
-    if link.parent >= 0:
-      let p = int(link.parent)
-      art.IA[p] = art.IA[p] + transformInertiaToParent(art.xParent[i], IaParent)
-      art.pA[p] = art.pA[p] + applyForceInv(art.xParent[i], paParent)
-
-  # Pass 3: Forward spatial acceleration & generalized acceleration sweep
-  let aGravBase = spatialVec(zeroVec3[T](), -gravity)
-  for i in 0 ..< n:
-    let link = art.links[i]
-    if i == 0 and art.floatingBase:
-      let a0Eff = solveChol6(art.cholBase, -art.pA[0])
-      art.a[0] = a0Eff
-      let gIn0 = art.xWorld[0].E * gravity
-      outBaseAcc = spatialVec(a0Eff.ang, a0Eff.lin + gIn0)
-    else:
-      let aParent = if link.parent < 0: aGravBase else: art.a[link.parent]
-      let aPrime = applyMotion(art.xParent[i], aParent) + art.c[i]
-      case link.jointKind
-      of ajFixed:
-        art.a[i] = aPrime
-      of ajRevolute, ajPrismatic:
-        let vOff = art.vOffset[i]
-        let qdd = (art.u1[i] - dot(art.U1[i], aPrime)) / art.D1[i]
-        outDdq[vOff] = qdd
-        art.a[i] = aPrime + jointSubspace1(link) * qdd
-      of ajSpherical:
-        let vOff = art.vOffset[i]
-        let uDotA = vec3(
-          dot(art.U3[i][0], aPrime),
-          dot(art.U3[i][1], aPrime),
-          dot(art.U3[i][2], aPrime),
-        )
-        let qdd3 = art.D3inv[i] * (art.u3[i] - uDotA)
-        outDdq[vOff] = qdd3.x
-        outDdq[vOff + 1] = qdd3.y
-        outDdq[vOff + 2] = qdd3.z
-        art.a[i] = aPrime + spatialVec(qdd3, zeroVec3[T]())
+proc computeRnea64(art: var Articulation[float64]; gravity: Vec3[float64];
+                   baseAcc: SpatialVec[float64]; ddq: openArray[float64];
+                   outBaseForce: var SpatialVec[float64]; outTau: var seq[float64]) {.inline.} =
+  var cgBaseForce: cgAba.SpatialVec[float64]
+  cgAba.bridgeComputeRnea[float64, Articulation[float64]](
+    art, cast[cgAba.FVec3[float64]](gravity), cast[cgAba.SpatialVec[float64]](baseAcc),
+    ddq, cgBaseForce, outTau)
+  outBaseForce = cast[SpatialVec[float64]](cgBaseForce)
 
 proc computeRnea*[T: SomeFloat](
   art: var Articulation[T];
@@ -525,64 +461,10 @@ proc computeRnea*[T: SomeFloat](
   outTau: var seq[T];
 ) =
   ## Featherstone O(n) Recursive Newton-Euler Algorithm (inverse dynamics).
-  ## Exact inverse of `computeAba(..., dtImplicit = 0)`:
-  ##   RNEA(q, dq, ABA(q, dq, tau)) == (0, tau).
+  ## Delegates to Cartograph widget `universal-featherstone-aba-nim` v1.2.0.
   art.ensureScratch()
-  if outTau.len != art.nV:
-    outTau.setLen(art.nV)
-  outBaseForce = zeroSpatialVec[T]()
-  let n = art.links.len
-  if n == 0:
-    return
-
-  art.forwardKinematics()
-  let aGravBase = spatialVec(zeroVec3[T](), -gravity)
-  for i in 0 ..< n:
-    let link = art.links[i]
-    if i == 0 and art.floatingBase:
-      let gIn0 = art.xWorld[0].E * gravity
-      art.a[0] = spatialVec(baseAcc.ang, baseAcc.lin - gIn0)
-    else:
-      let vOff = art.vOffset[i]
-      let aParent = if link.parent < 0: aGravBase else: art.a[link.parent]
-      let aPrime = applyMotion(art.xParent[i], aParent) + art.c[i]
-      case link.jointKind
-      of ajFixed:
-        art.a[i] = aPrime
-      of ajRevolute, ajPrismatic:
-        art.a[i] = aPrime + jointSubspace1(link) * ddq[vOff]
-      of ajSpherical:
-        let qdd3 = vec3(ddq[vOff], ddq[vOff + 1], ddq[vOff + 2])
-        art.a[i] = aPrime + spatialVec(qdd3, zeroVec3[T]())
-    let Ii = art.linkInertia[i]
-    art.rneaF[i] = Ii * art.a[i] + crossForce(art.v[i], Ii * art.v[i]) - art.fExt[i]
-
-  for i in countdown(n - 1, 0):
-    let link = art.links[i]
-    if i == 0 and art.floatingBase:
-      outBaseForce = art.rneaF[0]
-      break
-    case link.jointKind
-    of ajFixed:
-      discard
-    of ajRevolute, ajPrismatic:
-      let qOff = art.qOffset[i]
-      let vOff = art.vOffset[i]
-      let S = jointSubspace1(link)
-      outTau[vOff] = dot(S, art.rneaF[i]) +
-        link.armature * ddq[vOff] +
-        link.damping * art.dq[vOff] +
-        link.stiffness * (art.q[qOff] - link.targetPos)
-    of ajSpherical:
-      let vOff = art.vOffset[i]
-      let fAng = art.rneaF[i].ang
-      outTau[vOff] = fAng.x + link.armature * ddq[vOff] + link.damping * art.dq[vOff]
-      outTau[vOff + 1] = fAng.y + link.armature * ddq[vOff + 1] + link.damping * art.dq[vOff + 1]
-      outTau[vOff + 2] = fAng.z + link.armature * ddq[vOff + 2] + link.damping * art.dq[vOff + 2]
-
-    if link.parent >= 0:
-      let p = int(link.parent)
-      art.rneaF[p] = art.rneaF[p] + applyForceInv(art.xParent[i], art.rneaF[i])
+  when T is float32: computeRnea32(art, gravity, baseAcc, ddq, outBaseForce, outTau)
+  else: computeRnea64(art, gravity, baseAcc, ddq, outBaseForce, outTau)
 
 proc integrateArticulationPositions*[T: SomeFloat](art: var Articulation[T]; dt: T) =
   ## Advances generalized coordinates (basePos, baseRot, q) by `dt` using current
@@ -947,13 +829,15 @@ proc stepArticulationRk4ZeroAlloc*[T: SomeFloat](
 # O(d) / O(n) Featherstone Impulse Propagation
 # ---------------------------------------------------------------------------
 
-proc nextStamp[T: SomeFloat](art: var Articulation[T]): uint32 {.inline.} =
-  inc art.curStamp
-  if art.curStamp == 0'u32:
-    for i in 0 ..< art.impStamp.len:
-      art.impStamp[i] = 0'u32
-    art.curStamp = 1'u32
-  art.curStamp
+proc propagateUpSingle32(art: var Articulation[float32]; linkIdx: int;
+                         fLink: SpatialVec[float32]; jointImp1: float32; jointImp3: Vec3[float32]): int {.inline.} =
+  cgAba.bridgePropagateUpSingle[float32, Articulation[float32]](
+    art, linkIdx, cast[cgAba.SpatialVec[float32]](fLink), jointImp1, cast[cgAba.FVec3[float32]](jointImp3))
+
+proc propagateUpSingle64(art: var Articulation[float64]; linkIdx: int;
+                         fLink: SpatialVec[float64]; jointImp1: float64; jointImp3: Vec3[float64]): int {.inline.} =
+  cgAba.bridgePropagateUpSingle[float64, Articulation[float64]](
+    art, linkIdx, cast[cgAba.SpatialVec[float64]](fLink), jointImp1, cast[cgAba.FVec3[float64]](jointImp3))
 
 proc propagateUpSingle[T: SomeFloat](
   art: var Articulation[T];
@@ -961,44 +845,19 @@ proc propagateUpSingle[T: SomeFloat](
   fLink: SpatialVec[T];
   jointImp1: T = T(0);
   jointImp3: Vec3[T] = zeroVec3[T]();
-): int =
-  let stamp = nextStamp(art)
-  var chainLen = 0
-  var cur = linkIdx
-  var first = true
-  while cur >= 0:
-    art.impPath[chainLen] = int32(cur)
-    inc chainLen
-    art.impStamp[cur] = stamp
-    let link = art.links[cur]
-    var Y = if first: -fLink else: art.fImp[cur]
-    if first:
-      art.fImp[cur] = Y
-    let p = int(link.parent)
-    if cur == 0 and art.floatingBase:
-      break
-    var Yparent = Y
-    case link.jointKind
-    of ajFixed:
-      discard
-    of ajRevolute, ajPrismatic:
-      let S = jointSubspace1(link)
-      let jImp = if first: jointImp1 else: T(0)
-      let mu = jImp - dot(S, Y)
-      art.impMu1[cur] = mu
-      Yparent = Y + art.U1[cur] * (mu / art.D1[cur])
-    of ajSpherical:
-      let jImp = if first: jointImp3 else: zeroVec3[T]()
-      let mu3 = jImp - Y.ang
-      art.impMu3[cur] = mu3
-      let dInvMu = art.D3inv[cur] * mu3
-      Yparent = Y + art.U3[cur][0] * dInvMu.x + art.U3[cur][1] * dInvMu.y + art.U3[cur][2] * dInvMu.z
+): int {.inline.} =
+  when T is float32: propagateUpSingle32(art, linkIdx, fLink, jointImp1, jointImp3)
+  else: propagateUpSingle64(art, linkIdx, fLink, jointImp1, jointImp3)
 
-    if p >= 0:
-      art.fImp[p] = applyForceInv(art.xParent[cur], Yparent)
-    first = false
-    cur = p
-  chainLen
+proc querySpatialImpulseResponse32(art: var Articulation[float32]; linkIdx: int;
+                                   fLink: SpatialVec[float32]): SpatialVec[float32] {.inline.} =
+  cast[SpatialVec[float32]](cgAba.bridgeQuerySpatialImpulseResponse[float32, Articulation[float32]](
+    art, linkIdx, cast[cgAba.SpatialVec[float32]](fLink)))
+
+proc querySpatialImpulseResponse64(art: var Articulation[float64]; linkIdx: int;
+                                   fLink: SpatialVec[float64]): SpatialVec[float64] {.inline.} =
+  cast[SpatialVec[float64]](cgAba.bridgeQuerySpatialImpulseResponse[float64, Articulation[float64]](
+    art, linkIdx, cast[cgAba.SpatialVec[float64]](fLink)))
 
 proc querySpatialImpulseResponse*[T: SomeFloat](
   art: var Articulation[T];
@@ -1007,30 +866,9 @@ proc querySpatialImpulseResponse*[T: SomeFloat](
 ): SpatialVec[T] =
   ## O(depth) query: returns spatial velocity delta `dV[linkIdx]` caused by
   ## spatial impulse `fLink` applied to `linkIdx` (reuses Pass 2 cached factors).
-  let chainLen = propagateUpSingle(art, linkIdx, fLink)
-  var dvParent = zeroSpatialVec[T]()
-  for k in countdown(chainLen - 1, 0):
-    let i = int(art.impPath[k])
-    let link = art.links[i]
-    if i == 0 and art.floatingBase:
-      dvParent = solveChol6(art.cholBase, -art.fImp[0])
-    else:
-      let dvPrime = if link.parent < 0: zeroSpatialVec[T]() else: applyMotion(art.xParent[i], dvParent)
-      case link.jointKind
-      of ajFixed:
-        dvParent = dvPrime
-      of ajRevolute, ajPrismatic:
-        let dqDelta = (art.impMu1[i] - dot(art.U1[i], dvPrime)) / art.D1[i]
-        dvParent = dvPrime + jointSubspace1(link) * dqDelta
-      of ajSpherical:
-        let uDot = vec3(
-          dot(art.U3[i][0], dvPrime),
-          dot(art.U3[i][1], dvPrime),
-          dot(art.U3[i][2], dvPrime),
-        )
-        let dq3 = art.D3inv[i] * (art.impMu3[i] - uDot)
-        dvParent = dvPrime + spatialVec(dq3, zeroVec3[T]())
-  dvParent
+  ## Delegates to Cartograph widget `universal-featherstone-aba-nim` v1.2.0.
+  when T is float32: querySpatialImpulseResponse32(art, linkIdx, fLink)
+  else: querySpatialImpulseResponse64(art, linkIdx, fLink)
 
 proc queryJointInvMass1*[T: SomeFloat](art: var Articulation[T]; linkIdx: int): T =
   ## O(depth) query: returns effective inverse mass `(M^{-1})_{jj}` for 1-DOF joint `linkIdx`.
@@ -1387,13 +1225,13 @@ func evalSphericalLimits*[T: SomeFloat](
   ## quaternion `qi` using Cartograph's `universal-swing-twist3d-nim` widget,
   ## returning exact child-body-frame angular Jacobians `jBody`.
   let qn = normalize(qi)
-  let dec = swingTwistDecompose(stQuat(qn.x, qn.y, qn.z, qn.w))
+  let dec = cgSt.swingTwistDecompose(cgSt.stQuat(qn.x, qn.y, qn.z, qn.w))
   result.nearSingularity = dec.nearSingularity
   if dec.nearSingularity:
     return
 
   if lim.swingLimitY > T(0) and lim.swingLimitZ > T(0):
-    let sw = swingEllipseLimit(dec.swing, lim.swingLimitY, lim.swingLimitZ)
+    let sw = cgSt.swingEllipseLimit(dec.swing, lim.swingLimitY, lim.swingLimitZ)
     if not sw.nearSingularity and sw.scale > eps[T]() and sw.violation > -margin:
       let jA = vec3(sw.axisLocal.x, sw.axisLocal.y, sw.axisLocal.z) * sw.scale
       result.swingActive = true
@@ -1402,9 +1240,9 @@ func evalSphericalLimits*[T: SomeFloat](
       result.swingJBody = -rotate(conj(qn), jA)
 
   if lim.twistUpper > lim.twistLower:
-    let (_, twAng) = swingTwistAngles(dec.swing, dec.twist)
+    let (_, twAng) = cgSt.swingTwistAngles(dec.swing, dec.twist)
     result.twistAngle = twAng
-    let tw = twistLimitJacobian(dec.swing)
+    let tw = cgSt.twistLimitJacobian(dec.swing)
     if tw.active and not tw.nearSingularity:
       let jA = vec3(tw.axisLocal.x, tw.axisLocal.y, tw.axisLocal.z) * tw.scale
       result.twistJBody = rotate(conj(qn), jA)

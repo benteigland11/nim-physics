@@ -449,3 +449,180 @@ func queryLeafRange*[T: SomeFloat](
       else:
         scratchStack.add(tree.nodes[idx].right)
         scratchStack.add(tree.nodes[idx].left)
+
+# ---------------------------------------------------------------------------
+# v1.2.0 additions
+# ---------------------------------------------------------------------------
+
+func rootNode*[T: SomeFloat](tree: DynamicBvh3D[T]): int32 {.inline.} =
+  ## Index of the root node (`NullNode` if the tree is empty).
+  tree.root
+
+func nodeBounds*[T: SomeFloat](tree: DynamicBvh3D[T]; idx: int32): Aabb3[T] {.inline.} =
+  tree.nodes[idx].bounds
+
+func nodeLeft*[T: SomeFloat](tree: DynamicBvh3D[T]; idx: int32): int32 {.inline.} =
+  tree.nodes[idx].left
+
+func nodeRight*[T: SomeFloat](tree: DynamicBvh3D[T]; idx: int32): int32 {.inline.} =
+  tree.nodes[idx].right
+
+func nodeItemId*[T: SomeFloat](tree: DynamicBvh3D[T]; idx: int32): int32 {.inline.} =
+  tree.nodes[idx].itemId
+
+func nodeUserId*[T: SomeFloat](tree: DynamicBvh3D[T]; idx: int32): int32 {.inline.} =
+  ## Alias of `nodeItemId` (engine naming).
+  tree.nodes[idx].itemId
+
+func nodeIsLeaf*[T: SomeFloat](tree: DynamicBvh3D[T]; idx: int32): bool {.inline.} =
+  tree.nodes[idx].left == NullNode
+
+template overlapsB[T, B](n: Aabb3[T]; b: B): bool =
+  ## Overlap test against any AABB-like object with min/max.x/y/z fields.
+  ## Same expression order as `overlaps(Aabb3, Aabb3)`.
+  not (n.max.x < b.min.x or n.min.x > b.max.x or
+       n.max.y < b.min.y or n.min.y > b.max.y or
+       n.max.z < b.min.z or n.min.z > b.max.z)
+
+func queryAabbInto*[T: SomeFloat; B](
+  tree: DynamicBvh3D[T];
+  bounds: B;
+  outIds: var seq[int32];
+  scratchStack: var seq[int32];
+) =
+  ## Zero-allocation steady-state AABB overlap query reusing `scratchStack`.
+  ## Accepts `Aabb3[T]` or any structurally identical AABB type.
+  outIds.setLen(0)
+  scratchStack.setLen(0)
+  if tree.root == NullNode:
+    return
+  scratchStack.add(tree.root)
+  while scratchStack.len > 0:
+    let idx = scratchStack.pop()
+    if not overlapsB(tree.nodes[idx].bounds, bounds):
+      continue
+    if tree.nodes[idx].isLeaf:
+      outIds.add(tree.nodes[idx].itemId)
+    else:
+      scratchStack.add(tree.nodes[idx].right)
+      scratchStack.add(tree.nodes[idx].left)
+
+iterator queryAabbLeaves*[T: SomeFloat; B](tree: DynamicBvh3D[T]; bounds: B): int32 {.inline.} =
+  ## Zero-allocation inline iterator (stack-resident `array[256, int32]`) yielding
+  ## every active leaf item id whose fat AABB overlaps `bounds`.
+  ## NOTE: like the engine version, traversal silently stops pushing children if
+  ## the fixed stack would overflow (sp + 2 > 256).
+  if tree.root != NullNode:
+    var stack: array[256, int32]
+    var sp = 0
+    stack[sp] = tree.root
+    inc sp
+    while sp > 0:
+      dec sp
+      let idx = stack[sp]
+      if not overlapsB(tree.nodes[idx].bounds, bounds):
+        continue
+      if tree.nodes[idx].isLeaf:
+        yield tree.nodes[idx].itemId
+      else:
+        if sp + 2 <= stack.len:
+          stack[sp] = tree.nodes[idx].right
+          inc sp
+          stack[sp] = tree.nodes[idx].left
+          inc sp
+
+func queryPairsUnsorted*[T: SomeFloat](
+  tree: DynamicBvh3D[T];
+  outPairs: var seq[OverlapPair];
+  scratchStack: var seq[int32];
+) {.inline.} =
+  ## Extracts all overlapping leaf pairs in canonical a < b form WITHOUT sorting,
+  ## reusing `scratchStack`. Equivalent to `queryLeafRange(0, nodePoolLen, ...)`.
+  ## The caller applies its own deterministic sort (e.g. radix sort).
+  tree.queryLeafRange(0'i32, tree.nodePoolLen(), outPairs, scratchStack)
+
+func queryPairsInto*[T: SomeFloat](
+  tree: DynamicBvh3D[T];
+  outPairs: var seq[OverlapPair];
+  scratchStack: var seq[int32];
+) =
+  ## Sorted pair extraction reusing `scratchStack`; sorts with `std/algorithm.sort`
+  ## exactly like `queryPairs`. NOTE: under `from ... import nil` the caller must
+  ## also import `<` for `OverlapPair` (std/algorithm resolves `<` at the
+  ## instantiation site). Use `queryPairsUnsorted` + caller sort to avoid this.
+  tree.queryPairsUnsorted(outPairs, scratchStack)
+  outPairs.sort()
+
+type PairSortHook*[P] = proc (pairs: var seq[P]) {.nimcall, gcsafe.}
+
+func queryPairsWithSort*[T: SomeFloat; P](
+  tree: DynamicBvh3D[T];
+  outPairs: var seq[P];
+  scratchStack: var seq[int32];
+  sortHook: PairSortHook[P];
+) =
+  ## Unsorted extraction into a caller pair type `P` (fields a, b: int32),
+  ## followed by a caller-supplied `{.nimcall.}` sort hook (no `<` visibility
+  ## requirement at the instantiation site, no closure allocation).
+  outPairs.setLen(0)
+  if tree.root != NullNode:
+    for pA in 0 ..< int32(tree.nodes.len):
+      if tree.nodes[pA].height != 0:
+        continue
+      let boundsA = tree.nodes[pA].bounds
+      let idA = tree.nodes[pA].itemId
+      scratchStack.setLen(0)
+      scratchStack.add(tree.root)
+      while scratchStack.len > 0:
+        let idx = scratchStack.pop()
+        if not overlaps(tree.nodes[idx].bounds, boundsA):
+          continue
+        if tree.nodes[idx].isLeaf:
+          if idx > pA:
+            let idB = tree.nodes[idx].itemId
+            if idA < idB: outPairs.add(P(a: idA, b: idB))
+            else: outPairs.add(P(a: idB, b: idA))
+        else:
+          scratchStack.add(tree.nodes[idx].right)
+          scratchStack.add(tree.nodes[idx].left)
+  if sortHook != nil:
+    sortHook(outPairs)
+
+func queryLeafRangeInto*[T: SomeFloat; P](
+  tree: DynamicBvh3D[T];
+  lo, hi: int32;
+  outPairs: var seq[P];
+  scratchStack: var seq[int32];
+) =
+  ## Zero-copy parallel-friendly leaf-range pair extraction writing directly
+  ## into caller pair type P (with fields a, b: int32).
+  outPairs.setLen(0)
+  if tree.root == NullNode or lo >= hi:
+    return
+  let hiClamped = min(hi, int32(tree.nodes.len))
+  for pA in lo ..< hiClamped:
+    if tree.nodes[pA].height != 0:
+      continue
+    let boundsA = tree.nodes[pA].bounds
+    let idA = tree.nodes[pA].itemId
+    scratchStack.setLen(0)
+    scratchStack.add(tree.root)
+    while scratchStack.len > 0:
+      let idx = scratchStack.pop()
+      if not overlaps(tree.nodes[idx].bounds, boundsA):
+        continue
+      if tree.nodes[idx].isLeaf:
+        if idx > pA:
+          let idB = tree.nodes[idx].itemId
+          if idA < idB: outPairs.add(P(a: idA, b: idB))
+          else: outPairs.add(P(a: idB, b: idA))
+      else:
+        scratchStack.add(tree.nodes[idx].right)
+        scratchStack.add(tree.nodes[idx].left)
+
+func queryPairsUnsortedInto*[T: SomeFloat; P](
+  tree: DynamicBvh3D[T];
+  outPairs: var seq[P];
+  scratchStack: var seq[int32];
+) {.inline.} =
+  tree.queryLeafRangeInto(0'i32, int32(tree.nodes.len), outPairs, scratchStack)

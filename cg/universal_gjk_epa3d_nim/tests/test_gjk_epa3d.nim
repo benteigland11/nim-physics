@@ -97,5 +97,33 @@ proc runSuite[T: SomeFloat](label: string) =
           inc falsePos
       check falsePos == 0
 
+
+    test "v1.2.0: nimcall SupportCtxFn gjkClosestPointsCtx and epaPenetrationCtx parity":
+      type BoxCtx = object
+        c: Vec3[T]
+        he: Vec3[T]
+      proc boxCtxSupp(d: Vec3[T]; ctx: pointer): Vec3[T] {.nimcall.} =
+        let b = cast[ptr BoxCtx](ctx)[]
+        boxSupport(b.c, b.he, d)
+      var a = BoxCtx(c: zeroVec3[T](), he: vec3(T(0.5), T(0.5), T(0.5)))
+      var bSep = BoxCtx(c: vec3(T(1.25), T(0), T(0)), he: vec3(T(0.5), T(0.5), T(0.5)))
+      let gCtx = gjkClosestPointsCtx[T](boxCtxSupp, addr a, boxCtxSupp, addr bSep, vec3(T(1), T(0), T(0)))
+      let gClo = gjkClosestPoints[T](
+        proc(d: Vec3[T]): Vec3[T] = boxSupport(a.c, a.he, d),
+        proc(d: Vec3[T]): Vec3[T] = boxSupport(bSep.c, bSep.he, d),
+        vec3(T(1), T(0), T(0)))
+      check gCtx.intersecting == gClo.intersecting
+      check gCtx.distance == gClo.distance
+      var bPen = BoxCtx(c: vec3(T(0.8), T(0), T(0)), he: vec3(T(0.5), T(0.5), T(0.5)))
+      let gPen = gjkClosestPointsCtx[T](boxCtxSupp, addr a, boxCtxSupp, addr bPen, vec3(T(1), T(0), T(0)))
+      check gPen.intersecting
+      let eCtx = epaPenetrationCtx[T](boxCtxSupp, addr a, boxCtxSupp, addr bPen, gPen)
+      let eClo = epaPenetration[T](
+        proc(d: Vec3[T]): Vec3[T] = boxSupport(a.c, a.he, d),
+        proc(d: Vec3[T]): Vec3[T] = boxSupport(bPen.c, bPen.he, d),
+        gPen)
+      check eCtx.status == eClo.status
+      check eCtx.depth == eClo.depth
+
 runSuite[float32]("float32")
 runSuite[float64]("float64")

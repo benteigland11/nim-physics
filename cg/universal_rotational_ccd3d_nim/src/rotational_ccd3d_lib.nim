@@ -75,6 +75,9 @@ type
     pointA*, pointB*: Vec3[T]
     iterations*: int
 
+func isFiniteVal[T: SomeFloat](x: T): bool {.inline.} =
+  classify(x) notin {fcNan, fcInf, fcNegInf}
+
 func eps*[T: SomeFloat](): T {.inline.} =
   when sizeof(T) == 4: T(1.1920928955078125e-7)
   else: T(2.220446049250313e-16)
@@ -110,10 +113,18 @@ func length*[T: SomeFloat](a: Vec3[T]): T {.inline.} =
   sqrt(lengthSq(a))
 
 func tryNormalize*[T: SomeFloat](a: Vec3[T]): tuple[v: Vec3[T], ok: bool] {.inline.} =
-  let lSq = lengthSq(a)
-  if lSq <= eps[T]() * eps[T]():
+  ## v1.2.0: max-abs scaled normalization (parity with src vec3.tryNormalize).
+  if not (isFiniteVal(a.x) and isFiniteVal(a.y) and isFiniteVal(a.z)):
     return (zeroVec3[T](), false)
-  (a * (T(1) / sqrt(lSq)), true)
+  let maxAbs = max(abs(a.x), max(abs(a.y), abs(a.z)))
+  if maxAbs == T(0):
+    return (zeroVec3[T](), false)
+  let invMax = T(1) / maxAbs
+  let sx = a.x * invMax
+  let sy = a.y * invMax
+  let sz = a.z * invMax
+  let invLen = T(1) / sqrt(sx * sx + sy * sy + sz * sz)
+  (vec3(sx * invLen, sy * invLen, sz * invLen), true)
 
 func identityQuat*[T: SomeFloat](): Quat[T] {.inline.} =
   Quat[T](x: T(0), y: T(0), z: T(0), w: T(1))
@@ -122,11 +133,28 @@ func conj*[T: SomeFloat](q: Quat[T]): Quat[T] {.inline.} =
   Quat[T](x: -q.x, y: -q.y, z: -q.z, w: q.w)
 
 func normalize*[T: SomeFloat](q: Quat[T]): Quat[T] {.inline.} =
-  let l = sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
-  if l <= eps[T]():
+  ## v1.2.0: max-abs scaled normalization (parity with universal_quat3d_nim / src quat).
+  ## Returns identity if zero or non-finite.
+  if not (isFiniteVal(q.x) and isFiniteVal(q.y) and isFiniteVal(q.z) and isFiniteVal(q.w)):
     return identityQuat[T]()
-  let inv = T(1) / l
-  Quat[T](x: q.x * inv, y: q.y * inv, z: q.z * inv, w: q.w * inv)
+  let maxAbs = max(max(abs(q.x), abs(q.y)), max(abs(q.z), abs(q.w)))
+  if maxAbs == T(0):
+    return identityQuat[T]()
+  let invMax = T(1) / maxAbs
+  let sx = q.x * invMax
+  let sy = q.y * invMax
+  let sz = q.z * invMax
+  let sw = q.w * invMax
+  let invLen = T(1) / sqrt(sx * sx + sy * sy + sz * sz + sw * sw)
+  Quat[T](x: sx * invLen, y: sy * invLen, z: sz * invLen, w: sw * invLen)
+
+func inverse*[T: SomeFloat](q: Quat[T]): Quat[T] {.inline.} =
+  ## v1.2.0: multiplicative inverse conj(q) / normSq(q) (parity with quat3d / src quat).
+  let nSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w
+  if nSq == T(0) or not isFiniteVal(nSq):
+    return identityQuat[T]()
+  let invN = T(1) / nSq
+  Quat[T](x: -q.x * invN, y: -q.y * invN, z: -q.z * invN, w: q.w * invN)
 
 func `*`*[T: SomeFloat](a, b: Quat[T]): Quat[T] {.inline.} =
   Quat[T](
@@ -142,11 +170,16 @@ func rotate*[T: SomeFloat](q: Quat[T]; v: Vec3[T]): Vec3[T] {.inline.} =
   v + t * q.w + cross(qv, t)
 
 func quatFromRotationVector*[T: SomeFloat](rv: Vec3[T]): Quat[T] {.inline.} =
-  let ang = length(rv)
-  if ang <= eps[T]():
-    return normalize(Quat[T](x: rv.x * T(0.5), y: rv.y * T(0.5), z: rv.z * T(0.5), w: T(1)))
-  let half = ang * T(0.5)
-  let s = sin(half) / ang
+  ## v1.2.0: 2-term Taylor series for |rv|^2 < sqrt(eps(T)) (parity with quat3d / src quat).
+  let thetaSq = rv.x * rv.x + rv.y * rv.y + rv.z * rv.z
+  let thresh = sqrt(eps[T]())
+  if thetaSq < thresh:
+    let s = T(0.5) - thetaSq / T(48)
+    let c = T(1) - thetaSq / T(8)
+    return normalize(Quat[T](x: rv.x * s, y: rv.y * s, z: rv.z * s, w: c))
+  let theta = sqrt(thetaSq)
+  let half = theta * T(0.5)
+  let s = sin(half) / theta
   Quat[T](x: rv.x * s, y: rv.y * s, z: rv.z * s, w: cos(half))
 
 func transform*[T: SomeFloat](rot: Quat[T]; trans: Vec3[T]): Transform[T] {.inline.} =
@@ -221,7 +254,7 @@ func supportLocal*[T: SomeFloat](s: ConvexShape[T]; dir: Vec3[T]): Vec3[T] {.inl
 func supportWorld*[T: SomeFloat](
   s: ConvexShape[T]; xf: Transform[T]; dir: Vec3[T]; origin: Vec3[T] = zeroVec3[T]();
 ): Vec3[T] {.inline.} =
-  let localDir = rotate(conj(xf.rotation), dir)
+  let localDir = rotate(inverse(xf.rotation), dir)
   rotate(xf.rotation, supportLocal(s, localDir)) + (xf.translation - origin)
 
 func supportLocal*[T: SomeFloat](tri: TriShape[T]; dir: Vec3[T]): Vec3[T] {.inline.} =
@@ -241,7 +274,7 @@ func supportLocal*[T: SomeFloat](tri: TriShape[T]; dir: Vec3[T]): Vec3[T] {.inli
 func supportWorld*[T: SomeFloat](
   tri: TriShape[T]; xf: Transform[T]; dir: Vec3[T]; origin: Vec3[T] = zeroVec3[T]();
 ): Vec3[T] {.inline.} =
-  let localDir = rotate(conj(xf.rotation), dir)
+  let localDir = rotate(inverse(xf.rotation), dir)
   rotate(xf.rotation, supportLocal(tri, localDir)) + (xf.translation - origin)
 
 func computeAabb*[T: SomeFloat](s: ConvexShape[T]; xf: Transform[T]): Aabb[T] {.inline.} =
@@ -734,3 +767,321 @@ func toiQApca*[T: SomeFloat; SA, SB](
 
   result.status = tsMaxIter
   result.toi = t
+
+# ---------------------------------------------------------------------------
+# v1.2.0 zero-copy duck-typed bridge for foreign (structurally identical) types.
+#
+# Foreign types (e.g. engine ConvexShape[T], Transform[T], RigidMotion[T],
+# Aabb[T], Vec3[T], Quat[T]) are accepted directly. Value types are
+# converted field-by-field (no allocation); shapes are passed by reference and
+# never converted, so seq hull vertices are never copied.
+#
+# Shape/AABB semantics that differ between the widget and the engine
+# (supportWorld, computeAxisRadius, computeAabb) are resolved through
+# mixin at the instantiation site, so the caller's own overloads are used.
+# ---------------------------------------------------------------------------
+
+template bridgeVec(v: untyped): untyped =
+  vec3(v.x, v.y, v.z)
+
+template bridgeMotion(m: untyped): untyped =
+  RigidMotion[T](
+    pos0: vec3(m.pos0.x, m.pos0.y, m.pos0.z),
+    rot0: Quat[T](x: m.rot0.x, y: m.rot0.y, z: m.rot0.z, w: m.rot0.w),
+    disp: vec3(m.disp.x, m.disp.y, m.disp.z),
+    dTheta: vec3(m.dTheta.x, m.dTheta.y, m.dTheta.z),
+    localXf: Transform[T](
+      rotation: Quat[T](x: m.localXf.rotation.x, y: m.localXf.rotation.y, z: m.localXf.rotation.z, w: m.localXf.rotation.w),
+      translation: vec3(m.localXf.translation.x, m.localXf.translation.y, m.localXf.translation.z)))
+
+func bridgeEvalTransform*[T: SomeFloat; M](m: M; t: T): Transform[T] {.inline.} =
+  ## evalTransform on any motion object with fields pos0/rot0/disp/dTheta/localXf.
+  evalTransform(bridgeMotion(m), t)
+
+func bridgeGjkClosestDirect*[T: SomeFloat; SA, SB, X](
+  sA: SA; xfA: X;
+  sB: SB; xfB: X;
+  initialDir: Vec3[T] = zeroVec3[T]();
+  relTol: T = T(0);
+  absTol: T = T(0);
+  maxIter: int = 64;
+): GjkResult[T] {.inline.} =
+  ## GJK on foreign shapes/transforms. Calls supportWorld(shape, xf, dir, origin)
+  ## found at the instantiation site (mixin), passing the caller's own transform.
+  mixin supportWorld
+  type V = typeof(xfA.translation)
+  let origin = xfA.translation
+  let rTol = if relTol > T(0): relTol else: (when sizeof(T) == 4: T(1e-4) else: T(1e-7))
+  let aTol = if absTol > T(0): absTol else: (when sizeof(T) == 4: T(1e-5) else: T(1e-8))
+  let aTolSq = aTol * aTol
+
+  var dir = initialDir
+  if lengthSq(dir) <= eps[T]() * eps[T]():
+    dir = bridgeVec(xfA.translation) - bridgeVec(xfB.translation)
+  if lengthSq(dir) <= eps[T]() * eps[T]():
+    dir = vec3(T(1), T(0), T(0))
+
+  template qMink(d: Vec3[T]): GjkSimplexVertex[T] =
+    let dd = d
+    let pAs = supportWorld(sA, xfA, V(x: dd.x, y: dd.y, z: dd.z), origin)
+    let nd = -dd
+    let pBs = supportWorld(sB, xfB, V(x: nd.x, y: nd.y, z: nd.z), origin)
+    let pA = bridgeVec(pAs)
+    let pB = bridgeVec(pBs)
+    GjkSimplexVertex[T](p: pA - pB, pA: pA, pB: pB)
+
+  var simplex: array[4, GjkSimplexVertex[T]]
+  var weights: array[4, T]
+  simplex[0] = qMink(dir)
+  weights[0] = T(1)
+  var count = 1
+  var v = simplex[0].p
+  var bestDistSq = lengthSq(v)
+
+  for iter in 1 .. maxIter:
+    result.iterations = iter
+    if bestDistSq <= aTolSq:
+      result.intersecting = true
+      result.distance = T(0)
+      result.simplex = simplex
+      result.simplexCount = count
+      var pA = zeroVec3[T](); var pB = zeroVec3[T]()
+      for i in 0 ..< count:
+        pA = pA + simplex[i].pA * weights[i]
+        pB = pB + simplex[i].pB * weights[i]
+      result.pointA = pA + bridgeVec(origin); result.pointB = pB + bridgeVec(origin)
+      return
+
+    let w = qMink(-v)
+    if bestDistSq - dot(v, w.p) <= rTol * rTol * bestDistSq + aTolSq:
+      break
+
+    var dup = false
+    for i in 0 ..< count:
+      if lengthSq(simplex[i].p - w.p) <= aTolSq:
+        dup = true; break
+    if dup: break
+
+    simplex[count] = w
+    inc count
+
+    var nextV: Vec3[T]
+    var nextVerts: array[4, GjkSimplexVertex[T]]
+    var nextWeights: array[4, T]
+    var nextCount: int
+    var containsOrig = false
+
+    case count
+    of 2:
+      let r = closestOnSegmentDirect(simplex[0], simplex[1])
+      nextV = r.v; nextVerts = r.verts; nextWeights = r.weights; nextCount = r.count
+    of 3:
+      let r = closestOnTriangleDirect(simplex[0], simplex[1], simplex[2])
+      nextV = r.v; nextVerts = r.verts; nextWeights = r.weights; nextCount = r.count
+    of 4:
+      let r = closestOnTetrahedronDirect(simplex[0], simplex[1], simplex[2], simplex[3])
+      nextV = r.v; nextVerts = r.verts; nextWeights = r.weights; nextCount = r.count
+      containsOrig = r.containsOrigin
+    else:
+      nextV = simplex[0].p; nextVerts[0] = simplex[0]; nextWeights[0] = T(1); nextCount = 1
+
+    if containsOrig:
+      result.intersecting = true
+      result.distance = T(0)
+      result.simplex = nextVerts
+      result.simplexCount = nextCount
+      var pA = zeroVec3[T](); var pB = zeroVec3[T]()
+      for i in 0 ..< nextCount:
+        pA = pA + nextVerts[i].pA * nextWeights[i]
+        pB = pB + nextVerts[i].pB * nextWeights[i]
+      result.pointA = pA + bridgeVec(origin); result.pointB = pB + bridgeVec(origin)
+      return
+
+    let nextDistSq = lengthSq(nextV)
+    if nextDistSq >= bestDistSq and iter > 1:
+      break
+    v = nextV; bestDistSq = nextDistSq
+    simplex = nextVerts; weights = nextWeights; count = nextCount
+
+  var pA = zeroVec3[T](); var pB = zeroVec3[T]()
+  for i in 0 ..< count:
+    pA = pA + simplex[i].pA * weights[i]
+    pB = pB + simplex[i].pB * weights[i]
+  let dist = sqrt(bestDistSq)
+  result.intersecting = dist <= aTol
+  result.distance = if result.intersecting: T(0) else: dist
+  result.pointA = pA + bridgeVec(origin); result.pointB = pB + bridgeVec(origin)
+  result.normal = if dist > eps[T](): (-v) * (T(1) / dist) else: vec3(T(0), T(1), T(0))
+  result.simplex = simplex; result.simplexCount = count
+
+proc bridgeToiQApca*[T: SomeFloat; SA, SB, M](
+  sA: SA; mA: M;
+  sB: SB; mB: M;
+  tMax: T = T(1);
+  targetDist: T = T(1e-4);
+  maxIter: int = 64;
+): ToiResult[T] {.inline.} =
+  ## Q-APCA TOI on foreign shapes and motions (zero-copy). Uses mixin
+  ## supportWorld and computeAxisRadius.
+  mixin supportWorld, computeAxisRadius
+  type
+    X = typeof(mA.localXf)
+    Q = typeof(mA.rot0)
+    V = typeof(mA.pos0)
+  template toX(xf: Transform[T]): X =
+    X(rotation: Q(x: xf.rotation.x, y: xf.rotation.y, z: xf.rotation.z, w: xf.rotation.w),
+      translation: V(x: xf.translation.x, y: xf.translation.y, z: xf.translation.z))
+  let wmA = bridgeMotion(mA)
+  let wmB = bridgeMotion(mB)
+  let relDisp = wmA.disp - wmB.disp
+  let wLenA = length(wmA.dTheta)
+  let wLenB = length(wmB.dTheta)
+  let uA = if wLenA > eps[T](): wmA.dTheta * (T(1) / wLenA) else: zeroVec3[T]()
+  let uB = if wLenB > eps[T](): wmB.dTheta * (T(1) / wLenB) else: zeroVec3[T]()
+  let rBoundA = if wLenA > eps[T](): computeAxisRadius(sA, mA.localXf, mA.rot0, V(x: uA.x, y: uA.y, z: uA.z)) else: T(0)
+  let rBoundB = if wLenB > eps[T](): computeAxisRadius(sB, mB.localXf, mB.rot0, V(x: uB.x, y: uB.y, z: uB.z)) else: T(0)
+
+  var t = T(0)
+  var warmDir = zeroVec3[T]()
+
+  for iter in 1 .. maxIter:
+    result.iterations = iter
+    let xfA = evalTransform(wmA, t)
+    let xfB = evalTransform(wmB, t)
+    let gjk = bridgeGjkClosestDirect[T, SA, SB, X](sA, toX(xfA), sB, toX(xfB), warmDir)
+
+    if gjk.intersecting or gjk.distance <= targetDist:
+      if iter == 1:
+        if gjk.intersecting:
+          result.status = tsOverlapping
+          result.toi = T(0)
+          result.normal = gjk.normal
+          result.pointA = gjk.pointA
+          result.pointB = gjk.pointB
+          return
+        let n0 = gjk.normal
+        var vApca0 = dot(relDisp, n0)
+        if wLenA > eps[T]():
+          vApca0 += rBoundA * length(cross(n0, wmA.dTheta))
+        if wLenB > eps[T]():
+          vApca0 += rBoundB * length(cross(wmB.dTheta, n0))
+        if vApca0 <= T(0):
+          result.status = tsSeparated
+          result.toi = tMax
+          return
+      result.status = tsHit
+      result.toi = t
+      result.normal = gjk.normal
+      result.pointA = gjk.pointA
+      result.pointB = gjk.pointB
+      return
+
+    let n = gjk.normal
+    warmDir = -n
+    let gap = max(T(0), gjk.distance - targetDist * T(0.5))
+    let vLin = dot(relDisp, n)
+
+    var vApca = vLin
+    var v0 = vLin
+    var aMax = T(0)
+
+    if wLenA > eps[T]():
+      let dA = cross(n, wmA.dTheta)
+      let dALen = length(dA)
+      vApca += rBoundA * dALen
+      let pA = wmA.pos0 + wmA.disp * t
+      let sxfA = toX(xfA)
+      let supA = bridgeVec(supportWorld(sA, sxfA, V(x: dA.x, y: dA.y, z: dA.z), V(x: pA.x, y: pA.y, z: pA.z)))
+      v0 += dot(supA, dA)
+      aMax += wLenA * rBoundA * dALen
+
+    if wLenB > eps[T]():
+      let dB = cross(wmB.dTheta, n)
+      let dBLen = length(dB)
+      vApca += rBoundB * dBLen
+      let pB = wmB.pos0 + wmB.disp * t
+      let sxfB = toX(xfB)
+      let supB = bridgeVec(supportWorld(sB, sxfB, V(x: dB.x, y: dB.y, z: dB.z), V(x: pB.x, y: pB.y, z: pB.z)))
+      v0 += dot(supB, dB)
+      aMax += wLenB * rBoundB * dBLen
+
+    if vApca <= T(0):
+      result.status = tsSeparated
+      result.toi = tMax
+      return
+
+    let dtApca = gap / vApca
+    var dtQuad = T(0)
+    if aMax <= eps[T]():
+      if v0 <= T(0):
+        result.status = tsSeparated
+        result.toi = tMax
+        return
+      dtQuad = gap / v0
+    else:
+      let disc = v0 * v0 + T(2) * aMax * gap
+      if disc <= T(0):
+        result.status = tsSeparated
+        result.toi = tMax
+        return
+      dtQuad = if v0 >= T(0): (T(2) * gap) / (v0 + sqrt(disc)) else: (-v0 + sqrt(disc)) / aMax
+
+    let dt = max(dtApca, dtQuad)
+    if dt <= T(0):
+      result.status = tsHit
+      result.toi = t
+      result.normal = n
+      result.pointA = gjk.pointA
+      result.pointB = gjk.pointB
+      return
+
+    let tNext = t + dt
+    if tNext > tMax:
+      result.status = tsSeparated
+      result.toi = tMax
+      return
+    t = tNext
+
+  result.status = tsMaxIter
+  result.toi = t
+
+func bridgeSweptRotationalAabb*[T: SomeFloat; S, M](s: S; m: M): Aabb[T] {.inline.} =
+  ## Swept rotational AABB on foreign shapes/motions. Uses mixin computeAabb
+  ## and computeAxisBounds from the instantiation site.
+  mixin computeAabb, computeAxisBounds
+  type
+    X = typeof(m.localXf)
+    Q = typeof(m.rot0)
+    V = typeof(m.pos0)
+  template toX(xf: Transform[T]): X =
+    X(rotation: Q(x: xf.rotation.x, y: xf.rotation.y, z: xf.rotation.z, w: xf.rotation.w),
+      translation: V(x: xf.translation.x, y: xf.translation.y, z: xf.translation.z))
+  let wm = bridgeMotion(m)
+  let a0s = computeAabb(s, toX(evalTransform(wm, T(0))))
+  let a1s = computeAabb(s, toX(evalTransform(wm, T(1))))
+  let a0 = Aabb[T](min: bridgeVec(a0s.min), max: bridgeVec(a0s.max))
+  let a1 = Aabb[T](min: bridgeVec(a1s.min), max: bridgeVec(a1s.max))
+  let theta = length(wm.dTheta)
+  if theta <= eps[T]():
+    return merge(a0, a1)
+  let uW = wm.dTheta * (T(1) / theta)
+  let abb = computeAxisBounds(s, m.localXf, m.rot0, V(x: uW.x, y: uW.y, z: uW.z))
+  let ab = (zMin: abb.zMin, zMax: abb.zMax, rAxis: abb.rAxis)
+  let perpX = sqrt(max(T(0), T(1) - uW.x * uW.x))
+  let perpY = sqrt(max(T(0), T(1) - uW.y * uW.y))
+  let perpZ = sqrt(max(T(0), T(1) - uW.z * uW.z))
+  let slop = max(T(1), ab.rAxis) * eps[T]() * T(16)
+  let rad = vec3(ab.rAxis * perpX + slop, ab.rAxis * perpY + slop, ab.rAxis * perpZ + slop)
+  let p0Min = wm.pos0 + minV3(uW * ab.zMin, uW * ab.zMax) - rad
+  let p0Max = wm.pos0 + maxV3(uW * ab.zMin, uW * ab.zMax) + rad
+  let cyl = merge(aabb(p0Min, p0Max), aabb(p0Min + wm.disp, p0Max + wm.disp))
+  if theta < T(PI):
+    let sag = ab.rAxis * (T(1) - cos(theta * T(0.5)))
+    let pad = vec3(sag * perpX + slop, sag * perpY + slop, sag * perpZ + slop)
+    let merged = merge(a0, a1)
+    aabb(
+      vec3(max(merged.min.x - pad.x, cyl.min.x), max(merged.min.y - pad.y, cyl.min.y), max(merged.min.z - pad.z, cyl.min.z)),
+      vec3(min(merged.max.x + pad.x, cyl.max.x), min(merged.max.y + pad.y, cyl.max.y), min(merged.max.z + pad.z, cyl.max.z)),
+    )
+  else:
+    cyl

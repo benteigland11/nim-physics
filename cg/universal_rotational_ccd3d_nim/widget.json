@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-rotational-ccd3d-nim",
     "name": "RotationalCcd3D",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "domain": "universal",
     "tags": [
       "ccd",
@@ -21,7 +21,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-24T14:22:04.212220+00:00",
+    "validated_at": "2026-12-25T13:22:29.932244+00:00",
     "runtime": "nim 2.4.4"
   }
 }

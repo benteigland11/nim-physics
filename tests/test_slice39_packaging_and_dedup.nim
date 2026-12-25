@@ -272,7 +272,7 @@ suite "Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps":
     check run32A.topY > 2.0'f32 and run32A.topY < 3.0'f32
 
 suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
-  test "all 43 cg/ widgets accounted for; 33 active src/ + 1 bench = 34 live-imported (79.1%), 9 deferred":
+  test "all 43 cg/ widgets accounted for; 39 active src/ + 1 bench = 40 live-imported (93.0%), 3 deferred":
     let cgDir = RepoRoot / "cg"
     var allWidgets: seq[string] = @[]
     for kind, path in walkDir(cgDir):
@@ -300,7 +300,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         benchImported = true
 
     check benchImported
-    check activeSrc.len == 33
+    check activeSrc.len == 39
 
     const ExpectedActiveSrc = [
       "universal_acoustic_probe3d_nim",
@@ -336,7 +336,14 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
       "universal_rigid_rotation_nim",
       "universal_snh_xpbd_nim",
       "universal_spatial_hash3d_nim",
-      "universal_symplectic_integrators_nim"
+      "universal_symplectic_integrators_nim",
+      # Build Slice 49 Wave 3 shadow-widget deduplication
+      "universal_dynamic_bvh3d_nim",
+      "universal_featherstone_aba_nim",
+      "universal_gjk_epa3d_nim",
+      "universal_heightfield3d_nim",
+      "universal_rotational_ccd3d_nim",
+      "universal_static_bvh3d_nim"
     ]
     for w in ExpectedActiveSrc:
       check w in activeSrc
@@ -345,17 +352,11 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
     for w in allWidgets:
       if w notin activeSrc and w != "universal_bench_stats_nim":
         deferred.add(w)
-    check deferred.len == 9
+    check deferred.len == 3
     const ExpectedDeferred = [
-      "universal_dynamic_bvh3d_nim",
-      "universal_featherstone_aba_nim",
       "universal_fluid_coupling3d_nim",
-      "universal_gjk_epa3d_nim",
-      "universal_heightfield3d_nim",
       "universal_pbf_fluid3d_nim",
-      "universal_rheology3d_nim",
-      "universal_rotational_ccd3d_nim",
-      "universal_static_bvh3d_nim"
+      "universal_rheology3d_nim"
     ]
     deferred.sort()
     check deferred == @ExpectedDeferred

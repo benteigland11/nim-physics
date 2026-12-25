@@ -1074,3 +1074,285 @@ proc stepRk4ZeroAlloc*[T: SomeFloat](
       ))
       tree.q[qOff] = qn.x; tree.q[qOff + 1] = qn.y; tree.q[qOff + 2] = qn.z; tree.q[qOff + 3] = qn.w
   tree.forwardKinematics()
+
+# ---------------------------------------------------------------------------
+# v1.2.0 generic tree bridge.
+#
+# `bridgeComputeAba`, `bridgeComputeRnea`, `bridgePropagateUpSingle` and
+# `bridgeQuerySpatialImpulseResponse` accept any tree object (e.g. the engine's
+# `Articulation[T]`) that exposes the common fields:
+#   floatingBase, links[i].{parent, jointKind (enum with the same ordinals
+#   0=fixed,1=revolute,2=prismatic,3=spherical), axis, xTree}, q, dq, tau,
+#   qOffset, vOffset, nV, xParent, xWorld, v, c, pA, a, fExt, fImp, IA, U1, D1,
+#   u1, U3, D3inv, u3, cholBase, linkInertia, impPath, impStamp, curStamp,
+#   impMu1, impMu3, rneaF
+# and a `forwardKinematics` / `jointSubspace1` resolved via `mixin` at the
+# instantiation site. Engine-only fields (handle, alive, limit, collider, ...)
+# are never touched. All spatial values are converted field-by-field to the
+# widget's nominal types (value copies, no allocation) so the widget's own
+# spatial algebra is what executes.
+# ---------------------------------------------------------------------------
+
+template tbV[T](v: untyped): FVec3[T] = cast[FVec3[T]](v)
+template tbM[T](m: untyped): FMat3[T] = cast[FMat3[T]](m)
+template tbSV[T](v: untyped): SpatialVec[T] = cast[SpatialVec[T]](v)
+template tbX[T](x: untyped): SpatialTransform[T] = cast[SpatialTransform[T]](x)
+template tbI[T](a: untyped): SpatialInertia[T] = cast[SpatialInertia[T]](a)
+
+template tbPutV(dst: untyped; v: untyped) =
+  dst = cast[typeof(dst)](v)
+template tbPutM(dst: untyped; m: untyped) =
+  dst = cast[typeof(dst)](m)
+template tbPutSV(dst: untyped; v: untyped) =
+  dst = cast[typeof(dst)](v)
+template tbPutI(dst: untyped; a: untyped) =
+  dst = cast[typeof(dst)](a)
+
+template tbChol[T](c: untyped): Cholesky6[T] =
+  block:
+    var r: Cholesky6[T]
+    for i in 0 .. 5:
+      for j in 0 .. 5:
+        r.L[i][j] = c.L[i][j]
+    r
+
+const
+  tbFixed = 0
+  tbRevolute = 1
+  tbPrismatic = 2
+  tbSpherical = 3
+
+proc bridgeComputeAba*[T: SomeFloat; Tree](
+  tree: var Tree;
+  gravity: FVec3[T];
+  outBaseAcc: var SpatialVec[T];
+  outDdq: var seq[T];
+  dtImplicit: T = T(0);
+) =
+  mixin forwardKinematics, jointSubspace1
+  tree.forwardKinematics()
+  if outDdq.len != tree.nV: outDdq.setLen(tree.nV)
+  outBaseAcc = zeroSpatialVec[T]()
+  let n = tree.links.len
+  if n == 0: return
+  for i in 0 ..< n:
+    let Ii = tbI[T](tree.linkInertia[i])
+    tbPutI(tree.IA[i], Ii)
+    tbPutSV(tree.pA[i], crossForce(tbSV[T](tree.v[i]), Ii * tbSV[T](tree.v[i])) - tbSV[T](tree.fExt[i]))
+
+  for i in countdown(n - 1, 0):
+    let link = unsafeAddr tree.links[i]
+    let jk = ord(link.jointKind)
+    if i == 0 and tree.floatingBase:
+      let cb = factorSpd6(tbI[T](tree.IA[0]))
+      for ci in 0 .. 5:
+        for cj in 0 .. 5:
+          tree.cholBase.L[ci][cj] = cb.L[ci][cj]
+      break
+    var IaParent = tbI[T](tree.IA[i])
+    var paParent = tbSV[T](tree.pA[i])
+    case jk
+    of tbFixed:
+      paParent = tbSV[T](tree.pA[i]) + tbI[T](tree.IA[i]) * tbSV[T](tree.c[i])
+    of tbRevolute, tbPrismatic:
+      let qOff = tree.qOffset[i]; let vOff = tree.vOffset[i]
+      let S = tbSV[T](jointSubspace1(link[]))
+      let U = tbI[T](tree.IA[i]) * S
+      let qv = tree.q[qOff]; let dqv = tree.dq[vOff]
+      var tauEff = tree.tau[vOff] - link.damping * dqv - link.stiffness * (qv - link.targetPos)
+      var D = dot(S, U) + link.armature
+      if dtImplicit > T(0):
+        tauEff -= link.stiffness * dtImplicit * dqv
+        D += dtImplicit * link.damping + dtImplicit * dtImplicit * link.stiffness
+      let u = tauEff - dot(S, tbSV[T](tree.pA[i]))
+      tbPutSV(tree.U1[i], U); tree.D1[i] = D; tree.u1[i] = u
+      if link.parent >= 0:
+        let invD = T(1) / D
+        IaParent = tbI[T](tree.IA[i]) - SpatialInertia[T](
+          I: outer(U.ang, U.ang) * invD,
+          H: outer(U.ang, U.lin) * invD,
+          M: outer(U.lin, U.lin) * invD,
+        )
+        paParent = tbSV[T](tree.pA[i]) + IaParent * tbSV[T](tree.c[i]) + U * (u * invD)
+    of tbSpherical:
+      let vOff = tree.vOffset[i]
+      let IAi = tbI[T](tree.IA[i])
+      let Ht = transpose(IAi.H)
+      let U0 = spatialVec(IAi.I.cols[0], Ht.cols[0])
+      let U1 = spatialVec(IAi.I.cols[1], Ht.cols[1])
+      let U2 = spatialVec(IAi.I.cols[2], Ht.cols[2])
+      tbPutSV(tree.U3[i][0], U0); tbPutSV(tree.U3[i][1], U1); tbPutSV(tree.U3[i][2], U2)
+      let diagAdd = link.armature + (if dtImplicit > T(0): dtImplicit * link.damping else: T(0))
+      let D3 = IAi.I + fMat3FromCols(fVec3(diagAdd, T(0), T(0)), fVec3(T(0), diagAdd, T(0)), fVec3(T(0), T(0), diagAdd))
+      let D3i = invSpd3(D3)
+      tbPutM(tree.D3inv[i], D3i)
+      let dq3 = fVec3(tree.dq[vOff], tree.dq[vOff + 1], tree.dq[vOff + 2])
+      let tau3 = fVec3(tree.tau[vOff], tree.tau[vOff + 1], tree.tau[vOff + 2]) - dq3 * link.damping
+      let u3 = tau3 - tbSV[T](tree.pA[i]).ang
+      tbPutV(tree.u3[i], u3)
+      if link.parent >= 0:
+        let idInv = IAi.I * D3i
+        IaParent = IAi - SpatialInertia[T](I: idInv * IAi.I, H: idInv * IAi.H, M: Ht * D3i * IAi.H)
+        let dInvU = D3i * u3
+        paParent = tbSV[T](tree.pA[i]) + IaParent * tbSV[T](tree.c[i]) + (U0 * dInvU.x + U1 * dInvU.y + U2 * dInvU.z)
+    else: discard
+    if link.parent >= 0:
+      let p = int(link.parent)
+      tbPutI(tree.IA[p], tbI[T](tree.IA[p]) + transformInertiaToParent(tbX[T](tree.xParent[i]), IaParent))
+      tbPutSV(tree.pA[p], tbSV[T](tree.pA[p]) + applyForceInv(tbX[T](tree.xParent[i]), paParent))
+
+  let aGravBase = spatialVec(zeroFVec3[T](), -gravity)
+  for i in 0 ..< n:
+    let link = unsafeAddr tree.links[i]
+    let jk = ord(link.jointKind)
+    if i == 0 and tree.floatingBase:
+      let a0Eff = solveChol6(tbChol[T](tree.cholBase), -tbSV[T](tree.pA[0]))
+      tbPutSV(tree.a[0], a0Eff)
+      outBaseAcc = spatialVec(a0Eff.ang, a0Eff.lin + tbM[T](tree.xWorld[0].E) * gravity)
+    else:
+      let aParent = if link.parent < 0: aGravBase else: tbSV[T](tree.a[link.parent])
+      let aPrime = applyMotion(tbX[T](tree.xParent[i]), aParent) + tbSV[T](tree.c[i])
+      case jk
+      of tbFixed: tbPutSV(tree.a[i], aPrime)
+      of tbRevolute, tbPrismatic:
+        let vOff = tree.vOffset[i]
+        let qdd = (tree.u1[i] - dot(tbSV[T](tree.U1[i]), aPrime)) / tree.D1[i]
+        outDdq[vOff] = qdd
+        tbPutSV(tree.a[i], aPrime + tbSV[T](jointSubspace1(link[])) * qdd)
+      of tbSpherical:
+        let vOff = tree.vOffset[i]
+        let uDotA = fVec3(dot(tbSV[T](tree.U3[i][0]), aPrime), dot(tbSV[T](tree.U3[i][1]), aPrime), dot(tbSV[T](tree.U3[i][2]), aPrime))
+        let qdd3 = tbM[T](tree.D3inv[i]) * (tbV[T](tree.u3[i]) - uDotA)
+        outDdq[vOff] = qdd3.x; outDdq[vOff + 1] = qdd3.y; outDdq[vOff + 2] = qdd3.z
+        tbPutSV(tree.a[i], aPrime + spatialVec(qdd3, zeroFVec3[T]()))
+      else: discard
+
+proc bridgeComputeRnea*[T: SomeFloat; Tree](
+  tree: var Tree;
+  gravity: FVec3[T];
+  baseAcc: SpatialVec[T];
+  ddq: openArray[T];
+  outBaseForce: var SpatialVec[T];
+  outTau: var seq[T];
+) =
+  mixin forwardKinematics, jointSubspace1
+  tree.forwardKinematics()
+  if outTau.len != tree.nV: outTau.setLen(tree.nV)
+  outBaseForce = zeroSpatialVec[T]()
+  let n = tree.links.len
+  if n == 0: return
+  let aGravBase = spatialVec(zeroFVec3[T](), -gravity)
+  for i in 0 ..< n:
+    let link = unsafeAddr tree.links[i]
+    let jk = ord(link.jointKind)
+    if i == 0 and tree.floatingBase:
+      tbPutSV(tree.a[0], spatialVec(baseAcc.ang, baseAcc.lin - tbM[T](tree.xWorld[0].E) * gravity))
+    else:
+      let vOff = tree.vOffset[i]
+      let aParent = if link.parent < 0: aGravBase else: tbSV[T](tree.a[link.parent])
+      let aPrime = applyMotion(tbX[T](tree.xParent[i]), aParent) + tbSV[T](tree.c[i])
+      case jk
+      of tbFixed: tbPutSV(tree.a[i], aPrime)
+      of tbRevolute, tbPrismatic: tbPutSV(tree.a[i], aPrime + tbSV[T](jointSubspace1(link[])) * ddq[vOff])
+      of tbSpherical:
+        tbPutSV(tree.a[i], aPrime + spatialVec(fVec3(ddq[vOff], ddq[vOff + 1], ddq[vOff + 2]), zeroFVec3[T]()))
+      else: discard
+    let Ii = tbI[T](tree.linkInertia[i])
+    tbPutSV(tree.rneaF[i], Ii * tbSV[T](tree.a[i]) + crossForce(tbSV[T](tree.v[i]), Ii * tbSV[T](tree.v[i])) - tbSV[T](tree.fExt[i]))
+
+  for i in countdown(n - 1, 0):
+    let link = unsafeAddr tree.links[i]
+    let jk = ord(link.jointKind)
+    if i == 0 and tree.floatingBase:
+      outBaseForce = tbSV[T](tree.rneaF[0])
+      break
+    case jk
+    of tbFixed: discard
+    of tbRevolute, tbPrismatic:
+      let qOff = tree.qOffset[i]; let vOff = tree.vOffset[i]
+      outTau[vOff] = dot(tbSV[T](jointSubspace1(link[])), tbSV[T](tree.rneaF[i])) +
+        link.armature * ddq[vOff] + link.damping * tree.dq[vOff] +
+        link.stiffness * (tree.q[qOff] - link.targetPos)
+    of tbSpherical:
+      let vOff = tree.vOffset[i]
+      let fAng = tbSV[T](tree.rneaF[i]).ang
+      outTau[vOff] = fAng.x + link.armature * ddq[vOff] + link.damping * tree.dq[vOff]
+      outTau[vOff + 1] = fAng.y + link.armature * ddq[vOff + 1] + link.damping * tree.dq[vOff + 1]
+      outTau[vOff + 2] = fAng.z + link.armature * ddq[vOff + 2] + link.damping * tree.dq[vOff + 2]
+    else: discard
+    if link.parent >= 0:
+      let p = int(link.parent)
+      tbPutSV(tree.rneaF[p], tbSV[T](tree.rneaF[p]) + applyForceInv(tbX[T](tree.xParent[i]), tbSV[T](tree.rneaF[i])))
+
+proc bridgeNextStamp[Tree](tree: var Tree): uint32 {.inline.} =
+  inc tree.curStamp
+  if tree.curStamp == 0'u32:
+    for i in 0 ..< tree.impStamp.len: tree.impStamp[i] = 0'u32
+    tree.curStamp = 1'u32
+  tree.curStamp
+
+proc bridgePropagateUpSingle*[T: SomeFloat; Tree](
+  tree: var Tree;
+  linkIdx: int;
+  fLink: SpatialVec[T];
+  jointImp1: T = T(0);
+  jointImp3: FVec3[T] = zeroFVec3[T]();
+): int =
+  mixin jointSubspace1
+  let stamp = bridgeNextStamp(tree)
+  var chainLen = 0
+  var cur = linkIdx
+  var first = true
+  while cur >= 0:
+    tree.impPath[chainLen] = int32(cur)
+    inc chainLen
+    tree.impStamp[cur] = stamp
+    let link = unsafeAddr tree.links[cur]
+    let jk = ord(link.jointKind)
+    var Y = if first: -fLink else: tbSV[T](tree.fImp[cur])
+    if first: tbPutSV(tree.fImp[cur], Y)
+    let p = int(link.parent)
+    if cur == 0 and tree.floatingBase: break
+    var Yp = Y
+    case jk
+    of tbFixed: discard
+    of tbRevolute, tbPrismatic:
+      let S = tbSV[T](jointSubspace1(link[]))
+      let mu = (if first: jointImp1 else: T(0)) - dot(S, Y)
+      tree.impMu1[cur] = mu
+      Yp = Y + tbSV[T](tree.U1[cur]) * (mu / tree.D1[cur])
+    of tbSpherical:
+      let mu3 = (if first: jointImp3 else: zeroFVec3[T]()) - Y.ang
+      tbPutV(tree.impMu3[cur], mu3)
+      let dInvMu = tbM[T](tree.D3inv[cur]) * mu3
+      Yp = Y + tbSV[T](tree.U3[cur][0]) * dInvMu.x + tbSV[T](tree.U3[cur][1]) * dInvMu.y + tbSV[T](tree.U3[cur][2]) * dInvMu.z
+    else: discard
+    if p >= 0:
+      tbPutSV(tree.fImp[p], applyForceInv(tbX[T](tree.xParent[cur]), Yp))
+    first = false
+    cur = p
+  chainLen
+
+proc bridgeQuerySpatialImpulseResponse*[T: SomeFloat; Tree](tree: var Tree; linkIdx: int; fLink: SpatialVec[T]): SpatialVec[T] =
+  mixin jointSubspace1
+  let chainLen = bridgePropagateUpSingle(tree, linkIdx, fLink)
+  var dvParent = zeroSpatialVec[T]()
+  for k in countdown(chainLen - 1, 0):
+    let i = int(tree.impPath[k])
+    let link = unsafeAddr tree.links[i]
+    let jk = ord(link.jointKind)
+    if i == 0 and tree.floatingBase:
+      dvParent = solveChol6(tbChol[T](tree.cholBase), -tbSV[T](tree.fImp[0]))
+    else:
+      let dvPrime = if link.parent < 0: zeroSpatialVec[T]() else: applyMotion(tbX[T](tree.xParent[i]), dvParent)
+      case jk
+      of tbFixed: dvParent = dvPrime
+      of tbRevolute, tbPrismatic:
+        let dqD = (tree.impMu1[i] - dot(tbSV[T](tree.U1[i]), dvPrime)) / tree.D1[i]
+        dvParent = dvPrime + tbSV[T](jointSubspace1(link[])) * dqD
+      of tbSpherical:
+        let uDot = fVec3(dot(tbSV[T](tree.U3[i][0]), dvPrime), dot(tbSV[T](tree.U3[i][1]), dvPrime), dot(tbSV[T](tree.U3[i][2]), dvPrime))
+        let dq3 = tbM[T](tree.D3inv[i]) * (tbV[T](tree.impMu3[i]) - uDot)
+        dvParent = dvPrime + spatialVec(dq3, zeroFVec3[T]())
+      else: discard
+  dvParent

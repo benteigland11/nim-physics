@@ -75,5 +75,56 @@ proc runSuite[T: SomeFloat](label: string) =
       merged.sort()
       check merged == fullPairs
 
+
+    test "v1.2.0: node accessors, queryAabbInto/Leaves, queryLeafRangeInto, queryPairsUnsortedInto, queryPairsWithSort":
+      type CustomPair = object
+        a*, b*: int32
+      type CustomAabb = object
+        min*, max*: Vec3[T]
+      var tree = initDynamicBvh3D[T](fatMargin = T(0.1))
+      for i in 0 ..< 40:
+        let x = T((i * 7) mod 11) * T(0.6)
+        let y = T((i * 13) mod 9) * T(0.6)
+        let z = T((i * 17) mod 7) * T(0.6)
+        discard tree.insert(int32(i), aabb3(vec3(x, y, z), vec3(x + T(1.1), y + T(1.1), z + T(1.1))))
+      let rn = tree.rootNode()
+      check rn != NullNode
+      check not tree.nodeIsLeaf(rn)
+      check tree.nodeLeft(rn) != NullNode
+      check tree.nodeRight(rn) != NullNode
+      let q = CustomAabb(min: vec3(T(0), T(0), T(0)), max: vec3(T(2.5), T(2.5), T(2.5)))
+      var idsA, idsB: seq[int32] = @[]
+      var stack: seq[int32] = @[]
+      tree.queryAabbInto(q, idsA, stack)
+      for id in tree.queryAabbLeaves(q):
+        idsB.add(id)
+      idsA.sort(); idsB.sort()
+      check idsA == idsB
+      var refPairs: seq[OverlapPair] = @[]
+      tree.queryPairs(refPairs)
+      var customPairs: seq[CustomPair] = @[]
+      proc sortCustom(xs: var seq[CustomPair]) =
+        xs.sort(proc(x, y: CustomPair): int =
+          result = cmp(x.a, y.a)
+          if result == 0: result = cmp(x.b, y.b))
+      tree.queryPairsWithSort(customPairs, stack, sortCustom)
+      check customPairs.len == refPairs.len
+      for i in 0 ..< refPairs.len:
+        check customPairs[i].a == refPairs[i].a and customPairs[i].b == refPairs[i].b
+      var rangePairs: seq[CustomPair] = @[]
+      var chunk: seq[CustomPair] = @[]
+      let poolLen = tree.nodePoolLen()
+      for c in 0'i32 ..< 4'i32:
+        let lo = (c * poolLen) div 4'i32
+        let hi = ((c + 1'i32) * poolLen) div 4'i32
+        tree.queryLeafRangeInto(lo, hi, chunk, stack)
+        for p in chunk: rangePairs.add(p)
+      sortCustom(rangePairs)
+      check rangePairs == customPairs
+      var unsPairs: seq[CustomPair] = @[]
+      tree.queryPairsUnsortedInto(unsPairs, stack)
+      sortCustom(unsPairs)
+      check unsPairs == customPairs
+
 runSuite[float32]("float32")
 runSuite[float64]("float64")

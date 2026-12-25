@@ -95,5 +95,41 @@ proc runSuite[T: SomeFloat](label: string) =
       for j in 0 ..< tRef.q.len: check tRef.q[j] == tZero.q[j]
       for j in 0 ..< tRef.dq.len: check tRef.dq[j] == tZero.dq[j]
 
+
+    test "v1.2.0: layout-verified bridgeComputeAba/Rnea/PropagateUpSingle/QuerySpatialImpulseResponse parity":
+      var tRef = initAbaTree[T](floatingBase = true)
+      var tBr = initAbaTree[T](floatingBase = true)
+      let iBox = boxI(T(2.0), T(0.15), T(0.12), T(0.1))
+      for t in [addr tRef, addr tBr]:
+        let r0 = t[].addLink(defaultAbaLinkDef[T](-1'i32, ajFixed, T(2.0), iBox))
+        let r1 = t[].addLink(defaultAbaLinkDef[T](r0, ajRevolute, T(1.2), iBox,
+          xTree = SpatialTransform[T](E: identityFMat3[T](), r: fVec3(T(0.35), T(0), T(0))),
+          com = fVec3(T(0.15), T(0), T(0))))
+        discard t[].addLink(defaultAbaLinkDef[T](r1, ajSpherical, T(0.9), iBox,
+          xTree = SpatialTransform[T](E: identityFMat3[T](), r: fVec3(T(0.3), T(0), T(0)))))
+        t[].finalizeTree()
+        t[].baseVel = spatialVec(fVec3(T(0.1), T(-0.2), T(0.3)), fVec3(T(0.4), T(-0.1), T(0.2)))
+        t[].dq[0] = T(0.5); t[].dq[1] = T(-0.3); t[].dq[2] = T(0.2); t[].dq[3] = T(0.1)
+        t[].tau[0] = T(0.7); t[].tau[1] = T(-0.2); t[].tau[2] = T(0.4); t[].tau[3] = T(-0.1)
+      let g = fVec3(T(0), T(-9.81), T(0))
+      var bAccRef, bAccBr = zeroSpatialVec[T]()
+      var ddqRef = newSeq[T](tRef.nV)
+      var ddqBr = newSeq[T](tBr.nV)
+      computeAba(tRef, g, bAccRef, ddqRef)
+      bridgeComputeAba(tBr, g, bAccBr, ddqBr)
+      check bAccRef == bAccBr
+      check ddqRef == ddqBr
+      var bWRef, bWBr = zeroSpatialVec[T]()
+      var tauRef = newSeq[T](tRef.nV)
+      var tauBr = newSeq[T](tBr.nV)
+      computeRnea(tRef, g, bAccRef, ddqRef, bWRef, tauRef)
+      bridgeComputeRnea(tBr, g, bAccBr, ddqBr, bWBr, tauBr)
+      check bWRef == bWBr
+      check tauRef == tauBr
+      let imp = spatialVec(fVec3(T(0.1), T(-0.2), T(0.3)), fVec3(T(0.5), T(0.4), T(-0.3)))
+      let dvRef = querySpatialImpulseResponse(tRef, 2, imp)
+      let dvBr = bridgeQuerySpatialImpulseResponse(tBr, 2, imp)
+      check dvRef == dvBr
+
 runSuite[float32]("float32")
 runSuite[float64]("float64")
