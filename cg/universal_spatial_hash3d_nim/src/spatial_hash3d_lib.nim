@@ -59,9 +59,9 @@ func initSpatialHash3D*[T: SomeFloat](
     curStamp: 0'i32,
   )
 
-func rebuild*[T: SomeFloat](
+func rebuild*[T: SomeFloat; V](
   grid: var SpatialHash3D[T];
-  points: openArray[Point3[T]];
+  points: openArray[V];
   cellSize: T = T(0);
 ) =
   if cellSize > T(0):
@@ -89,9 +89,9 @@ func rebuild*[T: SomeFloat](
   let invC = grid.invCellSize
   let tSize = grid.tableSize
   for i in 0 ..< n:
-    let ix = int(floor(points[i].x * invC))
-    let iy = int(floor(points[i].y * invC))
-    let iz = int(floor(points[i].z * invC))
+    let ix = int(floor(T(points[i].x) * invC))
+    let iy = int(floor(T(points[i].y) * invC))
+    let iz = int(floor(T(points[i].z) * invC))
     let h = hashCell(ix, iy, iz, tSize)
     grid.cellIdx[i] = int32(h)
     inc grid.cellStarts[h]
@@ -113,9 +113,9 @@ func rebuild*[T: SomeFloat](
     grid.cellStarts[i] = grid.cellStarts[i - 1]
   grid.cellStarts[0] = 0'i32
 
-func queryPairs*[T: SomeFloat](
+func queryPairs*[T: SomeFloat; V](
   grid: var SpatialHash3D[T];
-  points: openArray[Point3[T]];
+  points: openArray[V];
   queryRadius: T;
   outPairs: var seq[SpatialHashPair];
 ) =
@@ -140,9 +140,12 @@ func queryPairs*[T: SomeFloat](
     let stamp = grid.curStamp
 
     let pi = points[i]
-    let ix0 = int(floor(pi.x * invC))
-    let iy0 = int(floor(pi.y * invC))
-    let iz0 = int(floor(pi.z * invC))
+    let pix = T(pi.x)
+    let piy = T(pi.y)
+    let piz = T(pi.z)
+    let ix0 = int(floor(pix * invC))
+    let iy0 = int(floor(piy * invC))
+    let iz0 = int(floor(piz * invC))
 
     for dz in -span .. span:
       for dy in -span .. span:
@@ -157,7 +160,11 @@ func queryPairs*[T: SomeFloat](
             if grid.seenStamp[j] == stamp:
               continue
             grid.seenStamp[j] = stamp
-            if distSq(pi, points[j]) <= rSq:
+            let pj = points[j]
+            let dx = T(pj.x) - pix
+            let dy = T(pj.y) - piy
+            let dz = T(pj.z) - piz
+            if dx * dx + dy * dy + dz * dz <= rSq:
               outPairs.add SpatialHashPair(a: int32(i), b: int32(j))
 
   outPairs.sort()

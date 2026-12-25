@@ -6,9 +6,13 @@
 ## - `stepYoshida4`: 4th-order symplectic, time-reversible (smooth conservative
 ##   fields only; NEVER use inside contact pipelines due to negative substep `d2 < 0`)
 ## - `stepRK4`: 4th-order classical Runge-Kutta (non-symplectic accuracy reference)
+##
+## Thin zero-duplication wrapper over Cartograph widget
+## `cg/universal_symplectic_integrators_nim` v1.1.0 (Build Slice 47 Wave 2), delegating
+## through the zero-allocation `step*Ctx` nimcall overloads.
 
-import std/math
 import ./math/vec3
+from cg/universal_symplectic_integrators_nim/src/symplectic_integrators_lib as cgSymp import nil
 
 type
   ParticleState*[T: SomeFloat] = object
@@ -18,64 +22,52 @@ type
 
 # Compile-time exact float64 Yoshida 4th-order coefficients (Yoshida 1990, eq. 4.6).
 const
-  YoshidaCbrt2* = pow(2.0, 1.0 / 3.0)
-  YoshidaW1* = 1.0 / (2.0 - YoshidaCbrt2)
-  YoshidaW0* = -YoshidaCbrt2 * YoshidaW1
-  YoshidaC1* = YoshidaW1 * 0.5
-  YoshidaC2* = (YoshidaW0 + YoshidaW1) * 0.5
-  YoshidaD1* = YoshidaW1
-  YoshidaD2* = YoshidaW0
+  YoshidaCbrt2* = cgSymp.YoshidaCbrt2
+  YoshidaW1* = cgSymp.YoshidaW1
+  YoshidaW0* = cgSymp.YoshidaW0
+  YoshidaC1* = cgSymp.YoshidaC1
+  YoshidaC2* = cgSymp.YoshidaC2
+  YoshidaD1* = cgSymp.YoshidaD1
+  YoshidaD2* = cgSymp.YoshidaD2
+
+proc accelTrampoline[T: SomeFloat](fn: AccelFn[T]; p: cgSymp.Vec3[T]): cgSymp.Vec3[T] {.nimcall.} =
+  let r = fn(vec3(p.x, p.y, p.z))
+  cgSymp.Vec3[T](x: r.x, y: r.y, z: r.z)
+
+func toCgState[T: SomeFloat](s: ParticleState[T]): cgSymp.State3D[T] {.inline.} =
+  cgSymp.State3D[T](
+    pos: cgSymp.Vec3[T](x: s.x.x, y: s.x.y, z: s.x.z),
+    vel: cgSymp.Vec3[T](x: s.v.x, y: s.v.y, z: s.v.z),
+  )
+
+func fromCgState[T: SomeFloat](s: cgSymp.State3D[T]; dst: var ParticleState[T]) {.inline.} =
+  dst.x = vec3(s.pos.x, s.pos.y, s.pos.z)
+  dst.v = vec3(s.vel.x, s.vel.y, s.vel.z)
 
 proc stepSymplecticEuler*[T: SomeFloat](s: var ParticleState[T]; a: AccelFn[T]; h: T) =
   ## 1st-order semi-implicit (symplectic) Euler:
   ## `v_{n+1} = v_n + h * a(x_n)`, `x_{n+1} = x_n + h * v_{n+1}`.
-  let acc = a(s.x)
-  s.v = s.v + acc * h
-  s.x = s.x + s.v * h
+  var cs = toCgState(s)
+  cgSymp.stepSymplecticEulerCtx(cs, a, accelTrampoline[T], h)
+  fromCgState(cs, s)
 
 proc stepVerlet*[T: SomeFloat](s: var ParticleState[T]; a: AccelFn[T]; h: T) =
   ## 2nd-order Störmer-Verlet / leapfrog in kick-drift-kick form.
   ## Symplectic and time-reversible for constant step size `h`.
-  let halfH = h * T(0.5)
-  let a0 = a(s.x)
-  let vHalf = s.v + a0 * halfH
-  s.x = s.x + vHalf * h
-  let a1 = a(s.x)
-  s.v = vHalf + a1 * halfH
+  var cs = toCgState(s)
+  cgSymp.stepVerletCtx(cs, a, accelTrampoline[T], h)
+  fromCgState(cs, s)
 
 proc stepYoshida4*[T: SomeFloat](s: var ParticleState[T]; a: AccelFn[T]; h: T) =
   ## 4th-order symplectic, time-reversible Yoshida composition (Yoshida 1990).
   ## WARNING: Uses a negative substep (`d2 = w0 < 0`). Only valid for smooth
   ## conservative force fields; never use inside contact/damping pipelines.
-  let c1 = T(YoshidaC1) * h
-  let c2 = T(YoshidaC2) * h
-  let d1 = T(YoshidaD1) * h
-  let d2 = T(YoshidaD2) * h
-
-  s.x = s.x + s.v * c1
-  s.v = s.v + a(s.x) * d1
-  s.x = s.x + s.v * c2
-  s.v = s.v + a(s.x) * d2
-  s.x = s.x + s.v * c2
-  s.v = s.v + a(s.x) * d1
-  s.x = s.x + s.v * c1
+  var cs = toCgState(s)
+  cgSymp.stepYoshida4Ctx(cs, a, accelTrampoline[T], h)
+  fromCgState(cs, s)
 
 proc stepRK4*[T: SomeFloat](s: var ParticleState[T]; a: AccelFn[T]; h: T) =
   ## Classical 4th-order Runge-Kutta (non-symplectic accuracy reference).
-  let halfH = h * T(0.5)
-  let sixthH = h / T(6)
-
-  let k1x = s.v
-  let k1v = a(s.x)
-
-  let k2x = s.v + k1v * halfH
-  let k2v = a(s.x + k1x * halfH)
-
-  let k3x = s.v + k2v * halfH
-  let k3v = a(s.x + k2x * halfH)
-
-  let k4x = s.v + k3v * h
-  let k4v = a(s.x + k3x * h)
-
-  s.x = s.x + (k1x + k2x * T(2) + k3x * T(2) + k4x) * sixthH
-  s.v = s.v + (k1v + k2v * T(2) + k3v * T(2) + k4v) * sixthH
+  var cs = toCgState(s)
+  cgSymp.stepRK4Ctx(cs, a, accelTrampoline[T], h)
+  fromCgState(cs, s)

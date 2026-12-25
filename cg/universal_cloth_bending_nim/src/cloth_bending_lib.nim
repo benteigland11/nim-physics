@@ -51,7 +51,7 @@ func cross*[T: SomeFloat](a, b: Vec3[T]): Vec3[T] {.inline.} =
 
 func signedDihedralAngleAndGrad*[T: SomeFloat](
   p0, p1, p2, p3: Vec3[T]
-): tuple[valid: bool, theta: T, g0, g1, g2, g3: Vec3[T]] =
+): tuple[valid: bool, theta: T, g0, g1, g2, g3: Vec3[T]] {.inline.} =
   let e = p1 - p0
   let eLenSq = lengthSq(e)
   if eLenSq <= T(1e-24):
@@ -126,13 +126,22 @@ func initBendHinge*[T: SomeFloat](
     isoValid: iso.valid,
   )
 
-func solveDihedralBend*[T: SomeFloat](
-  pos: var openArray[Vec3[T]];
+func solveDihedralBend*[T: SomeFloat; V](
+  pos: var openArray[V];
   invMass: openArray[T];
   h: BendHinge[T];
   dtSub: T;
-) =
-  let dg = signedDihedralAngleAndGrad(pos[h.p0], pos[h.p1], pos[h.p2], pos[h.p3])
+) {.inline.} =
+  let p0 = pos[h.p0]
+  let p1 = pos[h.p1]
+  let p2 = pos[h.p2]
+  let p3 = pos[h.p3]
+  let dg = signedDihedralAngleAndGrad(
+    vec3(T(p0.x), T(p0.y), T(p0.z)),
+    vec3(T(p1.x), T(p1.y), T(p1.z)),
+    vec3(T(p2.x), T(p2.y), T(p2.z)),
+    vec3(T(p3.x), T(p3.y), T(p3.z)),
+  )
   if not dg.valid:
     return
   let c = dg.theta - h.restAngle
@@ -145,23 +154,31 @@ func solveDihedralBend*[T: SomeFloat](
   if denom <= T(0) or classify(denom) in {fcNan, fcInf, fcNegInf}:
     return
   let dl = -c / denom
-  pos[h.p0] = pos[h.p0] + dg.g0 * (w0 * dl)
-  pos[h.p1] = pos[h.p1] + dg.g1 * (w1 * dl)
-  pos[h.p2] = pos[h.p2] + dg.g2 * (w2 * dl)
-  pos[h.p3] = pos[h.p3] + dg.g3 * (w3 * dl)
+  let dp0 = dg.g0 * (w0 * dl)
+  let dp1 = dg.g1 * (w1 * dl)
+  let dp2 = dg.g2 * (w2 * dl)
+  let dp3 = dg.g3 * (w3 * dl)
+  pos[h.p0].x += dp0.x; pos[h.p0].y += dp0.y; pos[h.p0].z += dp0.z
+  pos[h.p1].x += dp1.x; pos[h.p1].y += dp1.y; pos[h.p1].z += dp1.z
+  pos[h.p2].x += dp2.x; pos[h.p2].y += dp2.y; pos[h.p2].z += dp2.z
+  pos[h.p3].x += dp3.x; pos[h.p3].y += dp3.y; pos[h.p3].z += dp3.z
 
-func solveIsometricBend*[T: SomeFloat](
-  pos: var openArray[Vec3[T]];
+func solveIsometricBend*[T: SomeFloat; V](
+  pos: var openArray[V];
   invMass: openArray[T];
   h: BendHinge[T];
   dtSub: T;
-) =
+) {.inline.} =
   if not h.isoValid:
     return
   let idx = [h.p0, h.p1, h.p2, h.p3]
   var kv = zeroVec3[T]()
   for j in 0 .. 3:
-    kv = kv + pos[idx[j]] * h.isoK[j]
+    let pj = pos[idx[j]]
+    let kj = h.isoK[j]
+    kv.x += T(pj.x) * kj
+    kv.y += T(pj.y) * kj
+    kv.z += T(pj.z) * kj
   let nrm = length(kv)
   if nrm <= T(1e-20):
     return
@@ -177,4 +194,7 @@ func solveIsometricBend*[T: SomeFloat](
   let dl = -c / denom
   for j in 0 .. 3:
     let vi = idx[j]
-    pos[vi] = pos[vi] + u * (invMass[vi] * h.isoScale * h.isoK[j] * dl)
+    let scale = invMass[vi] * h.isoScale * h.isoK[j] * dl
+    pos[vi].x += u.x * scale
+    pos[vi].y += u.y * scale
+    pos[vi].z += u.z * scale

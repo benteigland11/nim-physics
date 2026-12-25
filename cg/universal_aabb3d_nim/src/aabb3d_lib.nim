@@ -20,21 +20,27 @@ func vec3*[T: SomeFloat](x, y, z: T): Vec3[T] {.inline.} =
 func aabb*[T: SomeFloat](mn, mx: Vec3[T]): Aabb[T] {.inline.} =
   Aabb[T](min: mn, max: mx)
 
-func aabbFromPoints*[T: SomeFloat](pts: openArray[Vec3[T]]): Aabb[T] {.inline.} =
+func aabbFromPoints*[V](pts: openArray[V]): Aabb[typeof(default(V).x)] {.inline.} =
+  type T = typeof(default(V).x)
   if pts.len == 0:
     let z = Vec3[T](x: T(0), y: T(0), z: T(0))
     return Aabb[T](min: z, max: z)
-  var mn = pts[0]
-  var mx = pts[0]
+  let p0 = pts[0]
+  var mn = Vec3[T](x: T(p0.x), y: T(p0.y), z: T(p0.z))
+  var mx = mn
   for i in 1 ..< pts.len:
     let p = pts[i]
-    if p.x < mn.x: mn.x = p.x
-    if p.y < mn.y: mn.y = p.y
-    if p.z < mn.z: mn.z = p.z
-    if p.x > mx.x: mx.x = p.x
-    if p.y > mx.y: mx.y = p.y
-    if p.z > mx.z: mx.z = p.z
+    let px = T(p.x)
+    let py = T(p.y)
+    let pz = T(p.z)
+    if px < mn.x: mn.x = px
+    if py < mn.y: mn.y = py
+    if pz < mn.z: mn.z = pz
+    if px > mx.x: mx.x = px
+    if py > mx.y: mx.y = py
+    if pz > mx.z: mx.z = pz
   Aabb[T](min: mn, max: mx)
+
 
 func merge*[T: SomeFloat](a, b: Aabb[T]): Aabb[T] {.inline.} =
   Aabb[T](

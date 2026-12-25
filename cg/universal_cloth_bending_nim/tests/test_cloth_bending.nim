@@ -59,3 +59,60 @@ suite "Cloth Bending float32":
 
 suite "Cloth Bending float64":
   runBendSuite[float64]()
+
+type
+  ExtBendVec3[T: SomeFloat] = object
+    x, y, z: T
+
+suite "ClothBending v1.1.0 generic pos: var openArray[V]":
+  test "solveDihedralBend and solveIsometricBend with external Vec3 are bit-exact":
+    proc runExt[T: SomeFloat]() =
+      let restVerts = @[
+        vec3(T(0), T(0), T(0)),
+        vec3(T(1), T(0), T(0)),
+        vec3(T(0.5), T(1), T(0)),
+        vec3(T(0.5), T(-1), T(0)),
+      ]
+      let h = initBendHinge(restVerts, 0'i32, 1'i32, 2'i32, 3'i32, T(1e-3))
+      let invMass = @[T(1), T(1), T(1), T(1)]
+
+      var dRef = @[
+        vec3(T(0), T(0), T(0)),
+        vec3(T(1), T(0), T(0)),
+        vec3(T(0.5), T(0.8), T(0.6)),
+        vec3(T(0.5), T(-0.9), T(0.4)),
+      ]
+      var dExt = @[
+        ExtBendVec3[T](x: T(0), y: T(0), z: T(0)),
+        ExtBendVec3[T](x: T(1), y: T(0), z: T(0)),
+        ExtBendVec3[T](x: T(0.5), y: T(0.8), z: T(0.6)),
+        ExtBendVec3[T](x: T(0.5), y: T(-0.9), z: T(0.4)),
+      ]
+      solveDihedralBend(dRef, invMass, h, T(0.01))
+      solveDihedralBend(dExt, invMass, h, T(0.01))
+      for i in 0 ..< 4:
+        check dExt[i].x == dRef[i].x
+        check dExt[i].y == dRef[i].y
+        check dExt[i].z == dRef[i].z
+
+      var iRef = @[
+        vec3(T(0), T(0), T(0)),
+        vec3(T(1), T(0), T(0)),
+        vec3(T(0.5), T(0.8), T(0.6)),
+        vec3(T(0.5), T(-0.9), T(0.4)),
+      ]
+      var iExt = @[
+        ExtBendVec3[T](x: T(0), y: T(0), z: T(0)),
+        ExtBendVec3[T](x: T(1), y: T(0), z: T(0)),
+        ExtBendVec3[T](x: T(0.5), y: T(0.8), z: T(0.6)),
+        ExtBendVec3[T](x: T(0.5), y: T(-0.9), z: T(0.4)),
+      ]
+      solveIsometricBend(iRef, invMass, h, T(0.01))
+      solveIsometricBend(iExt, invMass, h, T(0.01))
+      for i in 0 ..< 4:
+        check iExt[i].x == iRef[i].x
+        check iExt[i].y == iRef[i].y
+        check iExt[i].z == iRef[i].z
+
+    runExt[float64]()
+    runExt[float32]()

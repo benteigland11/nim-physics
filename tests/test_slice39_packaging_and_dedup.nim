@@ -272,7 +272,7 @@ suite "Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps":
     check run32A.topY > 2.0'f32 and run32A.topY < 3.0'f32
 
 suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
-  test "all 42 cg/ widgets accounted for; 23 active src/ + 1 bench = 24 live-imported, 18 deferred":
+  test "all 42 cg/ widgets accounted for; 32 active src/ + 1 bench = 33 live-imported (78.6%), 9 deferred":
     let cgDir = RepoRoot / "cg"
     var allWidgets: seq[string] = @[]
     for kind, path in walkDir(cgDir):
@@ -300,7 +300,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         benchImported = true
 
     check benchImported
-    check activeSrc.len == 23
+    check activeSrc.len == 32
 
     const ExpectedActiveSrc = [
       "universal_acoustic_probe3d_nim",
@@ -325,7 +325,17 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
       "universal_thin_shell_ccd_nim",
       "universal_union_find_nim",
       "universal_vibro_panel3d_nim",
-      "universal_view_factor3d_nim"
+      "universal_view_factor3d_nim",
+      # Build Slice 47 Wave 2 shadow-widget deduplication
+      "universal_aabb3d_nim",
+      "universal_cloth_bending_nim",
+      "universal_gen_arena_nim",
+      "universal_inertia3d_nim",
+      "universal_quat3d_nim",
+      "universal_rigid_rotation_nim",
+      "universal_snh_xpbd_nim",
+      "universal_spatial_hash3d_nim",
+      "universal_symplectic_integrators_nim"
     ]
     for w in ExpectedActiveSrc:
       check w in activeSrc
@@ -334,5 +344,20 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
     for w in allWidgets:
       if w notin activeSrc and w != "universal_bench_stats_nim":
         deferred.add(w)
-    check deferred.len == 18
-    echo "Cartograph ledger: 42 total = ", activeSrc.len, " active src/ + 1 bench + ", deferred.len, " deferred shadow widgets"
+    check deferred.len == 9
+    const ExpectedDeferred = [
+      "universal_dynamic_bvh3d_nim",
+      "universal_featherstone_aba_nim",
+      "universal_fluid_coupling3d_nim",
+      "universal_gjk_epa3d_nim",
+      "universal_heightfield3d_nim",
+      "universal_pbf_fluid3d_nim",
+      "universal_rheology3d_nim",
+      "universal_rotational_ccd3d_nim",
+      "universal_static_bvh3d_nim"
+    ]
+    deferred.sort()
+    check deferred == @ExpectedDeferred
+    echo "Cartograph ledger: 42 total = ", activeSrc.len, " active src/ + 1 bench = ", activeSrc.len + 1,
+      " live-imported (", formatFloat((activeSrc.len + 1).float / 42.0 * 100.0, ffDecimal, 1), "%), ",
+      deferred.len, " deferred shadow widgets"

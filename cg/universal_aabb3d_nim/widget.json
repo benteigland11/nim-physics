@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-aabb3d-nim",
     "name": "Aabb3D",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "domain": "universal",
     "tags": [
       "aabb",
@@ -20,7 +20,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-17T23:27:16.950616+00:00",
+    "validated_at": "2026-12-25T04:17:54.712125+00:00",
     "runtime": "nim 2.4.4"
   }
 }

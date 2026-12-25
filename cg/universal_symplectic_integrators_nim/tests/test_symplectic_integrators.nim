@@ -38,3 +38,45 @@ suite "Symplectic Integrators tests":
 
     testRev[float64](500, 1e-11)
     testRev[float32](100, 1e-4'f32)
+
+proc harmonicCtx[T: SomeFloat](k: T; pos: Vec3[T]): Vec3[T] {.nimcall.} =
+  vec3(-k * pos.x, -k * pos.y, -k * pos.z)
+
+suite "Symplectic Integrators v1.1.0 Ctx nimcall overloads":
+  test "step*Ctx bit-exact parity with closure overloads (float64 & float32)":
+    proc runParity[T: SomeFloat]() =
+      let k = T(2.5)
+      let dt = T(0.05)
+      let closureAcc: AccelProc[T] = proc(pos: Vec3[T]): Vec3[T] =
+        vec3(-k * pos.x, -k * pos.y, -k * pos.z)
+
+      var s1 = State3D[T](pos: vec3(T(1.0), T(0.25), T(-0.5)), vel: vec3(T(0.0), T(1.0), T(0.3)))
+      var c1 = s1
+      for _ in 0 ..< 50:
+        stepSymplecticEuler(s1, closureAcc, dt)
+        stepSymplecticEulerCtx(c1, k, harmonicCtx[T], dt)
+      check s1 == c1
+
+      var s2 = State3D[T](pos: vec3(T(1.0), T(0.25), T(-0.5)), vel: vec3(T(0.0), T(1.0), T(0.3)))
+      var c2 = s2
+      for _ in 0 ..< 50:
+        stepVerlet(s2, closureAcc, dt)
+        stepVerletCtx(c2, k, harmonicCtx[T], dt)
+      check s2 == c2
+
+      var s3 = State3D[T](pos: vec3(T(1.0), T(0.25), T(-0.5)), vel: vec3(T(0.0), T(1.0), T(0.3)))
+      var c3 = s3
+      for _ in 0 ..< 50:
+        stepYoshida4(s3, closureAcc, dt)
+        stepYoshida4Ctx(c3, k, harmonicCtx[T], dt)
+      check s3 == c3
+
+      var s4 = State3D[T](pos: vec3(T(1.0), T(0.25), T(-0.5)), vel: vec3(T(0.0), T(1.0), T(0.3)))
+      var c4 = s4
+      for _ in 0 ..< 50:
+        stepRK4(s4, closureAcc, dt)
+        stepRK4Ctx(c4, k, harmonicCtx[T], dt)
+      check s4 == c4
+
+    runParity[float64]()
+    runParity[float32]()

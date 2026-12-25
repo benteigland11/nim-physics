@@ -9,6 +9,7 @@
 
 import std/[math, algorithm, tables]
 import ../math/[vec3, mat3]
+from cg/universal_cloth_bending_nim/src/cloth_bending_lib as cgBend import nil
 
 type
   TetMesh*[T: SomeFloat] = object
@@ -168,44 +169,19 @@ proc clothGrid*[T: SomeFloat](
         result.tris.add [a, b, d]
         result.tris.add [b, c, d]
 
-func cotAngle[T: SomeFloat](u, v: Vec3[T]): tuple[ok: bool, val: T] {.inline.} =
-  let sinLen = length(cross(u, v))
-  if sinLen <= T(1e-18):
-    return (false, T(0))
-  (true, dot(u, v) / sinLen)
-
 func computeIsometricQ*[T: SomeFloat](
   p0, p1, p2, p3: Vec3[T]
 ): tuple[valid: bool, k: array[4, T], scale: T] =
   ## Computes Bergou et al. (2006) rank-1 isometric bending stencil for flat-rest cloth.
   ## Shared edge is (p0, p1); opposite wing vertices are p2 and p3.
   ## Energy E = 1/2 * scale^2 * ||sum_j k[j] * x_j||^2, where scale = sqrt(3 / (2 * (A0 + A1))).
-  let
-    e0 = p1 - p0
-    e1 = p2 - p0
-    e2 = p3 - p0
-    e3 = p2 - p1
-    e4 = p3 - p1
-    area0 = T(0.5) * length(cross(e0, e1))
-    area1 = T(0.5) * length(cross(e0, e2))
-    areaSum = area0 + area1
-  if areaSum <= T(1e-18):
-    return (false, [T(0), T(0), T(0), T(0)], T(0))
-  let
-    (ok01, c01) = cotAngle(e0, e1)
-    (ok02, c02) = cotAngle(e0, e2)
-    (ok03, c03) = cotAngle(-e0, e3)
-    (ok04, c04) = cotAngle(-e0, e4)
-  if not (ok01 and ok02 and ok03 and ok04):
-    return (false, [T(0), T(0), T(0), T(0)], T(0))
-  let k = [
-    c03 + c04,
-    c01 + c02,
-    -(c01 + c03),
-    -(c02 + c04),
-  ]
-  let scale = sqrt(T(3) / (T(2) * areaSum))
-  (true, k, scale)
+  ## Delegates to Cartograph widget `cg/universal_cloth_bending_nim` v1.1.0 (Build Slice 47 Wave 2).
+  cgBend.computeIsometricQ(
+    cgBend.Vec3[T](x: p0.x, y: p0.y, z: p0.z),
+    cgBend.Vec3[T](x: p1.x, y: p1.y, z: p1.z),
+    cgBend.Vec3[T](x: p2.x, y: p2.y, z: p2.z),
+    cgBend.Vec3[T](x: p3.x, y: p3.y, z: p3.z),
+  )
 
 func edgeKey(a, b: int32): (int32, int32) {.inline.} =
   if a < b: (a, b) else: (b, a)

@@ -44,3 +44,32 @@ suite "SpatialHash3D float32":
 
 suite "SpatialHash3D float64":
   runSuite[float64]()
+
+type
+  ExtPt3[T: SomeFloat] = object
+    x, y, z: T
+
+suite "SpatialHash3D v1.1.0 generic external Vec3":
+  test "rebuild and queryPairs accept custom external point type (float64 & float32)":
+    let pts64 = [
+      ExtPt3[float64](x: 0.0, y: 0.0, z: 0.0),
+      ExtPt3[float64](x: 0.3, y: 0.0, z: 0.0),
+      ExtPt3[float64](x: 2.0, y: 0.0, z: 0.0),
+      ExtPt3[float64](x: 2.2, y: 0.1, z: 0.0),
+    ]
+    var grid64 = initSpatialHash3D[float64](0.5, pts64.len)
+    grid64.rebuild(pts64)
+    var pairs64: seq[SpatialHashPair] = @[]
+    grid64.queryPairs(pts64, 0.5, pairs64)
+    check pairs64 == @[SpatialHashPair(a: 0, b: 1), SpatialHashPair(a: 2, b: 3)]
+
+    let pts32 = [
+      ExtPt3[float32](x: -1.0'f32, y: 0.0'f32, z: 0.0'f32),
+      ExtPt3[float32](x: -0.8'f32, y: 0.1'f32, z: 0.0'f32),
+      ExtPt3[float32](x: 5.0'f32, y: 0.0'f32, z: 0.0'f32),
+    ]
+    var grid32 = initSpatialHash3D[float32](0.5'f32, pts32.len)
+    grid32.rebuild(pts32)
+    var pairs32: seq[SpatialHashPair] = @[]
+    grid32.queryPairs(pts32, 0.4'f32, pairs32)
+    check pairs32 == @[SpatialHashPair(a: 0, b: 1)]

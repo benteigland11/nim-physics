@@ -99,3 +99,43 @@ suite "SNH XPBD float64":
         vel[i] = (pos[i] - prev[i]) * (1.0 / h) * 0.85
     let sum1 = computeSnhStrainSummary(pos, tets)
     check abs((sum1.sumVolDJ1 + sum1.totalVol) - theta * theta * theta) < 1e-4
+
+type
+  ExtSnhVec3[T: SomeFloat] = object
+    x, y, z: T
+
+suite "SNH XPBD v1.3.0 generic pos: var openArray[V]":
+  test "solveSnhCoupled with external Vec3 is bit-exact with Vec3 (float64 & float32)":
+    proc runExt[T: SomeFloat]() =
+      let (mu, lam, gamma) = lameParams(T(1e4), T(0.35))
+      var restPos = @[
+        vec3(T(0), T(0), T(0)),
+        vec3(T(1), T(0), T(0)),
+        vec3(T(0), T(1), T(0)),
+        vec3(T(0), T(0), T(1)),
+      ]
+      let tet = initTetElement(restPos, [0'i32, 1'i32, 2'i32, 3'i32], mu, lam)
+      let invMass = @[T(1), T(1), T(1), T(1)]
+
+      var posRef = @[
+        vec3(T(0.0), T(0.0), T(0.0)),
+        vec3(T(1.2), T(0.05), T(0.0)),
+        vec3(T(0.0), T(0.9), T(0.1)),
+        vec3(T(-0.05), T(0.0), T(1.15)),
+      ]
+      var posExt = @[
+        ExtSnhVec3[T](x: T(0.0), y: T(0.0), z: T(0.0)),
+        ExtSnhVec3[T](x: T(1.2), y: T(0.05), z: T(0.0)),
+        ExtSnhVec3[T](x: T(0.0), y: T(0.9), z: T(0.1)),
+        ExtSnhVec3[T](x: T(-0.05), y: T(0.0), z: T(1.15)),
+      ]
+      for _ in 0 ..< 5:
+        solveSnhCoupled(posRef, invMass, tet, gamma, T(0.01))
+        solveSnhCoupled(posExt, invMass, tet, gamma, T(0.01))
+      for i in 0 ..< 4:
+        check posExt[i].x == posRef[i].x
+        check posExt[i].y == posRef[i].y
+        check posExt[i].z == posRef[i].z
+
+    runExt[float64]()
+    runExt[float32]()

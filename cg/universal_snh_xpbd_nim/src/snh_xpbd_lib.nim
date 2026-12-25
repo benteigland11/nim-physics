@@ -206,17 +206,24 @@ func computeSnhStrainSummary*[T: SomeFloat](
 func scaleMat3[T: SomeFloat](m: Mat3[T]; s: T): Mat3[T] {.inline.} =
   Mat3[T](c0: m.c0 * s, c1: m.c1 * s, c2: m.c2 * s)
 
-func solveSnhCoupled*[T: SomeFloat](
-  pos: var openArray[Vec3[T]];
+func solveSnhCoupled*[T: SomeFloat; V](
+  pos: var openArray[V];
   invMass: openArray[T];
   tet: TetElement[T];
   gamma, dtSub: T;
   invStiffScale: T = T(1);
   invThermalStretch: T = T(1);
-) =
+) {.inline.} =
   let h2 = dtSub * dtSub
-  let x0 = pos[tet.v[0]]
-  let ds = mat3FromColumns(pos[tet.v[1]] - x0, pos[tet.v[2]] - x0, pos[tet.v[3]] - x0)
+  let p0 = pos[tet.v[0]]
+  let p1 = pos[tet.v[1]]
+  let p2 = pos[tet.v[2]]
+  let p3 = pos[tet.v[3]]
+  let x0 = vec3(T(p0.x), T(p0.y), T(p0.z))
+  let x1 = vec3(T(p1.x), T(p1.y), T(p1.z))
+  let x2 = vec3(T(p2.x), T(p2.y), T(p2.z))
+  let x3 = vec3(T(p3.x), T(p3.y), T(p3.z))
+  let ds = mat3FromColumns(x1 - x0, x2 - x0, x3 - x0)
   let fRaw = ds * tet.dmInv
   let f = if invThermalStretch == T(1): fRaw else: scaleMat3(fRaw, invThermalStretch)
   let rs = sqrt(lengthSq(f.c0) + lengthSq(f.c1) + lengthSq(f.c2))
@@ -276,7 +283,11 @@ func solveSnhCoupled*[T: SomeFloat](
   if classify(dlD) in {fcNan, fcInf, fcNegInf} or classify(dlH) in {fcNan, fcInf, fcNegInf}:
     return
 
-  pos[tet.v[0]] = pos[tet.v[0]] + (gd0 * dlD + gh0 * dlH) * w0
-  pos[tet.v[1]] = pos[tet.v[1]] + (gd1 * dlD + gh1 * dlH) * w1
-  pos[tet.v[2]] = pos[tet.v[2]] + (gd2 * dlD + gh2 * dlH) * w2
-  pos[tet.v[3]] = pos[tet.v[3]] + (gd3 * dlD + gh3 * dlH) * w3
+  let dp0 = (gd0 * dlD + gh0 * dlH) * w0
+  let dp1 = (gd1 * dlD + gh1 * dlH) * w1
+  let dp2 = (gd2 * dlD + gh2 * dlH) * w2
+  let dp3 = (gd3 * dlD + gh3 * dlH) * w3
+  pos[tet.v[0]].x += dp0.x; pos[tet.v[0]].y += dp0.y; pos[tet.v[0]].z += dp0.z
+  pos[tet.v[1]].x += dp1.x; pos[tet.v[1]].y += dp1.y; pos[tet.v[1]].z += dp1.z
+  pos[tet.v[2]].x += dp2.x; pos[tet.v[2]].y += dp2.y; pos[tet.v[2]].z += dp2.z
+  pos[tet.v[3]].x += dp3.x; pos[tet.v[3]].y += dp3.y; pos[tet.v[3]].z += dp3.z

@@ -59,10 +59,26 @@ func `*`*[T: SomeFloat](a, b: Quat[T]): Quat[T] {.inline.} =
     w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
   )
 
+func isFiniteFloat[T: SomeFloat](x: T): bool {.inline.} =
+  classify(x) notin {fcNan, fcInf, fcNegInf}
+
+func isFinite*[T: SomeFloat](q: Quat[T]): bool {.inline.} =
+  isFiniteFloat(q.x) and isFiniteFloat(q.y) and isFiniteFloat(q.z) and isFiniteFloat(q.w)
+
 func normalize*[T: SomeFloat](q: Quat[T]): Quat[T] {.inline.} =
-  let n = sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
-  if n == T(0): identityQuat[T]()
-  else: Quat[T](x: q.x / n, y: q.y / n, z: q.z / n, w: q.w / n)
+  ## Scaled normalization avoiding overflow/underflow; returns identity if zero or non-finite.
+  if not isFinite(q):
+    return identityQuat[T]()
+  let maxAbs = max(max(abs(q.x), abs(q.y)), max(abs(q.z), abs(q.w)))
+  if maxAbs == T(0):
+    return identityQuat[T]()
+  let invMax = T(1) / maxAbs
+  let sx = q.x * invMax
+  let sy = q.y * invMax
+  let sz = q.z * invMax
+  let sw = q.w * invMax
+  let invLen = T(1) / sqrt(sx * sx + sy * sy + sz * sz + sw * sw)
+  Quat[T](x: sx * invLen, y: sy * invLen, z: sz * invLen, w: sw * invLen)
 
 func rotate*[T: SomeFloat](q: Quat[T]; v: Vec3[T]): Vec3[T] {.inline.} =
   let qv = Vec3[T](x: q.x, y: q.y, z: q.z)
@@ -86,7 +102,7 @@ func solve3x3[T: SomeFloat](c0, c1, c2, rhs: Vec3[T]): Vec3[T] {.inline.} =
   let r1 = cross(c2, c0)
   let r2 = cross(c0, c1)
   let det = dot(c0, r0)
-  if det == T(0):
+  if abs(det) <= T(1e-30) or classify(det) in {fcNan, fcInf, fcNegInf}:
     return Vec3[T](x: T(0), y: T(0), z: T(0))
   let invDet = T(1) / det
   Vec3[T](

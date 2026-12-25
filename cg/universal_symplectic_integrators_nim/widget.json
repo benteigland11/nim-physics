@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-symplectic-integrators-nim",
     "name": "Symplectic Integrators",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "domain": "universal",
     "tags": [
       "symplectic",
@@ -21,7 +21,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-18T00:22:39.676617+00:00",
+    "validated_at": "2026-12-25T04:17:57.181754+00:00",
     "runtime": "nim 2.4.4"
   }
 }

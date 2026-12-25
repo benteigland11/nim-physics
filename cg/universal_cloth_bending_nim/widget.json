@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-cloth-bending-nim",
     "name": "Cloth Bending",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "domain": "universal",
     "tags": [
       "cloth",
@@ -20,7 +20,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-18T03:44:53.204457+00:00",
+    "validated_at": "2026-12-25T04:18:03.025481+00:00",
     "runtime": "nim 2.4.4"
   }
 }

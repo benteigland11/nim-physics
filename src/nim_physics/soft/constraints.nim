@@ -13,6 +13,24 @@
 import std/math
 import ../math/[scalar, vec3, mat3]
 import ./mesh
+from cg/universal_snh_xpbd_nim/src/snh_xpbd_lib as cgSnh import nil
+from cg/universal_cloth_bending_nim/src/cloth_bending_lib as cgBend import nil
+
+func toCgV[T: SomeFloat](v: Vec3[T]): cgBend.Vec3[T] {.inline.} =
+  cgBend.Vec3[T](x: v.x, y: v.y, z: v.z)
+
+func fromCgV[T: SomeFloat](v: cgBend.Vec3[T]): Vec3[T] {.inline.} =
+  vec3(v.x, v.y, v.z)
+
+func toCgHinge[T: SomeFloat](h: HingeConstraint[T]): cgBend.BendHinge[T] {.inline.} =
+  cgBend.BendHinge[T](
+    p0: h.p0, p1: h.p1, p2: h.p2, p3: h.p3,
+    restAngle: h.restAngle,
+    compliance: h.compliance,
+    isoK: h.isoK,
+    isoScale: h.isoScale,
+    isoValid: h.isoValid,
+  )
 
 type
   TetRest*[T: SomeFloat] = object
@@ -26,12 +44,7 @@ func lameParams*[T: SomeFloat](youngsModulus, poissonRatio: T): tuple[mu, lambda
   ## Converts Young's modulus E > 0 and Poisson ratio nu into Lame parameters.
   ## Enforces the SNH global stability bound `lambda_eff >= mu` (equivalent to `nu >= 0.25`,
   ## Note 018 §2.2) so F = I is strictly lower energy than F = 0.
-  let nuClamped = clamp(poissonRatio, T(0.25), T(0.499))
-  let mu = youngsModulus / (T(2) * (T(1) + nuClamped))
-  let lamRaw = youngsModulus * nuClamped / ((T(1) + nuClamped) * (T(1) - T(2) * nuClamped))
-  let lamEff = max(lamRaw, mu)
-  let gamma = T(1) + mu / lamEff
-  (mu, lamEff, gamma)
+  cgSnh.lameParams(youngsModulus, poissonRatio)
 
 proc solveDistance*[T: SomeFloat](
   pos: var openArray[Vec3[T]];
@@ -102,76 +115,22 @@ proc solveStableNeoHookeanCoupled*[T: SomeFloat](
   ## Coupled 2x2 Block XPBD for Stable Neo-Hookean elasticity (Macklin & Mueller 2021 §3.2).
   ## Simultaneously solves deviatoric `C_D = ||F_e||_F` and hydrostatic `C_H = det(F_e) - gamma`,
   ## where `F_e = F * invThermalStretch` for active isotropic thermal expansion F_th(T) = theta(T)*I.
-  let h2 = dtSub * dtSub
-  let x0 = pos[tet.v[0]]
-  let ds = mat3FromColumns(pos[tet.v[1]] - x0, pos[tet.v[2]] - x0, pos[tet.v[3]] - x0)
-  let fRaw = ds * tet.dmInv
-  let f = if invThermalStretch == T(1): fRaw else: fRaw * invThermalStretch
-  let rs = sqrt(lengthSq(f.col(0)) + lengthSq(f.col(1)) + lengthSq(f.col(2)))
-  let qT = if invThermalStretch == T(1): transpose(tet.dmInv) else: transpose(tet.dmInv) * invThermalStretch
-
-  var gd0, gd1, gd2, gd3: Vec3[T]
-  var cD = T(0)
-  if rs > T(1e-12):
-    let invR = T(1) / rs
-    let mD = f * qT
-    gd1 = mD.col(0) * invR
-    gd2 = mD.col(1) * invR
-    gd3 = mD.col(2) * invR
-    gd0 = -(gd1 + gd2 + gd3)
-    cD = rs
-
-  let cH = determinant(f) - gamma
-  let cof = mat3FromColumns(
-    cross(f.col(1), f.col(2)),
-    cross(f.col(2), f.col(0)),
-    cross(f.col(0), f.col(1)),
+  # Trap #6 micro-detail: hoist dmInv columns before constructing the widget element.
+  let c0 = tet.dmInv.col(0)
+  let c1 = tet.dmInv.col(1)
+  let c2 = tet.dmInv.col(2)
+  let cgTet = cgSnh.TetElement[T](
+    v: tet.v,
+    dmInv: cgSnh.Mat3[T](
+      c0: cgSnh.Vec3[T](x: c0.x, y: c0.y, z: c0.z),
+      c1: cgSnh.Vec3[T](x: c1.x, y: c1.y, z: c1.z),
+      c2: cgSnh.Vec3[T](x: c2.x, y: c2.y, z: c2.z),
+    ),
+    restVol: tet.restVol,
+    alphaD: tet.alphaD,
+    alphaH: tet.alphaH,
   )
-  let mH = cof * qT
-  let gh1 = mH.col(0)
-  let gh2 = mH.col(1)
-  let gh3 = mH.col(2)
-  let gh0 = -(gh1 + gh2 + gh3)
-
-  let w0 = invMass[tet.v[0]]
-  let w1 = invMass[tet.v[1]]
-  let w2 = invMass[tet.v[2]]
-  let w3 = invMass[tet.v[3]]
-
-  let aD = if invStiffScale == T(1): tet.alphaD else: tet.alphaD * invStiffScale
-  let aH = if invStiffScale == T(1): tet.alphaH else: tet.alphaH * invStiffScale
-  let a11 = w0 * lengthSq(gd0) + w1 * lengthSq(gd1) + w2 * lengthSq(gd2) + w3 * lengthSq(gd3) + aD / h2
-  let a22 = w0 * lengthSq(gh0) + w1 * lengthSq(gh1) + w2 * lengthSq(gh2) + w3 * lengthSq(gh3) + aH / h2
-  let a12 = w0 * dot(gd0, gh0) + w1 * dot(gd1, gh1) + w2 * dot(gd2, gh2) + w3 * dot(gd3, gh3)
-
-  const ScaleThresh = when T is float32: T(1e15) else: T(1e140)
-  let maxDiag = max(a11, a22)
-  var dlD, dlH: T
-  if maxDiag > ScaleThresh:
-    let invS = T(1) / maxDiag
-    let a11n = a11 * invS
-    let a22n = a22 * invS
-    let a12n = a12 * invS
-    let detN = a11n * a22n - a12n * a12n
-    if detN <= T(1e-30) or not isFinite(detN):
-      return
-    let invDetN = invS / detN
-    dlD = (-a22n * cD + a12n * cH) * invDetN
-    dlH = (a12n * cD - a11n * cH) * invDetN
-  else:
-    let det = a11 * a22 - a12 * a12
-    if det <= T(1e-30) or not isFinite(det):
-      return
-    let invDet = T(1) / det
-    dlD = (-a22 * cD + a12 * cH) * invDet
-    dlH = (a12 * cD - a11 * cH) * invDet
-  if not (isFinite(dlD) and isFinite(dlH)):
-    return
-
-  pos[tet.v[0]] = pos[tet.v[0]] + (gd0 * dlD + gh0 * dlH) * w0
-  pos[tet.v[1]] = pos[tet.v[1]] + (gd1 * dlD + gh1 * dlH) * w1
-  pos[tet.v[2]] = pos[tet.v[2]] + (gd2 * dlD + gh2 * dlH) * w2
-  pos[tet.v[3]] = pos[tet.v[3]] + (gd3 * dlD + gh3 * dlH) * w3
+  cgSnh.solveSnhCoupled(pos, invMass, cgTet, gamma, dtSub, invStiffScale, invThermalStretch)
 
 func signedDihedralAngleAndGrad*[T: SomeFloat](
   p0, p1, p2, p3: Vec3[T]
@@ -180,35 +139,8 @@ func signedDihedralAngleAndGrad*[T: SomeFloat](
   ## (Bridson et al. 2003 / Tamstorf & Grinspun 2013).
   ## Shared edge `e = p1 - p0`; opposite wing vertices `p2` and `p3`.
   ## Zero `1/sqrt(1 - d^2)` singularity at `theta = 0` (flat) or `theta = +-pi`.
-  let e = p1 - p0
-  let eLenSq = lengthSq(e)
-  if eLenSq <= T(1e-24):
-    return (false, T(0), zeroVec3[T](), zeroVec3[T](), zeroVec3[T](), zeroVec3[T]())
-  let eLen = sqrt(eLenSq)
-  let eHat = e * (T(1) / eLen)
-
-  let a = p2 - p0
-  let b = p3 - p0
-  let n1 = cross(e, a)
-  let n2 = cross(b, e)
-  let n1Sq = lengthSq(n1)
-  let n2Sq = lengthSq(n2)
-  if n1Sq <= T(1e-24) or n2Sq <= T(1e-24):
-    return (false, T(0), zeroVec3[T](), zeroVec3[T](), zeroVec3[T](), zeroVec3[T]())
-
-  let n1Hat = n1 * (T(1) / sqrt(n1Sq))
-  let n2Hat = n2 * (T(1) / sqrt(n2Sq))
-  let sinT = dot(cross(n1Hat, n2Hat), eHat)
-  let cosT = dot(n1Hat, n2Hat)
-  let theta = arctan2(sinT, cosT)
-
-  let g2 = n1 * (-eLen / n1Sq)
-  let g3 = n2 * (-eLen / n2Sq)
-  let u2 = dot(a, e) / eLenSq
-  let u3 = dot(b, e) / eLenSq
-  let g1 = g2 * (-u2) + g3 * (-u3)
-  let g0 = g2 * (u2 - T(1)) + g3 * (u3 - T(1))
-  (true, theta, g0, g1, g2, g3)
+  let r = cgBend.signedDihedralAngleAndGrad(toCgV(p0), toCgV(p1), toCgV(p2), toCgV(p3))
+  (r.valid, r.theta, fromCgV(r.g0), fromCgV(r.g1), fromCgV(r.g2), fromCgV(r.g3))
 
 proc solveDihedralBend*[T: SomeFloat](
   pos: var openArray[Vec3[T]];
@@ -216,24 +148,7 @@ proc solveDihedralBend*[T: SomeFloat](
   h: HingeConstraint[T];
   dtSub: T;
 ) {.inline.} =
-  let dg = signedDihedralAngleAndGrad(pos[h.p0], pos[h.p1], pos[h.p2], pos[h.p3])
-  if not dg.valid:
-    return
-  let c = dg.theta - h.restAngle
-  let w0 = invMass[h.p0]
-  let w1 = invMass[h.p1]
-  let w2 = invMass[h.p2]
-  let w3 = invMass[h.p3]
-  let wSum = w0 * lengthSq(dg.g0) + w1 * lengthSq(dg.g1) + w2 * lengthSq(dg.g2) + w3 * lengthSq(dg.g3)
-  let alphaTilde = h.compliance / (dtSub * dtSub)
-  let denom = wSum + alphaTilde
-  if denom <= T(0) or not isFinite(denom):
-    return
-  let dl = -c / denom
-  pos[h.p0] = pos[h.p0] + dg.g0 * (w0 * dl)
-  pos[h.p1] = pos[h.p1] + dg.g1 * (w1 * dl)
-  pos[h.p2] = pos[h.p2] + dg.g2 * (w2 * dl)
-  pos[h.p3] = pos[h.p3] + dg.g3 * (w3 * dl)
+  cgBend.solveDihedralBend(pos, invMass, toCgHinge(h), dtSub)
 
 proc solveIsometricBend*[T: SomeFloat](
   pos: var openArray[Vec3[T]];
@@ -242,28 +157,7 @@ proc solveIsometricBend*[T: SomeFloat](
   dtSub: T;
 ) {.inline.} =
   ## Rank-1 Bergou et al. (2006) isometric bending constraint for flat-rest cloth.
-  if not h.isoValid:
-    return
-  let idx = [h.p0, h.p1, h.p2, h.p3]
-  var kv = zeroVec3[T]()
-  for j in 0 .. 3:
-    kv = kv + pos[idx[j]] * h.isoK[j]
-  let nrm = length(kv)
-  if nrm <= T(1e-20):
-    return
-  let u = kv * (T(1) / nrm)
-  let c = h.isoScale * nrm
-  let s2 = h.isoScale * h.isoScale
-  var wSum = T(0)
-  for j in 0 .. 3:
-    wSum += invMass[idx[j]] * s2 * h.isoK[j] * h.isoK[j]
-  let denom = wSum + h.compliance / (dtSub * dtSub)
-  if denom <= T(0) or not isFinite(denom):
-    return
-  let dl = -c / denom
-  for j in 0 .. 3:
-    let vi = idx[j]
-    pos[vi] = pos[vi] + u * (invMass[vi] * h.isoScale * h.isoK[j] * dl)
+  cgBend.solveIsometricBend(pos, invMass, toCgHinge(h), dtSub)
 
 proc solveLra*[T: SomeFloat](
   pos: var openArray[Vec3[T]];

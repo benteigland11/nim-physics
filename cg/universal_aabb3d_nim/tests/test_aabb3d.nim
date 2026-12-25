@@ -49,3 +49,32 @@ template runAabbTests(T: typedesc) =
 suite "Aabb3D widget tests":
   runAabbTests(float32)
   runAabbTests(float64)
+
+type
+  ExternalVec3[T: SomeFloat] = object
+    x, y, z: T
+
+suite "Aabb3D external Vec3 generic aabbFromPoints":
+  test "custom external Vec3 float64 and float32":
+    let pts64 = [
+      ExternalVec3[float64](x: -2.5, y: 4.0, z: 1.0),
+      ExternalVec3[float64](x: 3.0, y: -1.5, z: 7.25),
+      ExternalVec3[float64](x: 0.5, y: 2.0, z: -3.0),
+    ]
+    let b64 = aabbFromPoints(pts64)
+    let b64Explicit = aabbFromPoints[ExternalVec3[float64]](pts64)
+    check b64 == b64Explicit
+    check b64.min == vec3(-2.5, -1.5, -3.0)
+    check b64.max == vec3(3.0, 4.0, 7.25)
+
+    let pts32 = [
+      ExternalVec3[float32](x: -1.0'f32, y: 2.0'f32, z: 0.5'f32),
+      ExternalVec3[float32](x: 4.0'f32, y: -3.0'f32, z: 2.5'f32),
+    ]
+    let b32 = aabbFromPoints(pts32)
+    check b32.min == vec3(-1.0'f32, -3.0'f32, 0.5'f32)
+    check b32.max == vec3(4.0'f32, 2.0'f32, 2.5'f32)
+
+    let emptyExt = aabbFromPoints(newSeq[ExternalVec3[float64]]())
+    check emptyExt.min == vec3(0.0, 0.0, 0.0)
+    check emptyExt.max == vec3(0.0, 0.0, 0.0)

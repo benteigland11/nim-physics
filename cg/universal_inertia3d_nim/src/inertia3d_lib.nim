@@ -178,8 +178,11 @@ func diagonalInertia*[T: SomeFloat](ixx, iyy, izz: T): Mat3[T] {.inline.} =
     vec3(T(0), T(0), izz),
   ])
 
-func inertiaWorld*[T: SomeFloat](iBody, r: Mat3[T]): Mat3[T] {.inline.} =
+func inertiaWorld*[T: SomeFloat](iBody, r: Mat3[T]): Mat3[T] {.inline, gcsafe.} =
   r * iBody * transpose(r)
+
+func inertiaWorldInv*[T: SomeFloat](iBodyInv: Mat3[T]; r: Mat3[T]): Mat3[T] {.inline, gcsafe.} =
+  r * iBodyInv * transpose(r)
 
 func boxInertia*[T: SomeFloat](mass: T; halfExtents: Vec3[T]): Vec3[T] {.inline.} =
   ## Principal moments of inertia for a solid axis-aligned box: `(m/3)*(hy^2 + hz^2)`, etc.
@@ -286,13 +289,15 @@ func symEigen3x3*[T: SomeFloat](a: Mat3[T]; maxSweeps: int = 16): SymEigen3[T] =
     sweeps: sweepsTaken,
   )
 
-func polyhedralMassProperties*[T: SomeFloat](
-  verts: openArray[Vec3[T]];
+func polyhedralMassProperties*[V](
+  verts: openArray[V];
   tris: openArray[array[3, int32]];
-  density: T = T(1);
-): MassProperties[T] =
+  density: SomeFloat = 1.0;
+): MassProperties[typeof(default(V).x)] {.gcsafe.} =
+  type T = typeof(default(V).x)
+  let dens = T(density)
   ## Kallay (2006) exact signed-tetrahedron mass, COM, and inertia tensor about COM.
-  if verts.len == 0 or tris.len == 0 or density <= T(0):
+  if verts.len == 0 or tris.len == 0 or dens <= T(0):
     return MassProperties[T](
       mass: T(0), com: zeroVec3[T](), inertiaAtCom: zeroMat3[T](),
       principalInertia: zeroVec3[T](), principalRot: identityQuat[T](),
@@ -300,7 +305,8 @@ func polyhedralMassProperties*[T: SomeFloat](
 
   var refPt = zeroVec3[T]()
   for i in 0 ..< verts.len:
-    refPt = refPt + verts[i]
+    let vi = verts[i]
+    refPt = refPt + vec3(T(vi.x), T(vi.y), T(vi.z))
   refPt = refPt * (T(1) / T(verts.len))
 
   var vol6Sum = T(0)
@@ -310,9 +316,12 @@ func polyhedralMassProperties*[T: SomeFloat](
 
   for ti in 0 ..< tris.len:
     let tri = tris[ti]
-    let a = verts[int(tri[0])] - refPt
-    let b = verts[int(tri[1])] - refPt
-    let c = verts[int(tri[2])] - refPt
+    let v0 = verts[int(tri[0])]
+    let v1 = verts[int(tri[1])]
+    let v2 = verts[int(tri[2])]
+    let a = vec3(T(v0.x), T(v0.y), T(v0.z)) - refPt
+    let b = vec3(T(v1.x), T(v1.y), T(v1.z)) - refPt
+    let c = vec3(T(v2.x), T(v2.y), T(v2.z)) - refPt
     let v6 = dot(a, cross(b, c))
     vol6Sum += v6
     comSum = comSum + (a + b + c) * v6
@@ -334,14 +343,14 @@ func polyhedralMassProperties*[T: SomeFloat](
   let vol = (vol6Sum * signFlip) / T(6)
   let comRel = comSum * (T(1) / (T(4) * vol6Sum))
   let com = refPt + comRel
-  let mass = density * vol
+  let mass = dens * vol
 
-  let cxx = density * ((mxx * signFlip) / T(60) - vol * comRel.x * comRel.x)
-  let cyy = density * ((myy * signFlip) / T(60) - vol * comRel.y * comRel.y)
-  let czz = density * ((mzz * signFlip) / T(60) - vol * comRel.z * comRel.z)
-  let cxy = density * ((mxy * signFlip) / T(120) - vol * comRel.x * comRel.y)
-  let cxz = density * ((mxz * signFlip) / T(120) - vol * comRel.x * comRel.z)
-  let cyz = density * ((myz * signFlip) / T(120) - vol * comRel.y * comRel.z)
+  let cxx = dens * ((mxx * signFlip) / T(60) - vol * comRel.x * comRel.x)
+  let cyy = dens * ((myy * signFlip) / T(60) - vol * comRel.y * comRel.y)
+  let czz = dens * ((mzz * signFlip) / T(60) - vol * comRel.z * comRel.z)
+  let cxy = dens * ((mxy * signFlip) / T(120) - vol * comRel.x * comRel.y)
+  let cxz = dens * ((mxz * signFlip) / T(120) - vol * comRel.x * comRel.z)
+  let cyz = dens * ((myz * signFlip) / T(120) - vol * comRel.y * comRel.z)
 
   let iMat = Mat3[T](cols: [
     vec3(max(T(0), cyy + czz), -cxy, -cxz),

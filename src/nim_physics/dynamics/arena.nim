@@ -8,11 +8,10 @@
 
 import ../math/[vec3, mat3, quat, inertia]
 import ../collision/[shapes, broadphase]
+from cg/universal_gen_arena_nim/src/gen_arena_lib as cgArena import nil
 
 type
-  BodyHandle* = object
-    index*: uint32
-    gen*: uint32
+  BodyHandle* = cgArena.GenHandle
 
   BodyType* = enum
     btStatic
@@ -91,21 +90,14 @@ type
     collisionMask*: uint32 = 0xFFFF_FFFF'u32
     isSensor*: bool = false
 
-  SlotEntry = object
-    gen: uint32
-    denseIdx: int32 ## -1 when free
-
   BodyArena*[T: SomeFloat] = object
-    slots: seq[SlotEntry]
-    freeQueue: seq[uint32]
-    freeHead: int
-    denseToSlot: seq[uint32]
+    table*: cgArena.GenSlotTable
     states*: seq[BodyState[T]]
     sims*: seq[BodySim[T]]
     metas*: seq[BodyMeta]
 
 const
-  InvalidBodyHandle* = BodyHandle(index: high(uint32), gen: 0'u32)
+  InvalidBodyHandle* = cgArena.InvalidGenHandle
   BodyFlagDynamic* = 1'u32
   BodyFlagSleeping* = 2'u32
   BodyFlagKinematic* = 4'u32
@@ -199,44 +191,26 @@ proc setBodyMassProperties*[T: SomeFloat](
 
 proc initBodyArena*[T: SomeFloat](initialCap = 64): BodyArena[T] =
   BodyArena[T](
-    slots: newSeqOfCap[SlotEntry](initialCap),
-    freeQueue: newSeqOfCap[uint32](initialCap),
-    freeHead: 0,
-    denseToSlot: newSeqOfCap[uint32](initialCap),
+    table: cgArena.initGenSlotTable(initialCap),
     states: newSeqOfCap[BodyState[T]](initialCap),
     sims: newSeqOfCap[BodySim[T]](initialCap),
     metas: newSeqOfCap[BodyMeta](initialCap),
   )
 
 func len*[T: SomeFloat](a: BodyArena[T]): int {.inline.} =
-  a.states.len
+  cgArena.len(a.table)
 
 func isAlive*[T: SomeFloat](a: BodyArena[T]; h: BodyHandle): bool {.inline.} =
-  let idx = int(h.index)
-  idx >= 0 and idx < a.slots.len and a.slots[idx].gen == h.gen and a.slots[idx].denseIdx >= 0
+  cgArena.isAlive(a.table, h)
 
 func denseIndex*[T: SomeFloat](a: BodyArena[T]; h: BodyHandle): int32 {.inline.} =
-  if not a.isAlive(h): return -1'i32
-  a.slots[int(h.index)].denseIdx
+  cgArena.denseIndex(a.table, h)
 
 func handleAt*[T: SomeFloat](a: BodyArena[T]; denseIdx: int): BodyHandle {.inline.} =
-  a.sims[denseIdx].handle
+  cgArena.handleAt(a.table, denseIdx)
 
 proc createBody*[T: SomeFloat](a: var BodyArena[T]; def: BodyDef[T]): BodyHandle =
-  var slotIdx: uint32
-  if a.freeHead < a.freeQueue.len:
-    slotIdx = a.freeQueue[a.freeHead]
-    inc a.freeHead
-    if a.freeHead > 64 and a.freeHead * 2 >= a.freeQueue.len:
-      a.freeQueue = a.freeQueue[a.freeHead .. ^1]
-      a.freeHead = 0
-  else:
-    slotIdx = uint32(a.slots.len)
-    a.slots.add(SlotEntry(gen: 1'u32, denseIdx: -1'i32))
-
-  let dIdx = int32(a.states.len)
-  a.slots[int(slotIdx)].denseIdx = dIdx
-  let handle = BodyHandle(index: slotIdx, gen: a.slots[int(slotIdx)].gen)
+  let (handle, _) = cgArena.allocSlot(a.table)
 
   let invMass = if def.kind == btDynamic and def.mass > T(0): T(1) / def.mass else: T(0)
   let invIBody = if def.kind == btDynamic: computeBodyInvInertia(def.shape, def.mass) else: zeroVec3[T]()
@@ -250,7 +224,6 @@ proc createBody*[T: SomeFloat](a: var BodyArena[T]; def: BodyDef[T]): BodyHandle
     of btStatic: bsStatic
     of btKinematic, btDynamic: bsAwake
 
-  a.denseToSlot.add(slotIdx)
   a.states.add(BodyState[T](
     linVel: def.linVel,
     invMass: invMass,
@@ -295,40 +268,28 @@ proc createBody*[T: SomeFloat](a: var BodyArena[T]; def: BodyDef[T]): BodyHandle
   handle
 
 proc destroyBody*[T: SomeFloat](a: var BodyArena[T]; h: BodyHandle): bool =
-  if not a.isAlive(h):
+  let (ok, dIdx, lastIdx) = cgArena.freeSlot(a.table, h)
+  if not ok:
     return false
-  let slotIdx = int(h.index)
-  let dIdx = int(a.slots[slotIdx].denseIdx)
-  let lastIdx = a.states.len - 1
 
   if dIdx != lastIdx:
-    let movedSlot = a.denseToSlot[lastIdx]
-    a.denseToSlot[dIdx] = movedSlot
     a.states[dIdx] = a.states[lastIdx]
     a.sims[dIdx] = a.sims[lastIdx]
     a.metas[dIdx] = a.metas[lastIdx]
-    a.slots[int(movedSlot)].denseIdx = int32(dIdx)
 
-  a.denseToSlot.setLen(lastIdx)
   a.states.setLen(lastIdx)
   a.sims.setLen(lastIdx)
   a.metas.setLen(lastIdx)
-
-  a.slots[slotIdx].denseIdx = -1'i32
-  inc a.slots[slotIdx].gen
-  if a.slots[slotIdx].gen == 0'u32:
-    a.slots[slotIdx].gen = 1'u32
-  a.freeQueue.add(uint32(slotIdx))
   true
 
 proc getState*[T: SomeFloat](a: var BodyArena[T]; h: BodyHandle): var BodyState[T] {.inline.} =
-  a.states[int(a.slots[int(h.index)].denseIdx)]
+  a.states[int(cgArena.denseIndex(a.table, h))]
 
 proc getSim*[T: SomeFloat](a: var BodyArena[T]; h: BodyHandle): var BodySim[T] {.inline.} =
-  a.sims[int(a.slots[int(h.index)].denseIdx)]
+  a.sims[int(cgArena.denseIndex(a.table, h))]
 
 proc getMeta*[T: SomeFloat](a: var BodyArena[T]; h: BodyHandle): var BodyMeta {.inline.} =
-  a.metas[int(a.slots[int(h.index)].denseIdx)]
+  a.metas[int(cgArena.denseIndex(a.table, h))]
 
 proc setAwake*[T: SomeFloat](a: var BodyArena[T]; denseIdx: int) {.inline.} =
   if a.sims[denseIdx].kind == btStatic:

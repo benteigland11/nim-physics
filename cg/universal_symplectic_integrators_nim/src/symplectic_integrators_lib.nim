@@ -88,3 +88,71 @@ proc stepRK4*[T: SomeFloat](s: var State3D[T]; accel: AccelProc[T]; dt: T) =
 
   s.pos = s.pos + (k1x + k2x * T(2) + k3x * T(2) + k4x) * sixthDt
   s.vel = s.vel + (k1v + k2v * T(2) + k3v * T(2) + k4v) * sixthDt
+
+proc stepSymplecticEulerCtx*[T: SomeFloat; Ctx](
+  s: var State3D[T];
+  ctx: Ctx;
+  accel: proc (ctx: Ctx; pos: Vec3[T]): Vec3[T] {.nimcall.};
+  dt: T;
+) =
+  ## Zero-allocation 1st-order semi-implicit (symplectic) Euler step using a nimcall callback.
+  let a = accel(ctx, s.pos)
+  s.vel = s.vel + a * dt
+  s.pos = s.pos + s.vel * dt
+
+proc stepVerletCtx*[T: SomeFloat; Ctx](
+  s: var State3D[T];
+  ctx: Ctx;
+  accel: proc (ctx: Ctx; pos: Vec3[T]): Vec3[T] {.nimcall.};
+  dt: T;
+) =
+  ## Zero-allocation 2nd-order symplectic kick-drift-kick Verlet step using a nimcall callback.
+  let halfDt = dt * T(0.5)
+  let vHalf = s.vel + accel(ctx, s.pos) * halfDt
+  s.pos = s.pos + vHalf * dt
+  s.vel = vHalf + accel(ctx, s.pos) * halfDt
+
+proc stepYoshida4Ctx*[T: SomeFloat; Ctx](
+  s: var State3D[T];
+  ctx: Ctx;
+  accel: proc (ctx: Ctx; pos: Vec3[T]): Vec3[T] {.nimcall.};
+  dt: T;
+) =
+  ## Zero-allocation 4th-order symplectic Yoshida composition step using a nimcall callback.
+  let c1 = T(YoshidaC1) * dt
+  let c2 = T(YoshidaC2) * dt
+  let d1 = T(YoshidaD1) * dt
+  let d2 = T(YoshidaD2) * dt
+
+  s.pos = s.pos + s.vel * c1
+  s.vel = s.vel + accel(ctx, s.pos) * d1
+  s.pos = s.pos + s.vel * c2
+  s.vel = s.vel + accel(ctx, s.pos) * d2
+  s.pos = s.pos + s.vel * c2
+  s.vel = s.vel + accel(ctx, s.pos) * d1
+  s.pos = s.pos + s.vel * c1
+
+proc stepRK4Ctx*[T: SomeFloat; Ctx](
+  s: var State3D[T];
+  ctx: Ctx;
+  accel: proc (ctx: Ctx; pos: Vec3[T]): Vec3[T] {.nimcall.};
+  dt: T;
+) =
+  ## Zero-allocation 4th-order classical Runge-Kutta step using a nimcall callback.
+  let halfDt = dt * T(0.5)
+  let sixthDt = dt / T(6)
+
+  let k1x = s.vel
+  let k1v = accel(ctx, s.pos)
+
+  let k2x = s.vel + k1v * halfDt
+  let k2v = accel(ctx, s.pos + k1x * halfDt)
+
+  let k3x = s.vel + k2v * halfDt
+  let k3v = accel(ctx, s.pos + k2x * halfDt)
+
+  let k4x = s.vel + k3v * dt
+  let k4v = accel(ctx, s.pos + k3x * dt)
+
+  s.pos = s.pos + (k1x + k2x * T(2) + k3x * T(2) + k4x) * sixthDt
+  s.vel = s.vel + (k1v + k2v * T(2) + k3v * T(2) + k4v) * sixthDt
