@@ -29,7 +29,8 @@ Alternates with Creative Physics Exploration on even build slices (40, 42, 44, .
 
 ## Active Queue: Build Slice 48 (Cycles 188–191 — Even Creative Physics Track)
 
-- **Next (Cycle 188, Slot 0):** Select the next ambitious 3D creative physics capability for Build Slice 48, audit Cartograph for reusable building blocks, and prototype core equations & invariants across `float64` & `float32`.
+- **Done (Cycle 188, Slot 0 — Note 189):** Selected **3D Aerodynamics, Unsteady Lifting Surfaces, Rotor BEMT & 6-DoF Flight Dynamics** (ISA 1976 + Sutherland, $C^0$ $360^\circ$ Viterna–Corrigan 1982 + Prandtl/Wieselsberger finite-wing polar, exact exponential R. T. Jones 1940 two-pole Wagner indicial lift lag, multi-strip 3D lifting surfaces, Prandtl tip-loss BEMT rotor + Cheeseman–Bennett ground effect, overflow-safe Morrison 2013 sphere drag + Robins–Magnus lift); audited Cartograph (0 aero widgets -> plan NEW `universal-aerodynamics3d-nim` v1.0.0, Gate 4 `42/33 -> 43/34`); verified all 6 subsystems in `vault/prototypes/cycle188_aero_proto.nim` (`f64`/`f32`, catching & fixing live `float32` `Re=0.1 -> -nan` overflow in Morrison's $u^{-8}$ term).
+- **Next (Cycle 189, Slot 1):** Extend BEMT to general 3D axial + edgewise forward flight (Glauert windmill-brake smoothing + H-force/rolling moment), prototype `AeroSystem[T]` coupled end-to-end inside `PhysicsWorld[T].step()` & `stepParallel()` under `-d:nimAllocStats` (ARC & ORC, `f64`/`f32`), and verify full 6-DoF glider phugoid + roll-damping, 4-rotor quadrotor hover/IGE/yaw, and spinning-sphere Magnus curveball with bit-exact `S == T1 == T4 == T8` hashes.
 
 ## Done: Cycle 187 (Slot 3) — Build Slice 47 (Odd Hardening Track: Cartograph Shadow-Widget Deduplication Wave 2)
 
