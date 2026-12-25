@@ -29,7 +29,8 @@ Alternates with Creative Physics Exploration on even build slices (40, 42, 44, .
 
 ## Active Queue: Build Slice 50 (Cycles 196–199 — Even Creative Physics Track)
 
-- **Next (Cycle 196, Slot 0 — Build Slice 50 Research):** Select the next ambitious 3D physics capability (Creative Physics Exploration track), audit Cartograph first, and begin research + prototype synthesis.
+- **Done (Cycle 196, Slot 0 — Note 197):** Selected **3D Wheeled Vehicle Dynamics, Combined-Slip Pacejka Tires & Bekker–Wong–Reece Terramechanics** (NEW `universal-vehicle-tire3d-nim` v1.0.0 -> `src/nim_physics/dynamics/vehicle.nim`, Gate 4 `43/40 -> 44/41`). Audited Cartograph (0 matches); derived and live-verified (`vault/prototypes/cycle196_vehicle_tire_proto.nim`, `f64`/`f32` × ARC/ORC, `0` allocs) Pacejka MF5.2/6.1 combined slip + opt-in friction-ellipse clamp + pneumatic trail/$M_z$, exact exponential relaxation-length ODE (`6.94e-18 m` f64 / `2.79e-09 m` f32, 15° hill zero-speed stability), Bekker–Wong–Reece 8-pt Gauss–Legendre integration (Apollo LRV `0.45%`/$0.90\%$ & Dry Sand `0.35%`/$0.74\%$ Bekker limit, 2–4 Newton iters), Ackermann (`4.44e-16`), LSD/Torsen torque conservation, and Segel/Milliken yaw-rate regimes (`<= 3.91e-5` relErr).
+- **Next (Cycle 197, Slot 1 — Build Slice 50 Research Part B):** Prototype end-to-end 3D `PhysicsWorld[T]` multi-axle vehicle coupling (`stepVehiclesSubstep(h)` with live-pose raycast/sweep over `StaticBvh`/`Heightfield`, asymmetric bump/rebound suspension + anti-roll bars, implicit wheel-spin solver) and verify quarter-car harmonic response, 3D skidpad Segel/Milliken yaw rate, and 4-wheel lunar rover slope climbing.
 
 ## Done: Cycle 195 (Slot 3) — Build Slice 49 (Odd Hardening Track: Cartograph Shadow-Widget Deduplication Wave 3)
 
