@@ -1690,6 +1690,81 @@ proc runBrittleFractureWorldBench[T: SomeFloat](
     hashHex: toHex(refHash, 16),
   ))
 
+
+proc runAerodynamicsWorldBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildScene(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.gravity = vec3(T(0.0), T(-9.80665), T(0.0))
+    cfg.substeps = 4
+    result = initWorld[T](cfg)
+    result.aeroSystem.groundY = T(0.0)
+    let wingPolar = AirfoilPolar[T](
+      clAlpha: T(2.0 * PI), alphaZero: T(0.0), alphaStall: T(15.0 * PI / 180.0),
+      cd0: T(0.01), cm0: T(0.0), aspectRatio: T(8.0), oswaldE: T(0.9),
+    )
+    let glider = result.createBoxBody(vec3(T(0.6), T(0.06), T(1.5)), vec3(T(0.0), T(100.0), T(0.0)), mass = T(10.0))
+    discard result.setBodyLinVel(glider, vec3(T(16.0), T(0.0), T(0.0)))
+    discard result.aeroSystem.addLiftingSurface(
+      glider, span = T(3.0), chord = T(0.375), polar = wingPolar, nStrips = 16,
+      tailArm = T(0.9), tailArea = T(0.25), tailIncidence = T(-7.0 * PI / 180.0), tailSlope = T(3.5),
+      wagner = true, wagnerInitAlpha = T(0.1), groundEffect = false,
+    )
+    let rPolar = AirfoilPolar[T](
+      clAlpha: T(2.0 * PI), alphaZero: T(0.0), alphaStall: T(14.0 * PI / 180.0),
+      cd0: T(0.012), cm0: T(0.0), aspectRatio: T(1000.0), oswaldE: T(1.0),
+    )
+    let rs = RotorSpec[T](
+      numBlades: 2, radius: T(0.5), rHub: T(0.08), chord: T(0.05),
+      theta0: T(10.0 * PI / 180.0), twist: T(0.0), polar: rPolar, nRadial: 8, nAzimuth: 16,
+    )
+    let quad = result.createBoxBody(vec3(T(0.3), T(0.08), T(0.3)), vec3(T(10.0), T(5.0), T(0.0)), mass = T(2.2))
+    discard result.aeroSystem.addRotor(quad, rs,  T(180.0), hubOffset = vec3( T(0.3), T(0.0), T(0.0)), groundEffect = true)
+    discard result.aeroSystem.addRotor(quad, rs, -T(180.0), hubOffset = vec3(-T(0.3), T(0.0), T(0.0)), groundEffect = true)
+    let ball = result.createSphereBody(T(0.0366), vec3(T(-5.0), T(10.0), T(0.0)), mass = T(0.145))
+    discard result.setBodyLinVel(ball, vec3(T(30.0), T(0.0), T(0.0)))
+    discard result.setBodyAngVel(ball, vec3(T(0.0), T(200.0), T(0.0)))
+    discard result.aeroSystem.addSphere(ball, radius = T(0.0366), magnus = true)
+
+  let dt = T(1.0 / 60.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+
+  var w = buildScene()
+  for _ in 0 ..< warmup:
+    w.step(dt)
+  var samples = newSeq[float64](frames)
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  let refHash = worldStateHash(w)
+
+  if opt.validateHashes:
+    var w2 = buildScene()
+    for _ in 0 ..< (warmup + frames):
+      w2.step(dt)
+    let h2 = worldStateHash(w2)
+    if h2 != refHash:
+      echo "HASH MISMATCH aerodynamics_world (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "aerodynamics_world",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -1748,6 +1823,8 @@ proc runAllForPrec[T: SomeFloat](
     runElectromagneticsWorldBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "brittle_fracture_world"):
     runBrittleFractureWorldBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "aerodynamics_world"):
+    runAerodynamicsWorldBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

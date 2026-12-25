@@ -25,6 +25,7 @@ import ./articulation
 import ../soft/cosserat_rod
 import ../soft/mls_mpm
 import ../fields/electromagnetics
+import ../fields/aerodynamics
 import ../fracture/brittle_fracture
 import cg/universal_pair_events_nim/src/pair_events_lib
 
@@ -197,6 +198,7 @@ type
     cosseratRods*: seq[CosseratRod3D[T]]
     mpmSystems*: seq[MlsMpmSystem[T]]
     emSystem*: EmSystem[T]
+    aeroSystem*: AeroSystem[T]
     fractureSystem*: BrittleFractureSystem[T]
     pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
     lastContactEvents*: ContactEventBuffers[T]
@@ -310,6 +312,7 @@ proc initWorld*[T: SomeFloat](
     cosseratRods: @[],
     mpmSystems: @[],
     emSystem: initEmSystem[T](),
+    aeroSystem: initAeroSystem[T](),
     fractureSystem: initBrittleFractureSystem[T](),
     pairEventTracker: initPairEventTracker[ContactPairPayload[T]](initialBodyCap * 4),
   )
@@ -4353,6 +4356,210 @@ proc evalEmFieldAndJacobian*[T: SomeFloat](
 
   (B: fromEmVec3(bTot), J: fromEmMat3(jTot))
 
+
+proc stepAeroSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
+  ## Advances 3D aerodynamics (lifting surfaces, BEMT rotors, spheres/Magnus) by one substep h.
+  ## Applies velocity impulses directly (never via force accumulator, avoiding substep scaling).
+  ## Zero steady-state heap allocations; deterministic attachment-insertion order.
+  if not w.aeroSystem.isActive() or h <= T(0.0):
+    return
+
+  let nAtt = w.aeroSystem.attachments.len
+  if w.aeroSystem.scratchDenseIdx.len < nAtt:
+    w.aeroSystem.scratchDenseIdx.setLen(nAtt)
+    w.aeroSystem.scratchForce.setLen(nAtt)
+    w.aeroSystem.scratchTorque.setLen(nAtt)
+    w.aeroSystem.scratchRot.setLen(nAtt)
+
+  for ai in 0 ..< nAtt:
+    w.aeroSystem.scratchDenseIdx[ai] = -1'i32
+    if not w.aeroSystem.attachments[ai].active:
+      continue
+    let body = w.aeroSystem.attachments[ai].body
+    let dIdx = w.arena.denseIndex(body)
+    if dIdx < 0:
+      continue
+    let idx = int(dIdx)
+    if w.arena.sims[idx].kind != btDynamic:
+      continue
+
+    let pose = w.emLivePose(idx)
+    let pos = pose.pos
+    let rot = pose.rot
+    let vel = w.arena.states[idx].linVel
+    let omg = w.arena.states[idx].angVel
+    let qinv = conj(rot)
+
+    var fTot = zeroVec3[T]()
+    var tTot = zeroVec3[T]()
+
+    case w.aeroSystem.attachments[ai].kind
+    of akLiftingSurface:
+      let a = addr w.aeroSystem.attachments[ai]
+      let ex = rotate(rot, vec3(T(1.0), T(0.0), T(0.0)))
+      let ey = rotate(rot, vec3(T(0.0), T(1.0), T(0.0)))
+      let ez = rotate(rot, vec3(T(0.0), T(0.0), T(1.0)))
+      let ns = max(a[].nStrips, 1)
+      let dz = a[].span / T(ns)
+      let hasDihedral = abs(a[].dihedral) > T(1e-9)
+      let cDih = if hasDihedral: cos(a[].dihedral) else: T(1.0)
+      let sDih = if hasDihedral: sin(a[].dihedral) else: T(0.0)
+      for i in 0 ..< ns:
+        let z = -T(0.5) * a[].span + (T(i) + T(0.5)) * dz
+        var rWorld: Vec3[T]
+        var eyStrip, ezStrip: Vec3[T]
+        if hasDihedral:
+          let sgn = if z >= T(0.0): T(1.0) else: T(-1.0)
+          rWorld = ez * (z * cDih) + ey * (abs(z) * sDih)
+          eyStrip = ey * cDih - ez * (sgn * sDih)
+          ezStrip = ez * cDih + ey * (sgn * sDih)
+        else:
+          rWorld = ez * z
+          eyStrip = ey
+          ezStrip = ez
+        let pWorld = pos + rWorld
+        let vPoint = vel + cross(omg, rWorld)
+        let wv = evalAeroWind(w.aeroSystem, pWorld) - vPoint
+        let v2 = dot(wv, wv)
+        if v2 < T(1e-10):
+          continue
+        let wc = dot(wv, ex)
+        let wn = dot(wv, eyStrip)
+        let alpha = arctan2(wn, -wc) + a[].incidence + a[].controlDeflection
+        var pol = evalAirfoil360(a[].polar, alpha)
+        if a[].wagner and i < a[].wagY1.len:
+          let ds = T(2.0) * sqrt(v2) * h / max(a[].chord, T(1e-6))
+          var wst = WagnerState[T](y1: a[].wagY1[i], y2: a[].wagY2[i])
+          let aEff = stepWagner(wst, alpha, ds)
+          a[].wagY1[i] = wst.y1
+          a[].wagY2[i] = wst.y2
+          if abs(alpha) < a[].polar.alphaStall:
+            let ratio = if abs(alpha) > T(1e-6): aEff / alpha else: T(1.0)
+            pol.cl = pol.cl * ratio
+        let sigma =
+          if a[].groundEffect:
+            wieselsbergerGroundFactor((pWorld.y - w.aeroSystem.groundY) / max(a[].span, T(1e-6)))
+          else:
+            T(1.0)
+        let cd = stripDrag(a[].polar, alpha, pol.cl, pol.cd, sigma)
+        let props = evalAeroFluidProps(w.aeroSystem, pWorld.y)
+        let qS = T(0.5) * props.rho * v2 * a[].chord * dz
+        let invV = T(1.0) / sqrt(v2)
+        let dragDir = wv * invV
+        var f = dragDir * (qS * cd)
+        var liftDir = cross(wv, ezStrip)
+        let ll = length(liftDir)
+        if ll > T(1e-9):
+          liftDir = liftDir * (T(1.0) / ll)
+          if dot(liftDir, eyStrip) < T(0.0) and abs(alpha) < T(0.5 * PI):
+            liftDir = liftDir * T(-1.0)
+          f = f + liftDir * (qS * pol.cl)
+        fTot = fTot + f
+        tTot = tTot + cross(rWorld, f) + ezStrip * (qS * a[].chord * pol.cm)
+
+      if a[].tailArea > T(0.0):
+        let rTail = ex * (-a[].tailArm)
+        let pTail = pos + rTail
+        let vPoint = vel + cross(omg, rTail)
+        let wv = evalAeroWind(w.aeroSystem, pTail) - vPoint
+        let v2 = dot(wv, wv)
+        if v2 > T(1e-10):
+          let alphaT = arctan2(dot(wv, ey), -dot(wv, ex)) + a[].tailIncidence
+          let clTail = a[].tailSlope * alphaT
+          let props = evalAeroFluidProps(w.aeroSystem, pTail.y)
+          let qS = T(0.5) * props.rho * v2 * a[].tailArea
+          let invV = T(1.0) / sqrt(v2)
+          var f = (wv * invV) * (qS * (T(0.01) + clTail * clTail / T(12.0)))
+          var liftDir = cross(wv, ez)
+          let ll = length(liftDir)
+          if ll > T(1e-9):
+            liftDir = liftDir * (T(1.0) / ll)
+            if dot(liftDir, ey) < T(0.0) and abs(alphaT) < T(0.5 * PI):
+              liftDir = liftDir * T(-1.0)
+            f = f + liftDir * (qS * clTail)
+          fTot = fTot + f
+          tTot = tTot + cross(rTail, f)
+
+    of akRotor:
+      let a = addr w.aeroSystem.attachments[ai]
+      let rHubWorld = rotate(rot, a[].hubOffset)
+      let hub = pos + rHubWorld
+      let vHub = vel + cross(omg, rHubWorld)
+      let vRel = vHub - evalAeroWind(w.aeroSystem, hub)
+      let vBody = rotate(qinv, vRel)
+      let eShaft = a[].shaftAxis
+      let vzAxial = dot(vBody, eShaft)
+      let vInPlane = vBody - eShaft * vzAxial
+      let vx = length(vInPlane)
+      let props = evalAeroFluidProps(w.aeroSystem, hub.y)
+      let loads = solveRotor(a[].rotor, a[].omega, vx, vzAxial, props.rho)
+      var thrust = loads.thrust
+      if a[].groundEffect:
+        thrust = thrust * cheesemanBennettRatio(a[].rotor.radius, hub.y - w.aeroSystem.groundY)
+      var eFwd: Vec3[T]
+      if vx > T(1e-9):
+        eFwd = vInPlane * (T(1.0) / vx)
+      else:
+        let refVec = if abs(eShaft.x) < T(0.9): vec3(T(1.0), T(0.0), T(0.0)) else: vec3(T(0.0), T(0.0), T(1.0))
+        let perp = refVec - eShaft * dot(refVec, eShaft)
+        eFwd = perp * (T(1.0) / max(length(perp), T(1e-9)))
+      let eRight = cross(eFwd, eShaft)
+      let spinSign = if a[].omega >= T(0.0): T(1.0) else: T(-1.0)
+      let fBody = eShaft * thrust - eFwd * loads.hForce + eRight * loads.yForce
+      let tBody = eShaft * (-spinSign * loads.torque) - eFwd * loads.rollMoment - eRight * loads.pitchMoment
+      a[].lastVi = loads.vi
+      a[].lastThrust = thrust
+      a[].lastTorque = loads.torque
+      let fWorld = rotate(rot, fBody)
+      fTot = fWorld
+      tTot = rotate(rot, tBody) + cross(rHubWorld, fWorld)
+
+    of akSphere:
+      let a = addr w.aeroSystem.attachments[ai]
+      let wv = vel - evalAeroWind(w.aeroSystem, pos)
+      let sp = length(wv)
+      if sp >= T(1e-9):
+        let props = evalAeroFluidProps(w.aeroSystem, pos.y)
+        let re = props.rho * sp * T(2.0) * a[].radius / max(props.dynViscosity, T(1e-12))
+        let cd = morrisonSphereCd(re)
+        let area = T(PI) * a[].radius * a[].radius
+        var f = wv * (-T(0.5) * props.rho * cd * area * sp)
+        if a[].magnus:
+          let wl = length(omg)
+          if wl > T(1e-9):
+            let sr = a[].radius * wl / sp
+            let cl = baseballLiftCl(sr)
+            let dir = cross(omg, wv)
+            let dl = length(dir)
+            if dl > T(1e-12):
+              f = f + dir * (T(0.5) * props.rho * area * cl * sp * sp / dl)
+        fTot = f
+
+    w.aeroSystem.scratchDenseIdx[ai] = dIdx
+    w.aeroSystem.scratchForce[ai] = fTot
+    w.aeroSystem.scratchTorque[ai] = tTot
+    w.aeroSystem.scratchRot[ai] = rot
+
+  for ai in 0 ..< w.aeroSystem.attachments.len:
+    let dIdx = w.aeroSystem.scratchDenseIdx[ai]
+    if dIdx < 0:
+      continue
+    let idx = int(dIdx)
+    let fTot = w.aeroSystem.scratchForce[ai]
+    let tTot = w.aeroSystem.scratchTorque[ai]
+    let hasF = lengthSq(fTot) > T(0.0)
+    let hasT = lengthSq(tTot) > T(0.0)
+    if hasF or hasT:
+      if w.arena.isSleeping(idx):
+        w.wakeIslandOf(idx)
+      if hasF:
+        w.arena.states[idx].linVel = w.arena.states[idx].linVel + fTot * (w.arena.states[idx].invMass * h)
+      if hasT:
+        let iI = w.emLiveInvInertiaWorld(idx, w.aeroSystem.scratchRot[ai])
+        w.arena.states[idx].angVel = w.arena.states[idx].angVel + (iI * tTot) * h
+
+  w.aeroSystem.time += h
+
 proc stepEmSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
   ## Advances 3D electromagnetics & magneto-mechanical world coupling by one substep h.
   ## Zero steady-state heap allocations; uses live substep poses/inertia (Trap A),
@@ -5098,6 +5305,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         integrateBodyForces(w, i, h)
       if w.emSystem.isActive():
         w.stepEmSubstep(h)
+      if w.aeroSystem.isActive():
+        w.stepAeroSubstep(h)
 
       if w.cfg.enableWarmStarting:
         warmStartContacts(w.arena, w.scratch.contacts)
@@ -5130,6 +5339,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         integrateBodyForces(w, i, h)
       if w.emSystem.isActive():
         w.stepEmSubstep(h)
+      if w.aeroSystem.isActive():
+        w.stepAeroSubstep(h)
 
       if w.cfg.enableWarmStarting:
         runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
@@ -5165,6 +5376,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           integrateBodyForces(w, i, h)
         if w.emSystem.isActive():
           w.stepEmSubstep(h)
+        if w.aeroSystem.isActive():
+          w.stepAeroSubstep(h)
 
         if w.cfg.enableWarmStarting:
           runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
@@ -5199,6 +5412,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           integrateBodyForces(w, i, h)
         if w.emSystem.isActive():
           w.stepEmSubstep(h)
+        if w.aeroSystem.isActive():
+          w.stepAeroSubstep(h)
 
         if w.cfg.enableWarmStarting:
           runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
@@ -5440,6 +5655,11 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
   if w[].emSystem.isActive():
     if tid == 0:
       w[].stepEmSubstep(h)
+    bar[].wait(sense)
+
+  if w[].aeroSystem.isActive():
+    if tid == 0:
+      w[].stepAeroSubstep(h)
     bar[].wait(sense)
 
   if w[].cfg.enableWarmStarting:
@@ -5772,7 +5992,7 @@ proc stepParallel*[T: SomeFloat](
         w.lastIslands.members[isl].len
       )
 
-  if w.articulations.len == 0 and w.cosseratRods.len == 0 and w.mpmSystems.len == 0 and not w.emSystem.isActive() and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
+  if w.articulations.len == 0 and w.cosseratRods.len == 0 and w.mpmSystems.len == 0 and not w.emSystem.isActive() and not w.aeroSystem.isActive() and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
     sortActiveIslandsLpt(w.scratch.activeIslands, w.scratch.islandWork)
     var iCtx = IslandTaskCtx[T](
       world: wPtr,
@@ -5790,6 +6010,8 @@ proc stepParallel*[T: SomeFloat](
           integrateBodyForces(w, i, h)
         if w.emSystem.isActive():
           w.stepEmSubstep(h)
+        if w.aeroSystem.isActive():
+          w.stepAeroSubstep(h)
         if w.cfg.enableWarmStarting:
           warmStartContacts(w.arena, w.scratch.contacts)
           warmStartJoints(w.arena, w.joints)
@@ -5840,6 +6062,8 @@ proc stepParallel*[T: SomeFloat](
             integrateBodyForces(w, i, h)
           if w.emSystem.isActive():
             w.stepEmSubstep(h)
+          if w.aeroSystem.isActive():
+            w.stepAeroSubstep(h)
           if w.cfg.enableWarmStarting:
             if useWide4:
               runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
@@ -5900,6 +6124,8 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
       hashMpmSystem(h, w.mpmSystems[i])
   if w.emSystem.isActive():
     hashEmSystem(h, w.emSystem)
+  if w.aeroSystem.isActive():
+    hashAeroSystem(h, w.aeroSystem)
   if w.fractureSystem.enabled and w.fractureSystem.bodies.len > 0:
     hashFractureSystem(h, w.fractureSystem)
   h.finish()
