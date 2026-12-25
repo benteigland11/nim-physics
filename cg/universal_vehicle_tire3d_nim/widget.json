@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-vehicle-tire3d-nim",
+    "name": "Vehicle Tire3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "vehicle-dynamics",
+      "pacejka",
+      "terramechanics",
+      "bekker-wong-reece",
+      "tire-model"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency generic 3D vehicle tire and terramechanics library over float32/float64: Pacejka Magic Formula MF5.2/6.1 combined-slip longitudinal/lateral/aligning-torque model with load sensitivity, camber thrust, and friction-ellipse clamping; exact exponential relaxation-length carcass solver coupled implicitly with wheel-spin dynamics, Coulomb brake clamping, and gravity-agnostic low-speed carcass damping; Bekker-Wong-Reece deformable soil terramechanics with 8-point Gauss-Legendre contact-arc quadrature, bracketed Newton sinkage solver, and early sinkage-saturation guard; Ackermann steering geometry and Open/Limited-Slip/Torsen differentials.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-25T17:47:48.445206+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

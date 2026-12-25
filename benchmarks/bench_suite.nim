@@ -1765,6 +1765,68 @@ proc runAerodynamicsWorldBench[T: SomeFloat](
     hashHex: toHex(refHash, 16),
   ))
 
+
+proc runVehicleWorldBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildScene(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.gravity = vec3(T(0.0), T(-9.81), T(0.0))
+    cfg.substeps = 2
+    var sc = defaultSleepConfig[T]()
+    sc.timeBeforeSleep = T(1e9)
+    result = initWorld[T](cfg, sc)
+    discard result.createBody(defaultBodyDef[T](
+      boxShape(vec3(T(500.0), T(1.0), T(500.0))), btStatic, pos = vec3(T(0.0), T(-1.0), T(0.0))
+    ))
+    for k in 0 ..< 4:
+      let vi = result.makeFourWheelVehicle(
+        vec3(T(0.0), T(0.89), T(k) * T(4.0) - T(6.0)),
+        mass = T(1500.0), kSusp = T(28000.0), cSusp = T(3500.0), arbK = T(15000.0),
+      )
+      var ctrl = result.vehicleSystem.vehicles[int(vi)].controls
+      ctrl.throttle = T(0.6)
+      ctrl.steerAngle = T(0.05) * (if (k and 1) == 0: T(1.0) else: T(-1.0))
+      result.setVehicleControls(vi, ctrl)
+
+  let dt = T(1.0 / 60.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+
+  var w = buildScene()
+  for _ in 0 ..< warmup:
+    w.step(dt)
+  var samples = newSeq[float64](frames)
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  let refHash = worldStateHash(w)
+
+  if opt.validateHashes:
+    var w2 = buildScene()
+    for _ in 0 ..< (warmup + frames):
+      w2.step(dt)
+    let h2 = worldStateHash(w2)
+    if h2 != refHash:
+      echo "HASH MISMATCH vehicle_world (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "vehicle_world",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -1825,6 +1887,8 @@ proc runAllForPrec[T: SomeFloat](
     runBrittleFractureWorldBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "aerodynamics_world"):
     runAerodynamicsWorldBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "vehicle_world"):
+    runVehicleWorldBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

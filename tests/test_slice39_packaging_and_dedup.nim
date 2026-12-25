@@ -272,7 +272,7 @@ suite "Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps":
     check run32A.topY > 2.0'f32 and run32A.topY < 3.0'f32
 
 suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
-  test "all 43 cg/ widgets accounted for; 39 active src/ + 1 bench = 40 live-imported (93.0%), 3 deferred":
+  test "all 44 cg/ widgets accounted for; 40 active src/ + 1 bench = 41 live-imported (93.2%), 3 deferred":
     let cgDir = RepoRoot / "cg"
     var allWidgets: seq[string] = @[]
     for kind, path in walkDir(cgDir):
@@ -281,7 +281,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         if name.startsWith("universal_") and name.endsWith("_nim"):
           allWidgets.add(name)
     allWidgets.sort()
-    check allWidgets.len == 43
+    check allWidgets.len == 44
 
     # Scan src/ for live cg/universal_*_nim imports
     var srcFiles = walkNimFiles(RepoRoot / "src" / "nim_physics")
@@ -300,7 +300,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         benchImported = true
 
     check benchImported
-    check activeSrc.len == 39
+    check activeSrc.len == 40
 
     const ExpectedActiveSrc = [
       "universal_acoustic_probe3d_nim",
@@ -343,7 +343,9 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
       "universal_gjk_epa3d_nim",
       "universal_heightfield3d_nim",
       "universal_rotational_ccd3d_nim",
-      "universal_static_bvh3d_nim"
+      "universal_static_bvh3d_nim",
+      # Build Slice 50 vehicle & tire dynamics
+      "universal_vehicle_tire3d_nim"
     ]
     for w in ExpectedActiveSrc:
       check w in activeSrc
@@ -360,6 +362,6 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
     ]
     deferred.sort()
     check deferred == @ExpectedDeferred
-    echo "Cartograph ledger: 43 total = ", activeSrc.len, " active src/ + 1 bench = ", activeSrc.len + 1,
-      " live-imported (", formatFloat((activeSrc.len + 1).float / 43.0 * 100.0, ffDecimal, 1), "%), ",
+    echo "Cartograph ledger: 44 total = ", activeSrc.len, " active src/ + 1 bench = ", activeSrc.len + 1,
+      " live-imported (", formatFloat((activeSrc.len + 1).float / 44.0 * 100.0, ffDecimal, 1), "%), ",
       deferred.len, " deferred shadow widgets"

@@ -22,6 +22,7 @@ import ./solver_simd
 import ./joints
 import ./spatial
 import ./articulation
+import ./vehicle
 import ../soft/cosserat_rod
 import ../soft/mls_mpm
 import ../fields/electromagnetics
@@ -199,6 +200,7 @@ type
     mpmSystems*: seq[MlsMpmSystem[T]]
     emSystem*: EmSystem[T]
     aeroSystem*: AeroSystem[T]
+    vehicleSystem*: VehicleSystem[T]
     fractureSystem*: BrittleFractureSystem[T]
     pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
     lastContactEvents*: ContactEventBuffers[T]
@@ -313,6 +315,7 @@ proc initWorld*[T: SomeFloat](
     mpmSystems: @[],
     emSystem: initEmSystem[T](),
     aeroSystem: initAeroSystem[T](),
+    vehicleSystem: initVehicleSystem[T](),
     fractureSystem: initBrittleFractureSystem[T](),
     pairEventTracker: initPairEventTracker[ContactPairPayload[T]](initialBodyCap * 4),
   )
@@ -4560,6 +4563,479 @@ proc stepAeroSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
 
   w.aeroSystem.time += h
 
+# --- 3D Vehicle Dynamics, Pacejka Tires & Terramechanics World Coupling (Slice 50) ---
+
+type
+  WheelRayHit*[T: SomeFloat] = object
+    hit*: bool
+    body*: BodyHandle
+    denseIdx*: int32
+    fraction*: T
+    point*: Vec3[T]
+    normal*: Vec3[T]
+
+  WheelRayCtx[T: SomeFloat] = object
+    worldPtr: ptr PhysicsWorld[T]
+    origin: Vec3[T]
+    dir: Vec3[T]
+    ignoreBody: BodyHandle
+    best: WheelRayHit[T]
+
+proc wheelRayCb[T: SomeFloat](userId: int32; curMax: T; ctxPtr: pointer): T {.nimcall, gcsafe.} =
+  let ctx = cast[ptr WheelRayCtx[T]](ctxPtr)
+  let w = ctx.worldPtr
+  let idx = int(userId)
+  let sim = unsafeAddr w[].arena.sims[idx]
+  if sim[].isSensor or sim[].handle == ctx.ignoreBody:
+    return curMax
+  let xf =
+    if sim[].kind == btDynamic:
+      let p = emLivePose(w[], idx)
+      transform(p.rot, p.pos)
+    else:
+      transform(sim[].rot, sim[].pos)
+  case sim[].colliderKind
+  of ckConvex:
+    let h = raycastShape(ctx.origin, ctx.dir, sim[].shape, xf, curMax)
+    if h.hit and h.fraction < ctx.best.fraction:
+      ctx.best = WheelRayHit[T](
+        hit: true, body: sim[].handle, denseIdx: userId,
+        fraction: h.fraction, point: h.point, normal: h.normal,
+      )
+      return h.fraction
+  of ckTriMesh:
+    let invXf = inverse(xf)
+    let lOrig = transformPoint(invXf, ctx.origin)
+    let lDir = transformVector(invXf, ctx.dir)
+    let h = raycastTriMesh(w[].staticMeshes[int(sim[].staticColliderIdx)], lOrig, lDir, curMax)
+    if h.hit and h.fraction < ctx.best.fraction:
+      ctx.best = WheelRayHit[T](
+        hit: true, body: sim[].handle, denseIdx: userId,
+        fraction: h.fraction,
+        point: transformPoint(xf, h.point),
+        normal: normalizeSafe(transformVector(xf, h.normal)),
+      )
+      return h.fraction
+  of ckHeightField:
+    let invXf = inverse(xf)
+    let lOrig = transformPoint(invXf, ctx.origin)
+    let lDir = transformVector(invXf, ctx.dir)
+    let h = raycastHeightField(w[].heightFields[int(sim[].staticColliderIdx)], lOrig, lDir, curMax)
+    if h.hit and h.fraction < ctx.best.fraction:
+      ctx.best = WheelRayHit[T](
+        hit: true, body: sim[].handle, denseIdx: userId,
+        fraction: h.fraction,
+        point: transformPoint(xf, h.point),
+        normal: normalizeSafe(transformVector(xf, h.normal)),
+      )
+      return h.fraction
+  of ckCompound:
+    let h = raycastCompound(w[].compounds[int(sim[].staticColliderIdx)], xf, ctx.origin, ctx.dir, curMax)
+    if h.hit and h.fraction < ctx.best.fraction:
+      ctx.best = WheelRayHit[T](
+        hit: true, body: sim[].handle, denseIdx: userId,
+        fraction: h.fraction, point: h.point, normal: h.normal,
+      )
+      return h.fraction
+  curMax
+
+proc wheelRaycastNoAlloc*[T: SomeFloat](
+  w: PhysicsWorld[T];
+  origin, dir: Vec3[T];
+  maxFraction: T;
+  ignoreBody: BodyHandle;
+): WheelRayHit[T] =
+  ## Zero-allocation broadphase + narrowphase wheel raycast skipping sensors and ignoreBody.
+  var ctx = WheelRayCtx[T](
+    worldPtr: unsafeAddr w,
+    origin: origin,
+    dir: dir,
+    ignoreBody: ignoreBody,
+    best: WheelRayHit[T](hit: false, body: InvalidBodyHandle, denseIdx: -1'i32, fraction: maxFraction),
+  )
+  raycastNoAlloc(w.bvh, origin, dir, maxFraction, wheelRayCb[T], addr ctx)
+  ctx.best
+
+proc addVehicle*[T: SomeFloat](w: var PhysicsWorld[T]; vehicle: Vehicle[T]): int32 =
+  var v = vehicle
+  if v.states.len != v.wheels.len:
+    v.states.setLen(v.wheels.len)
+  let nW = v.wheels.len
+  if w.vehicleSystem.scratchDriveTau.len < nW:
+    w.vehicleSystem.scratchDriveTau.setLen(nW)
+    w.vehicleSystem.scratchBrakeTau.setLen(nW)
+    w.vehicleSystem.scratchWheelForce.setLen(nW)
+  let idx = int32(w.vehicleSystem.vehicles.len)
+  w.vehicleSystem.vehicles.add(v)
+  idx
+
+proc setVehicleControls*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  vIdx: int32;
+  controls: VehicleControls[T];
+) =
+  if vIdx < 0 or int(vIdx) >= w.vehicleSystem.vehicles.len:
+    return
+  let prev = w.vehicleSystem.vehicles[int(vIdx)].controls
+  w.vehicleSystem.vehicles[int(vIdx)].controls = controls
+  if abs(controls.throttle) > T(1e-6) or abs(controls.steerAngle - prev.steerAngle) > T(1e-6):
+    let dIdx = int(w.arena.denseIndex(w.vehicleSystem.vehicles[int(vIdx)].chassis))
+    if dIdx >= 0 and w.arena.isSleeping(dIdx):
+      w.wakeIslandOf(dIdx)
+
+proc registerBodySoil*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  body: BodyHandle;
+  soil: SoilParams[T];
+) =
+  for i in 0 ..< w.vehicleSystem.soils.len:
+    if w.vehicleSystem.soils[i].body == body:
+      w.vehicleSystem.soils[i].soil = soil
+      return
+  w.vehicleSystem.soils.add(BodySoilEntry[T](body: body, soil: soil))
+
+proc makeFourWheelVehicle*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  pos: Vec3[T];
+  mass: T = T(1500.0);
+  kSusp: T = T(28000.0);
+  cSusp: T = T(3200.0);
+  arbK: T = T(0.0);
+  tireF: PacejkaParams[T] = defaultPassengerTire[T]();
+  tireR: PacejkaParams[T] = defaultPassengerTire[T]();
+  wheelInertia: T = T(1.2);
+  wheelbase: T = T(2.70);
+  trackWidth: T = T(1.60);
+  wheelRadius: T = T(0.32);
+  wheelWidth: T = T(0.22);
+  restLength: T = T(0.55);
+  minLength: T = T(0.10);
+  hardpointY: T = T(-0.15);
+  chassisHalfExtents: Vec3[T] = zeroVec3[T]();
+  awd: bool = false;
+): int32 =
+  ## Convenience builder for a standard 4-wheel 3D vehicle registered in w.vehicleSystem.
+  let halfExt = if lengthSq(chassisHalfExtents) > T(0.0): chassisHalfExtents else: vec3(T(2.1), T(0.4), T(0.85))
+  let chassisShape = boxShape(halfExt)
+  var def = defaultBodyDef[T](chassisShape, btDynamic, pos = pos, mass = mass)
+  def.linDamping = T(0.0)
+  def.angDamping = T(0.0)
+  let hChassis = w.createBody(def)
+
+  let halfL = T(0.5) * wheelbase
+  let halfT = T(0.5) * trackWidth
+  let hps = [
+    vec3( halfL, hardpointY, -halfT), # 0: FL
+    vec3( halfL, hardpointY,  halfT), # 1: FR
+    vec3(-halfL, hardpointY, -halfT), # 2: RL
+    vec3(-halfL, hardpointY,  halfT), # 3: RR
+  ]
+  var wheels = newSeq[WheelConfig[T]](4)
+  for i in 0 ..< 4:
+    let tp = if i < 2: tireF else: tireR
+    wheels[i] = WheelConfig[T](
+      hardpointLocal: hps[i],
+      suspDirLocal: vec3(T(0.0), T(-1.0), T(0.0)),
+      restLength: restLength,
+      minLength: minLength,
+      radius: wheelRadius,
+      width: wheelWidth,
+      inertia: wheelInertia,
+      springK: kSusp,
+      bumpDamp: cSusp,
+      reboundDamp: cSusp,
+      bumpStopK: T(200_000.0),
+      camberAngle: T(0.0),
+      tire: tp,
+      clampEllipse: true,
+    )
+  let axles = @[
+    AxleConfig[T](
+      leftWheel: 0, rightWheel: 1, antiRollK: arbK,
+      diffKind: dkOpen, steerEnabled: true, ackermannFactor: T(1.0),
+      driveRatio: if awd: T(0.5) else: T(0.0), brakeRatio: T(0.6), handbrakeRatio: T(0.0),
+    ),
+    AxleConfig[T](
+      leftWheel: 2, rightWheel: 3, antiRollK: arbK,
+      diffKind: dkLimitedSlip, diffLockFactor: T(50.0),
+      steerEnabled: false, ackermannFactor: T(0.0),
+      driveRatio: if awd: T(0.5) else: T(1.0), brakeRatio: T(0.4), handbrakeRatio: T(1.0),
+    ),
+  ]
+  let v = Vehicle[T](
+    chassis: hChassis,
+    wheelbase: wheelbase,
+    wheels: wheels,
+    states: newSeq[WheelState[T]](4),
+    axles: axles,
+    controls: VehicleControls[T](
+      maxDriveTorque: T(1600.0),
+      maxBrakeTorque: T(4500.0),
+      maxHandbrakeTorque: T(3500.0),
+    ),
+  )
+  w.addVehicle(v)
+
+proc stepVehiclesSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
+  ## Advances all registered 3D vehicles by one substep h with zero steady-state heap allocations.
+  ## Enforces parked-vehicle sleep, dynamic-ground wake, arbitrary wheel count scratch buffers,
+  ## gravity-agnostic carcass damping, and exact Newton-III reaction impulses.
+  if not w.vehicleSystem.isActive() or h <= T(0.0):
+    return
+
+  let gMag = max(length(w.cfg.gravity), T(0.1))
+  let nVeh = w.vehicleSystem.vehicles.len
+
+  for vi in 0 ..< nVeh:
+    let chassis = w.vehicleSystem.vehicles[vi].chassis
+    let dIdx = int(w.arena.denseIndex(chassis))
+    if dIdx < 0 or w.arena.sims[dIdx].kind != btDynamic:
+      continue
+
+    # Parked-vehicle sleep policy (Note 199 §1.2)
+    if w.arena.isSleeping(dIdx):
+      if abs(w.vehicleSystem.vehicles[vi].controls.throttle) > T(1e-6):
+        w.wakeIslandOf(dIdx)
+      else:
+        continue
+
+    let nW = w.vehicleSystem.vehicles[vi].wheels.len
+    if nW == 0:
+      continue
+    if w.vehicleSystem.scratchDriveTau.len < nW:
+      w.vehicleSystem.scratchDriveTau.setLen(nW)
+      w.vehicleSystem.scratchBrakeTau.setLen(nW)
+      w.vehicleSystem.scratchWheelForce.setLen(nW)
+    for i in 0 ..< nW:
+      w.vehicleSystem.scratchDriveTau[i] = T(0.0)
+      w.vehicleSystem.scratchBrakeTau[i] = T(0.0)
+      w.vehicleSystem.scratchWheelForce[i] = zeroVec3[T]()
+
+    let pose = emLivePose(w, dIdx)
+    let pos = pose.pos
+    let rot = pose.rot
+    let linVel = w.arena.states[dIdx].linVel
+    let angVel = w.arena.states[dIdx].angVel
+
+    # --- Pass 1: Zero-alloc Wheel Raycasts & Asymmetric Suspension + Bump-Stops ---
+    for i in 0 ..< nW:
+      let wc = unsafeAddr w.vehicleSystem.vehicles[vi].wheels[i]
+      let ws = addr w.vehicleSystem.vehicles[vi].states[i]
+      let wasContact = ws[].inContact
+      let hpWorld = pos + rotate(rot, wc[].hardpointLocal)
+      let dirWorld = normalizeSafe(rotate(rot, wc[].suspDirLocal))
+      let rayLen = wc[].restLength + wc[].radius
+      let hit = wheelRaycastNoAlloc(w, hpWorld, dirWorld * rayLen, T(1.0), chassis)
+      if hit.hit:
+        let hitDist = hit.fraction * rayLen
+        let curLen = hitDist - wc[].radius
+        let comp = max(T(0.0), wc[].restLength - curLen)
+        let compVel = if wasContact: (comp - ws[].compression) / h else: T(0.0)
+        let dampC = if compVel >= T(0.0): wc[].bumpDamp else: wc[].reboundDamp
+        var fSusp = wc[].springK * comp + dampC * compVel
+        if curLen < wc[].minLength:
+          let xBs = wc[].minLength - curLen
+          fSusp += wc[].bumpStopK * xBs
+        ws[].inContact = true
+        ws[].groundBody = hit.body
+        ws[].groundDenseIdx = hit.denseIdx
+        ws[].contactPoint = hit.point
+        ws[].contactNormal = hit.normal
+        ws[].compression = comp
+        ws[].compressionVel = compVel
+        ws[].suspForce = max(T(0.0), fSusp)
+      else:
+        ws[].inContact = false
+        ws[].groundBody = InvalidBodyHandle
+        ws[].groundDenseIdx = -1'i32
+        ws[].compression = T(0.0)
+        ws[].compressionVel = T(0.0)
+        ws[].suspForce = T(0.0)
+        ws[].normalLoad = T(0.0)
+        ws[].fx = T(0.0)
+        ws[].fy = T(0.0)
+        ws[].mz = T(0.0)
+        ws[].sinkage = T(0.0)
+        let decay = exp(-h * T(10.0))
+        ws[].transient.u *= decay
+        ws[].transient.v *= decay
+
+    # --- Pass 2: Anti-Roll Bars, Ackermann Steering & Differential Torques ---
+    for i in 0 ..< nW:
+      w.vehicleSystem.vehicles[vi].states[i].steerAngle = T(0.0)
+
+    let nAx = w.vehicleSystem.vehicles[vi].axles.len
+    let ctrl = w.vehicleSystem.vehicles[vi].controls
+    let wb = max(w.vehicleSystem.vehicles[vi].wheelbase, T(0.5))
+    for ai in 0 ..< nAx:
+      let ax = unsafeAddr w.vehicleSystem.vehicles[vi].axles[ai]
+      let li = ax[].leftWheel
+      let ri = ax[].rightWheel
+      if li < 0 or ri < 0 or li >= nW or ri >= nW:
+        continue
+      if ax[].antiRollK > T(0.0) and
+         (w.vehicleSystem.vehicles[vi].states[li].inContact or w.vehicleSystem.vehicles[vi].states[ri].inContact):
+        let fArb = ax[].antiRollK * (
+          w.vehicleSystem.vehicles[vi].states[li].compression -
+          w.vehicleSystem.vehicles[vi].states[ri].compression
+        )
+        if w.vehicleSystem.vehicles[vi].states[li].inContact:
+          w.vehicleSystem.vehicles[vi].states[li].suspForce =
+            max(T(0.0), w.vehicleSystem.vehicles[vi].states[li].suspForce + fArb)
+        if w.vehicleSystem.vehicles[vi].states[ri].inContact:
+          w.vehicleSystem.vehicles[vi].states[ri].suspForce =
+            max(T(0.0), w.vehicleSystem.vehicles[vi].states[ri].suspForce - fArb)
+      if ax[].steerEnabled:
+        let track = abs(
+          w.vehicleSystem.vehicles[vi].wheels[ri].hardpointLocal.z -
+          w.vehicleSystem.vehicles[vi].wheels[li].hardpointLocal.z
+        )
+        let (dL, dR) = evalAckermann(ctrl.steerAngle, wb, track, ax[].ackermannFactor)
+        w.vehicleSystem.vehicles[vi].states[li].steerAngle = dL
+        w.vehicleSystem.vehicles[vi].states[ri].steerAngle = dR
+      let totalDrive = ctrl.throttle * ctrl.maxDriveTorque * ax[].driveRatio
+      let (tL, tR) = evalDifferential(
+        ax[].diffKind, totalDrive,
+        w.vehicleSystem.vehicles[vi].states[li].omega,
+        w.vehicleSystem.vehicles[vi].states[ri].omega,
+        ax[].diffLockFactor, ax[].torsenBias,
+      )
+      w.vehicleSystem.scratchDriveTau[li] += tL
+      w.vehicleSystem.scratchDriveTau[ri] += tR
+      let bAxle = ctrl.brake * ctrl.maxBrakeTorque * ax[].brakeRatio +
+                  ctrl.handbrake * ctrl.maxHandbrakeTorque * ax[].handbrakeRatio
+      w.vehicleSystem.scratchBrakeTau[li] += T(0.5) * bAxle
+      w.vehicleSystem.scratchBrakeTau[ri] += T(0.5) * bAxle
+
+    # --- Pass 3: Pacejka / Bekker-Wong-Reece Forces, Wheel Spin & Newton-III Ground Reactions ---
+    var fChassis = zeroVec3[T]()
+    var tChassis = zeroVec3[T]()
+    let chassisFwd = normalizeSafe(rotate(rot, vec3(T(1.0), T(0.0), T(0.0))))
+    let nSoils = w.vehicleSystem.soils.len
+
+    for i in 0 ..< nW:
+      let wc = unsafeAddr w.vehicleSystem.vehicles[vi].wheels[i]
+      let ws = addr w.vehicleSystem.vehicles[vi].states[i]
+      let dTau = w.vehicleSystem.scratchDriveTau[i]
+      let bTau = w.vehicleSystem.scratchBrakeTau[i]
+      let iW = max(wc[].inertia, T(1e-4))
+      let rE = wc[].radius
+
+      if not ws[].inContact:
+        var wStar = ws[].omega + (h / iW) * dTau
+        let dBrake = (h / iW) * max(bTau, T(0.0))
+        if abs(wStar) <= dBrake:
+          wStar = T(0.0)
+        else:
+          wStar -= (if wStar > T(0.0): dBrake else: -dBrake)
+        ws[].omega = wStar
+        ws[].spinAngle += wStar * h
+        continue
+
+      let n = ws[].contactNormal
+      let dirWorld = normalizeSafe(rotate(rot, wc[].suspDirLocal))
+      let cosSlope = max(T(0.0), dot(-dirWorld, n))
+      let fz = ws[].suspForce * cosSlope
+      ws[].normalLoad = fz
+      if fz <= T(1e-9):
+        continue
+
+      let qSteer = quatFromAxisAngle(n, ws[].steerAngle)
+      let rawFwd = rotate(qSteer, chassisFwd)
+      var eX = rawFwd - n * dot(rawFwd, n)
+      let eXLen = length(eX)
+      if eXLen > T(1e-6):
+        eX = eX * (T(1.0) / eXLen)
+      else:
+        eX = vec3(T(1.0), T(0.0), T(0.0))
+      let eZ = normalizeSafe(cross(eX, n))
+
+      let rPatch = ws[].contactPoint - pos
+      let vBodyPreGrav = linVel - w.cfg.gravity * (w.arena.sims[dIdx].gravityScale * h)
+      let vPatch = vBodyPreGrav + cross(angVel, rPatch)
+      var vGnd = zeroVec3[T]()
+      if ws[].groundDenseIdx >= 0 and w.arena.sims[int(ws[].groundDenseIdx)].kind == btDynamic:
+        let gIdx = int(ws[].groundDenseIdx)
+        let gPose = emLivePose(w, gIdx)
+        vGnd = w.arena.states[gIdx].linVel + cross(w.arena.states[gIdx].angVel, ws[].contactPoint - gPose.pos)
+      let vRel = vPatch - vGnd
+      let vx = dot(vRel, eX)
+      let vz = dot(vRel, eZ)
+
+      var soilIdx = -1
+      for si in 0 ..< nSoils:
+        if w.vehicleSystem.soils[si].body == ws[].groundBody:
+          soilIdx = si
+          break
+
+      if soilIdx >= 0:
+        let soil = w.vehicleSystem.soils[soilIdx].soil
+        let vWheel = ws[].omega * rE
+        let vDenom = max(max(abs(vWheel), abs(vx)), T(0.05))
+        let slip = clamp((vWheel - vx) / vDenom, T(-0.99), T(0.99))
+        let alpha = arctan2(vz, max(abs(vx), T(0.05)))
+        let tm = evalBekkerWongReece(soil, rE, wc[].width, fz, slip, alpha)
+        ws[].sinkage = tm.sinkage
+        ws[].fx = tm.drawbarPull
+        ws[].fy = tm.lateralForce
+        ws[].mz = T(0.0)
+        let dSlipDw = rE / vDenom
+        let tmPlus = evalBekkerWongReece(soil, rE, wc[].width, fz, min(slip + T(0.02), T(0.99)), alpha)
+        let dTwDw = max(T(0.0), (tmPlus.driveTorque - tm.driveTorque) / T(0.02)) * dSlipDw
+        let denomW = iW + h * dTwDw
+        var wStar = ws[].omega + h * (dTau - tm.driveTorque) / denomW
+        let dBrake = (h / iW) * max(bTau, T(0.0))
+        if abs(wStar) <= dBrake:
+          wStar = T(0.0)
+        else:
+          wStar -= (if wStar > T(0.0): dBrake else: -dBrake)
+        ws[].omega = wStar
+        ws[].spinAngle += wStar * h
+      else:
+        let outT = stepRelaxationAndWheelSpin(
+          ws[].transient, ws[].omega, wc[].tire,
+          fz, vx, vz, rE, iW, wc[].camberAngle,
+          dTau, bTau, h, gMag, wc[].clampEllipse,
+        )
+        ws[].spinAngle += ws[].omega * h
+        ws[].fx = outT.fx
+        ws[].fy = outT.fy
+        ws[].mz = outT.mz
+        ws[].sinkage = T(0.0)
+
+      let fWheel = n * fz + eX * ws[].fx + eZ * ws[].fy
+      w.vehicleSystem.scratchWheelForce[i] = fWheel
+      fChassis = fChassis + fWheel
+      tChassis = tChassis + cross(rPatch, fWheel) + n * ws[].mz
+
+    # Apply exact Newton's 3rd law equal-and-opposite reactions to dynamic ground bodies
+    # AFTER all wheels are evaluated so left/right wheels see symmetric ground velocities.
+    for i in 0 ..< nW:
+      let ws = unsafeAddr w.vehicleSystem.vehicles[vi].states[i]
+      if not ws[].inContact or ws[].groundDenseIdx < 0:
+        continue
+      let gIdx = int(ws[].groundDenseIdx)
+      if w.arena.sims[gIdx].kind != btDynamic:
+        continue
+      let fReact = -w.vehicleSystem.scratchWheelForce[i]
+      let gPose = emLivePose(w, gIdx)
+      let rGnd = ws[].contactPoint - gPose.pos
+      let tReact = cross(rGnd, fReact) - ws[].contactNormal * ws[].mz
+      if lengthSq(fReact) > T(0.0) or lengthSq(tReact) > T(0.0):
+        if w.arena.isSleeping(gIdx):
+          w.wakeIslandOf(gIdx)
+        w.arena.states[gIdx].linVel = w.arena.states[gIdx].linVel + fReact * (w.arena.states[gIdx].invMass * h)
+        let iIg = w.emLiveInvInertiaWorld(gIdx, gPose.rot)
+        w.arena.states[gIdx].angVel = w.arena.states[gIdx].angVel + (iIg * tReact) * h
+
+    if lengthSq(fChassis) > T(0.0):
+      w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + fChassis * (w.arena.states[dIdx].invMass * h)
+    if lengthSq(tChassis) > T(0.0):
+      let iI = w.emLiveInvInertiaWorld(dIdx, rot)
+      w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + (iI * tChassis) * h
+
+  w.vehicleSystem.time += h
+
 proc stepEmSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
   ## Advances 3D electromagnetics & magneto-mechanical world coupling by one substep h.
   ## Zero steady-state heap allocations; uses live substep poses/inertia (Trap A),
@@ -5307,6 +5783,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         w.stepEmSubstep(h)
       if w.aeroSystem.isActive():
         w.stepAeroSubstep(h)
+      if w.vehicleSystem.isActive():
+        w.stepVehiclesSubstep(h)
 
       if w.cfg.enableWarmStarting:
         warmStartContacts(w.arena, w.scratch.contacts)
@@ -5341,6 +5819,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         w.stepEmSubstep(h)
       if w.aeroSystem.isActive():
         w.stepAeroSubstep(h)
+      if w.vehicleSystem.isActive():
+        w.stepVehiclesSubstep(h)
 
       if w.cfg.enableWarmStarting:
         runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
@@ -5378,6 +5858,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           w.stepEmSubstep(h)
         if w.aeroSystem.isActive():
           w.stepAeroSubstep(h)
+        if w.vehicleSystem.isActive():
+          w.stepVehiclesSubstep(h)
 
         if w.cfg.enableWarmStarting:
           runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
@@ -5414,6 +5896,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           w.stepEmSubstep(h)
         if w.aeroSystem.isActive():
           w.stepAeroSubstep(h)
+        if w.vehicleSystem.isActive():
+          w.stepVehiclesSubstep(h)
 
         if w.cfg.enableWarmStarting:
           runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
@@ -5660,6 +6144,10 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
   if w[].aeroSystem.isActive():
     if tid == 0:
       w[].stepAeroSubstep(h)
+    bar[].wait(sense)
+  if w[].vehicleSystem.isActive():
+    if tid == 0:
+      w[].stepVehiclesSubstep(h)
     bar[].wait(sense)
 
   if w[].cfg.enableWarmStarting:
@@ -5992,7 +6480,7 @@ proc stepParallel*[T: SomeFloat](
         w.lastIslands.members[isl].len
       )
 
-  if w.articulations.len == 0 and w.cosseratRods.len == 0 and w.mpmSystems.len == 0 and not w.emSystem.isActive() and not w.aeroSystem.isActive() and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
+  if w.articulations.len == 0 and w.cosseratRods.len == 0 and w.mpmSystems.len == 0 and not w.emSystem.isActive() and not w.aeroSystem.isActive() and not w.vehicleSystem.isActive() and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
     sortActiveIslandsLpt(w.scratch.activeIslands, w.scratch.islandWork)
     var iCtx = IslandTaskCtx[T](
       world: wPtr,
@@ -6012,6 +6500,8 @@ proc stepParallel*[T: SomeFloat](
           w.stepEmSubstep(h)
         if w.aeroSystem.isActive():
           w.stepAeroSubstep(h)
+        if w.vehicleSystem.isActive():
+          w.stepVehiclesSubstep(h)
         if w.cfg.enableWarmStarting:
           warmStartContacts(w.arena, w.scratch.contacts)
           warmStartJoints(w.arena, w.joints)
@@ -6064,6 +6554,8 @@ proc stepParallel*[T: SomeFloat](
             w.stepEmSubstep(h)
           if w.aeroSystem.isActive():
             w.stepAeroSubstep(h)
+          if w.vehicleSystem.isActive():
+            w.stepVehiclesSubstep(h)
           if w.cfg.enableWarmStarting:
             if useWide4:
               runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
@@ -6126,6 +6618,8 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     hashEmSystem(h, w.emSystem)
   if w.aeroSystem.isActive():
     hashAeroSystem(h, w.aeroSystem)
+  if w.vehicleSystem.isActive():
+    hashVehicleSystem(h, w.vehicleSystem)
   if w.fractureSystem.enabled and w.fractureSystem.bodies.len > 0:
     hashFractureSystem(h, w.fractureSystem)
   h.finish()
