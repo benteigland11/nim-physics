@@ -1,0 +1,110 @@
+# mooring_proto.nim (ARC)
+== analytical free-hanging solve ==
+H=25639.968538 Va=-32952.022789 ok=true  check x(L)=120.000000000 z(L)=15.000000000
+== suspended catenary, convergence in N ==
+conv N=8 sub=4 it=32 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=1.62057 m maxErr=3.19217 m (sag 46.435 m) | T_B analytical=49248.76 sim(last seg)=40672.73 | vmax=5.150e+00 minLambda=0.000e+00
+conv N=16 sub=4 it=64 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=3.58399 m maxErr=5.10828 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=39659.47 | vmax=2.179e+00 minLambda=0.000e+00
+conv N=32 sub=4 it=128 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=1.75317 m maxErr=2.89797 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=44127.48 | vmax=2.533e+00 minLambda=0.000e+00
+conv N=64 sub=4 it=256 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.84153 m maxErr=1.50837 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=52326.65 | vmax=3.250e+00 minLambda=0.000e+00
+conv N=128 sub=4 it=512 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=1.90435 m maxErr=2.83858 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=50443.97 | vmax=5.811e+00 minLambda=0.000e+00
+== substep invariance ==
+stab N=32 sub=1 it=8 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.84844 m maxErr=1.22639 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=49928.57 | vmax=2.121e+00 minLambda=0.000e+00
+stab N=32 sub=2 it=8 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=1.19785 m maxErr=2.22981 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48994.22 | vmax=2.526e+00 minLambda=0.000e+00
+stab N=32 sub=4 it=8 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=2.15636 m maxErr=3.56868 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=40243.83 | vmax=9.911e-01 minLambda=0.000e+00
+stab N=32 sub=8 it=8 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=3.60088 m maxErr=5.10096 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=53232.98 | vmax=3.530e+00 minLambda=0.000e+00
+== stiff line, few iterations ==
+iters N=32 sub=4 it=4 EA=1.00e+10 zeta=0.0 vd=0.0: solverOK=true H=25667.821 Va=-32948.382 | rmsErr=1.78287 m maxErr=2.62980 m (sag 47.197 m) | T_B analytical=49266.37 sim(last seg)=46962.68 | vmax=1.694e+00 minLambda=0.000e+00
+iters N=32 sub=4 it=16 EA=1.00e+10 zeta=0.0 vd=0.0: solverOK=true H=25667.821 Va=-32948.382 | rmsErr=1.49462 m maxErr=2.46348 m (sag 47.197 m) | T_B analytical=49266.37 sim(last seg)=48487.14 | vmax=4.204e+00 minLambda=0.000e+00
+iters N=32 sub=4 it=64 EA=1.00e+10 zeta=0.0 vd=0.0: solverOK=true H=25667.821 Va=-32948.382 | rmsErr=1.52715 m maxErr=2.44574 m (sag 47.197 m) | T_B analytical=49266.37 sim(last seg)=48794.52 | vmax=4.752e+00 minLambda=0.000e+00
+== vertical stretch ==
+vertical N=20 sub=1 it=80 EA=1.00e+06: length sim=50.625000 analytical=50.625000 relErr=-1.592e-13 (of stretch) | top tension sim=24375.000 wL=25000.000
+vertical N=20 sub=4 it=80 EA=1.00e+06: length sim=50.625000 analytical=50.625000 relErr=1.561e-11 (of stretch) | top tension sim=24375.000 wL=25000.000
+== slack ==
+slack N=16 sub=4: lowest y=-18.7217 (expect ~ -sqrt((L/2)^2-(span/2)^2) for inextensible ~ -19.3649) | negative-lambda count=0 | end segment tension=9406.924
+== seabed ==
+seabed mu=0.0: nodes on seabed=31/41 minY=-20.00000 floor=-19.95000 first suspended node=32 x_tdp=74.786 | fairlead-end segment tension=10433.34
+seabed mu=0.5: nodes on seabed=29/41 minY=-20.00000 floor=-19.95000 first suspended node=30 x_tdp=65.920 | fairlead-end segment tension=13779.88
+== damped settling, convergence in N ==
+dconv N=8 sub=4 it=32 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.19560 m maxErr=0.32593 m (sag 46.435 m) | T_B analytical=49248.76 sim(last seg)=45238.80 | vmax=4.603e-11 minLambda=0.000e+00
+dconv N=16 sub=4 it=64 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.04994 m maxErr=0.08208 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=47245.49 | vmax=2.973e-11 minLambda=0.000e+00
+dconv N=32 sub=4 it=128 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.01266 m maxErr=0.02052 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48247.62 | vmax=6.371e-11 minLambda=0.000e+00
+dconv N=64 sub=4 it=256 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.00319 m maxErr=0.00516 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48748.31 | vmax=1.104e-10 minLambda=0.000e+00
+dconv N=128 sub=4 it=512 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.00081 m maxErr=0.00131 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48998.55 | vmax=8.416e-11 minLambda=0.000e+00
+== damped settling, substeps ==
+dstab N=32 sub=1 it=64 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.01434 m maxErr=0.02338 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48245.65 | vmax=8.482e-12 minLambda=0.000e+00
+dstab N=32 sub=2 it=64 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.01267 m maxErr=0.02060 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48247.47 | vmax=2.008e-11 minLambda=0.000e+00
+dstab N=32 sub=4 it=64 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.01266 m maxErr=0.02052 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48247.62 | vmax=5.559e-11 minLambda=0.000e+00
+dstab N=32 sub=8 it=64 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.01265 m maxErr=0.02049 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48247.66 | vmax=1.003e-10 minLambda=0.000e+00
+dstab N=32 sub=16 it=64 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.01265 m maxErr=0.02049 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48247.67 | vmax=2.121e-08 minLambda=0.000e+00
+== damped settling, XPBD segment damping zeta ==
+dzeta N=32 sub=4 it=64 EA=1.00e+08 zeta=0.1 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=1.29829 m maxErr=2.37355 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=49767.71 | vmax=1.637e+00 minLambda=0.000e+00
+dzeta N=32 sub=4 it=64 EA=1.00e+08 zeta=1.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.79280 m maxErr=1.36554 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=49474.02 | vmax=4.044e+00 minLambda=0.000e+00
+# extra.nim (ARC)
+== analytical free-hanging solve ==
+H=25639.968538 Va=-32952.022789 ok=true  check x(L)=120.000000000 z(L)=15.000000000
+== suspended catenary, convergence in N ==
+conv N=8 sub=4 it=32 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=1.62057 m maxErr=3.19217 m (sag 46.435 m) | T_B analytical=49248.76 sim(last seg)=40672.73 | vmax=5.150e+00 minLambda=0.000e+00
+conv N=16 sub=4 it=64 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=3.58399 m maxErr=5.10828 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=39659.47 | vmax=2.179e+00 minLambda=0.000e+00
+conv N=32 sub=4 it=128 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=1.75317 m maxErr=2.89797 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=44127.48 | vmax=2.533e+00 minLambda=0.000e+00
+conv N=64 sub=4 it=256 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.84153 m maxErr=1.50837 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=52326.65 | vmax=3.250e+00 minLambda=0.000e+00
+conv N=128 sub=4 it=512 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=1.90435 m maxErr=2.83858 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=50443.97 | vmax=5.811e+00 minLambda=0.000e+00
+== substep invariance ==
+stab N=32 sub=1 it=8 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.84844 m maxErr=1.22639 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=49928.57 | vmax=2.121e+00 minLambda=0.000e+00
+stab N=32 sub=2 it=8 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=1.19785 m maxErr=2.22981 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48994.22 | vmax=2.526e+00 minLambda=0.000e+00
+stab N=32 sub=4 it=8 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=2.15636 m maxErr=3.56868 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=40243.83 | vmax=9.911e-01 minLambda=0.000e+00
+stab N=32 sub=8 it=8 EA=1.00e+08 zeta=0.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=3.60088 m maxErr=5.10096 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=53232.98 | vmax=3.530e+00 minLambda=0.000e+00
+== stiff line, few iterations ==
+iters N=32 sub=4 it=4 EA=1.00e+10 zeta=0.0 vd=0.0: solverOK=true H=25667.821 Va=-32948.382 | rmsErr=1.78287 m maxErr=2.62980 m (sag 47.197 m) | T_B analytical=49266.37 sim(last seg)=46962.68 | vmax=1.694e+00 minLambda=0.000e+00
+iters N=32 sub=4 it=16 EA=1.00e+10 zeta=0.0 vd=0.0: solverOK=true H=25667.821 Va=-32948.382 | rmsErr=1.49462 m maxErr=2.46348 m (sag 47.197 m) | T_B analytical=49266.37 sim(last seg)=48487.14 | vmax=4.204e+00 minLambda=0.000e+00
+iters N=32 sub=4 it=64 EA=1.00e+10 zeta=0.0 vd=0.0: solverOK=true H=25667.821 Va=-32948.382 | rmsErr=1.52715 m maxErr=2.44574 m (sag 47.197 m) | T_B analytical=49266.37 sim(last seg)=48794.52 | vmax=4.752e+00 minLambda=0.000e+00
+== vertical stretch ==
+vertical N=20 sub=1 it=80 EA=1.00e+06: length sim=50.625000 analytical=50.625000 relErr=-1.592e-13 (of stretch) | top tension sim=24375.000 wL=25000.000
+vertical N=20 sub=4 it=80 EA=1.00e+06: length sim=50.625000 analytical=50.625000 relErr=1.561e-11 (of stretch) | top tension sim=24375.000 wL=25000.000
+== slack ==
+slack N=16 sub=4: lowest y=-18.7217 (expect ~ -sqrt((L/2)^2-(span/2)^2) for inextensible ~ -19.3649) | negative-lambda count=0 | end segment tension=9406.924
+== seabed ==
+seabed mu=0.0: nodes on seabed=31/41 minY=-20.00000 floor=-19.95000 first suspended node=32 x_tdp=74.786 | fairlead-end segment tension=10433.34
+seabed mu=0.5: nodes on seabed=29/41 minY=-20.00000 floor=-19.95000 first suspended node=30 x_tdp=65.920 | fairlead-end segment tension=13779.88
+== damped settling, convergence in N ==
+dconv N=8 sub=4 it=32 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.19560 m maxErr=0.32593 m (sag 46.435 m) | T_B analytical=49248.76 sim(last seg)=45238.80 | vmax=4.603e-11 minLambda=0.000e+00
+dconv N=16 sub=4 it=64 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.04994 m maxErr=0.08208 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=47245.49 | vmax=2.973e-11 minLambda=0.000e+00
+dconv N=32 sub=4 it=128 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.01266 m maxErr=0.02052 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48247.62 | vmax=6.371e-11 minLambda=0.000e+00
+dconv N=64 sub=4 it=256 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.00319 m maxErr=0.00516 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48748.31 | vmax=1.104e-10 minLambda=0.000e+00
+dconv N=128 sub=4 it=512 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.00081 m maxErr=0.00131 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48998.55 | vmax=8.416e-11 minLambda=0.000e+00
+== damped settling, substeps ==
+dstab N=32 sub=1 it=64 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.01434 m maxErr=0.02338 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48245.65 | vmax=8.482e-12 minLambda=0.000e+00
+dstab N=32 sub=2 it=64 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.01267 m maxErr=0.02060 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48247.47 | vmax=2.008e-11 minLambda=0.000e+00
+dstab N=32 sub=4 it=64 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.01266 m maxErr=0.02052 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48247.62 | vmax=5.559e-11 minLambda=0.000e+00
+dstab N=32 sub=8 it=64 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.01265 m maxErr=0.02049 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48247.66 | vmax=1.003e-10 minLambda=0.000e+00
+dstab N=32 sub=16 it=64 EA=1.00e+08 zeta=0.0 vd=0.01: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.01265 m maxErr=0.02049 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=48247.67 | vmax=2.121e-08 minLambda=0.000e+00
+== damped settling, XPBD segment damping zeta ==
+dzeta N=32 sub=4 it=64 EA=1.00e+08 zeta=0.1 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=1.29829 m maxErr=2.37355 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=49767.71 | vmax=1.637e+00 minLambda=0.000e+00
+dzeta N=32 sub=4 it=64 EA=1.00e+08 zeta=1.0 vd=0.0: solverOK=true H=25639.969 Va=-32952.023 | rmsErr=0.79280 m maxErr=1.36554 m (sag 47.235 m) | T_B analytical=49248.76 sim(last seg)=49474.02 | vmax=4.044e+00 minLambda=0.000e+00
+== seabed ==
+seabed N=20 mu=0.0 EA=1.00e+08: analytic TH=6027.117 ls=29.6990 LB=70.3010 xsus=19.6947 TB=16026.014 Tz=14849.478 | rmsErr=0.03161 maxErr=0.08644 maxPen=0.00e+00 | sim last-seg tension=14725.652 vmax=3.33e-11 compressiveCount=0
+   nodes: 0.00/-20.00 5.00/-20.00 10.00/-20.00 15.00/-20.00 20.00/-20.00 25.00/-20.00 30.00/-20.00 35.00/-20.00 40.00/-20.00 45.00/-20.00 50.00/-20.00 55.00/-20.00 60.00/-20.00 65.00/-20.00 70.00/-20.00 74.94/-19.18 79.24/-16.64 82.76/-13.08 85.62/-8.98 87.99/-4.58 90.00/0.00 
+seabed N=40 mu=0.0 EA=1.00e+08: analytic TH=6027.117 ls=29.6990 LB=70.3010 xsus=19.6947 TB=16026.014 Tz=14849.478 | rmsErr=0.00749 maxErr=0.02034 maxPen=0.00e+00 | sim last-seg tension=15416.500 vmax=1.03e-10 compressiveCount=0
+   nodes: 0.00/-20.00 2.50/-20.00 5.00/-20.00 7.50/-20.00 10.00/-20.00 12.50/-20.00 15.00/-20.00 17.50/-20.00 20.00/-20.00 22.50/-20.00 25.00/-20.00 27.50/-20.00 30.00/-20.00 32.50/-20.00 35.00/-20.00 37.50/-20.00 40.00/-20.00 42.50/-20.00 45.00/-20.00 47.50/-20.00 50.00/-20.00 52.50/-20.00 55.00/-20.00 57.50/-20.00 60.00/-20.00 62.50/-20.00 65.00/-20.00 67.50/-20.00 70.00/-20.00 72.50/-19.81 74.90/-19.13 77.15/-18.03 79.20/-16.60 81.05/-14.92 82.71/-13.05 84.22/-11.06 85.59/-8.96 86.83/-6.80 87.97/-4.57 89.03/-2.30 90.00/0.00 
+seabed N=80 mu=0.0 EA=1.00e+08: analytic TH=6027.117 ls=29.6990 LB=70.3010 xsus=19.6947 TB=16026.014 Tz=14849.478 | rmsErr=0.00169 maxErr=0.00481 maxPen=0.00e+00 | sim last-seg tension=15733.224 vmax=1.22e-10 compressiveCount=0
+   nodes: 0.00/-20.00 1.25/-20.00 2.50/-20.00 3.75/-20.00 5.00/-20.00 6.25/-20.00 7.50/-20.00 8.75/-20.00 10.00/-20.00 11.25/-20.00 12.50/-20.00 13.75/-20.00 15.00/-20.00 16.25/-20.00 17.50/-20.00 18.75/-20.00 20.00/-20.00 21.25/-20.00 22.50/-20.00 23.75/-20.00 25.00/-20.00 26.25/-20.00 27.50/-20.00 28.75/-20.00 30.00/-20.00 31.25/-20.00 32.50/-20.00 33.75/-20.00 35.00/-20.00 36.25/-20.00 37.50/-20.00 38.75/-20.00 40.00/-20.00 41.25/-20.00 42.50/-20.00 43.75/-20.00 45.00/-20.00 46.25/-20.00 47.50/-20.00 48.75/-20.00 50.00/-20.00 51.25/-20.00 52.50/-20.00 53.75/-20.00 55.00/-20.00 56.25/-20.00 57.50/-20.00 58.75/-20.00 60.00/-20.00 61.25/-20.00 62.50/-20.00 63.75/-20.00 65.00/-20.00 66.25/-20.00 67.50/-20.00 68.75/-20.00 70.00/-20.00 71.25/-19.97 72.49/-19.81 73.71/-19.52 74.90/-19.12 76.04/-18.62 77.14/-18.02 78.18/-17.34 79.18/-16.59 80.13/-15.77 81.03/-14.91 81.89/-14.00 82.70/-13.05 83.48/-12.06 84.21/-11.05 84.91/-10.02 85.58/-8.96 86.22/-7.88 86.83/-6.79 87.41/-5.69 87.97/-4.57 88.51/-3.44 89.02/-2.30 89.52/-1.15 90.00/0.00 
+seabed N=40 mu=0.5 EA=1.00e+08: analytic TH=6027.117 ls=29.6990 LB=70.3010 xsus=19.6947 TB=16026.014 Tz=14849.478 | rmsErr=0.00754 maxErr=0.02049 maxPen=0.00e+00 | sim last-seg tension=15416.311 vmax=1.61e-10 compressiveCount=0
+   nodes: 0.00/-20.00 2.50/-20.00 5.00/-20.00 7.50/-20.00 10.00/-20.00 12.50/-20.00 15.00/-20.00 17.50/-20.00 20.00/-20.00 22.50/-20.00 25.00/-20.00 27.50/-20.00 30.00/-20.00 32.50/-20.00 35.00/-20.00 37.50/-20.00 40.00/-20.00 42.50/-20.00 45.00/-20.00 47.50/-20.00 50.00/-20.00 52.50/-20.00 55.00/-20.00 57.50/-20.00 60.00/-20.00 62.50/-20.00 65.00/-20.00 67.50/-20.00 70.00/-20.00 72.50/-19.81 74.90/-19.13 77.15/-18.03 79.20/-16.60 81.05/-14.92 82.72/-13.05 84.22/-11.06 85.59/-8.96 86.83/-6.80 87.97/-4.57 89.03/-2.30 90.00/0.00 
+seabed N=40 mu=0.0 EA=1.00e+08: analytic TH=32102.455 ls=54.4697 LB=45.5303 xsus=49.4551 TB=42098.746 Tz=27234.846 | rmsErr=0.00259 maxErr=0.00470 maxPen=0.00e+00 | sim last-seg tension=41675.214 vmax=4.99e-11 compressiveCount=0
+   nodes: 0.00/-20.00 2.50/-20.00 5.00/-20.00 7.50/-20.00 10.00/-20.00 12.50/-20.00 15.00/-20.00 17.51/-20.00 20.01/-20.00 22.51/-20.00 25.01/-20.00 27.51/-20.00 30.01/-20.00 32.51/-20.00 35.01/-20.00 37.51/-20.00 40.01/-20.00 42.51/-20.00 45.01/-20.00 47.52/-19.97 50.01/-19.85 52.50/-19.63 54.98/-19.31 57.45/-18.90 59.90/-18.39 62.33/-17.80 64.74/-17.12 67.12/-16.35 69.47/-15.50 71.79/-14.57 74.08/-13.56 76.33/-12.48 78.56/-11.33 80.74/-10.12 82.89/-8.84 85.00/-7.50 87.08/-6.10 89.11/-4.65 91.11/-3.15 93.07/-1.60 95.00/0.00 
+seabed N=80 mu=0.0 EA=1.00e+08: analytic TH=32102.455 ls=54.4697 LB=45.5303 xsus=49.4551 TB=42098.746 Tz=27234.846 | rmsErr=0.00073 maxErr=0.00203 maxPen=0.00e+00 | sim last-seg tension=41899.977 vmax=9.40e-11 compressiveCount=0
+   nodes: 0.00/-20.00 1.25/-20.00 2.50/-20.00 3.75/-20.00 5.00/-20.00 6.25/-20.00 7.50/-20.00 8.75/-20.00 10.00/-20.00 11.25/-20.00 12.50/-20.00 13.75/-20.00 15.00/-20.00 16.26/-20.00 17.51/-20.00 18.76/-20.00 20.01/-20.00 21.26/-20.00 22.51/-20.00 23.76/-20.00 25.01/-20.00 26.26/-20.00 27.51/-20.00 28.76/-20.00 30.01/-20.00 31.26/-20.00 32.51/-20.00 33.76/-20.00 35.01/-20.00 36.26/-20.00 37.51/-20.00 38.76/-20.00 40.01/-20.00 41.26/-20.00 42.51/-20.00 43.76/-20.00 45.01/-20.00 46.26/-20.00 47.51/-19.97 48.76/-19.92 50.01/-19.85 51.26/-19.75 52.50/-19.62 53.75/-19.48 54.98/-19.31 56.22/-19.11 57.45/-18.89 58.68/-18.65 59.90/-18.39 61.12/-18.10 62.33/-17.80 63.53/-17.47 64.73/-17.11 65.93/-16.74 67.11/-16.34 68.29/-15.93 69.47/-15.49 70.63/-15.04 71.79/-14.56 72.94/-14.07 74.08/-13.56 75.21/-13.03 76.33/-12.48 77.45/-11.91 78.55/-11.33 79.65/-10.73 80.74/-10.11 81.82/-9.48 82.89/-8.83 83.95/-8.17 85.00/-7.50 86.04/-6.80 87.07/-6.10 88.10/-5.38 89.11/-4.65 90.12/-3.90 91.11/-3.15 92.10/-2.38 93.07/-1.60 94.04/-0.80 95.00/0.00 
+== slack/compression ==
+compression/slack N=16: max segment tension over run=4645387.9344 N, compressive lambda count=0, lowest y=-7.9940, max seg len=1.25007 (l0=1.25000), endB=(10.000,0.000)
+== dynamic damping ==
+dyn EA=1.00e+08 sub=1 zeta=0.0: finite=true peakSpeed=35.2172 lateSpeed(50-60s)=5.3707e+00 compressiveCount=0
+dyn EA=1.00e+08 sub=1 zeta=0.1: finite=true peakSpeed=35.2028 lateSpeed(50-60s)=5.3583e+00 compressiveCount=0
+dyn EA=1.00e+08 sub=1 zeta=1.0: finite=true peakSpeed=35.2178 lateSpeed(50-60s)=5.2586e+00 compressiveCount=0
+dyn EA=1.00e+08 sub=4 zeta=0.0: finite=true peakSpeed=43.3133 lateSpeed(50-60s)=8.2327e+00 compressiveCount=0
+dyn EA=1.00e+08 sub=4 zeta=0.1: finite=true peakSpeed=43.2587 lateSpeed(50-60s)=9.5856e+00 compressiveCount=0
+dyn EA=1.00e+08 sub=4 zeta=1.0: finite=true peakSpeed=42.9862 lateSpeed(50-60s)=9.4068e+00 compressiveCount=0
+dyn EA=1.00e+10 sub=1 zeta=0.0: finite=true peakSpeed=35.0961 lateSpeed(50-60s)=5.4724e+00 compressiveCount=0
+dyn EA=1.00e+10 sub=1 zeta=0.1: finite=true peakSpeed=35.0921 lateSpeed(50-60s)=5.4708e+00 compressiveCount=0
+dyn EA=1.00e+10 sub=1 zeta=1.0: finite=true peakSpeed=35.0777 lateSpeed(50-60s)=5.4544e+00 compressiveCount=0
+dyn EA=1.00e+10 sub=4 zeta=0.0: finite=true peakSpeed=41.6792 lateSpeed(50-60s)=1.0300e+01 compressiveCount=0
+dyn EA=1.00e+10 sub=4 zeta=0.1: finite=true peakSpeed=41.6826 lateSpeed(50-60s)=9.8446e+00 compressiveCount=0
+dyn EA=1.00e+10 sub=4 zeta=1.0: finite=true peakSpeed=41.7026 lateSpeed(50-60s)=1.0713e+01 compressiveCount=0
