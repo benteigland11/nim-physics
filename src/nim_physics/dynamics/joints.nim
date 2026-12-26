@@ -591,6 +591,27 @@ proc warmStartJoints*[T: SomeFloat](
   for ji in 0 ..< joints.len:
     warmStartOneJoint(arena, joints[ji])
 
+proc resetOneJointImpulses*[T: SomeFloat](j: var JointState[T]) {.inline.} =
+  ## Resets all 9 per-substep warm-started impulse accumulators so
+  ## enableWarmStarting = false is genuinely stateless per substep.
+  ## Preserves frameLinImpulse, frameAngImpulse, lastForce, lastTorque
+  ## so breakable-joint thresholds remain substep-invariant.
+  if not j.alive:
+    return
+  j.distImpulse = T(0)
+  j.linImpulse = zeroVec3[T]()
+  j.angImpulse = zeroVec3[T]()
+  j.angImpulse1 = T(0)
+  j.angImpulse2 = T(0)
+  j.motorImpulse = T(0)
+  j.limitImpulse = T(0)
+  j.swingLimitImpulse = T(0)
+  j.twistLimitImpulse = T(0)
+
+proc resetJointImpulses*[T: SomeFloat](joints: var openArray[JointState[T]]) {.inline.} =
+  for ji in 0 ..< joints.len:
+    resetOneJointImpulses(joints[ji])
+
 proc solveOneJoint*[T: SomeFloat](
   arena: var BodyArena[T];
   j: var JointState[T];
