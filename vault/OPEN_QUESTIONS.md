@@ -36,7 +36,9 @@ Alternates with Creative Physics Exploration on even build slices (40, 42, 44, .
 
 ## Active Queue: Build Slice 52 (Cycles 204–207 — Even Creative Physics Track)
 
-- **Focus:** Open creative 3D physics exploration for Build Slice 52 (to be selected in Cycle 204 Slot 0).
+- **Focus:** **3D Orbital Mechanics, N-Body Gravitation & Spacecraft Astrodynamics** (NEW `universal-orbital-nbody3d-nim` v1.0.0 live-imported via `src/nim_physics/fields/orbital.nim`, advancing Gate 4 from `44/44` to `45/45` live).
+- **Done (Cycle 204, Slot 0 — Note 205):** Selected domain, audited Cartograph (0 existing orbital/Kepler/N-body/Barnes–Hut/Lambert widgets), and live-verified all 5 pillars across `f64`/`f32` × ARC/ORC (`cycle204_orbital_nbody_proto.nim`, `cycle204_orbital_extended_proto.nim`): universal Kepler ($e \in [0, 1.5]$, `7.714e-16`), Wisdom–Holman Jacobi DKD with Rein–Tamayo incremental `(f-1, gdot-1)` (**3.22Mx** over Verlet on $e=0.9$ comet, `(0, 0)` allocs), Figure-8 choreography, 3D Barnes–Hut octree with traceless quadrupole (**4.2x** gain), $J_2/J_3/J_4$ zonal harmonics, Izzo (2015) Lambert (`1.816e-14`), gravity-gradient libration, CW LVLH rendezvous, and exact Tsiolkovsky finite burn.
+- **Next (Cycle 205, Slot 1):** Prototype and live-verify end-to-end `PhysicsWorld[T].step()` rigid-body spacecraft coupling (zonal $J_2$ + gravity-gradient world inertia torque + variable-mass finite-burn thruster + co-rotating atmospheric drag + Keplerian $\leftrightarrow$ Cartesian elements), Barnes–Hut $N \le 2000$ scaling & $\theta$ sweep, and Lagrange $L_4$ Trojan stability.
 
 ## Done: Cycle 203 (Slot 3) — Build Slice 51 (Odd Hardening Track: Cartograph Shadow-Widget Deduplication Wave 4 — 44/44 = 100% Live)
 
