@@ -317,6 +317,7 @@ func activeOptionalSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): seq[string] =
   if w.vehicleSystem.vehicles.len > 0 or w.vehicleSystem.soils.len > 0: result.add("vehicleSystem")
   if w.orbitalSystem.centrals.len > 0 or w.orbitalSystem.spacecraft.len > 0 or
       w.orbitalSystem.nbodyBodies.len > 0: result.add("orbitalSystem")
+  if w.marineSystem.isActive(): result.add("marineSystem")
   if w.fractureSystem.enabled or w.fractureSystem.bodies.len > 0: result.add("fractureSystem")
 
 func hasActiveOptionalSubsystem[T: SomeFloat](w: PhysicsWorld[T]): bool =
@@ -328,6 +329,7 @@ func hasActiveOptionalSubsystem[T: SomeFloat](w: PhysicsWorld[T]): bool =
   if w.vehicleSystem.vehicles.len > 0 or w.vehicleSystem.soils.len > 0: return true
   if w.orbitalSystem.centrals.len > 0 or w.orbitalSystem.spacecraft.len > 0 or
       w.orbitalSystem.nbodyBodies.len > 0: return true
+  if w.marineSystem.isActive(): return true
   if w.fractureSystem.enabled or w.fractureSystem.bodies.len > 0: return true
   false
 

@@ -2022,6 +2022,120 @@ proc runSnapshotSaveRestoreBench[T: SomeFloat](
     " saveWorldBytesInto_allocs_total=", intoStr,
     " iters=", iters
 
+
+proc runMarineWorldBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Slice 54: 4 marine hulls (barge + deck crate, catamaran, capsule buoy, analytic sphere)
+  ## in a 64-component directional JONSWAP sea with Prony radiation & 6x6 added mass.
+  proc buildMarineWorld(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.substeps = 2
+    cfg.enableSleeping = false
+    result = initWorld[T](cfg = cfg, initialBodyCap = 16)
+    result.reserveScratch(16, 128, 128)
+    result.marineSystem = initMarineSystem[T](waterY = T(0), rho = T(1025), g = T(9.81), depth = T(40))
+    addDirectionalJonswapSpectrum(
+      result.marineSystem.env, hs = T(1.0), tp = T(7.0), gamma = T(3.3),
+      nFreq = 16, nDir = 4, meanDirRad = T(0.25), spreadS = T(2.0), seed = 0x54BEEF01'u64
+    )
+    let bargeS = boxShape(vec3(T(3.0), T(0.6), T(1.5)))
+    let barge = result.createBody(defaultBodyDef[T](bargeS, btDynamic, pos = vec3(T(0), T(0.1), T(0)), mass = T(9000)))
+    let mB = result.marineSystem.attachMarineBody(
+      barge, hullPartFromShape(bargeS),
+      addedMass = diagonalAddedMass[T](T(1800), T(6500), T(3200), T(4200), T(6000), T(11000)),
+      hasAddedMass = true, useKirchhoffCoriolis = true, useFroudeKrylov = true, useLongWaveDiffraction = true,
+      morison = MorisonParams[T](cdLin: T(0.2), cdQuad: T(0.8), cdAng: T(0.5), areaRef: T(6.0), lengthRef: T(3.0))
+    )
+    discard result.marineSystem.addPronyTerm(mB, 1, PronyTerm[T](alpha: T(0.9), beta: T(1.6), c: T(1400), s: T(300)))
+    discard result.createBody(defaultBodyDef[T](boxShape(vec3(T(0.45), T(0.35), T(0.45))), btDynamic, pos = vec3(T(0.2), T(1.06), T(-0.1)), mass = T(160)))
+
+    let pontoon = boxShape(vec3(T(2.5), T(0.4), T(0.4)))
+    let cat = result.createBody(defaultBodyDef[T](boxShape(vec3(T(2.5), T(0.4), T(1.8))), btDynamic, pos = vec3(T(9.0), T(0), T(0)), mass = T(3200)))
+    discard result.marineSystem.attachMarineBody(
+      cat,
+      [hullPartFromShape(pontoon, localPos = vec3(T(0), T(0), T(-1.4))),
+       hullPartFromShape(pontoon, localPos = vec3(T(0), T(0), T(1.4)))],
+      addedMass = diagonalAddedMass[T](T(600), T(2400), T(1500), T(3200), T(2800), T(4200)),
+      hasAddedMass = true, useFroudeKrylov = true,
+      morison = MorisonParams[T](cdLin: T(0.15), cdQuad: T(0.6), cdAng: T(0.4), areaRef: T(4.0), lengthRef: T(2.5))
+    )
+
+    let capS = capsuleShape(T(0.8), T(0.4))
+    let capB = result.createBody(defaultBodyDef[T](capS, btDynamic, pos = vec3(T(-6.0), T(0), T(-3.0)), mass = T(500)))
+    discard result.marineSystem.attachMarineBody(
+      capB, hullPartFromShape(capS),
+      addedMass = diagonalAddedMass[T](T(200), T(350), T(200), T(80), T(60), T(80)),
+      hasAddedMass = true, useFroudeKrylov = true,
+      morison = MorisonParams[T](cdLin: T(0.1), cdQuad: T(0.6), cdAng: T(0.3), areaRef: T(1.5), lengthRef: T(1.6))
+    )
+
+    let sphS = sphereShape(T(0.6))
+    let sphB = result.createBody(defaultBodyDef[T](sphS, btDynamic, pos = vec3(T(-6.0), T(0), T(3.0)), mass = T(450)))
+    discard result.marineSystem.attachMarineBody(
+      sphB, hullPartFromShape(sphS),
+      addedMass = sphereAddedMass[T](T(1025), T(0.6)),
+      hasAddedMass = true, useFroudeKrylov = false, useLongWaveDiffraction = true,
+      morison = MorisonParams[T](cdLin: T(0.1), cdQuad: T(0.5), cdAng: T(0.2), areaRef: T(1.13), lengthRef: T(1.2))
+    )
+
+  let dt = T(1.0 / 60.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+  var refHash = 0'u64
+
+  block:
+    var w = buildMarineWorld()
+    for _ in 0 ..< warmup:
+      w.step(dt)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.step(dt)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    refHash = worldStateHash(w)
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "marine_world",
+      prec: precName,
+      threads: 1,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(refHash, 16),
+    ))
+
+  for nt in selectedThreadCounts(opt):
+    var w = buildMarineWorld()
+    var pool = initForkJoinPool(nt)
+    for _ in 0 ..< warmup:
+      w.stepParallel(dt, pool)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.stepParallel(dt, pool)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    let h = worldStateHash(w)
+    pool.shutdown()
+    if opt.validateHashes and h != refHash:
+      echo "HASH MISMATCH marine_world (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "marine_world_par",
+      prec: precName,
+      threads: nt,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(h, 16),
+    ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -2089,6 +2203,8 @@ proc runAllForPrec[T: SomeFloat](
   if shouldRunScene(opt, "snapshot_save_restore"):
     runSnapshotSaveRestoreBench[T](precName, 100, opt, records, hashOk)
     runSnapshotSaveRestoreBench[T](precName, 1000, opt, records, hashOk)
+  if shouldRunScene(opt, "marine_world"):
+    runMarineWorldBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

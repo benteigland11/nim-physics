@@ -28,6 +28,7 @@ import ../soft/mls_mpm
 import ../fields/electromagnetics
 import ../fields/aerodynamics
 import ../fields/orbital
+import ../fields/marine
 import ../fracture/brittle_fracture
 import cg/universal_pair_events_nim/src/pair_events_lib
 
@@ -203,6 +204,7 @@ type
     aeroSystem*: AeroSystem[T]
     vehicleSystem*: VehicleSystem[T]
     orbitalSystem*: OrbitalSystem[T]
+    marineSystem*: MarineSystem[T]
     fractureSystem*: BrittleFractureSystem[T]
     pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
     lastContactEvents*: ContactEventBuffers[T]
@@ -319,6 +321,7 @@ proc initWorld*[T: SomeFloat](
     aeroSystem: initAeroSystem[T](),
     vehicleSystem: initVehicleSystem[T](),
     orbitalSystem: initOrbitalSystem[T](),
+    marineSystem: initMarineSystem[T](),
     fractureSystem: initBrittleFractureSystem[T](),
     pairEventTracker: initPairEventTracker[ContactPairPayload[T]](initialBodyCap * 4),
   )
@@ -5188,6 +5191,232 @@ proc stepOrbitalSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
 
   w.orbitalSystem.time += h
 
+proc stepMarineSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
+  ## Advances 3D marine hydrodynamics (nonlinear CSR hydrostatics, analytic spheres,
+  ## directional Airy waves, Dunavant 7-pt Froude-Krylov, long-wave diffraction,
+  ## Morison viscous drag, complex-pole Prony Cummins radiation, and 6x6 SPD Cholesky
+  ## implicit added mass with Kirchhoff Coriolis) by one substep h (zero steady-state allocs).
+  if not w.marineSystem.isActive() or h <= T(0):
+    return
+
+  let t = w.marineSystem.time
+  let env = w.marineSystem.env
+  let nBodies = w.marineSystem.bodies.len
+
+  for bi in 0 ..< nBodies:
+    if not w.marineSystem.bodies[bi].active:
+      continue
+    let bh = w.marineSystem.bodies[bi].body
+    if not w.arena.isAlive(bh):
+      continue
+    let idx = int(w.arena.denseIndex(bh))
+    if w.arena.sims[idx].kind != btDynamic or w.arena.states[idx].invMass <= T(0):
+      continue
+
+    let wasSleeping = w.arena.isSleeping(idx)
+    # Trap #3: live substep pose & rotated inverse inertia
+    let pose = w.emLivePose(idx)
+    let posCur = pose.pos
+    let rotCur = pose.rot
+    let rotInv = conj(rotCur)
+    let invIWorld = w.emLiveInvInertiaWorld(idx, rotCur)
+
+    var totalProps: SubmergedProps[T]
+    var totalHullVol = T(0)
+    var fFk = zeroVec3[T]()
+    var tauFk = zeroVec3[T]()
+
+    let nParts = w.marineSystem.bodies[bi].parts.len
+    let useFk = w.marineSystem.bodies[bi].useFroudeKrylov
+    for pi in 0 ..< nParts:
+      let pPos = posCur + rotate(rotCur, w.marineSystem.bodies[bi].parts[pi].localPos)
+      let pLocalRot = w.marineSystem.bodies[bi].parts[pi].localRot
+      let pRot =
+        if pLocalRot.w == T(1) and pLocalRot.x == T(0) and pLocalRot.y == T(0) and pLocalRot.z == T(0):
+          rotCur
+        else:
+          normalize(rotCur * pLocalRot)
+
+      var nPlane = marVec3(T(0), T(1), T(0))
+      var dPlane = env.waterY
+      if env.nWaves > 0:
+        let surf = evalWaveSurface(env, pPos.x, pPos.z, t)
+        nPlane = surf.normal
+        dPlane = marDot(nPlane, marVec3(pPos.x, env.waterY + surf.eta, pPos.z))
+
+      var partProps: SubmergedProps[T]
+      case w.marineSystem.bodies[bi].parts[pi].kind
+      of mhAnalyticSphere:
+        partProps = computeAnalyticSphereSubmergedProps(
+          toMar(pPos), w.marineSystem.bodies[bi].parts[pi].radius, nPlane, dPlane
+        )
+      of mhConvexHull:
+        partProps = computeSubmergedProps(
+          w.marineSystem.bodies[bi].parts[pi].hull,
+          toMarQuat(pRot), toMar(pPos), nPlane, dPlane,
+          w.marineSystem.scratch
+        )
+        if useFk and partProps.volume > T(0) and env.nWaves > 0:
+          let hasCap = partProps.wpArea > T(0)
+          let fk = computeFroudeKrylovWrench(
+            w.marineSystem.scratch.clipped, env, t, toMar(posCur),
+            skipLastFaceCap = hasCap, useWheeler = true
+          )
+          fFk = fFk + fromMar(fk.force)
+          tauFk = tauFk + fromMar(fk.torque)
+
+      totalProps = if pi == 0: partProps else: combineSubmergedProps(totalProps, partProps)
+      totalHullVol += w.marineSystem.bodies[bi].parts[pi].totalVolume
+
+    let invM = w.arena.states[idx].invMass
+    let mass = T(1) / invM
+    let fGrav = w.cfg.gravity * (mass * w.arena.sims[idx].gravityScale)
+    let fExt = w.arena.sims[idx].force
+    let tauExt = w.arena.sims[idx].torque
+
+    let subFrac =
+      if totalProps.volume <= T(0): T(0)
+      elif totalHullVol > T(1e-12): clamp(totalProps.volume / totalHullVol, T(0), T(1))
+      else: T(1)
+
+    var fBuoy = zeroVec3[T]()
+    var tauBuoy = zeroVec3[T]()
+    var fHydro = zeroVec3[T]()
+    var tauHydro = zeroVec3[T]()
+    var fRadWorld = zeroVec3[T]()
+
+    # Pre-damping velocity recovery for drag/radiation evaluation & Trap #1/#4 added mass
+    let cLin = w.arena.sims[idx].linDamping
+    let cAng = w.arena.sims[idx].angDamping
+    let linFac = if cLin > T(0): T(1) + h * cLin else: T(1)
+    let angFac = if cAng > T(0): T(1) + h * cAng else: T(1)
+
+    var vEval = w.arena.states[idx].linVel
+    var wEval = w.arena.states[idx].angVel
+    if w.marineSystem.bodies[bi].hasAddedMass and not wasSleeping:
+      vEval = vEval * linFac - (w.cfg.gravity * w.arena.sims[idx].gravityScale + fExt * invM) * h
+      wEval = wEval * angFac
+      if lengthSq(tauExt) > T(0):
+        wEval = wEval - (w.arena.sims[idx].invInertiaWorld * tauExt) * h
+
+    var aEff = zeroAddedMass[T]()
+    if w.marineSystem.bodies[bi].hasAddedMass and subFrac > T(0):
+      for r in 0 ..< 6:
+        for c in 0 ..< 6:
+          aEff.m[r][c] = w.marineSystem.bodies[bi].addedMass.m[r][c] * subFrac
+
+    if totalProps.volume > T(0):
+      fBuoy = vec3(T(0), env.rho * env.g * totalProps.volume, T(0))
+      tauBuoy = cross(fromMar(totalProps.cb) - posCur, fBuoy)
+      fHydro = fBuoy + fFk
+      tauHydro = tauBuoy + tauFk
+
+      var waveVel = zeroVec3[T]()
+      var waveAcc = zeroVec3[T]()
+      if env.nWaves > 0:
+        let kin = evalWaveKinematics(env, totalProps.cb, t, useWheeler = true)
+        waveVel = fromMar(kin.vel)
+        waveAcc = fromMar(kin.accel)
+
+      let mor = w.marineSystem.bodies[bi].morison
+      if mor.areaRef > T(0) and (mor.cdLin > T(0) or mor.cdQuad > T(0) or mor.cdAng > T(0)):
+        let vRelB = rotate(rotInv, vEval - waveVel)
+        let wRelB = rotate(rotInv, wEval)
+        let mw = evalMorisonWrench(mor, env.rho, toMar(vRelB), toMar(wRelB), subFrac)
+        fHydro = fHydro + rotate(rotCur, fromMar(mw.force))
+        tauHydro = tauHydro + rotate(rotCur, fromMar(mw.torque))
+
+      if w.marineSystem.bodies[bi].useLongWaveDiffraction and w.marineSystem.bodies[bi].hasAddedMass and env.nWaves > 0:
+        let accB = rotate(rotInv, waveAcc)
+        let fDiffB = computeLongWaveDiffractionForce(aEff, toMar(accB))
+        fHydro = fHydro + rotate(rotCur, fromMar(fDiffB))
+
+    # Complex-pole Prony Cummins radiation (6-DoF in body frame)
+    let vBodyEval = rotate(rotInv, vEval)
+    let wBodyEval = rotate(rotInv, wEval)
+    let nuBody = [vBodyEval.x, vBodyEval.y, vBodyEval.z, wBodyEval.x, wBodyEval.y, wBodyEval.z]
+    var fRadB = zeroVec3[T]()
+    var tauRadB = zeroVec3[T]()
+    var hasProny = false
+    for dof in 0 ..< 6:
+      let cnt = w.marineSystem.bodies[bi].pronyCounts[dof]
+      if cnt > 0:
+        hasProny = true
+        let nT = min(cnt, MaxPronyTerms)
+        let fDof = stepPronyZOH(
+          w.marineSystem.bodies[bi].pronyStates[dof],
+          w.marineSystem.bodies[bi].pronyTerms[dof].toOpenArray(0, nT - 1),
+          nuBody[dof], h
+        )
+        case dof
+        of 0: fRadB.x += fDof
+        of 1: fRadB.y += fDof
+        of 2: fRadB.z += fDof
+        of 3: tauRadB.x += fDof
+        of 4: tauRadB.y += fDof
+        of 5: tauRadB.z += fDof
+        else: discard
+    if hasProny:
+      fRadWorld = rotate(rotCur, fRadB)
+      fHydro = fHydro + fRadWorld
+      tauHydro = tauHydro + rotate(rotCur, tauRadB)
+
+    w.marineSystem.bodies[bi].lastSubmergedVol = totalProps.volume
+    w.marineSystem.bodies[bi].lastBuoyancyForce = fBuoy
+    w.marineSystem.bodies[bi].lastHydroTorque = tauHydro
+    w.marineSystem.bodies[bi].lastRadiationForce = fRadWorld
+
+    # Trap #2: calm-water sleep check on NET wrench (hydro + gravity + external)
+    if wasSleeping:
+      let fNet = fHydro + fGrav + fExt
+      let tauNet = tauHydro + tauExt
+      let tol = w.marineSystem.bodies[bi].wakeTol
+      if length(fNet) <= mass * tol and length(tauNet) <= tol:
+        continue
+      w.wakeIslandOf(idx)
+
+    if w.marineSystem.bodies[bi].hasAddedMass and subFrac > T(0):
+      # Trap #1 + Trap #4: body-frame 6x6 SPD Cholesky solve with exact bare/damping undo
+      let fTotB = rotate(rotInv, fHydro + fGrav + fExt)
+      let tauTotB = rotate(rotInv, tauHydro + tauExt)
+      var rhsF = fTotB
+      var rhsT = tauTotB
+      if w.marineSystem.bodies[bi].useKirchhoffCoriolis:
+        let kw = kirchhoffCoriolisWrench(aEff, toMar(vBodyEval), toMar(wBodyEval))
+        rhsF = rhsF + fromMar(kw.force)
+        rhsT = rhsT + fromMar(kw.torque)
+
+      let dInv = w.arena.sims[idx].invInertiaBody
+      var mPlusA = aEff
+      mPlusA.m[0][0] += mass
+      mPlusA.m[1][1] += mass
+      mPlusA.m[2][2] += mass
+      mPlusA.m[3][3] += (if dInv.x > T(0): T(1) / dInv.x else: T(1e30))
+      mPlusA.m[4][4] += (if dInv.y > T(0): T(1) / dInv.y else: T(1e30))
+      mPlusA.m[5][5] += (if dInv.z > T(0): T(1) / dInv.z else: T(1e30))
+
+      let rhs = [
+        rhsF.x * h, rhsF.y * h, rhsF.z * h,
+        rhsT.x * h, rhsT.y * h, rhsT.z * h
+      ]
+      let dNuB = solveAddedMass6x6Cholesky(mPlusA, rhs)
+      let dVWorld = rotate(rotCur, vec3(dNuB[0], dNuB[1], dNuB[2]))
+      let dWWorld = rotate(rotCur, vec3(dNuB[3], dNuB[4], dNuB[5]))
+      w.arena.states[idx].linVel = (vEval + dVWorld) / linFac
+      w.arena.states[idx].angVel = (wEval + dWWorld) / angFac
+    else:
+      if wasSleeping:
+        # integrateBodyForces skipped this body while sleeping, so include gravity + external now
+        let fTot = fHydro + fGrav + fExt
+        let tauTot = tauHydro + tauExt
+        w.arena.states[idx].linVel = (w.arena.states[idx].linVel + (fTot * invM) * h) / linFac
+        w.arena.states[idx].angVel = (w.arena.states[idx].angVel + (invIWorld * tauTot) * h) / angFac
+      else:
+        w.arena.states[idx].linVel = w.arena.states[idx].linVel + (fHydro * invM) * h
+        w.arena.states[idx].angVel = w.arena.states[idx].angVel + (invIWorld * tauHydro) * h
+
+  w.marineSystem.time += h
+
 proc stepEmSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
   ## Advances 3D electromagnetics & magneto-mechanical world coupling by one substep h.
   ## Zero steady-state heap allocations; uses live substep poses/inertia (Trap A),
@@ -5939,6 +6168,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         w.stepVehiclesSubstep(h)
       if w.orbitalSystem.isActive():
         w.stepOrbitalSubstep(h)
+      if w.marineSystem.isActive():
+        w.stepMarineSubstep(h)
 
       if w.cfg.enableWarmStarting:
         warmStartContacts(w.arena, w.scratch.contacts)
@@ -5977,6 +6208,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         w.stepVehiclesSubstep(h)
       if w.orbitalSystem.isActive():
         w.stepOrbitalSubstep(h)
+      if w.marineSystem.isActive():
+        w.stepMarineSubstep(h)
 
       if w.cfg.enableWarmStarting:
         runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
@@ -6018,6 +6251,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           w.stepVehiclesSubstep(h)
         if w.orbitalSystem.isActive():
           w.stepOrbitalSubstep(h)
+        if w.marineSystem.isActive():
+          w.stepMarineSubstep(h)
 
         if w.cfg.enableWarmStarting:
           runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
@@ -6058,6 +6293,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           w.stepVehiclesSubstep(h)
         if w.orbitalSystem.isActive():
           w.stepOrbitalSubstep(h)
+        if w.marineSystem.isActive():
+          w.stepMarineSubstep(h)
 
         if w.cfg.enableWarmStarting:
           runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
@@ -6312,6 +6549,10 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
   if w[].orbitalSystem.isActive():
     if tid == 0:
       w[].stepOrbitalSubstep(h)
+    bar[].wait(sense)
+  if w[].marineSystem.isActive():
+    if tid == 0:
+      w[].stepMarineSubstep(h)
     bar[].wait(sense)
 
   if w[].cfg.enableWarmStarting:
@@ -6644,7 +6885,7 @@ proc stepParallel*[T: SomeFloat](
         w.lastIslands.members[isl].len
       )
 
-  if w.articulations.len == 0 and w.cosseratRods.len == 0 and w.mpmSystems.len == 0 and not w.emSystem.isActive() and not w.aeroSystem.isActive() and not w.vehicleSystem.isActive() and not w.orbitalSystem.isActive() and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
+  if w.articulations.len == 0 and w.cosseratRods.len == 0 and w.mpmSystems.len == 0 and not w.emSystem.isActive() and not w.aeroSystem.isActive() and not w.vehicleSystem.isActive() and not w.orbitalSystem.isActive() and not w.marineSystem.isActive() and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
     sortActiveIslandsLpt(w.scratch.activeIslands, w.scratch.islandWork)
     var iCtx = IslandTaskCtx[T](
       world: wPtr,
@@ -6668,6 +6909,8 @@ proc stepParallel*[T: SomeFloat](
           w.stepVehiclesSubstep(h)
         if w.orbitalSystem.isActive():
           w.stepOrbitalSubstep(h)
+        if w.marineSystem.isActive():
+          w.stepMarineSubstep(h)
         if w.cfg.enableWarmStarting:
           warmStartContacts(w.arena, w.scratch.contacts)
           warmStartJoints(w.arena, w.joints)
@@ -6724,6 +6967,8 @@ proc stepParallel*[T: SomeFloat](
             w.stepVehiclesSubstep(h)
           if w.orbitalSystem.isActive():
             w.stepOrbitalSubstep(h)
+          if w.marineSystem.isActive():
+            w.stepMarineSubstep(h)
           if w.cfg.enableWarmStarting:
             if useWide4:
               runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
@@ -6790,6 +7035,8 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     hashVehicleSystem(h, w.vehicleSystem)
   if w.orbitalSystem.isActive():
     hashOrbitalSystem(h, w.orbitalSystem)
+  if w.marineSystem.isActive():
+    hashMarineSystem(h, w.marineSystem)
   if w.fractureSystem.enabled and w.fractureSystem.bodies.len > 0:
     hashFractureSystem(h, w.fractureSystem)
   h.finish()

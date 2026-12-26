@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "id": "universal-marine-hydro3d-nim",
+    "name": "Marine Hydrodynamics 3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "marine-hydrodynamics",
+      "hydrostatics",
+      "airy-waves",
+      "added-mass",
+      "cummins-radiation",
+      "prony"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency generic 3D marine hydrodynamics library over float32 and float64: compact uint16 CSR convex polyhedron hull meshes with zero-allocation plane clipping, exact nonlinear hydrostatics (volume, CB, waterplane area & 2nd moments), analytic spherical cap, parallel-axis compound hull waterplane composition, Airy waves with Newton-Raphson finite-depth dispersion, Pierson-Moskowitz / JONSWAP / cos^(2s) multi-directional spectra, Wheeler stretching, Dunavant 7-point degree-5 Froude-Krylov quadrature, long-wave diffraction, 6x6 SPD Cholesky implicit added mass, Kirchhoff Coriolis-centripetal Munk moment, complex-pole Prony Cummins radiation (exact ZOH + passivity check), and Morison viscous drag.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-26T15:19:15.791541+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}
