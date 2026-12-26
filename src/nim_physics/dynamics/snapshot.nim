@@ -1,0 +1,1397 @@
+## Build Slice 53: Deterministic binary world snapshot, checkpoint & rollback.
+##
+## Two-tier API:
+## * Tier 1: in-memory `WorldCheckpoint[T]` (`saveCheckpoint` / `restoreCheckpoint`).
+## * Tier 2: portable `"NPHY"` v1 byte streams (`saveWorldBytes` / `restoreWorldBytes` / `loadWorldBytes`).
+##
+## Both tiers share the exact same `"NPHY"` v1 encoding (Note 211 §6): 24-byte
+## header with Slicing-by-4 CRC-32C, 8-byte tagged chunk envelopes in canonical
+## order. The broadphase BVH is derived and rebuilt on restore.
+##
+## Binary primitives, CRC-32C and chunk envelopes come from Cartograph widget
+## `universal-binary-codec-nim` v1.0.0; slot-table snapshots from
+## `universal-gen-arena-nim` v1.2.0; BVH `clear` from `universal-dynamic-bvh3d-nim` v1.3.0.
+
+import cg/universal_binary_codec_nim/src/binary_codec_lib as cgCodec
+import cg/universal_gen_arena_nim/src/gen_arena_lib as cgArena
+import cg/universal_pair_events_nim/src/pair_events_lib as cgPairs
+import ../math/[vec3, mat3, quat, transform, aabb]
+import ../collision/[shapes, broadphase, manifold, static_bvh, heightfield, compound]
+import ../rotation_dynamics
+import ./[arena, sleeping, contact_cache, solver, joints, world]
+
+type
+  SnapshotError* = enum
+    seOk
+    seTruncated
+    seBadMagic
+    seUnsupportedVersion
+    sePrecisionMismatch
+    seBadFlags
+    seChecksumMismatch
+    seBadChunkLayout
+    seDuplicateChunk
+    seMissingChunk
+    seChunkLengthMismatch
+    seInvalidEnum
+    seInvalidBool
+    seNonFiniteValue
+    seLimitExceeded
+    seInconsistentState
+    seTrailingBytes
+    seUnsupportedActiveSubsystem
+    seStaticGeometryRequired
+    seEmptyCheckpoint
+
+  SnapshotFlag* = enum
+    sfStaticGeometry   ## bit 0: MESH/HFLD/COMP chunks are included
+    sfPartial          ## bit 1: saved with allowPartial while an optional subsystem was active
+
+  SnapshotFlags* = set[SnapshotFlag]
+
+  SnapshotLimits* = object
+    maxTotalBytes*: int
+    maxSlots*: int
+    maxBodies*: int
+    maxJoints*: int
+    maxContacts*: int
+    maxPairEvents*: int
+    maxStaticEntries*: int
+    maxShapeElements*: int
+
+  SnapshotSaveResult* = object
+    error*: SnapshotError
+    data*: seq[byte]
+
+  SnapshotLoadResult*[T: SomeFloat] = object
+    error*: SnapshotError
+    world*: PhysicsWorld[T]
+
+  SnapshotStage[T: SomeFloat] = object
+    slotSnap: cgArena.GenSlotTableSnapshot
+    slotSeen: seq[uint8]
+    arenaStates: seq[BodyState[T]]
+    arenaSims: seq[BodySim[T]]
+    arenaMetas: seq[BodyMeta]
+    sleep: seq[SleepTracker[T]]
+    cachePrev: seq[CachedContact[T]]
+    joints: seq[JointState[T]]
+    broken: seq[JointHandle]
+    pairPrev: seq[cgPairs.ActivePair[ContactPairPayload[T]]]
+    evBegin, evPersist, evEnd: seq[ContactEvent[T]]
+    evHit: seq[ContactHitEvent[T]]
+    evActive: seq[ContactEvent[T]]
+    meshes: seq[StaticTriMesh[T]]
+    heightFields: seq[HeightField[T]]
+    compounds: seq[CompoundShape[T]]
+    hasStatic: bool
+    partial: bool
+    cfg: SolverConfig[T]
+    sleepCfg: SleepConfig[T]
+
+  WorldCheckpoint*[T: SomeFloat] = object
+    bytes: seq[byte]
+    scratchBytes: seq[byte]
+    valid: bool
+    stage: SnapshotStage[T]
+
+const
+  SnapshotFormatVersion* = 1'u16
+  SnapshotHeaderSize* = 24
+  DefaultSnapshotFlags* = {sfStaticGeometry}
+
+  MagicNphy = [byte('N'), byte('P'), byte('H'), byte('Y')]
+  TagWcfg = ['W', 'C', 'F', 'G']
+  TagAren = ['A', 'R', 'E', 'N']
+  TagSlep = ['S', 'L', 'E', 'P']
+  TagCach = ['C', 'A', 'C', 'H']
+  TagJnt1 = ['J', 'N', 'T', '1']
+  TagPevt = ['P', 'E', 'V', 'T']
+  TagMesh = ['M', 'E', 'S', 'H']
+  TagHfld = ['H', 'F', 'L', 'D']
+  TagComp = ['C', 'O', 'M', 'P']
+
+func defaultSnapshotLimits*(): SnapshotLimits =
+  SnapshotLimits(
+    maxTotalBytes: 1 shl 30,
+    maxSlots: 16_777_216,
+    maxBodies: 16_777_216,
+    maxJoints: 16_777_216,
+    maxContacts: 67_108_864,
+    maxPairEvents: 67_108_864,
+    maxStaticEntries: 1_048_576,
+    maxShapeElements: 67_108_864,
+  )
+
+func snapshotErrorMessage*(e: SnapshotError): string =
+  case e
+  of seOk: "ok"
+  of seTruncated: "snapshot data is truncated"
+  of seBadMagic: "bad snapshot magic (expected 'NPHY')"
+  of seUnsupportedVersion: "unsupported snapshot format version"
+  of sePrecisionMismatch: "snapshot scalar precision does not match the world"
+  of seBadFlags: "invalid snapshot flags or nonzero reserved field"
+  of seChecksumMismatch: "snapshot CRC-32C mismatch"
+  of seBadChunkLayout: "invalid snapshot chunk layout"
+  of seDuplicateChunk: "duplicate snapshot chunk"
+  of seMissingChunk: "required snapshot chunk is missing"
+  of seChunkLengthMismatch: "snapshot chunk payload length mismatch"
+  of seInvalidEnum: "invalid enum value in snapshot"
+  of seInvalidBool: "invalid bool value in snapshot"
+  of seNonFiniteValue: "non-finite float value in snapshot"
+  of seLimitExceeded: "snapshot exceeds configured limits"
+  of seInconsistentState: "snapshot state is internally inconsistent"
+  of seTrailingBytes: "trailing bytes after snapshot"
+  of seUnsupportedActiveSubsystem: "an optional subsystem is active and is not serialized"
+  of seStaticGeometryRequired: "snapshot references static geometry that is not available"
+  of seEmptyCheckpoint: "checkpoint is empty or cleared"
+
+# ---------------------------------------------------------------------------
+# Error mapping
+# ---------------------------------------------------------------------------
+
+func mapCodecErr(e: cgCodec.BinCodecError): SnapshotError {.inline.} =
+  case e
+  of cgCodec.bceOk: seOk
+  of cgCodec.bceTruncated: seTruncated
+  of cgCodec.bceInvalidBool: seInvalidBool
+  of cgCodec.bceNonFinite: seNonFiniteValue
+  of cgCodec.bceLimitExceeded: seLimitExceeded
+  of cgCodec.bceInvalidEnum: seInvalidEnum
+  of cgCodec.bceBadChunk: seChunkLengthMismatch
+  else: seBadChunkLayout
+
+type
+  SnapReader = object
+    r: cgCodec.BinReader
+    err: SnapshotError
+
+func fail(sr: var SnapReader; e: SnapshotError) {.inline.} =
+  if sr.err == seOk and e != seOk:
+    sr.err = e
+
+func syncErr(sr: var SnapReader) {.inline.} =
+  if sr.err == seOk and sr.r.err != cgCodec.bceOk:
+    sr.err = mapCodecErr(sr.r.err)
+
+func ok(sr: SnapReader): bool {.inline.} =
+  sr.err == seOk and sr.r.err == cgCodec.bceOk
+
+template rdU8(sr: var SnapReader; d: openArray[byte]): uint8 =
+  var tmpU8: uint8 = 0
+  discard sr.r.getU8(d, tmpU8)
+  sr.syncErr()
+  tmpU8
+
+template rdU32(sr: var SnapReader; d: openArray[byte]): uint32 =
+  var tmpU32: uint32 = 0
+  discard sr.r.getU32(d, tmpU32)
+  sr.syncErr()
+  tmpU32
+
+template rdU64(sr: var SnapReader; d: openArray[byte]): uint64 =
+  var tmpU64: uint64 = 0
+  discard sr.r.getU64(d, tmpU64)
+  sr.syncErr()
+  tmpU64
+
+template rdI32(sr: var SnapReader; d: openArray[byte]): int32 =
+  var tmpI32: int32 = 0
+  discard sr.r.getI32(d, tmpI32)
+  sr.syncErr()
+  tmpI32
+
+template rdBool(sr: var SnapReader; d: openArray[byte]): bool =
+  var tmpB = false
+  discard sr.r.getBool(d, tmpB)
+  sr.syncErr()
+  tmpB
+
+func rdScalar[T: SomeFloat](sr: var SnapReader; d: openArray[byte]): T {.inline.} =
+  var v: T = T(0)
+  discard sr.r.getFloat(d, v)
+  sr.syncErr()
+  v
+
+func rdF64(sr: var SnapReader; d: openArray[byte]): float64 {.inline.} =
+  var v = 0.0
+  discard sr.r.getF64(d, v)
+  sr.syncErr()
+  v
+
+func rdVec3[T: SomeFloat](sr: var SnapReader; d: openArray[byte]): Vec3[T] {.inline.} =
+  result.x = rdScalar[T](sr, d)
+  result.y = rdScalar[T](sr, d)
+  result.z = rdScalar[T](sr, d)
+
+func rdQuat[T: SomeFloat](sr: var SnapReader; d: openArray[byte]): Quat[T] {.inline.} =
+  result.x = rdScalar[T](sr, d)
+  result.y = rdScalar[T](sr, d)
+  result.z = rdScalar[T](sr, d)
+  result.w = rdScalar[T](sr, d)
+
+func rdMat3[T: SomeFloat](sr: var SnapReader; d: openArray[byte]): Mat3[T] {.inline.} =
+  for i in 0 ..< 3:
+    result.cols[i] = rdVec3[T](sr, d)
+
+func rdAabb[T: SomeFloat](sr: var SnapReader; d: openArray[byte]): Aabb[T] {.inline.} =
+  result.min = rdVec3[T](sr, d)
+  result.max = rdVec3[T](sr, d)
+
+func rdTransform[T: SomeFloat](sr: var SnapReader; d: openArray[byte]): Transform[T] {.inline.} =
+  result.rotation = rdQuat[T](sr, d)
+  result.translation = rdVec3[T](sr, d)
+
+func rdBodyHandle(sr: var SnapReader; d: openArray[byte]): BodyHandle {.inline.} =
+  result.index = rdU32(sr, d)
+  result.gen = rdU32(sr, d)
+
+func rdJointHandle(sr: var SnapReader; d: openArray[byte]): JointHandle {.inline.} =
+  result.index = rdU32(sr, d)
+  result.gen = rdU32(sr, d)
+
+func rdEnum[E: enum](sr: var SnapReader; d: openArray[byte]): E {.inline.} =
+  let v = rdU8(sr, d)
+  if not sr.ok(): return default(E)
+  if int(v) > ord(high(E)):
+    sr.fail(seInvalidEnum)
+    return default(E)
+  E(v)
+
+func rdCount(sr: var SnapReader; d: openArray[byte]; limit: int; minRecordBytes: int): int {.inline.} =
+  result = sr.r.readCount(d, limit, minRecordBytes)
+  sr.syncErr()
+
+func rdNonNegI32(sr: var SnapReader; d: openArray[byte]): int {.inline.} =
+  let v = rdI32(sr, d)
+  if sr.ok() and v < 0:
+    sr.fail(seInconsistentState)
+  int(v)
+
+# ---------------------------------------------------------------------------
+# Writer helpers
+# ---------------------------------------------------------------------------
+
+func wrVec3[T: SomeFloat](w: var cgCodec.BinWriter; v: Vec3[T]) {.inline.} =
+  w.putFloat(v.x); w.putFloat(v.y); w.putFloat(v.z)
+
+func wrQuat[T: SomeFloat](w: var cgCodec.BinWriter; q: Quat[T]) {.inline.} =
+  w.putFloat(q.x); w.putFloat(q.y); w.putFloat(q.z); w.putFloat(q.w)
+
+func wrMat3[T: SomeFloat](w: var cgCodec.BinWriter; m: Mat3[T]) {.inline.} =
+  for i in 0 ..< 3: w.wrVec3(m.cols[i])
+
+func wrAabb[T: SomeFloat](w: var cgCodec.BinWriter; a: Aabb[T]) {.inline.} =
+  w.wrVec3(a.min); w.wrVec3(a.max)
+
+func wrTransform[T: SomeFloat](w: var cgCodec.BinWriter; t: Transform[T]) {.inline.} =
+  w.wrQuat(t.rotation); w.wrVec3(t.translation)
+
+func wrBodyHandle(w: var cgCodec.BinWriter; h: BodyHandle) {.inline.} =
+  w.putU32(h.index); w.putU32(h.gen)
+
+func wrJointHandle(w: var cgCodec.BinWriter; h: JointHandle) {.inline.} =
+  w.putU32(h.index); w.putU32(h.gen)
+
+proc copyBytesInto(dst: var seq[byte]; src: openArray[byte]) {.inline.} =
+  dst.setLen(src.len)
+  for i in 0 ..< src.len:
+    dst[i] = src[i]
+
+proc copySeqInto[E](dst: var seq[E]; src: openArray[E]) {.inline.} =
+  dst.setLen(src.len)
+  for i in 0 ..< src.len:
+    dst[i] = src[i]
+
+# ---------------------------------------------------------------------------
+# Optional subsystem predicates (§3.5)
+# ---------------------------------------------------------------------------
+
+func activeOptionalSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): seq[string] =
+  result = @[]
+  if w.articulations.len > 0: result.add("articulations")
+  if w.cosseratRods.len > 0: result.add("cosseratRods")
+  if w.mpmSystems.len > 0: result.add("mpmSystems")
+  if w.emSystem.isActive(): result.add("emSystem")
+  if w.aeroSystem.attachments.len > 0 or w.aeroSystem.wind != nil: result.add("aeroSystem")
+  if w.vehicleSystem.vehicles.len > 0 or w.vehicleSystem.soils.len > 0: result.add("vehicleSystem")
+  if w.orbitalSystem.centrals.len > 0 or w.orbitalSystem.spacecraft.len > 0 or
+      w.orbitalSystem.nbodyBodies.len > 0: result.add("orbitalSystem")
+  if w.fractureSystem.enabled or w.fractureSystem.bodies.len > 0: result.add("fractureSystem")
+
+func hasActiveOptionalSubsystem[T: SomeFloat](w: PhysicsWorld[T]): bool =
+  if w.articulations.len > 0: return true
+  if w.cosseratRods.len > 0: return true
+  if w.mpmSystems.len > 0: return true
+  if w.emSystem.isActive(): return true
+  if w.aeroSystem.attachments.len > 0 or w.aeroSystem.wind != nil: return true
+  if w.vehicleSystem.vehicles.len > 0 or w.vehicleSystem.soils.len > 0: return true
+  if w.orbitalSystem.centrals.len > 0 or w.orbitalSystem.spacecraft.len > 0 or
+      w.orbitalSystem.nbodyBodies.len > 0: return true
+  if w.fractureSystem.enabled or w.fractureSystem.bodies.len > 0: return true
+  false
+
+# ---------------------------------------------------------------------------
+# Encoding
+# ---------------------------------------------------------------------------
+
+proc wrShape[T: SomeFloat](w: var cgCodec.BinWriter; s: ConvexShape[T]) =
+  w.putFloat(s.convexRadius)
+  w.putU8(uint8(ord(s.kind)))
+  case s.kind
+  of skSphere: w.putFloat(s.radius)
+  of skBox: w.wrVec3(s.halfExtents)
+  of skCapsule:
+    w.putFloat(s.halfHeight)
+    w.putFloat(s.capsuleRadius)
+  of skConvexHull:
+    w.putU32(uint32(s.vertices.len))
+    for v in s.vertices: w.wrVec3(v)
+    w.putU32(uint32(s.hullTris.len))
+    for t in s.hullTris:
+      w.putI32(t[0]); w.putI32(t[1]); w.putI32(t[2])
+
+proc wrJointDef[T: SomeFloat](w: var cgCodec.BinWriter; d: JointDef[T]) =
+  w.putU8(uint8(ord(d.kind)))
+  w.wrBodyHandle(d.bodyA)
+  w.wrBodyHandle(d.bodyB)
+  w.wrVec3(d.localAnchorA); w.wrVec3(d.localAnchorB)
+  w.wrVec3(d.localAxisA); w.wrVec3(d.localAxisB)
+  w.wrVec3(d.localRefA); w.wrVec3(d.localRefB)
+  w.wrQuat(d.localFrameA); w.wrQuat(d.localFrameB)
+  w.wrQuat(d.refRot)
+  w.putBool(d.autoRefRot)
+  w.putFloat(d.restLength); w.putFloat(d.hertz); w.putFloat(d.dampingRatio)
+  w.putBool(d.enableLimit)
+  w.putFloat(d.lowerAngle); w.putFloat(d.upperAngle)
+  w.putFloat(d.lowerTranslation); w.putFloat(d.upperTranslation)
+  w.putBool(d.enableSwingLimit)
+  w.putFloat(d.swingLimitY); w.putFloat(d.swingLimitZ)
+  w.putBool(d.enableTwistLimit)
+  w.putFloat(d.twistMin); w.putFloat(d.twistMax)
+  w.putBool(d.enableMotor)
+  w.putU8(uint8(ord(d.motorMode)))
+  w.putFloat(d.motorSpeed); w.putFloat(d.motorTarget)
+  w.putFloat(d.maxMotorTorque); w.putFloat(d.maxMotorForce)
+  w.putFloat(d.servoHertz); w.putFloat(d.servoDampingRatio)
+  w.putFloat(d.breakForce); w.putFloat(d.breakTorque)
+  w.putBool(d.collideConnected)
+
+proc wrContactEvent[T: SomeFloat](w: var cgCodec.BinWriter; e: ContactEvent[T]) =
+  w.wrBodyHandle(e.bodyA); w.wrBodyHandle(e.bodyB)
+  w.wrVec3(e.normal); w.wrVec3(e.point)
+  w.putFloat(e.maxPenetration); w.putFloat(e.totalNormalImpulse)
+  w.putU8(e.pointCount); w.putBool(e.isSensor)
+
+proc wrHitEvent[T: SomeFloat](w: var cgCodec.BinWriter; e: ContactHitEvent[T]) =
+  w.wrBodyHandle(e.bodyA); w.wrBodyHandle(e.bodyB)
+  w.wrVec3(e.normal); w.wrVec3(e.point)
+  w.putFloat(e.approachSpeed); w.putFloat(e.totalNormalImpulse)
+
+proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter;
+                                  slotSnap: var cgArena.GenSlotTableSnapshot;
+                                  flags: SnapshotFlags; partial: bool) =
+  let includeStatic = sfStaticGeometry in flags
+  let n = wld.arena.states.len
+  var chunkCount = 6'u32
+  if includeStatic:
+    if wld.staticMeshes.len > 0: inc chunkCount
+    if wld.heightFields.len > 0: inc chunkCount
+    if wld.compounds.len > 0: inc chunkCount
+  var flagByte = 0'u8
+  if includeStatic: flagByte = flagByte or 1'u8
+  if partial: flagByte = flagByte or 2'u8
+
+  w.reset()
+  # Header placeholder (24 bytes)
+  for b in MagicNphy: w.putU8(b)
+  w.putU16(SnapshotFormatVersion)
+  w.putU8(uint8(sizeof(T)))
+  w.putU8(flagByte)
+  w.putU32(0'u32) # payloadLen
+  w.putU32(chunkCount)
+  w.putU32(0'u32) # reserved
+  w.putU32(0'u32) # crc
+
+  # WCFG
+  var tok = w.beginChunk(TagWcfg)
+  w.wrVec3(wld.cfg.gravity)
+  w.putI32(int32(wld.cfg.substeps))
+  w.putI32(int32(wld.cfg.velocityIterations))
+  w.putFloat(wld.cfg.contactHertz)
+  w.putFloat(wld.cfg.contactDampingRatio)
+  w.putFloat(wld.cfg.maxPenetrationBias)
+  w.putFloat(wld.cfg.restitutionThreshold)
+  w.putFloat(wld.cfg.hitEventThreshold)
+  w.putFloat(wld.cfg.speculativeMargin)
+  w.putBool(wld.cfg.enableWarmStarting)
+  w.putBool(wld.cfg.enableRelaxation)
+  w.putBool(wld.cfg.enableSleeping)
+  w.putU8(uint8(ord(wld.cfg.gyroMode)))
+  w.putU8(uint8(ord(wld.cfg.solveOrder)))
+  w.putFloat(wld.sleepCfg.maxMovement)
+  w.putFloat(wld.sleepCfg.timeBeforeSleep)
+  w.endChunk(tok)
+
+  # AREN
+  tok = w.beginChunk(TagAren)
+  cgArena.saveSnapshot(wld.arena.table, slotSnap)
+  w.putU32(uint32(slotSnap.slots.len))
+  for s in slotSnap.slots:
+    w.putU32(s.gen)
+    w.putI32(s.denseIdx)
+  let fqLen = slotSnap.freeQueue.len - slotSnap.freeHead
+  w.putU32(uint32(fqLen))
+  for k in slotSnap.freeHead ..< slotSnap.freeQueue.len:
+    w.putU32(slotSnap.freeQueue[k])
+  w.putU32(uint32(slotSnap.denseToSlot.len))
+  for s in slotSnap.denseToSlot:
+    w.putU32(s)
+  w.putU32(uint32(n))
+  for i in 0 ..< n:
+    let s = wld.arena.states[i]
+    w.wrVec3(s.linVel)
+    w.putFloat(s.invMass)
+    w.wrVec3(s.angVel)
+    w.putU32(s.flags)
+    w.wrVec3(s.deltaPos)
+    w.wrVec3(s.deltaRotVec)
+  for i in 0 ..< n:
+    let s = wld.arena.sims[i]
+    w.putU8(uint8(ord(s.kind)))
+    w.putU8(uint8(ord(s.setKind)))
+    w.wrVec3(s.pos)
+    w.wrQuat(s.rot)
+    w.putU8(uint8(ord(s.colliderKind)))
+    w.putI32(s.staticColliderIdx)
+    w.wrShape(s.shape)
+    w.wrVec3(s.force)
+    w.wrVec3(s.torque)
+    w.putFloat(s.invMass)
+    w.wrVec3(s.invInertiaBody)
+    w.wrMat3(s.invInertiaWorld)
+    w.putFloat(s.friction)
+    w.putFloat(s.restitution)
+    w.putFloat(s.linDamping)
+    w.putFloat(s.angDamping)
+    w.putFloat(s.gravityScale)
+    w.putU32(s.collisionLayer)
+    w.putU32(s.collisionMask)
+    w.putBool(s.isSensor)
+    w.wrBodyHandle(s.handle)
+  for i in 0 ..< n:
+    let m = wld.arena.metas[i]
+    w.putU64(m.userData)
+    w.putI32(m.islandId)
+    w.putF64(m.sleepTime)
+    w.putBool(m.sleepSpheresInit)
+    w.putBool(m.ccdEnabled)
+  w.endChunk(tok)
+
+  # SLEP
+  tok = w.beginChunk(TagSlep)
+  w.putU32(uint32(wld.sleepTrackersView().len))
+  for i in 0 ..< wld.sleepTrackersView().len:
+    w.putBool(wld.sleepTrackersView()[i].initialized)
+    for k in 0 ..< 3: w.wrVec3(wld.sleepTrackersView()[i].spheres[k])
+    w.putFloat(wld.sleepTrackersView()[i].sleepTime)
+  w.endChunk(tok)
+
+  # CACH
+  tok = w.beginChunk(TagCach)
+  w.putU32(uint32(wld.cache.prev.len))
+  for c in wld.cache.prev:
+    w.putU64(c.key)
+    w.wrVec3(c.normal)
+    w.wrVec3(c.manifold.normal)
+    w.putI32(int32(c.manifold.count))
+    for k in 0 ..< 4:
+      let p = c.manifold.points[k]
+      w.wrVec3(p.worldA); w.wrVec3(p.worldB); w.wrVec3(p.localA); w.wrVec3(p.localB)
+      w.putFloat(p.penetration)
+      w.putU64(p.featureId)
+      w.putFloat(p.normalImpulse); w.putFloat(p.tangentImpulse1); w.putFloat(p.tangentImpulse2)
+  w.endChunk(tok)
+
+  # JNT1
+  tok = w.beginChunk(TagJnt1)
+  w.putU32(uint32(wld.joints.len))
+  for j in wld.joints:
+    w.putBool(j.alive)
+    w.putBool(j.broken)
+    w.putU32(j.gen)
+    w.wrJointDef(j.def)
+    w.putI32(j.idxA); w.putI32(j.idxB)
+    w.putFloat(j.distImpulse)
+    w.wrVec3(j.linImpulse)
+    w.wrVec3(j.angImpulse)
+    w.putFloat(j.angImpulse1); w.putFloat(j.angImpulse2)
+    w.putFloat(j.motorImpulse); w.putFloat(j.limitImpulse)
+    w.putFloat(j.swingLimitImpulse); w.putFloat(j.twistLimitImpulse)
+    w.wrVec3(j.frameLinImpulse); w.wrVec3(j.frameAngImpulse)
+    w.putFloat(j.lastForce); w.putFloat(j.lastTorque)
+  w.putU32(uint32(wld.lastBrokenJoints.len))
+  for h in wld.lastBrokenJoints:
+    w.wrJointHandle(h)
+  w.endChunk(tok)
+
+  # PEVT
+  tok = w.beginChunk(TagPevt)
+  w.putU32(uint32(wld.pairEventTracker.prev.len))
+  for p in wld.pairEventTracker.prev:
+    w.putU64(p.key.a); w.putU64(p.key.b)
+    w.wrVec3(p.payload.normal); w.wrVec3(p.payload.point)
+    w.putFloat(p.payload.maxPenetration)
+    w.putFloat(p.payload.totalNormalImpulse)
+    w.putFloat(p.payload.approachSpeed)
+    w.putFloat(p.payload.weightSum)
+    w.putU8(p.payload.pointCount)
+    w.putBool(p.payload.isSensor)
+  template wrEvents(lst: untyped) =
+    w.putU32(uint32(lst.len))
+    for e in lst: w.wrContactEvent(e)
+  wrEvents(wld.lastContactEvents.beginEvents)
+  wrEvents(wld.lastContactEvents.persistEvents)
+  wrEvents(wld.lastContactEvents.endEvents)
+  w.putU32(uint32(wld.lastContactEvents.hitEvents.len))
+  for e in wld.lastContactEvents.hitEvents: w.wrHitEvent(e)
+  wrEvents(wld.lastActiveContacts)
+  w.endChunk(tok)
+
+  if includeStatic:
+    if wld.staticMeshes.len > 0:
+      tok = w.beginChunk(TagMesh)
+      w.putU32(uint32(wld.staticMeshes.len))
+      for m in wld.staticMeshes:
+        w.putU32(uint32(m.verts.len))
+        for v in m.verts: w.wrVec3(v)
+        w.putU32(uint32(m.indices.len))
+        for t in m.indices:
+          w.putI32(t[0]); w.putI32(t[1]); w.putI32(t[2])
+        w.putU32(uint32(m.faceNormals.len))
+        for v in m.faceNormals: w.wrVec3(v)
+        w.putU32(uint32(m.activeEdges.len))
+        for e in m.activeEdges: w.putU8(e)
+        w.putU32(uint32(m.triOrder.len))
+        for e in m.triOrder: w.putI32(e)
+        w.putU32(uint32(m.nodes.len))
+        for nd in m.nodes:
+          w.wrVec3(nd.bmin); w.wrVec3(nd.bmax)
+          w.putI32(nd.leftOrFirst); w.putI32(nd.count)
+        w.wrAabb(m.bounds)
+      w.endChunk(tok)
+    if wld.heightFields.len > 0:
+      tok = w.beginChunk(TagHfld)
+      w.putU32(uint32(wld.heightFields.len))
+      for hf in wld.heightFields:
+        w.putI32(hf.nx); w.putI32(hf.nz)
+        w.putFloat(hf.cellSizeX); w.putFloat(hf.cellSizeZ)
+        w.putFloat(hf.invCellSizeX); w.putFloat(hf.invCellSizeZ)
+        w.wrVec3(hf.origin)
+        w.putU32(uint32(hf.heights.len))
+        for h in hf.heights: w.putFloat(h)
+        w.putFloat(hf.minH); w.putFloat(hf.maxH)
+        w.wrAabb(hf.bounds)
+      w.endChunk(tok)
+    if wld.compounds.len > 0:
+      tok = w.beginChunk(TagComp)
+      w.putU32(uint32(wld.compounds.len))
+      for c in wld.compounds:
+        w.putU32(uint32(c.children.len))
+        for ch in c.children:
+          w.wrShape(ch.shape)
+          w.wrTransform(ch.localXf)
+          w.wrAabb(ch.localAabb)
+          w.putU32(ch.userData)
+        w.putU32(uint32(c.childOrder.len))
+        for e in c.childOrder: w.putI32(e)
+        w.putU32(uint32(c.nodes.len))
+        for nd in c.nodes:
+          w.wrVec3(nd.bmin); w.wrVec3(nd.bmax)
+          w.putI32(nd.leftOrFirst); w.putI32(nd.count)
+        w.wrAabb(c.localBounds)
+      w.endChunk(tok)
+
+  let total = w.len
+  w.patchU32(8, uint32(total - SnapshotHeaderSize))
+  var crc = cgCodec.crc32c(w.data.toOpenArray(0, 19))
+  if total > SnapshotHeaderSize:
+    crc = cgCodec.crc32cUpdate(crc, w.data.toOpenArray(SnapshotHeaderSize, total - 1))
+  w.patchU32(20, crc)
+
+var gEncodeWriter {.global.}: cgCodec.BinWriter
+var gEncodeSlotSnap {.global.}: cgArena.GenSlotTableSnapshot
+
+proc encodeWorld[T: SomeFloat](wld: PhysicsWorld[T]; flags: SnapshotFlags;
+                               allowPartial: bool; outBytes: var seq[byte]): SnapshotError =
+  ## Encodes into `outBytes` (capacity reused). On error `outBytes` is unchanged.
+  let active = hasActiveOptionalSubsystem(wld)
+  if active and not allowPartial:
+    return seUnsupportedActiveSubsystem
+  encodeSnapshot(wld, gEncodeWriter, gEncodeSlotSnap, flags, active and allowPartial)
+  copyBytesInto(outBytes, gEncodeWriter.data)
+  seOk
+
+# ---------------------------------------------------------------------------
+# Decoding
+# ---------------------------------------------------------------------------
+
+type
+  HeaderInfo = object
+    scalarBytes: uint8
+    flags: uint8
+    payloadLen: int
+    chunkCount: int
+
+func rdU16At(d: openArray[byte]; pos: int): uint16 {.inline.} =
+  uint16(d[pos]) or (uint16(d[pos + 1]) shl 8)
+
+func rdU32At(d: openArray[byte]; pos: int): uint32 {.inline.} =
+  uint32(d[pos]) or (uint32(d[pos + 1]) shl 8) or
+    (uint32(d[pos + 2]) shl 16) or (uint32(d[pos + 3]) shl 24)
+
+func parseHeader(d: openArray[byte]; limits: SnapshotLimits; expectScalar: int;
+                 h: var HeaderInfo): SnapshotError =
+  ## `expectScalar` is 0 for precision-agnostic validation.
+  if d.len < SnapshotHeaderSize: return seTruncated
+  for k in 0 ..< 4:
+    if d[k] != MagicNphy[k]: return seBadMagic
+  if rdU16At(d, 4) != SnapshotFormatVersion: return seUnsupportedVersion
+  let sb = d[6]
+  if sb != 4'u8 and sb != 8'u8: return sePrecisionMismatch
+  if expectScalar != 0 and int(sb) != expectScalar: return sePrecisionMismatch
+  let fl = d[7]
+  if (fl and 0xFC'u8) != 0'u8: return seBadFlags
+  if rdU32At(d, 16) != 0'u32: return seBadFlags
+  let payloadLen = rdU32At(d, 8)
+  if uint64(payloadLen) > uint64(max(0, limits.maxTotalBytes - SnapshotHeaderSize)):
+    return seLimitExceeded
+  let total = SnapshotHeaderSize + int(payloadLen)
+  if d.len < total: return seTruncated
+  if d.len > total: return seTrailingBytes
+  var crc = cgCodec.crc32c(d.toOpenArray(0, 19))
+  if payloadLen > 0:
+    crc = cgCodec.crc32cUpdate(crc, d.toOpenArray(SnapshotHeaderSize, d.len - 1))
+  if crc != rdU32At(d, 20): return seChecksumMismatch
+  h = HeaderInfo(scalarBytes: sb, flags: fl, payloadLen: int(payloadLen),
+                 chunkCount: int(rdU32At(d, 12)))
+  seOk
+
+type
+  ChunkSpan = object
+    start: int
+    len: int
+    present: bool
+
+func tagRank(tag: array[4, char]): int =
+  if cgCodec.tagEquals(tag, "WCFG"): 0
+  elif cgCodec.tagEquals(tag, "AREN"): 1
+  elif cgCodec.tagEquals(tag, "SLEP"): 2
+  elif cgCodec.tagEquals(tag, "CACH"): 3
+  elif cgCodec.tagEquals(tag, "JNT1"): 4
+  elif cgCodec.tagEquals(tag, "PEVT"): 5
+  elif cgCodec.tagEquals(tag, "MESH"): 6
+  elif cgCodec.tagEquals(tag, "HFLD"): 7
+  elif cgCodec.tagEquals(tag, "COMP"): 8
+  else: -1
+
+func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[9, ChunkSpan]): SnapshotError =
+  for i in 0 ..< 9: spans[i] = ChunkSpan()
+  var sr = SnapReader(r: cgCodec.initBinReader(d.len, SnapshotHeaderSize))
+  let endPos = d.len
+  var count = 0
+  var lastRank = -1
+  while sr.r.pos < endPos:
+    var ch: cgCodec.ChunkHeader
+    if not sr.r.readChunkHeader(d, ch):
+      sr.syncErr()
+      return if sr.err == seOk: seBadChunkLayout else: seBadChunkLayout
+    inc count
+    let rank = tagRank(ch.tag)
+    if rank >= 0:
+      if spans[rank].present: return seDuplicateChunk
+      if rank < lastRank: return seBadChunkLayout
+      lastRank = rank
+      spans[rank] = ChunkSpan(start: ch.payloadStart, len: int(ch.len), present: true)
+    if not sr.r.skipChunk(ch):
+      return seBadChunkLayout
+  if sr.r.pos != endPos: return seBadChunkLayout
+  if count != h.chunkCount: return seBadChunkLayout
+  for i in 0 ..< 6:
+    if not spans[i].present: return seMissingChunk
+  let staticFlag = (h.flags and 1'u8) != 0'u8
+  if not staticFlag:
+    for i in 6 ..< 9:
+      if spans[i].present: return seBadChunkLayout
+  seOk
+
+proc enterSpan(sr: var SnapReader; s: ChunkSpan) {.inline.} =
+  sr.r = cgCodec.initBinReader(s.start + s.len, s.start)
+
+func finishSpan(sr: var SnapReader): SnapshotError {.inline.} =
+  if not sr.ok(): return sr.err
+  if sr.r.remaining != 0: return seChunkLengthMismatch
+  seOk
+
+# --- shapes ---
+
+proc rdShape[T: SomeFloat](sr: var SnapReader; d: openArray[byte]; limits: SnapshotLimits;
+                           dst: var ConvexShape[T]) =
+  let cr = rdScalar[T](sr, d)
+  let kind = rdEnum[ShapeKind](sr, d)
+  if not sr.ok(): return
+  case kind
+  of skSphere:
+    let r = rdScalar[T](sr, d)
+    dst = ConvexShape[T](convexRadius: cr, kind: skSphere, radius: r)
+  of skBox:
+    let he = rdVec3[T](sr, d)
+    dst = ConvexShape[T](convexRadius: cr, kind: skBox, halfExtents: he)
+  of skCapsule:
+    let hh = rdScalar[T](sr, d)
+    let crr = rdScalar[T](sr, d)
+    dst = ConvexShape[T](convexRadius: cr, kind: skCapsule, halfHeight: hh, capsuleRadius: crr)
+  of skConvexHull:
+    let nv = rdCount(sr, d, limits.maxShapeElements, 3 * sizeof(T))
+    if not sr.ok(): return
+    var verts = newSeq[Vec3[T]](nv)
+    for i in 0 ..< nv: verts[i] = rdVec3[T](sr, d)
+    let nt = rdCount(sr, d, limits.maxShapeElements, 12)
+    if not sr.ok(): return
+    var tris = newSeq[array[3, int32]](nt)
+    for i in 0 ..< nt:
+      tris[i][0] = rdI32(sr, d); tris[i][1] = rdI32(sr, d); tris[i][2] = rdI32(sr, d)
+    if not sr.ok(): return
+    for t in tris:
+      for k in 0 ..< 3:
+        if t[k] < 0 or int(t[k]) >= nv:
+          sr.fail(seInconsistentState)
+          return
+    dst = ConvexShape[T](convexRadius: cr, kind: skConvexHull, vertices: verts, hullTris: tris)
+
+proc rdJointDef[T: SomeFloat](sr: var SnapReader; d: openArray[byte]): JointDef[T] =
+  result.kind = rdEnum[JointKind](sr, d)
+  result.bodyA = rdBodyHandle(sr, d)
+  result.bodyB = rdBodyHandle(sr, d)
+  result.localAnchorA = rdVec3[T](sr, d); result.localAnchorB = rdVec3[T](sr, d)
+  result.localAxisA = rdVec3[T](sr, d); result.localAxisB = rdVec3[T](sr, d)
+  result.localRefA = rdVec3[T](sr, d); result.localRefB = rdVec3[T](sr, d)
+  result.localFrameA = rdQuat[T](sr, d); result.localFrameB = rdQuat[T](sr, d)
+  result.refRot = rdQuat[T](sr, d)
+  result.autoRefRot = rdBool(sr, d)
+  result.restLength = rdScalar[T](sr, d); result.hertz = rdScalar[T](sr, d); result.dampingRatio = rdScalar[T](sr, d)
+  result.enableLimit = rdBool(sr, d)
+  result.lowerAngle = rdScalar[T](sr, d); result.upperAngle = rdScalar[T](sr, d)
+  result.lowerTranslation = rdScalar[T](sr, d); result.upperTranslation = rdScalar[T](sr, d)
+  result.enableSwingLimit = rdBool(sr, d)
+  result.swingLimitY = rdScalar[T](sr, d); result.swingLimitZ = rdScalar[T](sr, d)
+  result.enableTwistLimit = rdBool(sr, d)
+  result.twistMin = rdScalar[T](sr, d); result.twistMax = rdScalar[T](sr, d)
+  result.enableMotor = rdBool(sr, d)
+  result.motorMode = rdEnum[JointMotorMode](sr, d)
+  result.motorSpeed = rdScalar[T](sr, d); result.motorTarget = rdScalar[T](sr, d)
+  result.maxMotorTorque = rdScalar[T](sr, d); result.maxMotorForce = rdScalar[T](sr, d)
+  result.servoHertz = rdScalar[T](sr, d); result.servoDampingRatio = rdScalar[T](sr, d)
+  result.breakForce = rdScalar[T](sr, d); result.breakTorque = rdScalar[T](sr, d)
+  result.collideConnected = rdBool(sr, d)
+
+proc rdContactEvent[T: SomeFloat](sr: var SnapReader; d: openArray[byte]): ContactEvent[T] =
+  result.bodyA = rdBodyHandle(sr, d); result.bodyB = rdBodyHandle(sr, d)
+  result.normal = rdVec3[T](sr, d); result.point = rdVec3[T](sr, d)
+  result.maxPenetration = rdScalar[T](sr, d); result.totalNormalImpulse = rdScalar[T](sr, d)
+  result.pointCount = rdU8(sr, d); result.isSensor = rdBool(sr, d)
+
+proc rdHitEvent[T: SomeFloat](sr: var SnapReader; d: openArray[byte]): ContactHitEvent[T] =
+  result.bodyA = rdBodyHandle(sr, d); result.bodyB = rdBodyHandle(sr, d)
+  result.normal = rdVec3[T](sr, d); result.point = rdVec3[T](sr, d)
+  result.approachSpeed = rdScalar[T](sr, d); result.totalNormalImpulse = rdScalar[T](sr, d)
+
+proc rdEventList[T: SomeFloat](sr: var SnapReader; d: openArray[byte]; limits: SnapshotLimits;
+                               dst: var seq[ContactEvent[T]]) =
+  const minRec = 16 + 8 * sizeof(T) + 2
+  let n = rdCount(sr, d, limits.maxPairEvents, minRec)
+  if not sr.ok(): return
+  dst.setLen(n)
+  for i in 0 ..< n:
+    dst[i] = rdContactEvent[T](sr, d)
+
+func snapAlive(s: cgArena.GenSlotTableSnapshot; index, gen: uint32): bool {.inline.} =
+  let idx = int(index)
+  idx < s.slots.len and s.slots[idx].gen == gen and s.slots[idx].denseIdx >= 0
+
+proc decodeWcfg[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T]): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  st.cfg.gravity = rdVec3[T](sr, d)
+  st.cfg.substeps = rdNonNegI32(sr, d)
+  st.cfg.velocityIterations = rdNonNegI32(sr, d)
+  st.cfg.contactHertz = rdScalar[T](sr, d)
+  st.cfg.contactDampingRatio = rdScalar[T](sr, d)
+  st.cfg.maxPenetrationBias = rdScalar[T](sr, d)
+  st.cfg.restitutionThreshold = rdScalar[T](sr, d)
+  st.cfg.hitEventThreshold = rdScalar[T](sr, d)
+  st.cfg.speculativeMargin = rdScalar[T](sr, d)
+  st.cfg.enableWarmStarting = rdBool(sr, d)
+  st.cfg.enableRelaxation = rdBool(sr, d)
+  st.cfg.enableSleeping = rdBool(sr, d)
+  st.cfg.gyroMode = rdEnum[GyroMode](sr, d)
+  st.cfg.solveOrder = rdEnum[SolveOrder](sr, d)
+  st.sleepCfg.maxMovement = rdScalar[T](sr, d)
+  st.sleepCfg.timeBeforeSleep = rdScalar[T](sr, d)
+  finishSpan(sr)
+
+proc decodeAren[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                              limits: SnapshotLimits; staticInStream: bool): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  const S = sizeof(T)
+  let slotCount = rdCount(sr, d, limits.maxSlots, 8)
+  if not sr.ok(): return sr.err
+  st.slotSnap.slots.setLen(slotCount)
+  for i in 0 ..< slotCount:
+    st.slotSnap.slots[i].gen = rdU32(sr, d)
+    st.slotSnap.slots[i].denseIdx = rdI32(sr, d)
+  let freeCount = rdCount(sr, d, limits.maxSlots, 4)
+  if not sr.ok(): return sr.err
+  st.slotSnap.freeQueue.setLen(freeCount)
+  for i in 0 ..< freeCount:
+    st.slotSnap.freeQueue[i] = rdU32(sr, d)
+  st.slotSnap.freeHead = 0
+  let denseCount = rdCount(sr, d, limits.maxBodies, 4)
+  if not sr.ok(): return sr.err
+  st.slotSnap.denseToSlot.setLen(denseCount)
+  for i in 0 ..< denseCount:
+    st.slotSnap.denseToSlot[i] = rdU32(sr, d)
+  if not sr.ok(): return sr.err
+  if cgArena.validateSnapshot(st.slotSnap, st.slotSeen) != cgArena.gseOk:
+    return seInconsistentState
+  let bodyCount = rdCount(sr, d, limits.maxBodies, 13 * S + 4)
+  if not sr.ok(): return sr.err
+  if bodyCount != denseCount: return seInconsistentState
+  st.arenaStates.setLen(bodyCount)
+  for i in 0 ..< bodyCount:
+    st.arenaStates[i].linVel = rdVec3[T](sr, d)
+    st.arenaStates[i].invMass = rdScalar[T](sr, d)
+    st.arenaStates[i].angVel = rdVec3[T](sr, d)
+    st.arenaStates[i].flags = rdU32(sr, d)
+    st.arenaStates[i].deltaPos = rdVec3[T](sr, d)
+    st.arenaStates[i].deltaRotVec = rdVec3[T](sr, d)
+  if not sr.ok(): return sr.err
+  for i in 0 ..< bodyCount:
+    if (st.arenaStates[i].flags and (not 0x7'u32)) != 0'u32:
+      return seInconsistentState
+  st.arenaSims.setLen(bodyCount)
+  for i in 0 ..< bodyCount:
+    var sim: BodySim[T]
+    sim.kind = rdEnum[BodyType](sr, d)
+    sim.setKind = rdEnum[BodySetKind](sr, d)
+    sim.pos = rdVec3[T](sr, d)
+    sim.rot = rdQuat[T](sr, d)
+    sim.colliderKind = rdEnum[ColliderKind](sr, d)
+    sim.staticColliderIdx = rdI32(sr, d)
+    rdShape[T](sr, d, limits, sim.shape)
+    sim.force = rdVec3[T](sr, d)
+    sim.torque = rdVec3[T](sr, d)
+    sim.invMass = rdScalar[T](sr, d)
+    sim.invInertiaBody = rdVec3[T](sr, d)
+    sim.invInertiaWorld = rdMat3[T](sr, d)
+    sim.friction = rdScalar[T](sr, d)
+    sim.restitution = rdScalar[T](sr, d)
+    sim.linDamping = rdScalar[T](sr, d)
+    sim.angDamping = rdScalar[T](sr, d)
+    sim.gravityScale = rdScalar[T](sr, d)
+    sim.collisionLayer = rdU32(sr, d)
+    sim.collisionMask = rdU32(sr, d)
+    sim.isSensor = rdBool(sr, d)
+    sim.handle = rdBodyHandle(sr, d)
+    if not sr.ok(): return sr.err
+    st.arenaSims[i] = sim
+  st.arenaMetas.setLen(bodyCount)
+  for i in 0 ..< bodyCount:
+    st.arenaMetas[i].userData = rdU64(sr, d)
+    st.arenaMetas[i].proxyId = NullProxy
+    st.arenaMetas[i].islandId = rdI32(sr, d)
+    st.arenaMetas[i].sleepTime = rdF64(sr, d)
+    st.arenaMetas[i].sleepSpheresInit = rdBool(sr, d)
+    st.arenaMetas[i].ccdEnabled = rdBool(sr, d)
+  let e = finishSpan(sr)
+  if e != seOk: return e
+  for i in 0 ..< bodyCount:
+    let slot = st.slotSnap.denseToSlot[i]
+    let expect = BodyHandle(index: slot, gen: st.slotSnap.slots[int(slot)].gen)
+    if st.arenaSims[i].handle.index != expect.index or st.arenaSims[i].handle.gen != expect.gen: return seInconsistentState
+    let sim = st.arenaSims[i]
+    if sim.colliderKind == ckConvex:
+      if sim.staticColliderIdx != -1'i32: return seInconsistentState
+    else:
+      if sim.staticColliderIdx < 0'i32: return seInconsistentState
+      if staticInStream:
+        let idx = int(sim.staticColliderIdx)
+        case sim.colliderKind
+        of ckTriMesh:
+          if idx >= st.meshes.len: return seInconsistentState
+        of ckHeightField:
+          if idx >= st.heightFields.len: return seInconsistentState
+        of ckCompound:
+          if idx >= st.compounds.len: return seInconsistentState
+        of ckConvex: discard
+  seOk
+
+proc decodeSlep[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                              limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  let n = rdCount(sr, d, limits.maxBodies, 1 + 10 * sizeof(T))
+  if not sr.ok(): return sr.err
+  if n != st.arenaStates.len: return seInconsistentState
+  st.sleep.setLen(n)
+  for i in 0 ..< n:
+    st.sleep[i].initialized = rdBool(sr, d)
+    for k in 0 ..< 3: st.sleep[i].spheres[k] = rdVec3[T](sr, d)
+    st.sleep[i].sleepTime = rdScalar[T](sr, d)
+  finishSpan(sr)
+
+proc decodeCach[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                              limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  let n = rdCount(sr, d, limits.maxContacts, 8)
+  if not sr.ok(): return sr.err
+  st.cachePrev.setLen(n)
+  for i in 0 ..< n:
+    st.cachePrev[i].key = rdU64(sr, d)
+    st.cachePrev[i].normal = rdVec3[T](sr, d)
+    st.cachePrev[i].manifold.normal = rdVec3[T](sr, d)
+    let cnt = rdI32(sr, d)
+    if sr.ok() and (cnt < 0 or cnt > 4):
+      sr.fail(seInconsistentState)
+    st.cachePrev[i].manifold.count = int(cnt)
+    for k in 0 ..< 4:
+      var p: ContactPoint[T]
+      p.worldA = rdVec3[T](sr, d); p.worldB = rdVec3[T](sr, d)
+      p.localA = rdVec3[T](sr, d); p.localB = rdVec3[T](sr, d)
+      p.penetration = rdScalar[T](sr, d)
+      p.featureId = rdU64(sr, d)
+      p.normalImpulse = rdScalar[T](sr, d)
+      p.tangentImpulse1 = rdScalar[T](sr, d)
+      p.tangentImpulse2 = rdScalar[T](sr, d)
+      st.cachePrev[i].manifold.points[k] = p
+    if not sr.ok(): return sr.err
+    if i > 0 and not (st.cachePrev[i - 1].key < st.cachePrev[i].key):
+      return seInconsistentState
+  finishSpan(sr)
+
+proc decodeJnt1[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                              limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  let n = rdCount(sr, d, limits.maxJoints, 7)
+  if not sr.ok(): return sr.err
+  st.joints.setLen(n)
+  for i in 0 ..< n:
+    var j: JointState[T]
+    j.alive = rdBool(sr, d)
+    j.broken = rdBool(sr, d)
+    j.gen = rdU32(sr, d)
+    j.def = rdJointDef[T](sr, d)
+    j.idxA = rdI32(sr, d); j.idxB = rdI32(sr, d)
+    j.distImpulse = rdScalar[T](sr, d)
+    j.linImpulse = rdVec3[T](sr, d)
+    j.angImpulse = rdVec3[T](sr, d)
+    j.angImpulse1 = rdScalar[T](sr, d); j.angImpulse2 = rdScalar[T](sr, d)
+    j.motorImpulse = rdScalar[T](sr, d); j.limitImpulse = rdScalar[T](sr, d)
+    j.swingLimitImpulse = rdScalar[T](sr, d); j.twistLimitImpulse = rdScalar[T](sr, d)
+    j.frameLinImpulse = rdVec3[T](sr, d); j.frameAngImpulse = rdVec3[T](sr, d)
+    j.lastForce = rdScalar[T](sr, d); j.lastTorque = rdScalar[T](sr, d)
+    if not sr.ok(): return sr.err
+    st.joints[i] = j
+  let nb = rdCount(sr, d, limits.maxJoints, 8)
+  if not sr.ok(): return sr.err
+  st.broken.setLen(nb)
+  for i in 0 ..< nb:
+    st.broken[i] = rdJointHandle(sr, d)
+  let e = finishSpan(sr)
+  if e != seOk: return e
+  for i in 0 ..< n:
+    let j = st.joints[i]
+    if j.gen == 0'u32: return seInconsistentState
+    if j.alive:
+      if not snapAlive(st.slotSnap, j.def.bodyA.index, j.def.bodyA.gen): return seInconsistentState
+      if not snapAlive(st.slotSnap, j.def.bodyB.index, j.def.bodyB.gen): return seInconsistentState
+  seOk
+
+proc decodePevt[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                              limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  let n = rdCount(sr, d, limits.maxPairEvents, 16)
+  if not sr.ok(): return sr.err
+  st.pairPrev.setLen(n)
+  for i in 0 ..< n:
+    st.pairPrev[i].key.a = rdU64(sr, d)
+    st.pairPrev[i].key.b = rdU64(sr, d)
+    st.pairPrev[i].payload.normal = rdVec3[T](sr, d)
+    st.pairPrev[i].payload.point = rdVec3[T](sr, d)
+    st.pairPrev[i].payload.maxPenetration = rdScalar[T](sr, d)
+    st.pairPrev[i].payload.totalNormalImpulse = rdScalar[T](sr, d)
+    st.pairPrev[i].payload.approachSpeed = rdScalar[T](sr, d)
+    st.pairPrev[i].payload.weightSum = rdScalar[T](sr, d)
+    st.pairPrev[i].payload.pointCount = rdU8(sr, d)
+    st.pairPrev[i].payload.isSensor = rdBool(sr, d)
+    if not sr.ok(): return sr.err
+    if i > 0 and not cgPairs.pairKeyLess(st.pairPrev[i - 1].key, st.pairPrev[i].key):
+      return seInconsistentState
+  rdEventList[T](sr, d, limits, st.evBegin)
+  rdEventList[T](sr, d, limits, st.evPersist)
+  rdEventList[T](sr, d, limits, st.evEnd)
+  let nh = rdCount(sr, d, limits.maxPairEvents, 16 + 8 * sizeof(T))
+  if not sr.ok(): return sr.err
+  st.evHit.setLen(nh)
+  for i in 0 ..< nh:
+    st.evHit[i] = rdHitEvent[T](sr, d)
+  rdEventList[T](sr, d, limits, st.evActive)
+  finishSpan(sr)
+
+proc decodeMesh[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                              limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  let n = rdCount(sr, d, limits.maxStaticEntries, 28)
+  if not sr.ok(): return sr.err
+  st.meshes.setLen(n)
+  for i in 0 ..< n:
+    var m: StaticTriMesh[T]
+    let nv = rdCount(sr, d, limits.maxShapeElements, 3 * sizeof(T))
+    if not sr.ok(): return sr.err
+    m.verts.setLen(nv)
+    for k in 0 ..< nv: m.verts[k] = rdVec3[T](sr, d)
+    let nt = rdCount(sr, d, limits.maxShapeElements, 12)
+    if not sr.ok(): return sr.err
+    m.indices.setLen(nt)
+    for k in 0 ..< nt:
+      m.indices[k][0] = rdI32(sr, d); m.indices[k][1] = rdI32(sr, d); m.indices[k][2] = rdI32(sr, d)
+    let nn = rdCount(sr, d, limits.maxShapeElements, 3 * sizeof(T))
+    if not sr.ok(): return sr.err
+    m.faceNormals.setLen(nn)
+    for k in 0 ..< nn: m.faceNormals[k] = rdVec3[T](sr, d)
+    let ne = rdCount(sr, d, limits.maxShapeElements, 1)
+    if not sr.ok(): return sr.err
+    m.activeEdges.setLen(ne)
+    for k in 0 ..< ne: m.activeEdges[k] = rdU8(sr, d)
+    let no = rdCount(sr, d, limits.maxShapeElements, 4)
+    if not sr.ok(): return sr.err
+    m.triOrder.setLen(no)
+    for k in 0 ..< no: m.triOrder[k] = rdI32(sr, d)
+    let nnodes = rdCount(sr, d, limits.maxShapeElements, 6 * sizeof(T) + 8)
+    if not sr.ok(): return sr.err
+    m.nodes.setLen(nnodes)
+    for k in 0 ..< nnodes:
+      m.nodes[k].bmin = rdVec3[T](sr, d)
+      m.nodes[k].bmax = rdVec3[T](sr, d)
+      m.nodes[k].leftOrFirst = rdI32(sr, d)
+      m.nodes[k].count = rdI32(sr, d)
+    m.bounds = rdAabb[T](sr, d)
+    if not sr.ok(): return sr.err
+    for t in m.indices:
+      for k in 0 ..< 3:
+        if t[k] < 0 or int(t[k]) >= nv: return seInconsistentState
+    for o in m.triOrder:
+      if o < 0 or int(o) >= nt: return seInconsistentState
+    for nd in m.nodes:
+      if nd.count < 0: return seInconsistentState
+      if nd.count > 0:
+        if nd.leftOrFirst < 0 or int(nd.leftOrFirst) + int(nd.count) > no:
+          return seInconsistentState
+      else:
+        if nd.leftOrFirst < 0 or int(nd.leftOrFirst) >= nnodes or int(nd.leftOrFirst) + 1 >= nnodes:
+          return seInconsistentState
+    st.meshes[i] = m
+  finishSpan(sr)
+
+proc decodeHfld[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                              limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  let n = rdCount(sr, d, limits.maxStaticEntries, 8 + 12 * sizeof(T))
+  if not sr.ok(): return sr.err
+  st.heightFields.setLen(n)
+  for i in 0 ..< n:
+    var hf: HeightField[T]
+    hf.nx = rdI32(sr, d); hf.nz = rdI32(sr, d)
+    hf.cellSizeX = rdScalar[T](sr, d); hf.cellSizeZ = rdScalar[T](sr, d)
+    hf.invCellSizeX = rdScalar[T](sr, d); hf.invCellSizeZ = rdScalar[T](sr, d)
+    hf.origin = rdVec3[T](sr, d)
+    let nh = rdCount(sr, d, limits.maxShapeElements, sizeof(T))
+    if not sr.ok(): return sr.err
+    hf.heights.setLen(nh)
+    for k in 0 ..< nh: hf.heights[k] = rdScalar[T](sr, d)
+    hf.minH = rdScalar[T](sr, d); hf.maxH = rdScalar[T](sr, d)
+    hf.bounds = rdAabb[T](sr, d)
+    if not sr.ok(): return sr.err
+    if hf.nx < 2 or hf.nz < 2: return seInconsistentState
+    if int64(nh) != int64(hf.nx) * int64(hf.nz): return seInconsistentState
+    st.heightFields[i] = hf
+  finishSpan(sr)
+
+proc decodeComp[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                              limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  let n = rdCount(sr, d, limits.maxStaticEntries, 12)
+  if not sr.ok(): return sr.err
+  st.compounds.setLen(n)
+  for i in 0 ..< n:
+    var c: CompoundShape[T]
+    let nc = rdCount(sr, d, limits.maxShapeElements, 2 * sizeof(T) + 1)
+    if not sr.ok(): return sr.err
+    c.children.setLen(nc)
+    for k in 0 ..< nc:
+      rdShape[T](sr, d, limits, c.children[k].shape)
+      c.children[k].localXf = rdTransform[T](sr, d)
+      c.children[k].localAabb = rdAabb[T](sr, d)
+      c.children[k].userData = rdU32(sr, d)
+    let no = rdCount(sr, d, limits.maxShapeElements, 4)
+    if not sr.ok(): return sr.err
+    c.childOrder.setLen(no)
+    for k in 0 ..< no: c.childOrder[k] = rdI32(sr, d)
+    let nnodes = rdCount(sr, d, limits.maxShapeElements, 6 * sizeof(T) + 8)
+    if not sr.ok(): return sr.err
+    c.nodes.setLen(nnodes)
+    for k in 0 ..< nnodes:
+      c.nodes[k].bmin = rdVec3[T](sr, d)
+      c.nodes[k].bmax = rdVec3[T](sr, d)
+      c.nodes[k].leftOrFirst = rdI32(sr, d)
+      c.nodes[k].count = rdI32(sr, d)
+    c.localBounds = rdAabb[T](sr, d)
+    if not sr.ok(): return sr.err
+    for o in c.childOrder:
+      if o < 0 or int(o) >= nc: return seInconsistentState
+    for nd in c.nodes:
+      if nd.count < 0: return seInconsistentState
+      if nd.count > 0:
+        let first = int(nd.leftOrFirst)
+        if first < 0: return seInconsistentState
+        if no > 0:
+          if first + int(nd.count) > no: return seInconsistentState
+        elif first + int(nd.count) > nc: return seInconsistentState
+      else:
+        if nd.leftOrFirst < 0 or int(nd.leftOrFirst) >= nnodes or int(nd.leftOrFirst) + 1 >= nnodes:
+          return seInconsistentState
+    st.compounds[i] = c
+  finishSpan(sr)
+
+proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
+                                  st: var SnapshotStage[T]): SnapshotError =
+  ## Full validation into staging buffers. Does not touch any world.
+  var h: HeaderInfo
+  let he = parseHeader(d, limits, sizeof(T), h)
+  if he != seOk: return he
+  var spans: array[9, ChunkSpan]
+  let we = walkChunks(d, h, spans)
+  if we != seOk: return we
+  st.hasStatic = (h.flags and 1'u8) != 0'u8
+  st.partial = (h.flags and 2'u8) != 0'u8
+  var e = decodeWcfg[T](d, spans[0], st)
+  if e != seOk: return e
+  # Static geometry first so AREN range checks can see it.
+  if spans[6].present:
+    e = decodeMesh[T](d, spans[6], st, limits)
+  else:
+    st.meshes.setLen(0)
+  if e != seOk: return e
+  if spans[7].present:
+    e = decodeHfld[T](d, spans[7], st, limits)
+  else:
+    st.heightFields.setLen(0)
+  if e != seOk: return e
+  if spans[8].present:
+    e = decodeComp[T](d, spans[8], st, limits)
+  else:
+    st.compounds.setLen(0)
+  if e != seOk: return e
+  e = decodeAren[T](d, spans[1], st, limits, st.hasStatic)
+  if e != seOk: return e
+  e = decodeSlep[T](d, spans[2], st, limits)
+  if e != seOk: return e
+  e = decodeCach[T](d, spans[3], st, limits)
+  if e != seOk: return e
+  e = decodeJnt1[T](d, spans[4], st, limits)
+  if e != seOk: return e
+  e = decodePevt[T](d, spans[5], st, limits)
+  e
+
+func staticRefsSatisfied[T: SomeFloat](st: SnapshotStage[T]; w: PhysicsWorld[T]): bool =
+  ## When the stream carries static geometry, ranges were checked at decode.
+  if st.hasStatic: return true
+  for i in 0 ..< st.arenaSims.len:
+    let sim = st.arenaSims[i]
+    if sim.colliderKind == ckConvex: continue
+    let idx = int(sim.staticColliderIdx)
+    case sim.colliderKind
+    of ckTriMesh:
+      if idx >= w.staticMeshes.len: return false
+    of ckHeightField:
+      if idx >= w.heightFields.len: return false
+    of ckCompound:
+      if idx >= w.compounds.len: return false
+    of ckConvex: discard
+  true
+
+proc resetTransients[T: SomeFloat](w: var PhysicsWorld[T]) =
+  template clr(s: untyped) = s.setLen(0)
+  clr(w.scratch.pairs)
+  clr(w.scratch.bvhStack)
+  clr(w.scratch.contacts)
+  clr(w.scratch.sensorContacts)
+  clr(w.scratch.islandEdges)
+  clr(w.scratch.colorEdges)
+  clr(w.scratch.ufParent)
+  clr(w.scratch.ufRank)
+  clr(w.scratch.rootToIsland)
+  clr(w.scratch.bodyMask)
+  clr(w.scratch.pairRadixBuf)
+  clr(w.scratch.bpThreadPairs)
+  clr(w.scratch.bpThreadStacks)
+  clr(w.scratch.narrowManifolds)
+  clr(w.scratch.narrowContacts)
+  clr(w.scratch.narrowCounts)
+  clr(w.scratch.islandContacts)
+  clr(w.scratch.islandJoints)
+  clr(w.scratch.activeIslands)
+  clr(w.scratch.islandWork)
+  clr(w.scratch.simdScratch.chunks)
+  clr(w.scratch.artContacts)
+  clr(w.scratch.artLimits)
+  clr(w.scratch.artBvhIds)
+  clr(w.scratch.artBvhStack)
+  clr(w.scratch.artDdq)
+  clr(w.scratch.ccdTriggered)
+  clr(w.scratch.ccdFastDyn)
+  clr(w.scratch.ccdSweptAabbs)
+  clr(w.scratch.ccdBodyToi)
+  clr(w.scratch.ccdBodyClamped)
+  clr(w.scratch.ccdBvhIds)
+  clr(w.scratch.ccdPairs)
+  clr(w.scratch.ccdHits)
+  clr(w.lastIslands.islandOf)
+  clr(w.lastIslands.members)
+  w.lastIslands.islandCount = 0
+  clr(w.lastColors.colorOf)
+  clr(w.lastColors.buckets)
+  w.lastColors.numColors = 0
+  w.lastColors.overflowColor = 0
+  w.lastColors.overflowCount = 0
+  w.cache.beginFrame()
+  clr(w.pairEventTracker.curr)
+  clr(w.pairEventTracker.nextPrev)
+  clr(w.pairEventTracker.events.beginEvents)
+  clr(w.pairEventTracker.events.persistEvents)
+  clr(w.pairEventTracker.events.endEvents)
+
+proc applyStage[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) =
+  w.cfg = st.cfg
+  w.sleepCfg = st.sleepCfg
+  let terr = cgArena.restoreSnapshot(w.arena.table, st.slotSnap, st.slotSeen)
+  doAssert terr == cgArena.gseOk
+  swap(w.arena.states, st.arenaStates)
+  swap(w.arena.sims, st.arenaSims)
+  swap(w.arena.metas, st.arenaMetas)
+  swap(w.sleepTrackersMut(), st.sleep)
+  swap(w.cache.prev, st.cachePrev)
+  swap(w.joints, st.joints)
+  swap(w.lastBrokenJoints, st.broken)
+  swap(w.pairEventTracker.prev, st.pairPrev)
+  swap(w.lastContactEvents.beginEvents, st.evBegin)
+  swap(w.lastContactEvents.persistEvents, st.evPersist)
+  swap(w.lastContactEvents.endEvents, st.evEnd)
+  swap(w.lastContactEvents.hitEvents, st.evHit)
+  swap(w.lastActiveContacts, st.evActive)
+  if st.hasStatic:
+    swap(w.staticMeshes, st.meshes)
+    swap(w.heightFields, st.heightFields)
+    swap(w.compounds, st.compounds)
+  w.bvh.clear()
+  for i in 0 ..< w.arena.metas.len:
+    w.arena.metas[i].proxyId = w.bvh.insert(int32(i), w.computeBodyAabb(i))
+  resetTransients(w)
+
+proc restoreFromBytes[T: SomeFloat](w: var PhysicsWorld[T]; d: openArray[byte];
+                                    limits: SnapshotLimits; st: var SnapshotStage[T]): SnapshotError =
+  let e = decodeSnapshot[T](d, limits, st)
+  if e != seOk: return e
+  if not staticRefsSatisfied(st, w): return seStaticGeometryRequired
+  applyStage(w, st)
+  seOk
+
+var gRestoreStageF64 {.global.}: SnapshotStage[float64]
+var gRestoreStageF32 {.global.}: SnapshotStage[float32]
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+proc initWorldCheckpoint*[T: SomeFloat](initialCap: int = 65536): WorldCheckpoint[T] =
+  result.bytes = newSeqOfCap[byte](max(0, initialCap))
+  result.scratchBytes = newSeqOfCap[byte](max(0, initialCap))
+  result.valid = false
+
+proc saveCheckpoint*[T: SomeFloat](w: PhysicsWorld[T]; cp: var WorldCheckpoint[T];
+    flags: SnapshotFlags = DefaultSnapshotFlags; allowPartial: bool = false): SnapshotError =
+  let e = encodeWorld(w, flags, allowPartial, cp.scratchBytes)
+  if e != seOk: return e
+  swap(cp.bytes, cp.scratchBytes)
+  cp.valid = true
+  seOk
+
+proc restoreCheckpoint*[T: SomeFloat](w: var PhysicsWorld[T]; cp: var WorldCheckpoint[T];
+    limits: SnapshotLimits = defaultSnapshotLimits()): SnapshotError =
+  if not cp.valid: return seEmptyCheckpoint
+  restoreFromBytes(w, cp.bytes, limits, cp.stage)
+
+func checkpointLen*[T: SomeFloat](cp: WorldCheckpoint[T]): int {.inline.} =
+  if cp.valid: cp.bytes.len else: 0
+
+func checkpointBytes*[T: SomeFloat](cp: WorldCheckpoint[T]): lent seq[byte] {.inline.} =
+  cp.bytes
+
+proc clearCheckpoint*[T: SomeFloat](cp: var WorldCheckpoint[T]) =
+  cp.bytes.setLen(0)
+  cp.valid = false
+
+proc saveWorldBytesInto*[T: SomeFloat](w: PhysicsWorld[T]; dst: var seq[byte];
+    flags: SnapshotFlags = DefaultSnapshotFlags; allowPartial: bool = false): SnapshotError =
+  encodeWorld(w, flags, allowPartial, dst)
+
+proc saveWorldBytes*[T: SomeFloat](w: PhysicsWorld[T];
+    flags: SnapshotFlags = DefaultSnapshotFlags; allowPartial: bool = false): SnapshotSaveResult =
+  var data: seq[byte] = @[]
+  let e = encodeWorld(w, flags, allowPartial, data)
+  if e != seOk:
+    return SnapshotSaveResult(error: e, data: @[])
+  SnapshotSaveResult(error: seOk, data: data)
+
+proc restoreWorldBytes*[T: SomeFloat](w: var PhysicsWorld[T]; data: openArray[byte];
+    limits: SnapshotLimits = defaultSnapshotLimits()): SnapshotError =
+  when sizeof(T) == 4:
+    restoreFromBytes(w, data, limits, gRestoreStageF32)
+  else:
+    restoreFromBytes(w, data, limits, gRestoreStageF64)
+
+proc loadWorldBytes*[T: SomeFloat](data: openArray[byte];
+    limits: SnapshotLimits = defaultSnapshotLimits()): SnapshotLoadResult[T] =
+  var w = initWorld[T]()
+  let e = restoreWorldBytes(w, data, limits)
+  if e != seOk:
+    return SnapshotLoadResult[T](error: e, world: initWorld[T]())
+  SnapshotLoadResult[T](error: seOk, world: w)
+
+proc validateWorldBytes*(data: openArray[byte];
+    limits: SnapshotLimits = defaultSnapshotLimits()): SnapshotError =
+  ## Precision-agnostic structural validation of an `"NPHY"` v1 stream.
+  var h: HeaderInfo
+  let he = parseHeader(data, limits, 0, h)
+  if he != seOk: return he
+  if h.scalarBytes == 4'u8:
+    decodeSnapshot[float32](data, limits, gRestoreStageF32)
+  else:
+    decodeSnapshot[float64](data, limits, gRestoreStageF64)

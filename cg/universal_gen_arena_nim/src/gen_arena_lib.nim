@@ -161,3 +161,88 @@ func freeSlot*(t: var GenSlotTable; h: GenHandle): tuple[ok: bool, denseIdx: int
     t.slots[slotIdx].gen = 1'u32
   t.freeQueue.add(uint32(slotIdx))
   (true, dIdx, lastIdx)
+
+# ---------------------------------------------------------------------------
+# v1.2.0: zero-allocation GenSlotTable snapshots with structural validation
+# ---------------------------------------------------------------------------
+
+type
+  SlotEntrySnapshot* = object
+    gen*: uint32
+    denseIdx*: int32
+
+  GenSlotTableSnapshot* = object
+    slots*: seq[SlotEntrySnapshot]
+    freeQueue*: seq[uint32]   ## compacted: only entries at index >= freeHead are live
+    freeHead*: int
+    denseToSlot*: seq[uint32]
+
+  GenSlotTableError* = enum
+    gseOk
+    gseZeroGen
+    gseDenseIdxOutOfRange
+    gseDenseToSlotOutOfRange
+    gseBijectionBroken
+    gseFreeHeadInvalid
+    gseFreeSlotOutOfRange
+    gseFreeSlotAlive
+    gseDuplicateFreeSlot
+
+proc copySeqReuse[T](dst: var seq[T]; src: openArray[T]) {.inline.} =
+  dst.setLen(src.len)
+  for i in 0 ..< src.len:
+    dst[i] = src[i]
+
+proc saveSnapshot*(t: GenSlotTable; dst: var GenSlotTableSnapshot) =
+  ## Copies the table into `dst`, reusing `dst` capacities. The free queue is
+  ## compacted so `dst.freeHead == 0` and no consumed prefix is stored.
+  dst.slots.setLen(t.slots.len)
+  for i in 0 ..< t.slots.len:
+    dst.slots[i] = SlotEntrySnapshot(gen: t.slots[i].gen, denseIdx: t.slots[i].denseIdx)
+  let head = max(0, min(t.freeHead, t.freeQueue.len))
+  let rem = t.freeQueue.len - head
+  dst.freeQueue.setLen(rem)
+  for i in 0 ..< rem:
+    dst.freeQueue[i] = t.freeQueue[head + i]
+  dst.freeHead = 0
+  copySeqReuse(dst.denseToSlot, t.denseToSlot)
+
+proc validateSnapshot*(s: GenSlotTableSnapshot; seenScratch: var seq[uint8]): GenSlotTableError =
+  ## Checks generation, range, slot/dense bijection, and free-queue integrity.
+  let nSlots = s.slots.len
+  let nDense = s.denseToSlot.len
+  if s.freeHead < 0 or s.freeHead > s.freeQueue.len:
+    return gseFreeHeadInvalid
+  for d in 0 ..< nDense:
+    let slotIdx = int(s.denseToSlot[d])
+    if slotIdx < 0 or slotIdx >= nSlots: return gseDenseToSlotOutOfRange
+  for i in 0 ..< nSlots:
+    if s.slots[i].gen == 0'u32: return gseZeroGen
+    let d = s.slots[i].denseIdx
+    if d < -1'i32 or int(d) >= nDense: return gseDenseIdxOutOfRange
+    if d >= 0'i32 and int(s.denseToSlot[int(d)]) != i: return gseBijectionBroken
+  for d in 0 ..< nDense:
+    let slotIdx = int(s.denseToSlot[d])
+    if int(s.slots[slotIdx].denseIdx) != d: return gseBijectionBroken
+  seenScratch.setLen(nSlots)
+  for i in 0 ..< nSlots: seenScratch[i] = 0'u8
+  for k in s.freeHead ..< s.freeQueue.len:
+    let slotIdx = int(s.freeQueue[k])
+    if slotIdx < 0 or slotIdx >= nSlots: return gseFreeSlotOutOfRange
+    if s.slots[slotIdx].denseIdx >= 0'i32: return gseFreeSlotAlive
+    if seenScratch[slotIdx] != 0'u8: return gseDuplicateFreeSlot
+    seenScratch[slotIdx] = 1'u8
+  gseOk
+
+proc restoreSnapshot*(t: var GenSlotTable; s: GenSlotTableSnapshot;
+                      seenScratch: var seq[uint8]): GenSlotTableError =
+  ## Validates `s` first; on any error `t` is left unchanged.
+  let err = validateSnapshot(s, seenScratch)
+  if err != gseOk: return err
+  t.slots.setLen(s.slots.len)
+  for i in 0 ..< s.slots.len:
+    t.slots[i] = SlotEntry(gen: s.slots[i].gen, denseIdx: s.slots[i].denseIdx)
+  copySeqReuse(t.freeQueue, s.freeQueue)
+  t.freeHead = s.freeHead
+  copySeqReuse(t.denseToSlot, s.denseToSlot)
+  gseOk

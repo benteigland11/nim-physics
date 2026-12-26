@@ -128,3 +128,59 @@ proc runSuite[T: SomeFloat](label: string) =
 
 runSuite[float32]("float32")
 runSuite[float64]("float64")
+
+suite "clear and insertFat (v1.3.0)":
+  test "clear empties tree, keeps capacity and tuning, allows reinsertion":
+    var tree = initDynamicBvh3D[float64](initialCapacity = 32, fatMargin = 0.25, displacementMultiplier = 3.0)
+    var refTree = initDynamicBvh3D[float64](initialCapacity = 32, fatMargin = 0.25, displacementMultiplier = 3.0)
+    for i in 0 ..< 20:
+      let x = float64(i) * 0.7
+      discard tree.insert(int32(i), aabb3(vec3(x, 0.0, 0.0), vec3(x + 1.0, 1.0, 1.0)))
+    let poolBefore = tree.nodePoolLen()
+    check tree.leafCount == 20
+    tree.clear()
+    check tree.leafCount == 0
+    check tree.nodePoolLen() == poolBefore
+    check tree.fatMargin == 0.25 and tree.displacementMultiplier == 3.0
+    var pairs: seq[OverlapPair] = @[]
+    tree.queryPairs(pairs)
+    check pairs.len == 0
+    var ids: seq[int32] = @[]
+    tree.queryAabb(aabb3(vec3(-100.0, -100.0, -100.0), vec3(100.0, 100.0, 100.0)), ids)
+    check ids.len == 0
+    for i in 0 ..< 20:
+      let x = float64(i) * 0.7
+      let a = tree.insert(int32(i), aabb3(vec3(x, 0.0, 0.0), vec3(x + 1.0, 1.0, 1.0)))
+      let b = refTree.insert(int32(i), aabb3(vec3(x, 0.0, 0.0), vec3(x + 1.0, 1.0, 1.0)))
+      check a == b
+    var p1, p2: seq[OverlapPair] = @[]
+    tree.queryPairs(p1)
+    refTree.queryPairs(p2)
+    check p1 == p2
+    check tree.leafCount == 20
+
+  test "clear on empty tree and growth after clear":
+    var tree = initDynamicBvh3D[float32](initialCapacity = 16)
+    tree.clear()
+    check tree.leafCount == 0
+    for i in 0 ..< 100:
+      discard tree.insert(int32(i), aabb3(vec3(float32(i), 0'f32, 0'f32), vec3(float32(i) + 0.5'f32, 1'f32, 1'f32)))
+    check tree.leafCount == 100
+    tree.clear()
+    check tree.leafCount == 0
+    for i in 0 ..< 100:
+      discard tree.insert(int32(i), aabb3(vec3(float32(i), 0'f32, 0'f32), vec3(float32(i) + 0.5'f32, 1'f32, 1'f32)))
+    check tree.leafCount == 100
+
+  test "insertFat stores bounds verbatim":
+    var tree = initDynamicBvh3D[float64](fatMargin = 0.5)
+    let fat = aabb3(vec3(-1.0, -1.0, -1.0), vec3(2.0, 2.0, 2.0))
+    let p = tree.insertFat(7'i32, fat)
+    let fb = tree.fatBounds(p)
+    check fb.min.x == -1.0 and fb.max.z == 2.0
+    let q = tree.insert(8'i32, aabb3(vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0)))
+    check tree.fatBounds(q).min.x == -0.5
+    var ids: seq[int32] = @[]
+    tree.queryAabb(aabb3(vec3(1.9, 1.9, 1.9), vec3(1.95, 1.95, 1.95)), ids)
+    check 7'i32 in ids
+    check tree.leafCount == 2

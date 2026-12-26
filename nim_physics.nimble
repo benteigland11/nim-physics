@@ -129,7 +129,32 @@ let col = colorConstraints(4, @[(0'i32, 1'i32), (1'i32, 2'i32), (2'i32, -1'i32)]
 doAssert col.overflowCount == 0, "Unexpected overflowCount: " & $col.overflowCount
 doAssert col.colorOf[0] != col.colorOf[1], "Adjacent edges received same color"
 
-echo "VERIFY_PKG_CONSUMER_OK y=" & $y & " begins=" & $totalBegins & " hits=" & $totalHits & " morton=" & $m & " hash=" & $h1.finish() & " islands=" & $isl.islandCount
+# Slice 53: external snapshot / checkpoint round trip
+var snapDst: seq[byte] = @[]
+doAssert saveWorldBytesInto(w, snapDst) == seOk, "saveWorldBytesInto failed"
+let snapSaved = saveWorldBytes(w)
+doAssert snapSaved.error == seOk and snapSaved.data == snapDst, "saveWorldBytes failed"
+let snapHash = w.worldStateHash()
+for _ in 0 ..< 10:
+  w.step(1.0 / 60.0)
+var snapCp = initWorldCheckpoint[float64]()
+doAssert saveCheckpoint(w, snapCp) == seOk, "saveCheckpoint failed"
+let snapCpHash = w.worldStateHash()
+for _ in 0 ..< 10:
+  w.step(1.0 / 60.0)
+doAssert restoreCheckpoint(w, snapCp) == seOk, "restoreCheckpoint failed"
+doAssert w.worldStateHash() == snapCpHash, "checkpoint rollback hash mismatch"
+doAssert restoreWorldBytes(w, snapDst) == seOk, "restoreWorldBytes failed"
+doAssert w.worldStateHash() == snapHash, "restoreWorldBytes hash mismatch"
+let snapLoaded = loadWorldBytes[float64](snapDst)
+doAssert snapLoaded.error == seOk and snapLoaded.world.worldStateHash() == snapHash, "loadWorldBytes failed"
+doAssert validateWorldBytes(snapDst) == seOk, "validateWorldBytes failed"
+var snapBad = snapDst
+snapBad[0] = byte('X')
+doAssert restoreWorldBytes(w, snapBad) == seBadMagic, "bad magic not rejected"
+doAssert w.worldStateHash() == snapHash, "world mutated on rejected restore"
+
+echo "VERIFY_PKG_CONSUMER_OK y=" & $y & " begins=" & $totalBegins & " hits=" & $totalHits & " morton=" & $m & " hash=" & $h1.finish() & " islands=" & $isl.islandCount & " snapshot_bytes=" & $snapDst.len
 """
 
   proc runConsumer(modeName, nimbleDir, consumerDir: string) =

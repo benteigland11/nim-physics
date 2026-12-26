@@ -324,6 +324,14 @@ proc initWorld*[T: SomeFloat](
   )
   result.reserveScratch(initialBodyCap, initialBodyCap * 4, initialBodyCap * 4)
 
+func sleepTrackersView*[T: SomeFloat](w: PhysicsWorld[T]): lent seq[SleepTracker[T]] {.inline.} =
+  ## Read-only view of the per-body sleep trackers (Slice 53 snapshot support).
+  w.sleepTrackers
+
+proc sleepTrackersMut*[T: SomeFloat](w: var PhysicsWorld[T]): var seq[SleepTracker[T]] {.inline.} =
+  ## Mutable view of the per-body sleep trackers (Slice 53 snapshot support).
+  w.sleepTrackers
+
 proc bodyCount*[T: SomeFloat](w: PhysicsWorld[T]): int {.inline.} =
   w.arena.len
 

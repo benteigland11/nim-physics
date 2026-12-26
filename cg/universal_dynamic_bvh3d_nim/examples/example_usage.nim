@@ -20,3 +20,11 @@ var rangePairs: seq[OverlapPair] = @[]
 var stack: seq[int32] = @[]
 tree.queryLeafRange(0'i32, tree.nodePoolLen(), rangePairs, stack)
 echo "Node pool len: ", tree.nodePoolLen(), " range pairs: ", rangePairs.len
+
+# v1.3.0: clear and insertFat
+let pf = tree.insertFat(9'i32, aabb3(vec3(10.0, 0.0, 0.0), vec3(12.0, 1.0, 1.0)))
+echo "insertFat bounds max x: ", tree.fatBounds(pf).max.x
+tree.clear()
+echo "Leaves after clear: ", tree.leafCount
+discard tree.insert(0'i32, aabb3(vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0)))
+echo "Leaves after reinsert: ", tree.leafCount

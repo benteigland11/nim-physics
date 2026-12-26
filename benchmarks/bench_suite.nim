@@ -8,7 +8,7 @@
 ##   5. cloth_self_collision — 16x16 & 24x24 cloth with dihedral bend + SpatialHash3D self-collision
 ##   6. fields_yoshida4      — 1,000 particles under 4th-order symplectic Yoshida4 conservative field
 
-import std/[math, monotimes, strutils, times]
+import std/[math, monotimes, strutils, strformat, times]
 import ../src/nim_physics
 import ./bench_harness
 
@@ -1939,6 +1939,89 @@ proc runOrbitalWorldBench[T: SomeFloat](
     hashHex: toHex(refHash, 16),
   ))
 
+proc runSnapshotSaveRestoreBench[T: SomeFloat](
+  precName: string;
+  nBodies: int;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Build Slice 53: snapshot_save_restore on a grid of `nBodies` boxes.
+  proc buildScene(): PhysicsWorld[T] =
+    result = initWorld[T](initialBodyCap = nBodies + 4)
+    discard result.createStaticBox(vec3(T(40), T(0.5), T(40)), vec3(T(0), T(-0.5), T(0)))
+    let side = int(ceil(sqrt(float64(nBodies))))
+    for i in 0 ..< nBodies:
+      let ix = i mod side
+      let iz = i div side
+      discard result.createBoxBody(vec3(T(0.4), T(0.4), T(0.4)),
+        vec3(T(ix) * T(1.0) - T(side) * T(0.5), T(0.4), T(iz) * T(1.0) - T(side) * T(0.5)), mass = T(1))
+
+  let dt = T(1.0 / 60.0)
+  var w = buildScene()
+  for _ in 0 ..< 60:
+    w.step(dt)
+  var cp = initWorldCheckpoint[T]()
+  var dst: seq[byte] = @[]
+  let warmup = max(opt.warmup, 10)
+  for _ in 0 ..< warmup:
+    doAssert saveCheckpoint(w, cp) == seOk
+    doAssert restoreCheckpoint(w, cp) == seOk
+    doAssert saveWorldBytesInto(w, dst) == seOk
+  let iters = max(opt.frames, 1)
+  var saveSamples = newSeq[float64](iters)
+  var restoreSamples = newSeq[float64](iters)
+  let hBefore = worldStateHash(w)
+  let allocs = measureAllocDelta:
+    for it in 0 ..< iters:
+      let t0 = getMonoTime()
+      doAssert saveCheckpoint(w, cp) == seOk
+      let t1 = getMonoTime()
+      doAssert restoreCheckpoint(w, cp) == seOk
+      let t2 = getMonoTime()
+      saveSamples[it] = float64(inNanoseconds(t1 - t0)) * 1e-6
+      restoreSamples[it] = float64(inNanoseconds(t2 - t1)) * 1e-6
+  let hAfter = worldStateHash(w)
+  if opt.validateHashes and hAfter != hBefore:
+    echo "HASH MISMATCH snapshot_save_restore_", nBodies, " (", precName, ")"
+    hashOk = false
+  var intoAllocs = 0
+  when defined(nimAllocStats):
+    let b0 = getAllocStats()
+    for _ in 0 ..< iters:
+      doAssert saveWorldBytesInto(w, dst) == seOk
+    let b1 = getAllocStats()
+    intoAllocs = int(parseAllocStatsText($(b1 - b0)).allocs)
+  let name = "snapshot_save_restore_" & $nBodies
+  let allocPerOp = if opt.allocAudit: float64(allocs.allocs) / float64(iters) else: -1.0
+  let saveStats = computeBenchStats(saveSamples)
+  let restoreStats = computeBenchStats(restoreSamples)
+  emitRecord(records, BenchRecord(
+    name: name & "_save",
+    prec: precName,
+    threads: 1,
+    stats: saveStats,
+    allocsPerStep: allocPerOp,
+    hashHex: toHex(hAfter, 16),
+  ))
+  emitRecord(records, BenchRecord(
+    name: name & "_restore",
+    prec: precName,
+    threads: 1,
+    stats: restoreStats,
+    allocsPerStep: allocPerOp,
+    hashHex: toHex(hAfter, 16),
+  ))
+  var intoStr = "n/a"
+  when defined(nimAllocStats):
+    intoStr = $intoAllocs
+  echo "  [", name, " ", precName, "] snapshot_bytes=", checkpointLen(cp),
+    " save_median_us=", formatFloat(saveStats.medianMs * 1000.0, ffDecimal, 3),
+    " restore_median_us=", formatFloat(restoreStats.medianMs * 1000.0, ffDecimal, 3),
+    " tier1_allocs_per_op=", (if opt.allocAudit: formatFloat(allocPerOp, ffDecimal, 2) else: "n/a"),
+    " saveWorldBytesInto_allocs_total=", intoStr,
+    " iters=", iters
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -2003,6 +2086,9 @@ proc runAllForPrec[T: SomeFloat](
     runVehicleWorldBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "orbital_world"):
     runOrbitalWorldBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "snapshot_save_restore"):
+    runSnapshotSaveRestoreBench[T](precName, 100, opt, records, hashOk)
+    runSnapshotSaveRestoreBench[T](precName, 1000, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

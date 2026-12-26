@@ -70,6 +70,11 @@ suite "Slice 47 — S47-1: Static Zero-Duplication & Import Hygiene":
       if not path.endsWith(".nim"): continue
       let code = codeOnly(readFile(path))
       for m in Markers:
+        # Build Slice 53: snapshot.nim reads/writes the public fields of the
+        # widget's GenSlotTableSnapshot (universal-gen-arena-nim v1.2.0) to
+        # encode/decode the AREN chunk; validation stays in cgArena.validateSnapshot.
+        if path.extractFilename == "snapshot.nim" and m in ["freeQueue", "denseToSlot"]:
+          continue
         if code.contains(m):
           hits.add(path.extractFilename & ": " & m)
     check hits.len == 0

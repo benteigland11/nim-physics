@@ -89,6 +89,19 @@ proc insert*[T: SomeFloat](
 ): ProxyId =
   ProxyId(int32(cgDbvh.insert(toCgTreeMut(tree), userId, toCgA(bounds), doRotate)))
 
+proc clear*[T: SomeFloat](tree: var DynamicBvh[T]) {.inline.} =
+  ## Removes all proxies, keeping capacity, fatMargin and displacementMultiplier.
+  cgDbvh.clear(toCgTreeMut(tree))
+
+proc insertFat*[T: SomeFloat](
+  tree: var DynamicBvh[T];
+  userId: int32;
+  fatBounds: Aabb[T];
+  doRotate: bool = true;
+): ProxyId =
+  ## Inserts a proxy storing `fatBounds` verbatim (no fatMargin expansion).
+  ProxyId(int32(cgDbvh.insertFat(toCgTreeMut(tree), userId, toCgA(fatBounds), doRotate)))
+
 proc remove*[T: SomeFloat](tree: var DynamicBvh[T]; proxy: ProxyId; doRotate: bool = true) =
   cgDbvh.remove(toCgTreeMut(tree), cgDbvh.ProxyId(int32(proxy)), doRotate)
 

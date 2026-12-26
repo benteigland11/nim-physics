@@ -626,3 +626,36 @@ func queryPairsUnsortedInto*[T: SomeFloat; P](
   scratchStack: var seq[int32];
 ) {.inline.} =
   tree.queryLeafRangeInto(0'i32, int32(tree.nodes.len), outPairs, scratchStack)
+
+func clear*[T: SomeFloat](tree: var DynamicBvh3D[T]) =
+  ## Removes every proxy while keeping the allocated node capacity,
+  ## `fatMargin` and `displacementMultiplier`. All existing nodes are relinked
+  ## into the free list exactly as `growPool` initializes fresh nodes.
+  ## Performs no allocations.
+  tree.root = NullNode
+  tree.nodeCount = 0
+  tree.leafCount = 0
+  let cap = tree.nodes.len
+  for i in 0 ..< cap:
+    tree.nodes[i].parentOrNext = if i + 1 < cap: int32(i + 1) else: NullNode
+    tree.nodes[i].left = NullNode
+    tree.nodes[i].right = NullNode
+    tree.nodes[i].height = -1'i32
+    tree.nodes[i].itemId = -1'i32
+  tree.freeList = if cap > 0: 0'i32 else: NullNode
+
+func insertFat*[T: SomeFloat](
+  tree: var DynamicBvh3D[T];
+  itemId: int32;
+  fatBounds: Aabb3[T];
+  doRotate: bool = true;
+): ProxyId =
+  ## Like `insert`, but stores `fatBounds` verbatim without expanding it by
+  ## `fatMargin`.
+  let leafIdx = tree.allocNode()
+  tree.nodes[leafIdx].bounds = fatBounds
+  tree.nodes[leafIdx].itemId = itemId
+  tree.nodes[leafIdx].height = 0
+  tree.insertLeaf(leafIdx, doRotate)
+  inc tree.leafCount
+  ProxyId(leafIdx)

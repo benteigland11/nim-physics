@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-binary-codec-nim",
+    "name": "Binary Codec",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "binary-codec",
+      "crc32c",
+      "little-endian",
+      "serialization",
+      "chunked-container"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency little-endian binary codec: Slicing-by-4 CRC-32C (Castagnoli, reflected 0x82F63B78) with incremental updates, a capacity-reusing BinWriter and sticky-error bounds-checked BinReader for u8/u16/u32/u64/i32/bool and IEEE-754 float32/float64 with -0.0 canonicalization and NaN/Inf rejection, pre-allocation count caps, and tagged 4-byte-tag + u32-length chunk envelopes with backpatched lengths, bounds-limited chunk sub-readers, and unknown-chunk skipping.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-26T08:15:38.780124+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

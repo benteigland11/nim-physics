@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-dynamic-bvh3d-nim",
     "name": "DynamicBvh3D",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "domain": "universal",
     "tags": [
       "bvh",
@@ -21,7 +21,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-25T13:22:31.154290+00:00",
+    "validated_at": "2026-12-26T08:16:45.839737+00:00",
     "runtime": "nim 2.4.4"
   }
 }

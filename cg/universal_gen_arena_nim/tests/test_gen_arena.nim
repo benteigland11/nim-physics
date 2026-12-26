@@ -104,3 +104,83 @@ suite "GenSlotTable v1.1.0":
       let h = t.handleAt(i)
       check t.isAlive(h)
       check int(t.denseIndex(h)) == i
+
+suite "GenSlotTable snapshots (v1.2.0)":
+  test "FIFO handle replay after restore":
+    var t = initGenSlotTable(8)
+    var hs: seq[GenHandle] = @[]
+    for _ in 0 ..< 8: hs.add(t.allocSlot().handle)
+    check t.freeSlot(hs[2]).ok
+    check t.freeSlot(hs[5]).ok
+    check t.freeSlot(hs[7]).ok
+    let recycled = t.allocSlot().handle
+    check recycled.index == hs[2].index and recycled.gen == 2'u32
+    var snap: GenSlotTableSnapshot
+    saveSnapshot(t, snap)
+    check snap.freeHead == 0
+    let expectA = t.allocSlot().handle
+    let expectB = t.allocSlot().handle
+    # mutate after snapshot
+    for _ in 0 ..< 5: discard t.allocSlot()
+    var seen: seq[uint8] = @[]
+    check restoreSnapshot(t, snap, seen) == gseOk
+    let gotA = t.allocSlot().handle
+    let gotB = t.allocSlot().handle
+    check gotA == expectA and gotB == expectB
+    check expectA.index == hs[5].index
+
+  test "compaction drops consumed free prefix":
+    var t = initGenSlotTable(4)
+    var hs: seq[GenHandle] = @[]
+    for _ in 0 ..< 200: hs.add(t.allocSlot().handle)
+    for i in 0 ..< 150: check t.freeSlot(hs[i]).ok
+    for _ in 0 ..< 70: discard t.allocSlot()
+    var snap: GenSlotTableSnapshot
+    saveSnapshot(t, snap)
+    check snap.freeHead == 0
+    var seen: seq[uint8] = @[]
+    check validateSnapshot(snap, seen) == gseOk
+    var t2 = initGenSlotTable()
+    check restoreSnapshot(t2, snap, seen) == gseOk
+    check t2.len == t.len
+    for _ in 0 ..< 20:
+      check t2.allocSlot().handle == t.allocSlot().handle
+
+  test "8 corruption classes":
+    var t = initGenSlotTable(4)
+    var hs: seq[GenHandle] = @[]
+    for _ in 0 ..< 6: hs.add(t.allocSlot().handle)
+    check t.freeSlot(hs[1]).ok
+    check t.freeSlot(hs[3]).ok
+    var good: GenSlotTableSnapshot
+    saveSnapshot(t, good)
+    var seen: seq[uint8] = @[]
+    check validateSnapshot(good, seen) == gseOk
+
+    var s = good; s.slots[0].gen = 0'u32
+    check validateSnapshot(s, seen) == gseZeroGen
+    s = good; s.slots[0].denseIdx = 999'i32
+    check validateSnapshot(s, seen) == gseDenseIdxOutOfRange
+    s = good; s.denseToSlot[0] = 999'u32
+    check validateSnapshot(s, seen) == gseDenseToSlotOutOfRange
+    s = good
+    # swap two dense mappings without updating slots -> bijection broken
+    swap(s.denseToSlot[0], s.denseToSlot[1])
+    check validateSnapshot(s, seen) == gseBijectionBroken
+    s = good; s.freeHead = s.freeQueue.len + 1
+    check validateSnapshot(s, seen) == gseFreeHeadInvalid
+    s = good; s.freeQueue[0] = 999'u32
+    check validateSnapshot(s, seen) == gseFreeSlotOutOfRange
+    s = good; s.freeQueue[0] = s.denseToSlot[0]
+    check validateSnapshot(s, seen) == gseFreeSlotAlive
+    s = good; s.freeQueue[1] = s.freeQueue[0]
+    check validateSnapshot(s, seen) == gseDuplicateFreeSlot
+
+    # failed restore leaves table unchanged
+    var before: GenSlotTableSnapshot
+    saveSnapshot(t, before)
+    check restoreSnapshot(t, s, seen) == gseDuplicateFreeSlot
+    var after: GenSlotTableSnapshot
+    saveSnapshot(t, after)
+    check before.slots == after.slots and before.freeQueue == after.freeQueue and
+      before.denseToSlot == after.denseToSlot
