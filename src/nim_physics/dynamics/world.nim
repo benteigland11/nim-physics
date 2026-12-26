@@ -27,6 +27,7 @@ import ../soft/cosserat_rod
 import ../soft/mls_mpm
 import ../fields/electromagnetics
 import ../fields/aerodynamics
+import ../fields/orbital
 import ../fracture/brittle_fracture
 import cg/universal_pair_events_nim/src/pair_events_lib
 
@@ -201,6 +202,7 @@ type
     emSystem*: EmSystem[T]
     aeroSystem*: AeroSystem[T]
     vehicleSystem*: VehicleSystem[T]
+    orbitalSystem*: OrbitalSystem[T]
     fractureSystem*: BrittleFractureSystem[T]
     pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
     lastContactEvents*: ContactEventBuffers[T]
@@ -316,6 +318,7 @@ proc initWorld*[T: SomeFloat](
     emSystem: initEmSystem[T](),
     aeroSystem: initAeroSystem[T](),
     vehicleSystem: initVehicleSystem[T](),
+    orbitalSystem: initOrbitalSystem[T](),
     fractureSystem: initBrittleFractureSystem[T](),
     pairEventTracker: initPairEventTracker[ContactPairPayload[T]](initialBodyCap * 4),
   )
@@ -5036,6 +5039,147 @@ proc stepVehiclesSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
 
   w.vehicleSystem.time += h
 
+proc stepOrbitalSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
+  ## Advances 3D orbital mechanics, zonal harmonics, gravity-gradient torque,
+  ## co-rotating atmospheric drag, variable-mass Tsiolkovsky thrusters, and
+  ## optional mutual N-body gravitation by one substep h (zero steady-state allocs).
+  if not w.orbitalSystem.isActive() or h <= T(0):
+    return
+
+  # Pass 1: Central-body gravity + J2/J3/J4 + gravity-gradient torque + drag + Tsiolkovsky burn
+  let nCraft = w.orbitalSystem.spacecraft.len
+  let nCentrals = w.orbitalSystem.centrals.len
+  for si in 0 ..< nCraft:
+    let scBody = w.orbitalSystem.spacecraft[si].body
+    if not w.arena.isAlive(scBody):
+      continue
+    let idx = int(w.arena.denseIndex(scBody))
+    if w.arena.sims[idx].kind != btDynamic or w.arena.states[idx].invMass <= T(0):
+      continue
+
+    let pose = w.emLivePose(idx)
+    let posCur = pose.pos
+    let rotCur = pose.rot
+    let linVel = w.arena.states[idx].linVel
+    let enableGG = w.orbitalSystem.spacecraft[si].enableGravityGradient
+    let dragCdA = w.orbitalSystem.spacecraft[si].dragAreaCd
+
+    var accTot = zeroVec3[T]()
+    var tauWorldTot = zeroVec3[T]()
+
+    for ci in 0 ..< nCentrals:
+      let c = unsafeAddr w.orbitalSystem.centrals[ci]
+      var cPos = c[].pos
+      var cVel = zeroVec3[T]()
+      if c[].body != InvalidBodyHandle and w.arena.isAlive(c[].body):
+        let cIdx = int(w.arena.denseIndex(c[].body))
+        cPos = w.emLivePose(cIdx).pos
+        cVel = w.arena.states[cIdx].linVel
+
+      let rRel = posCur - cPos
+      let vRel = linVel - cVel
+
+      accTot = accTot + zonalGravityAccelWorld(rRel, c[].poleAxis, c[].mu, c[].rEq, c[].j2, c[].j3, c[].j4)
+
+      if enableGG:
+        let invIB = w.arena.sims[idx].invInertiaBody
+        let diagI = orbVec3(
+          if invIB.x > T(0): T(1) / invIB.x else: T(0),
+          if invIB.y > T(0): T(1) / invIB.y else: T(0),
+          if invIB.z > T(0): T(1) / invIB.z else: T(0)
+        )
+        let rBody = rotate(conj(rotCur), rRel)
+        let tauBody = gravityGradientTorqueBody(toOrb(rBody), diagI, c[].mu)
+        tauWorldTot = tauWorldTot + rotate(rotCur, fromOrb(tauBody))
+
+      if dragCdA > T(0) and c[].atmoRho0 > T(0) and c[].atmoScaleHeight > T(0):
+        let ballistic = dragCdA * w.arena.states[idx].invMass
+        accTot = accTot + fromOrb(coRotatingAtmoDragAccel(
+          toOrb(rRel), toOrb(vRel), toOrb(c[].omegaVec),
+          c[].atmoRefRadius, c[].atmoRho0, c[].atmoScaleHeight, ballistic
+        ))
+
+    var dvThrust = zeroVec3[T]()
+    if w.orbitalSystem.spacecraft[si].thruster.active and w.orbitalSystem.spacecraft[si].thruster.propellantMass > T(0):
+      let th = addr w.orbitalSystem.spacecraft[si].thruster
+      let mOld = th[].dryMass + th[].propellantMass
+      let burn = tsiolkovskySubstep(th[].dryMass, th[].propellantMass, th[].mdot, th[].exhaustVel, h)
+      th[].propellantMass = burn.newPropRem
+      if burn.newPropRem <= T(0):
+        th[].active = false
+      if burn.newMass > T(0):
+        let newInvMass = T(1) / burn.newMass
+        w.arena.states[idx].invMass = newInvMass
+        w.arena.sims[idx].invMass = newInvMass
+        if th[].scaleInertiaWithMass and mOld > T(0):
+          let ratio = mOld / burn.newMass
+          w.arena.sims[idx].invInertiaBody = w.arena.sims[idx].invInertiaBody * ratio
+      if burn.dvMag > T(0):
+        let dirLen = length(th[].dirLocal)
+        let unitDirLocal = if dirLen > T(1e-12): th[].dirLocal * (T(1) / dirLen) else: vec3(T(1), T(0), T(0))
+        dvThrust = rotate(rotCur, unitDirLocal) * burn.dvMag
+
+    if (lengthSq(accTot) > T(0) or lengthSq(tauWorldTot) > T(0) or lengthSq(dvThrust) > T(0)) and w.arena.isSleeping(idx):
+      w.wakeIslandOf(idx)
+
+    if lengthSq(accTot) > T(0) or lengthSq(dvThrust) > T(0):
+      w.arena.states[idx].linVel = w.arena.states[idx].linVel + accTot * h + dvThrust
+    if lengthSq(tauWorldTot) > T(0):
+      let invIW = w.emLiveInvInertiaWorld(idx, rotCur)
+      w.arena.states[idx].angVel = w.arena.states[idx].angVel + (invIW * tauWorldTot) * h
+
+  # Pass 2: Optional mutual N-body gravitation among registered nbodyBodies
+  if w.orbitalSystem.nbodyBodies.len >= 2:
+    w.orbitalSystem.scratchDenseIdx.setLen(0)
+    w.orbitalSystem.scratchPos.setLen(0)
+    w.orbitalSystem.scratchMass.setLen(0)
+    for bi in 0 ..< w.orbitalSystem.nbodyBodies.len:
+      let bh = w.orbitalSystem.nbodyBodies[bi]
+      if not w.arena.isAlive(bh):
+        continue
+      let dIdx = int(w.arena.denseIndex(bh))
+      let invM = w.arena.sims[dIdx].invMass
+      if invM <= T(0):
+        continue
+      w.orbitalSystem.scratchDenseIdx.add(int32(dIdx))
+      w.orbitalSystem.scratchPos.add(toOrb(w.emLivePose(dIdx).pos))
+      w.orbitalSystem.scratchMass.add(T(1) / invM)
+
+    let nNB = w.orbitalSystem.scratchPos.len
+    if nNB >= 2:
+      if w.orbitalSystem.scratchAcc.len != nNB:
+        w.orbitalSystem.scratchAcc.setLen(nNB)
+      case w.orbitalSystem.nbodyMode
+      of onbDirect:
+        computeDirectGravityAccel(
+          w.orbitalSystem.scratchPos, w.orbitalSystem.scratchMass,
+          w.orbitalSystem.nbodyG, w.orbitalSystem.nbodyEps,
+          w.orbitalSystem.scratchAcc
+        )
+      of onbBarnesHut:
+        buildBarnesHut(
+          w.orbitalSystem.bhTree,
+          w.orbitalSystem.scratchPos, w.orbitalSystem.scratchMass
+        )
+        evalBarnesHutAccel(
+          w.orbitalSystem.bhTree,
+          w.orbitalSystem.scratchPos, w.orbitalSystem.scratchMass,
+          w.orbitalSystem.nbodyG, w.orbitalSystem.nbodyTheta, w.orbitalSystem.nbodyEps,
+          w.orbitalSystem.nbodyUseQuadrupole,
+          w.orbitalSystem.scratchAcc
+        )
+      for i in 0 ..< nNB:
+        let dIdx = int(w.orbitalSystem.scratchDenseIdx[i])
+        if w.arena.sims[dIdx].kind != btDynamic:
+          continue
+        let a = fromOrb(w.orbitalSystem.scratchAcc[i])
+        if lengthSq(a) > T(0):
+          if w.arena.isSleeping(dIdx):
+            w.wakeIslandOf(dIdx)
+          w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + a * h
+
+  w.orbitalSystem.time += h
+
 proc stepEmSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
   ## Advances 3D electromagnetics & magneto-mechanical world coupling by one substep h.
   ## Zero steady-state heap allocations; uses live substep poses/inertia (Trap A),
@@ -5785,6 +5929,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         w.stepAeroSubstep(h)
       if w.vehicleSystem.isActive():
         w.stepVehiclesSubstep(h)
+      if w.orbitalSystem.isActive():
+        w.stepOrbitalSubstep(h)
 
       if w.cfg.enableWarmStarting:
         warmStartContacts(w.arena, w.scratch.contacts)
@@ -5821,6 +5967,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         w.stepAeroSubstep(h)
       if w.vehicleSystem.isActive():
         w.stepVehiclesSubstep(h)
+      if w.orbitalSystem.isActive():
+        w.stepOrbitalSubstep(h)
 
       if w.cfg.enableWarmStarting:
         runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
@@ -5860,6 +6008,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           w.stepAeroSubstep(h)
         if w.vehicleSystem.isActive():
           w.stepVehiclesSubstep(h)
+        if w.orbitalSystem.isActive():
+          w.stepOrbitalSubstep(h)
 
         if w.cfg.enableWarmStarting:
           runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
@@ -5898,6 +6048,8 @@ proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
           w.stepAeroSubstep(h)
         if w.vehicleSystem.isActive():
           w.stepVehiclesSubstep(h)
+        if w.orbitalSystem.isActive():
+          w.stepOrbitalSubstep(h)
 
         if w.cfg.enableWarmStarting:
           runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
@@ -6148,6 +6300,10 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
   if w[].vehicleSystem.isActive():
     if tid == 0:
       w[].stepVehiclesSubstep(h)
+    bar[].wait(sense)
+  if w[].orbitalSystem.isActive():
+    if tid == 0:
+      w[].stepOrbitalSubstep(h)
     bar[].wait(sense)
 
   if w[].cfg.enableWarmStarting:
@@ -6480,7 +6636,7 @@ proc stepParallel*[T: SomeFloat](
         w.lastIslands.members[isl].len
       )
 
-  if w.articulations.len == 0 and w.cosseratRods.len == 0 and w.mpmSystems.len == 0 and not w.emSystem.isActive() and not w.aeroSystem.isActive() and not w.vehicleSystem.isActive() and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
+  if w.articulations.len == 0 and w.cosseratRods.len == 0 and w.mpmSystems.len == 0 and not w.emSystem.isActive() and not w.aeroSystem.isActive() and not w.vehicleSystem.isActive() and not w.orbitalSystem.isActive() and w.scratch.activeIslands.len >= pCfg.minParallelIslands and pool.threadCount() > 1:
     sortActiveIslandsLpt(w.scratch.activeIslands, w.scratch.islandWork)
     var iCtx = IslandTaskCtx[T](
       world: wPtr,
@@ -6502,6 +6658,8 @@ proc stepParallel*[T: SomeFloat](
           w.stepAeroSubstep(h)
         if w.vehicleSystem.isActive():
           w.stepVehiclesSubstep(h)
+        if w.orbitalSystem.isActive():
+          w.stepOrbitalSubstep(h)
         if w.cfg.enableWarmStarting:
           warmStartContacts(w.arena, w.scratch.contacts)
           warmStartJoints(w.arena, w.joints)
@@ -6556,6 +6714,8 @@ proc stepParallel*[T: SomeFloat](
             w.stepAeroSubstep(h)
           if w.vehicleSystem.isActive():
             w.stepVehiclesSubstep(h)
+          if w.orbitalSystem.isActive():
+            w.stepOrbitalSubstep(h)
           if w.cfg.enableWarmStarting:
             if useWide4:
               runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
@@ -6620,6 +6780,8 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     hashAeroSystem(h, w.aeroSystem)
   if w.vehicleSystem.isActive():
     hashVehicleSystem(h, w.vehicleSystem)
+  if w.orbitalSystem.isActive():
+    hashOrbitalSystem(h, w.orbitalSystem)
   if w.fractureSystem.enabled and w.fractureSystem.bodies.len > 0:
     hashFractureSystem(h, w.fractureSystem)
   h.finish()

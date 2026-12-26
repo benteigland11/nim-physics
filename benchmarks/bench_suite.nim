@@ -1827,6 +1827,118 @@ proc runVehicleWorldBench[T: SomeFloat](
     hashHex: toHex(refHash, 16),
   ))
 
+proc runOrbitalWorldBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildScene(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.gravity = zeroVec3[T]()
+    cfg.substeps = 2
+    var sc = defaultSleepConfig[T]()
+    sc.timeBeforeSleep = T(1e9)
+    result = initWorld[T](cfg, sc)
+    result.orbitalSystem.addCentralBody(
+      mu = T(398600.4418),
+      poleAxis = vec3(T(0.0), T(0.0), T(1.0)),
+      omegaVec = vec3(T(0.0), T(0.0), T(7.2921159e-5)),
+      rEq = T(6378.137),
+      j2 = T(1.08262668e-3),
+      j3 = T(-2.53265648e-6),
+      j4 = T(-1.61962159e-6),
+      atmoRefRadius = T(6378.137),
+      atmoRho0 = T(1.225e-11),
+      atmoScaleHeight = T(60.0)
+    )
+    result.orbitalSystem.nbodyG = T(1e-2)
+    result.orbitalSystem.nbodyEps = T(10.0)
+    result.orbitalSystem.nbodyMode = onbBarnesHut
+    result.orbitalSystem.nbodyTheta = T(0.5)
+    result.orbitalSystem.nbodyUseQuadrupole = true
+
+    # 8 rigid 6-DoF spacecraft (gravity-gradient torque + drag + active Tsiolkovsky burn)
+    for k in 0 ..< 8:
+      let ang = T(float64(k) * 2.0 * PI / 8.0)
+      let r = T(6900.0 + float64(k) * 100.0)
+      let v = sqrt(T(398600.4418) / r)
+      var bdef = defaultBodyDef[T](
+        boxShape(vec3(T(2.0), T(1.0), T(0.5))), btDynamic,
+        pos = vec3(r * cos(ang), r * sin(ang), T(float64(k - 4) * 40.0)),
+        rot = quatFromAxisAngle(vec3(T(0), T(0), T(1)), ang + T(0.05)),
+        mass = T(1500.0)
+      )
+      bdef.linVel = vec3(-v * sin(ang), v * cos(ang), T(0.1))
+      bdef.linDamping = T(0)
+      bdef.angDamping = T(0)
+      let bh = result.createBody(bdef)
+      result.orbitalSystem.addSpacecraft(
+        bh,
+        enableGravityGradient = true,
+        dragAreaCd = T(2.5),
+        thruster = OrbitalThruster[T](
+          active: true,
+          dirLocal: vec3(T(0), T(1), T(0)),
+          dryMass: T(1000.0),
+          propellantMass: T(500.0),
+          mdot: T(0.2),
+          exhaustVel: T(3.0),
+          scaleInertiaWithMass: true
+        )
+      )
+
+    # 16 mutual N-body bodies (Barnes-Hut theta=0.5, quadrupole)
+    for k in 0 ..< 16:
+      let ang = T(float64(k) * 2.0 * PI / 16.0)
+      let r = T(12000.0 + float64(k mod 4) * 600.0)
+      var bdef = defaultBodyDef[T](
+        sphereShape(T(5.0)), btDynamic,
+        pos = vec3(r * cos(ang), r * sin(ang), T(float64((k mod 5) - 2) * 300.0)),
+        rot = identityQuat[T](),
+        mass = T(2000.0 + float64(k) * 100.0)
+      )
+      bdef.linVel = vec3(-T(2.0) * sin(ang), T(2.0) * cos(ang), T(0.0))
+      bdef.linDamping = T(0)
+      bdef.angDamping = T(0)
+      let bh = result.createBody(bdef)
+      result.orbitalSystem.addNBodyMember(bh)
+
+  let dt = T(1.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+
+  var w = buildScene()
+  for _ in 0 ..< warmup:
+    w.step(dt)
+  var samples = newSeq[float64](frames)
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  let refHash = worldStateHash(w)
+
+  if opt.validateHashes:
+    var w2 = buildScene()
+    for _ in 0 ..< (warmup + frames):
+      w2.step(dt)
+    let h2 = worldStateHash(w2)
+    if h2 != refHash:
+      echo "HASH MISMATCH orbital_world (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "orbital_world",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -1889,6 +2001,8 @@ proc runAllForPrec[T: SomeFloat](
     runAerodynamicsWorldBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "vehicle_world"):
     runVehicleWorldBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "orbital_world"):
+    runOrbitalWorldBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

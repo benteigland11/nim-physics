@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-orbital-nbody3d-nim",
+    "name": "Orbital N-Body 3D",
+    "version": "1.0.1",
+    "domain": "universal",
+    "tags": [
+      "orbital-mechanics",
+      "n-body",
+      "astrodynamics",
+      "barnes-hut",
+      "lambert-solver"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency generic 3D orbital mechanics, symplectic N-body gravitation, Barnes-Hut octree, and spacecraft astrodynamics library over float32 and float64: singularity-free universal-variable Kepler propagation (monotone-bracketed Laguerre-Conway + Rein-Tamayo incremental Gauss update), classical orbital elements conversion, Izzo (2015) single/multi-rev Lambert solver, Clohessy-Wiltshire LVLH 2-impulse rendezvous, zero-allocation Velocity Verlet / Yoshida4 / Wisdom-Holman Jacobi integrators, bucketed 3D Barnes-Hut octree with traceless quadrupole moments, J2/J3/J4 zonal harmonics, gravity-gradient rigid-body torque, co-rotating exponential atmospheric drag, and exact variable-mass Tsiolkovsky burn substeps.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-26T01:53:35.386065+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

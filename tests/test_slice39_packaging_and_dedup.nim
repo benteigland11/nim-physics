@@ -272,7 +272,7 @@ suite "Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps":
     check run32A.topY > 2.0'f32 and run32A.topY < 3.0'f32
 
 suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
-  test "all 44 cg/ widgets accounted for; 43 active src/ + 1 bench = 44 live-imported (100.0%), 0 deferred":
+  test "all 45 cg/ widgets accounted for; 44 active src/ + 1 bench = 45 live-imported (100.0%), 0 deferred":
     let cgDir = RepoRoot / "cg"
     var allWidgets: seq[string] = @[]
     for kind, path in walkDir(cgDir):
@@ -281,7 +281,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         if name.startsWith("universal_") and name.endsWith("_nim"):
           allWidgets.add(name)
     allWidgets.sort()
-    check allWidgets.len == 44
+    check allWidgets.len == 45
 
     # Scan src/ for live cg/universal_*_nim imports
     var srcFiles = walkNimFiles(RepoRoot / "src" / "nim_physics")
@@ -300,7 +300,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         benchImported = true
 
     check benchImported
-    check activeSrc.len == 43
+    check activeSrc.len == 44
 
     const ExpectedActiveSrc = [
       "universal_acoustic_probe3d_nim",
@@ -348,6 +348,8 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
       "universal_vehicle_tire3d_nim",
       # Build Slice 51 Wave 4 final fluid shadow-widget deduplication (44/44 = 100%)
       "universal_fluid_coupling3d_nim",
+      # Build Slice 52 3D orbital mechanics, N-body & astrodynamics (45/45 = 100%)
+      "universal_orbital_nbody3d_nim",
       "universal_pbf_fluid3d_nim",
       "universal_rheology3d_nim"
     ]
@@ -359,6 +361,6 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
       if w notin activeSrc and w != "universal_bench_stats_nim":
         deferred.add(w)
     check deferred.len == 0
-    echo "Cartograph ledger: 44 total = ", activeSrc.len, " active src/ + 1 bench = ", activeSrc.len + 1,
-      " live-imported (", formatFloat((activeSrc.len + 1).float / 44.0 * 100.0, ffDecimal, 1), "%), ",
+    echo "Cartograph ledger: 45 total = ", activeSrc.len, " active src/ + 1 bench = ", activeSrc.len + 1,
+      " live-imported (", formatFloat((activeSrc.len + 1).float / 45.0 * 100.0, ffDecimal, 1), "%), ",
       deferred.len, " deferred shadow widgets"
