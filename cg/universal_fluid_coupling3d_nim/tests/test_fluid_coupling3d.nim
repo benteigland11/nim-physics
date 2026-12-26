@@ -433,3 +433,39 @@ suite "Slice 36 Multi-Band Causal Acoustic DDA (v1.19.0)":
     check abs(res.optDepth[1] - 2.0 * expectedDist) < 1e-9
     check abs(res.tauArr[0] - expectedDist / 1500.0) < 1e-9
     check abs(res.zProbe[1] - 1.2e6) < 1e-9
+
+  test "v1.22.0 computeMeanFcCloudBandAttenuationArrays parity (f64 & f32, active/inactive, empty)":
+    var cache64: FcAcousticBandVoxelCache[float64]
+    ensureFcAcousticBandVoxelCache(cache64, 2, 2, 2, 3, fcVec3(0.0, 0.0, 0.0), fcVec3(2.0, 2.0, 2.0))
+    for cid in 0 ..< 8:
+      cache64.cellActive[cid] = if (cid and 1) == 0: 1'u8 else: 0'u8
+      cache64.alphaBand[cid * 3 + 0] = 0.5 * float64(cid + 1)
+      cache64.alphaBand[cid * 3 + 1] = -1.0 # clamped to 0
+      cache64.alphaBand[cid * 3 + 2] = 2.0
+    var mRef, mArr: array[3, float64]
+    computeMeanFcCloudBandAttenuation(cache64, mRef)
+    computeMeanFcCloudBandAttenuationArrays(
+      cache64.nx, cache64.ny, cache64.nz, cache64.nBands,
+      cache64.cellActive, cache64.alphaBand, mArr,
+    )
+    for b in 0 ..< 3:
+      check mRef[b] == mArr[b]
+    check abs(mArr[1]) == 0.0
+    check abs(mArr[2] - 2.0) < 1e-14 # 4 active / 8 cells * 2.0 * 2 = 2.0
+    var cache32: FcAcousticBandVoxelCache[float32]
+    ensureFcAcousticBandVoxelCache(cache32, 2, 2, 2, 2, fcVec3(0'f32, 0'f32, 0'f32), fcVec3(2'f32, 2'f32, 2'f32))
+    for cid in 0 ..< 8:
+      cache32.cellActive[cid] = 1'u8
+      cache32.alphaBand[cid * 2 + 0] = 1.25'f32
+      cache32.alphaBand[cid * 2 + 1] = 0.75'f32
+    var m32: array[2, float64]
+    computeMeanFcCloudBandAttenuationArrays(
+      cache32.nx, cache32.ny, cache32.nz, cache32.nBands,
+      cache32.cellActive, cache32.alphaBand, m32,
+    )
+    check abs(m32[0] - 2.5) < 1e-12 and abs(m32[1] - 1.5) < 1e-12
+    var emptyAct: seq[uint8] = @[]
+    var emptyAlpha: seq[float64] = @[]
+    m32 = [9.0, 9.0]
+    computeMeanFcCloudBandAttenuationArrays(0, 0, 0, 2, emptyAct, emptyAlpha, m32)
+    check m32[0] == 0.0 and m32[1] == 0.0

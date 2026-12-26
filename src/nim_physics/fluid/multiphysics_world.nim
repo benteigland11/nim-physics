@@ -20,6 +20,7 @@
 ## - Featherstone (2008), Rigid Body Dynamics Algorithms
 
 import std/math
+from cg/universal_fluid_coupling3d_nim/src/fluid_coupling3d_lib as cgFc import nil
 import ../math/[vec3, mat3, quat, transform, aabb, simd4]
 import ../determinism
 import ../collision/[shapes, analytic]
@@ -2513,11 +2514,7 @@ proc resolveRigidArtContacts*[T: SomeFloat](
   swap(c.raWarmPrev, c.raWarmCurr)
 
 func packSaWarmKey*(aIdx, lIdx, sIdx, vIdx: int): uint64 {.inline.} =
-  ## Canonical 64-bit key for Soft-Articulation contact warm-starting.
-  (uint64(aIdx and 0xFFFF) shl 48) or
-  (uint64(lIdx and 0xFFF) shl 36) or
-  (uint64(sIdx and 0xFFF) shl 24) or
-  uint64(vIdx and 0xFFFFFF)
+  cgFc.packSaWarmKey(aIdx, lIdx, sIdx, vIdx)
 
 func reprojectSaTangent[T: SomeFloat](
   prevNormal, currNormal: Vec3[T]; prevJt1, prevJt2: T
@@ -6652,38 +6649,33 @@ func initAcousticVoxelGrid*[T: SomeFloat](
     alphaV: newSeq[T](n), r0Mean: newSeq[T](n), weightSum: newSeq[T](n),
   )
 
+static:
+  doAssert sizeof(AcousticVoxelGrid[float64]) == sizeof(cgFc.FcAcousticVoxelGrid[float64])
+  doAssert sizeof(AcousticVoxelGrid[float32]) == sizeof(cgFc.FcAcousticVoxelGrid[float32])
+  doAssert offsetOf(AcousticVoxelGrid[float64], bMin) == offsetOf(cgFc.FcAcousticVoxelGrid[float64], bMin)
+  doAssert offsetOf(AcousticVoxelGrid[float64], weightSum) == offsetOf(cgFc.FcAcousticVoxelGrid[float64], weightSum)
+  doAssert offsetOf(AcousticVoxelGrid[float32], bMin) == offsetOf(cgFc.FcAcousticVoxelGrid[float32], bMin)
+  doAssert offsetOf(AcousticVoxelGrid[float32], weightSum) == offsetOf(cgFc.FcAcousticVoxelGrid[float32], weightSum)
+  doAssert sizeof(Vec3[float64]) == sizeof(cgFc.FcVec3[float64])
+  doAssert sizeof(Vec3[float32]) == sizeof(cgFc.FcVec3[float32])
+
 proc rasterizeBubbleCloudToAcousticGrid*[T: SomeFloat](
   g: var AcousticVoxelGrid[T]; f: PbfFluidSystem[T]
 ) =
-  ## Zero-allocation rasterization of fluid vaporFrac & bubbleR0 onto AcousticVoxelGrid[T].
   let nCells = g.nx * g.ny * g.nz
   if nCells <= 0 or g.alphaV.len != nCells: return
-  for cid in 0 ..< nCells:
-    g.alphaV[cid] = T(0); g.r0Mean[cid] = T(0); g.weightSum[cid] = T(0)
   let nf = f.pos.len
-  if nf == 0 or f.vaporFrac.len != nf: return
-  let hasR0 = f.bubbleR0.len == nf
-  for i in 0 ..< nf:
-    let p = f.pos[i]
-    if p.x < g.bMin.x or p.x > g.bMax.x or
-       p.y < g.bMin.y or p.y > g.bMax.y or
-       p.z < g.bMin.z or p.z > g.bMax.z:
-      continue
-    let ix = clamp(int(floor(float64(p.x - g.bMin.x) * float64(g.invDx.x))), 0, g.nx - 1)
-    let iy = clamp(int(floor(float64(p.y - g.bMin.y) * float64(g.invDx.y))), 0, g.ny - 1)
-    let iz = clamp(int(floor(float64(p.z - g.bMin.z) * float64(g.invDx.z))), 0, g.nz - 1)
-    let cid = (iz * g.ny + iy) * g.nx + ix
-    let aV = max(f.vaporFrac[i], T(0))
-    let r0 = if hasR0 and f.bubbleR0[i] > T(0): f.bubbleR0[i] else: T(1e-4)
-    g.alphaV[cid] = g.alphaV[cid] + aV
-    g.r0Mean[cid] = g.r0Mean[cid] + aV * r0
-    g.weightSum[cid] = g.weightSum[cid] + T(1)
-  for cid in 0 ..< nCells:
-    if g.weightSum[cid] > T(0):
-      let aSum = g.alphaV[cid]
-      let aMean = aSum / g.weightSum[cid]
-      g.r0Mean[cid] = if aSum > T(1e-18): g.r0Mean[cid] / aSum else: T(1e-4)
-      g.alphaV[cid] = aMean
+  if nf == 0 or f.vaporFrac.len != nf:
+    for cid in 0 ..< nCells:
+      g.alphaV[cid] = T(0); g.r0Mean[cid] = T(0); g.weightSum[cid] = T(0)
+    return
+  let cgG = cast[ptr cgFc.FcAcousticVoxelGrid[T]](addr g)
+  let pPos = cast[ptr UncheckedArray[cgFc.FcVec3[T]]](unsafeAddr f.pos[0])
+  if f.bubbleR0.len == nf:
+    cgFc.rasterizeFcBubbleCloudToAcousticGrid(cgG[], pPos.toOpenArray(0, nf - 1), f.vaporFrac, f.bubbleR0)
+  else:
+    var emptyR0: array[0, T]
+    cgFc.rasterizeFcBubbleCloudToAcousticGrid(cgG[], pPos.toOpenArray(0, nf - 1), f.vaporFrac, emptyR0)
 
 func ddaAcousticPath*[T: SomeFloat](
   g: AcousticVoxelGrid[T];
@@ -7002,22 +6994,10 @@ func computeMeanCloudBandAttenuation*[T: SomeFloat](
   cache: AcousticBandVoxelCache[T];
   mAttenOut: var openArray[float64];
 ) =
-  ## Slice 37: Computes volume-averaged energy attenuation m_b = 2 * alpha_bar_b
-  ## across all cells of AcousticBandVoxelCache (zero allocations).
-  let nb = min(cache.nBands, min(MaxAcousticBands, mAttenOut.len))
-  for b in 0 ..< nb:
-    mAttenOut[b] = 0.0
-  let nCells = cache.nx * cache.ny * cache.nz
-  if nCells <= 0 or nb <= 0:
-    return
-  for cid in 0 ..< nCells:
-    if cache.cellActive[cid] != 0'u8:
-      let base = cid * cache.nBands
-      for b in 0 ..< nb:
-        mAttenOut[b] += max(float64(cache.alphaBand[base + b]), 0.0)
-  let scale = 2.0 / float64(nCells)
-  for b in 0 ..< nb:
-    mAttenOut[b] *= scale
+  cgFc.computeMeanFcCloudBandAttenuationArrays(
+    cache.nx, cache.ny, cache.nz, cache.nBands,
+    cache.cellActive, cache.alphaBand, mAttenOut,
+  )
 
 proc ddaAcousticPathMultiSegment*[T: SomeFloat](
   cache: AcousticBandVoxelCache[T];

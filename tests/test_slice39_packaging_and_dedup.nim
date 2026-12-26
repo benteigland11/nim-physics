@@ -272,7 +272,7 @@ suite "Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps":
     check run32A.topY > 2.0'f32 and run32A.topY < 3.0'f32
 
 suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
-  test "all 44 cg/ widgets accounted for; 40 active src/ + 1 bench = 41 live-imported (93.2%), 3 deferred":
+  test "all 44 cg/ widgets accounted for; 43 active src/ + 1 bench = 44 live-imported (100.0%), 0 deferred":
     let cgDir = RepoRoot / "cg"
     var allWidgets: seq[string] = @[]
     for kind, path in walkDir(cgDir):
@@ -300,7 +300,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         benchImported = true
 
     check benchImported
-    check activeSrc.len == 40
+    check activeSrc.len == 43
 
     const ExpectedActiveSrc = [
       "universal_acoustic_probe3d_nim",
@@ -345,7 +345,11 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
       "universal_rotational_ccd3d_nim",
       "universal_static_bvh3d_nim",
       # Build Slice 50 vehicle & tire dynamics
-      "universal_vehicle_tire3d_nim"
+      "universal_vehicle_tire3d_nim",
+      # Build Slice 51 Wave 4 final fluid shadow-widget deduplication (44/44 = 100%)
+      "universal_fluid_coupling3d_nim",
+      "universal_pbf_fluid3d_nim",
+      "universal_rheology3d_nim"
     ]
     for w in ExpectedActiveSrc:
       check w in activeSrc
@@ -354,14 +358,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
     for w in allWidgets:
       if w notin activeSrc and w != "universal_bench_stats_nim":
         deferred.add(w)
-    check deferred.len == 3
-    const ExpectedDeferred = [
-      "universal_fluid_coupling3d_nim",
-      "universal_pbf_fluid3d_nim",
-      "universal_rheology3d_nim"
-    ]
-    deferred.sort()
-    check deferred == @ExpectedDeferred
+    check deferred.len == 0
     echo "Cartograph ledger: 44 total = ", activeSrc.len, " active src/ + 1 bench = ", activeSrc.len + 1,
       " live-imported (", formatFloat((activeSrc.len + 1).float / 44.0 * 100.0, ffDecimal, 1), "%), ",
       deferred.len, " deferred shadow widgets"

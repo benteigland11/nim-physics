@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-rheology3d-nim",
     "name": "Rheology3D",
-    "version": "1.19.0",
+    "version": "1.20.0",
     "domain": "universal",
     "tags": [
       "rheology",
@@ -21,7 +21,8 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-23T20:48:54.259009+00:00",
+    "validated_at": "2026-12-25T21:20:02.558136+00:00",
     "runtime": "nim 2.4.4"
-  }
+  },
+  "version": "1.20.0"
 }

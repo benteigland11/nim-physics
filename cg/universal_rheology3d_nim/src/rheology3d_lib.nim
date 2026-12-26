@@ -901,32 +901,41 @@ func evalSolidContactConductance*[T: SomeFloat](
 #         K(J) (Kozeny-Carman / Holmes-Mow) & Tribological Frictional Heating
 # ==============================================================================
 
-func quatToColsF64(qx, qy, qz, qw: float64): tuple[c0x, c0y, c0z, c1x, c1y, c1z, c2x, c2y, c2z: float64] {.inline.} =
-  let n2 = qx * qx + qy * qy + qz * qz + qw * qw
-  if n2 <= 1e-24:
-    return (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
-  let invN = 1.0 / sqrt(n2)
-  let x = qx * invN; let y = qy * invN; let z = qz * invN; let w = qw * invN
-  let xx = x * x; let yy = y * y; let zz = z * z
-  let xy = x * y; let xz = x * z; let yz = y * z
-  let wx = w * x; let wy = w * y; let wz = w * z
-  (
-    1.0 - 2.0 * (yy + zz), 2.0 * (xy + wz),       2.0 * (xz - wy),
-    2.0 * (xy - wz),       1.0 - 2.0 * (xx + zz), 2.0 * (yz + wx),
-    2.0 * (xz + wy),       2.0 * (yz - wx),       1.0 - 2.0 * (xx + yy)
-  )
+func rheoQuatNormalize[T: SomeFloat](q: RheoQuat[T]): RheoQuat[T] {.inline.} =
+  if not (classify(q.x) notin {fcNan, fcInf, fcNegInf} and
+          classify(q.y) notin {fcNan, fcInf, fcNegInf} and
+          classify(q.z) notin {fcNan, fcInf, fcNegInf} and
+          classify(q.w) notin {fcNan, fcInf, fcNegInf}):
+    return RheoQuat[T](x: T(0), y: T(0), z: T(0), w: T(1))
+  let maxAbs = max(max(abs(q.x), abs(q.y)), max(abs(q.z), abs(q.w)))
+  if maxAbs == T(0):
+    return RheoQuat[T](x: T(0), y: T(0), z: T(0), w: T(1))
+  let invMax = T(1) / maxAbs
+  let sx = q.x * invMax
+  let sy = q.y * invMax
+  let sz = q.z * invMax
+  let sw = q.w * invMax
+  let invLen = T(1) / sqrt(sx * sx + sy * sy + sz * sz + sw * sw)
+  RheoQuat[T](x: sx * invLen, y: sy * invLen, z: sz * invLen, w: sw * invLen)
 
 func symMat3FromPrincipal*[T: SomeFloat](q: RheoQuat[T]; d1, d2, d3: T): SymMat3[T] {.inline.} =
-  let (c0x, c0y, c0z, c1x, c1y, c1z, c2x, c2y, c2z) =
-    quatToColsF64(float64(q.x), float64(q.y), float64(q.z), float64(q.w))
-  let a1 = float64(d1); let a2 = float64(d2); let a3 = float64(d3)
+  let q2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w
+  if q2 <= T(1e-24):
+    return SymMat3[T](xx: d1, yy: d2, zz: d3)
+  let qn = rheoQuatNormalize(q)
+  let xx = qn.x * qn.x; let yy = qn.y * qn.y; let zz = qn.z * qn.z
+  let xy = qn.x * qn.y; let xz = qn.x * qn.z; let yz = qn.y * qn.z
+  let wx = qn.w * qn.x; let wy = qn.w * qn.y; let wz = qn.w * qn.z
+  let c0x = T(1) - T(2) * (yy + zz); let c0y = T(2) * (xy + wz); let c0z = T(2) * (xz - wy)
+  let c1x = T(2) * (xy - wz); let c1y = T(1) - T(2) * (xx + zz); let c1z = T(2) * (yz + wx)
+  let c2x = T(2) * (xz + wy); let c2y = T(2) * (yz - wx); let c2z = T(1) - T(2) * (xx + yy)
   SymMat3[T](
-    xx: T(a1 * c0x * c0x + a2 * c1x * c1x + a3 * c2x * c2x),
-    xy: T(a1 * c0x * c0y + a2 * c1x * c1y + a3 * c2x * c2y),
-    xz: T(a1 * c0x * c0z + a2 * c1x * c1z + a3 * c2x * c2z),
-    yy: T(a1 * c0y * c0y + a2 * c1y * c1y + a3 * c2y * c2y),
-    yz: T(a1 * c0y * c0z + a2 * c1y * c1z + a3 * c2y * c2z),
-    zz: T(a1 * c0z * c0z + a2 * c1z * c1z + a3 * c2z * c2z),
+    xx: d1 * c0x * c0x + d2 * c1x * c1x + d3 * c2x * c2x,
+    xy: d1 * c0x * c0y + d2 * c1x * c1y + d3 * c2x * c2y,
+    xz: d1 * c0x * c0z + d2 * c1x * c1z + d3 * c2x * c2z,
+    yy: d1 * c0y * c0y + d2 * c1y * c1y + d3 * c2y * c2y,
+    yz: d1 * c0y * c0z + d2 * c1y * c1z + d3 * c2y * c2z,
+    zz: d1 * c0z * c0z + d2 * c1z * c1z + d3 * c2z * c2z,
   )
 
 func evalDeformablePermeabilityScale*[T: SomeFloat](
@@ -1049,7 +1058,12 @@ func solveAnisoDarcyForchheimerPrincipal*[T: SomeFloat](
 ): tuple[u1, jImp: RheoVec3[T]; iters: int] =
   let k1d = max(1e-30, float64(k1)); let k2d = max(1e-30, float64(k2)); let k3d = max(1e-30, float64(k3))
   let muRd = max(0.0, float64(muOverRho0))
-  let qd = RheoQuat[float64](x: float64(qWorld.x), y: float64(qWorld.y), z: float64(qWorld.z), w: float64(qWorld.w))
+  let qx = float64(qWorld.x); let qy = float64(qWorld.y)
+  let qz = float64(qWorld.z); let qw = float64(qWorld.w)
+  let qLen2 = qx * qx + qy * qy + qz * qz + qw * qw
+  let qd =
+    if qLen2 <= 1e-24: RheoQuat[float64](x: 0.0, y: 0.0, z: 0.0, w: 1.0)
+    else: rheoQuatNormalize(RheoQuat[float64](x: qx, y: qy, z: qz, w: qw))
   let aD = symMat3FromPrincipal[float64](qd, muRd / k1d, muRd / k2d, muRd / k3d)
   let gM =
     if float64(cf) > 0.0:
@@ -1859,6 +1873,9 @@ func evalSnhThermoO1*[T: SomeFloat](
 
 # --- Participating-Media Gray Radiation & Hottel-Gebhart Exchange (v1.9.0) ---
 
+const
+  MaxWsggBands* = 5
+
 type
   ParticipatingMediaKind* = enum
     pmkNone,          ## Transparent vacuum (default; bit-identical to Slice 27)
@@ -1866,12 +1883,38 @@ type
     pmkGrayVoxelDda,  ## Heterogeneous 3D Amanatides-Woo DDA voxel grid
     pmkP1Diffusion    ## Optically-thick P1/Rosseland conservative T^4 fluid-fluid diffusion
 
+  WsggPresetKind* = enum
+    wpkGrayExact,
+    wpkSmithCO2,
+    wpkSmithH2ODilute,
+    wpkSmithH2O1Atm,
+    wpkSmithRatio1,
+    wpkSmithRatio2
+
+  WsggWeightKind* = enum
+    wwkPolynomial,
+    wwkPlanckBands
+
+  WsggModel*[T: SomeFloat] = object
+    nAbsBands*: int
+    kBand*: array[MaxWsggBands, T]
+    bPoly*: array[MaxWsggBands, array[4, float64]]
+    tMin*, tMax*: float64
+    pWcDefault*: T
+    weightKind*: WsggWeightKind
+    planckCutoffsUm*: array[MaxWsggBands, float64]
+    repLambdaUm*: array[MaxWsggBands, float64]
+
+
   ParticipatingMediaDef*[T: SomeFloat] = object
     kind*: ParticipatingMediaKind
     absorptionKappa*: T          ## Gray absorption coefficient kappa_a (1/m, >= 0)
     extinctionBeta*: T           ## Rosseland extinction beta_R = kappa_a + sigma_s*(1-g) (1/m, >= 0)
-    enableP1FluidDiffusion*: bool
-    enableFluxLimiter*: bool ## Enables conservative T^4 P1/Rosseland fluid-fluid exchange
+    enableP1FluidDiffusion*: bool ## Enables conservative T^4 P1/Rosseland fluid-fluid exchange
+    enableFluxLimiter*: bool     ## Slice 29: Levermore-Pomraning blackbody cap
+    scatteringSigma*: T          ## Slice 30: scattering coefficient sigma_s (1/m, >= 0)
+    asymmetryG*: T               ## Slice 30: Henyey-Greenstein asymmetry g in (-1, 1)
+    wsgg*: WsggModel[T]          ## Slice 30: WSGGM non-gray model
 
   HottelZoneScratch* = object
     capN*, capM*: int
@@ -1883,11 +1926,13 @@ type
 func defaultParticipatingMedia*[T: SomeFloat](): ParticipatingMediaDef[T] {.inline.} =
   ## Transparent vacuum default (participating-media radiation disabled).
   ParticipatingMediaDef[T](kind: pmkNone, absorptionKappa: T(0), extinctionBeta: T(0),
-                           enableP1FluidDiffusion: false)
+                           enableP1FluidDiffusion: false, enableFluxLimiter: false,
+                           scatteringSigma: T(0), asymmetryG: T(0))
 
 func hasParticipatingP1*[T: SomeFloat](pm: ParticipatingMediaDef[T]): bool {.inline.} =
   ## True when optically-thick P1/Rosseland fluid-fluid radiative diffusion is active.
-  pm.enableP1FluidDiffusion and pm.extinctionBeta > T(0) and pm.kind != pmkNone
+  pm.enableP1FluidDiffusion and pm.kind != pmkNone and
+    (pm.extinctionBeta > T(0) or pm.absorptionKappa > T(0) or pm.scatteringSigma > T(0) or pm.wsgg.nAbsBands > 0)
 
 func absorptanceSafe*[T: SomeFloat](tau: T): T {.inline.} =
   ## Pure-Nim, zero-FFI precision-safe 1 - exp(-tau) without cancellation at small tau.
@@ -2475,31 +2520,7 @@ func evalFluxLimitedP1Weight*[T: SomeFloat](wDiff, volI, volJ: T; enableFluxLimi
 
 
 const
-  MaxWsggBands* = 5
   PerfectMirrorEps* = 1e-12
-
-type
-  WsggPresetKind* = enum
-    wpkGrayExact,
-    wpkSmithCO2,
-    wpkSmithH2ODilute,
-    wpkSmithH2O1Atm,
-    wpkSmithRatio1,
-    wpkSmithRatio2
-
-  WsggWeightKind* = enum
-    wwkPolynomial,
-    wwkPlanckBands
-
-  WsggModel*[T: SomeFloat] = object
-    nAbsBands*: int
-    kBand*: array[MaxWsggBands, T]
-    bPoly*: array[MaxWsggBands, array[4, float64]]
-    tMin*, tMax*: float64
-    pWcDefault*: T
-    weightKind*: WsggWeightKind
-    planckCutoffsUm*: array[MaxWsggBands, float64]
-    repLambdaUm*: array[MaxWsggBands, float64]
 
 # ==============================================================================
 # Build Slice 30 (Notes 117, 118, 119): WSGGM Non-Gray Participating Radiation,

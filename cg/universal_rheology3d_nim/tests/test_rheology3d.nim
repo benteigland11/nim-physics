@@ -650,3 +650,46 @@ suite "Flake population balance & Shields resuspension":
     check abs(evalMeyerPeterMullerPhi(0.15, 0.05) - 8.0 * pow(0.10, 1.5)) < 1e-14
     check evalBedResuspensionFlux(bed, 250e-6, 2650.0, 998.0, 1e-3, 9.81, 0.5 * t2, 1.0) == 0.0
     check evalBedResuspensionFlux(bed, 25e-6, 2650.0, 998.0, 1e-3, 9.81, 0.5 * (t1 + t2), 1.0) > 0.0
+
+  test "v1.20.0 ParticipatingMediaDef WSGG/scattering fields & 4-way hasParticipatingP1":
+    var pm64 = defaultParticipatingMedia[float64]()
+    check not hasParticipatingP1(pm64)
+    pm64.kind = pmkGrayUniform
+    pm64.enableP1FluidDiffusion = true
+    check not hasParticipatingP1(pm64)
+    pm64.scatteringSigma = 0.25
+    check hasParticipatingP1(pm64)
+    pm64.scatteringSigma = 0.0
+    pm64.wsgg.nAbsBands = 3
+    check hasParticipatingP1(pm64)
+    var pm32 = defaultParticipatingMedia[float32]()
+    pm32.kind = pmkGrayUniform
+    pm32.enableP1FluidDiffusion = true
+    pm32.asymmetryG = 0.4'f32
+    check not hasParticipatingP1(pm32)
+    pm32.scatteringSigma = 0.1'f32
+    check hasParticipatingP1(pm32)
+
+  test "v1.20.0 symMat3FromPrincipal & solveAnisoDarcyForchheimerPrincipal non-unit/near-zero q parity":
+    let qZero64 = RheoQuat[float64](x: 0.0, y: 0.0, z: 0.0, w: 0.0)
+    let sZero64 = symMat3FromPrincipal(qZero64, 1e-8, 2e-8, 5e-8)
+    check abs(sZero64.xx - 1e-8) < 1e-20 and abs(sZero64.yy - 2e-8) < 1e-20 and abs(sZero64.zz - 5e-8) < 1e-20
+    check abs(sZero64.xy) < 1e-20 and abs(sZero64.xz) < 1e-20 and abs(sZero64.yz) < 1e-20
+    let invN = 1.0 / sqrt(0.6*0.6 + 0.8*0.8 + 1.2*1.2 + 2.4*2.4)
+    let qRaw64 = RheoQuat[float64](x: 0.6, y: -0.8, z: 1.2, w: 2.4)
+    let qNorm64 = RheoQuat[float64](x: 0.6 * invN, y: -0.8 * invN, z: 1.2 * invN, w: 2.4 * invN)
+    let sRaw64 = symMat3FromPrincipal(qRaw64, 1e-8, 2e-8, 5e-8)
+    let sNorm64 = symMat3FromPrincipal(qNorm64, 1e-8, 2e-8, 5e-8)
+    check abs(sRaw64.xx - sNorm64.xx) < 1e-20 and abs(sRaw64.xy - sNorm64.xy) < 1e-20
+    let wEff = SymMat3[float64](xx: 1.0, yy: 1.0, zz: 1.0)
+    let rRaw = solveAnisoDarcyForchheimerPrincipal(
+      RheoVec3[float64](x: 1.5, y: -0.7, z: 0.4),
+      wEff, 0.01, qRaw64, 1e-8, 2e-8, 5e-8, 1e-6, 0.5,
+    )
+    let rNorm = solveAnisoDarcyForchheimerPrincipal(
+      RheoVec3[float64](x: 1.5, y: -0.7, z: 0.4),
+      wEff, 0.01, qNorm64, 1e-8, 2e-8, 5e-8, 1e-6, 0.5,
+    )
+    check abs(rRaw.u1.x - rNorm.u1.x) < 1e-14 and abs(rRaw.u1.y - rNorm.u1.y) < 1e-14 and abs(rRaw.u1.z - rNorm.u1.z) < 1e-14
+    let sZero32 = symMat3FromPrincipal(RheoQuat[float32](x: 0'f32, y: 0'f32, z: 0'f32, w: 0'f32), 1e-8'f32, 2e-8'f32, 5e-8'f32)
+    check abs(sZero32.xx - 1e-8'f32) < 1e-14'f32

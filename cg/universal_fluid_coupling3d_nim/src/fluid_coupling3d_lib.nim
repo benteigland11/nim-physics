@@ -2222,3 +2222,25 @@ func fcPanelRadiatedSelDensity*(rhoF, cF, stepRadiatedEnergy, volume: float64): 
 func fcMonopolePanelPressure*(rhoF, volumeAccel, dist, rMin: float64): float64 {.inline.} =
   ## Baffled (half-space) monopole pressure p = rho * Qddot / (2*pi*r).
   rhoF * volumeAccel / (2.0 * PI * max(dist, max(rMin, 1e-9)))
+
+func computeMeanFcCloudBandAttenuationArrays*[T: SomeFloat](
+  nx, ny, nz, nBands: int;
+  cellActive: openArray[uint8];
+  alphaBand: openArray[T];
+  mAttenOut: var openArray[float64];
+) =
+  ## Array-based volume-averaged energy attenuation m_b = 2 * alpha_bar_b (zero allocations).
+  let nb = min(nBands, min(FcMaxAcousticBands, mAttenOut.len))
+  for b in 0 ..< nb:
+    mAttenOut[b] = 0.0
+  let nCells = nx * ny * nz
+  if nCells <= 0 or nb <= 0:
+    return
+  for cid in 0 ..< nCells:
+    if cellActive[cid] != 0'u8:
+      let base = cid * nBands
+      for b in 0 ..< nb:
+        mAttenOut[b] += max(float64(alphaBand[base + b]), 0.0)
+  let scale = 2.0 / float64(nCells)
+  for b in 0 ..< nb:
+    mAttenOut[b] *= scale

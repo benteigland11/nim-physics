@@ -20,6 +20,7 @@ import ../parallel/[pool, radix_sort]
 import ./kernels
 import ./boundary
 import ./rheology
+from cg/universal_pbf_fluid3d_nim/src/pbf_fluid3d_lib as cgPbf import nil
 
 type
   PbfSolverMode* = enum
@@ -372,105 +373,37 @@ proc initFluidHashGrid*[T: SomeFloat](h: T; expectedPts: int = 256): FluidHashGr
     posZ: newSeq[T](cap),
   )
 
+static:
+  doAssert sizeof(FluidHashGrid[float64]) == sizeof(cgPbf.FluidHashGrid[float64])
+  doAssert sizeof(FluidHashGrid[float32]) == sizeof(cgPbf.FluidHashGrid[float32])
+  doAssert offsetOf(FluidHashGrid[float64], cellStarts) == offsetOf(cgPbf.FluidHashGrid[float64], cellStarts)
+  doAssert offsetOf(FluidHashGrid[float64], posZ) == offsetOf(cgPbf.FluidHashGrid[float64], posZ)
+  doAssert offsetOf(FluidHashGrid[float32], cellStarts) == offsetOf(cgPbf.FluidHashGrid[float32], cellStarts)
+  doAssert offsetOf(FluidHashGrid[float32], posZ) == offsetOf(cgPbf.FluidHashGrid[float32], posZ)
+  doAssert sizeof(FluidSlabNeighbors) == sizeof(cgPbf.FluidSlabNeighbors)
+  doAssert offsetOf(FluidSlabNeighbors, ovIdx) == offsetOf(cgPbf.FluidSlabNeighbors, ovIdx)
+  doAssert offsetOf(FluidSlabNeighbors, active) == offsetOf(cgPbf.FluidSlabNeighbors, active)
+  doAssert sizeof(Vec3[float64]) == sizeof(cgPbf.PbfVec3[float64])
+  doAssert sizeof(Vec3[float32]) == sizeof(cgPbf.PbfVec3[float32])
+
 proc rebuildFluidGrid*[T: SomeFloat](g: var FluidHashGrid[T]; pts: openArray[Vec3[T]]) =
-  ## Rebuilds the counting-sort spatial hash grid in O(N) with zero steady-state allocations.
-  let n = pts.len
-  if g.entries.len < n:
-    g.entries.setLen(n)
-    g.cellIdx.setLen(n)
-  let tSize = g.tableSize
-  let mask = g.mask
-  let invH = g.invH
+  let cgG = cast[ptr cgPbf.FluidHashGrid[T]](addr g)
+  if pts.len == 0:
+    var empty: array[0, cgPbf.PbfVec3[T]]
+    cgPbf.rebuildFluidGrid(cgG[], empty)
+  else:
+    let p = cast[ptr UncheckedArray[cgPbf.PbfVec3[T]]](unsafeAddr pts[0])
+    cgPbf.rebuildFluidGrid(cgG[], p.toOpenArray(0, pts.high))
 
-  for i in 0 .. tSize:
-    g.cellStarts[i] = 0'i32
-
-  for i in 0 ..< n:
-    let hc = hashCellPow2(
-      int32(floor(pts[i].x * invH)),
-      int32(floor(pts[i].y * invH)),
-      int32(floor(pts[i].z * invH)),
-      mask,
-    )
-    g.cellIdx[i] = int32(hc)
-    inc g.cellStarts[hc]
-
-  var sum = 0'i32
-  for i in 0 ..< tSize:
-    let c = g.cellStarts[i]
-    g.cellStarts[i] = sum
-    sum += c
-  g.cellStarts[tSize] = sum
-
-  for i in 0 ..< n:
-    let hc = int(g.cellIdx[i])
-    let p = int(g.cellStarts[hc])
-    g.entries[p] = int32(i)
-    inc g.cellStarts[hc]
-
-  for i in countdown(tSize, 1):
-    g.cellStarts[i] = g.cellStarts[i - 1]
-  g.cellStarts[0] = 0'i32
-
-proc rebuildFluidGridSoa*[T: SomeFloat](g: var FluidHashGrid[T]; px, py, pz: openArray[T]) =
-  ## Rebuilds the counting-sort spatial hash grid in O(N) and packs bucket-contiguous
-  ## SoA coordinates (`posX`, `posY`, `posZ`) for 4-wide `Simd4` slab neighbor queries.
-  ## Preserves identical `cellStarts` and `entries` layout to `rebuildFluidGrid`.
-  let n = px.len
-  if g.entries.len < n:
-    g.entries.setLen(n)
-    g.cellIdx.setLen(n)
-  if g.posX.len < n:
-    g.posX.setLen(n)
-    g.posY.setLen(n)
-    g.posZ.setLen(n)
-  let tSize = g.tableSize
-  let mask = g.mask
-  let invH = g.invH
-
-  for b in 0 .. tSize:
-    g.cellStarts[b] = 0'i32
-
-  for i in 0 ..< n:
-    let hc = hashCellPow2(
-      int32(floor(px[i] * invH)),
-      int32(floor(py[i] * invH)),
-      int32(floor(pz[i] * invH)),
-      mask,
-    )
-    g.cellIdx[i] = int32(hc)
-    inc g.cellStarts[hc]
-
-  var sum = 0'i32
-  for b in 0 ..< tSize:
-    let c = g.cellStarts[b]
-    g.cellStarts[b] = sum
-    sum += c
-  g.cellStarts[tSize] = sum
-
-  for i in 0 ..< n:
-    let b = int(g.cellIdx[i])
-    let dst = int(g.cellStarts[b])
-    g.entries[dst] = int32(i)
-    g.posX[dst] = px[i]
-    g.posY[dst] = py[i]
-    g.posZ[dst] = pz[i]
-    g.cellStarts[b] = int32(dst + 1)
-
-  for b in countdown(tSize, 1):
-    g.cellStarts[b] = g.cellStarts[b - 1]
-  g.cellStarts[0] = 0'i32
-
-# --- Single-Pass ContigSlab + Simd4 Neighbor Search with Deterministic Overflow Fallback ---
+proc rebuildFluidGridSoa*[T: SomeFloat](
+  g: var FluidHashGrid[T]; px, py, pz: openArray[T]
+) =
+  let cgG = cast[ptr cgPbf.FluidHashGrid[T]](addr g)
+  cgPbf.rebuildFluidGridSoa(cgG[], px, py, pz)
 
 proc reserveSlab*(s: var FluidSlabNeighbors; n: int; maxSlab: int32 = 96'i32) =
-  let ms = max(1'i32, maxSlab)
-  s.maxSlab = ms
-  if s.counts.len < n: s.counts.setLen(n)
-  if s.ovCounts.len < n: s.ovCounts.setLen(n)
-  if s.ovOff.len < n + 1: s.ovOff.setLen(n + 1)
-  let slabLen = n * int(ms)
-  if s.slab.len < slabLen: s.slab.setLen(slabLen)
+  let cgS = cast[ptr cgPbf.FluidSlabNeighbors](addr s)
+  cgPbf.reserveSlab(cgS[], n, maxSlab)
 
 type
   SlabQueryCtx[T: SomeFloat] = object
