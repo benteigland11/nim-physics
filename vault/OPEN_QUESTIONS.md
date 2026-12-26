@@ -29,6 +29,13 @@ Alternates with Creative Physics Exploration on even build slices (40, 42, 44, .
 
 5. **[OPEN — Backlog for Slice 55] Unify `world.nim` 7 duplicated substep sites & fix `enableWarmStarting = false` determinism bug:** `src/nim_physics/dynamics/world.nim` (6,787 LOC) duplicates the substep loop across 7 sites; Cycle 208 live probe proved 4 of 7 paths (`soColoredSimd` `f64` fallback L6054, `islandTaskWorker` L6372, `stepParallel` `soCanonical` L6663, `stepParallel` colored serial fallback L6720) omit `else: resetContactImpulses(...)`, breaking serial-vs-parallel hash parity when `enableWarmStarting = false` (`0x2EFC8F2A7F18F5F0` vs `0x74D2DA6301E7763A`).
 
+## Active Even Build Slice: Slice 54 (Creative Physics Exploration — 3D Marine Hydrodynamics)
+
+- **Done (Cycle 212, Slot 0 — Note 213):** Selected **3D Marine Hydrodynamics** (NEW `universal-marine-hydro3d-nim` v1.0.0, Gate 4 `46/46 -> 47/47` live). Audited Cartograph (departments: only `woodworking`; 46 universal widgets, 0 marine/hydrostatic/wave/Cummins/Prony widgets; `universal-convex-fracture3d-nim` v1.0.0 `clipHalfSpace` is the closest reusable clipper but allocates). Inspected the interrupted `vault/prototypes/cycle212_marine_hydro_proto.nim` and fixed: C16 Morison inertia reference sign (`4.709e+02` -> `2.842e-14` f64), f32 finite-difference `du/dt` roundoff (`3.775e-01` -> analytic `3.052e-05`), and clip stack memset/memcpy cost (compact edge cache + `.noinit.` + out-param), with all other outputs and hashes bitwise unchanged. Verified `f64`/`f32` x ARC/ORC: hashes `0x0C5711125BB9A3B6` / `0x1864A9F7F068C333`, `(allocCount: 0, deallocCount: 0)` over 2000 clips.
+- **Queued (Cycle 213, Slot 1):** World coupling prototype against `src/nim_physics` (`shapes.nim` hull extraction for `skBox`/`skConvexHull`/`skSphere`/`skCapsule`/compounds, `world.nim` substep sites); multi-directional wave superposition; wave-tangent waterplane vs still-water plane; 6×6 added-mass implicit coupling; floating-body sleep/wake policy.
+- **Queued (Cycle 214, Slot 2):** Pre-flight spec freeze: `universal-marine-hydro3d-nim` v1.0.0 API, hull capacity limits / scratch layout, Prony passivity and fitting policy, marine snapshot chunk, diffraction/slamming/planing scope, `S==T1==T4==T8` determinism, and `S54-*` gate plan.
+- **Queued (Cycle 215, Slot 3):** Build Slice 54 implementation, widget extraction/validation, example, benchmark and tests; Gate 4 `47/47`.
+
 ## Completed: Build Slice 53 (Cycles 208–211 — Odd Hardening & Usability Track)
 
 - **Selected Target:** **Deterministic Binary World Snapshot, Checkpoint & Rollback** (`src/nim_physics/dynamics/snapshot.nim` + NEW Cartograph widget `universal-binary-codec-nim` v1.0.0, advancing Gate 4 ledger `45/45 -> 46/46 = 100.0% live`).
