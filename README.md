@@ -93,6 +93,14 @@ nim-physics/
 └── README.md
 ```
 
+## Snapshots & Deterministic Rollback (NPHY v1 / v2)
+
+`PhysicsWorld[T]` supports zero-allocation in-memory checkpoints (`saveCheckpoint` / `restoreCheckpoint`) and self-describing CRC-32C binary streams (`saveWorldBytes` / `restoreWorldBytes`, `saveWorldBytesInto`):
+
+- **Covered subsystems:** Rigid-body arena, sleeping, warm-start contact cache, joints, contact/pair events, optional static geometry (`sfStaticGeometry`), plus **Cosserat rods (`ROD1`)**, **3D marine hydrodynamics (`MARN`)**, and **mooring/subsea cables (`MOOR`)**. Inspect a stream's subsystem bitmask without decoding via `snapshotSubsystems(bytes)` or query a world via `coveredSubsystems(w)`.
+- **v1 / v2 compatibility rule:** Rigid-only worlds continue to emit byte-identical **NPHY v1** streams (`version = 1`, `subsystemMask = 0`). Worlds with any covered subsystem active emit **NPHY v2** streams (`version = 2`, non-zero `subsystemMask` matching the present `ROD1` / `MARN` / `MOOR` chunks). Restoring a non-partial v1 stream resets covered subsystems; legacy v1 streams with `sfPartial` leave them untouched. Uncovered optional subsystems (`articulations`, `mpmSystems`, `emSystem`, `aeroSystem`, `vehicleSystem`, `orbitalSystem`, `fractureSystem`) fail loudly with `seUnsupportedActiveSubsystem` unless `allowPartial = true` is passed (which sets `sfPartial` while still serializing covered subsystems).
+- **Examples:** See `examples/snapshot_rollback.nim` (rigid rollback) and `examples/snapshot_rollback_ocean.nim` (coupled marine + mooring + Cosserat rod rollback).
+
 ## Building, Examples & Verification
 
 Requires **Nim >= 2.0.0** (developed and tested on Nim 2.4.4).

@@ -2023,6 +2023,118 @@ proc runSnapshotSaveRestoreBench[T: SomeFloat](
     " iters=", iters
 
 
+
+proc runSnapshotSubsystemBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Build Slice 57: snapshot_subsystems benchmark measuring encode/decode us,
+  ## snapshot bytes, and step() us for Scene (A) (ocean: ROD1+MARN+MOOR) and a
+  ## 1,000-node Cosserat rod (ROD1), to evaluate the codec bulk-helper gate.
+  let dt = T(1.0 / 60.0)
+  let warmup = max(opt.warmup, 5)
+  let iters = max(opt.frames, 10)
+
+  proc buildOceanScene(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.substeps = 4
+    cfg.enableSleeping = false
+    var w = initWorld[T](cfg = cfg, initialBodyCap = 16)
+    w.marineSystem = initMarineSystem[T](waterY = T(0), rho = T(1025), g = T(9.81), depth = T(30))
+    addDirectionalJonswapSpectrum(w.marineSystem.env, hs = T(1.0), tp = T(6.5), gamma = T(3.3),
+      nFreq = 12, nDir = 4, meanDirRad = T(0.2), spreadS = T(2.0))
+    let buoyShape = boxShape(vec3(T(2), T(0.8), T(2)))
+    var bDef = defaultBodyDef[T](buoyShape, btDynamic, pos = vec3(T(0), T(0), T(0)), mass = T(8000))
+    bDef.linDamping = T(0.05); bDef.angDamping = T(0.08)
+    let buoy = w.createBody(bDef)
+    let mIdx = w.marineSystem.attachMarineBody(buoy, hullPartFromShape(buoyShape),
+      addedMass = diagonalAddedMass[T](T(2000), T(6000), T(2000), T(3500), T(3500), T(3500)),
+      hasAddedMass = true, useFroudeKrylov = true,
+      morison = MorisonParams[T](cdLin: T(0.2), cdQuad: T(0.8), cdAng: T(0.4), areaRef: T(4), lengthRef: T(4)))
+    discard w.marineSystem.addPronyTerm(mIdx, 1, PronyTerm[T](alpha: T(0.9), beta: T(1.6), c: T(1400), s: T(300)))
+    w.setMooringEnvironment(waterY = T(0), rho = T(1025), depth = T(30), seabedEnabled = true, useMarineEnv = true)
+    w.setMooringCurrent(vec3(T(0.6), T(0), T(0.15)))
+    var lt = defaultMoorLineType[T]()
+    lt.diameter = T(0.08); lt.massPerLen = T(35); lt.ea = T(4.0e7); lt.dampingBA = T(-0.05)
+    lt.cdNormal = T(1.6); lt.cdAxial = T(0.05); lt.caNormal = T(1); lt.caAxial = T(0)
+    lt.seabedMuAxial = T(0.2); lt.seabedMuTransverse = T(0.5)
+    for d in [vec3(T(1), T(0), T(0)), vec3(T(-1), T(0), T(0)), vec3(T(0), T(0), T(1)), vec3(T(0), T(0), T(-1))]:
+      discard w.addMooringLine(lt, 24, T(65),
+        moorFixed(vec3(d.x * T(52), T(-29.96), d.z * T(52))), moorBody(buoy, vec3(d.x * T(1.6), T(-0.5), d.z * T(1.6))))
+    var wr = initStraightRod[T](16, T(1), T(0.02), T(1200), T(5.0e6), T(0.35),
+      dir = vec3(T(0.3), T(1), T(0.1)), origin = vec3(T(0), T(0.8), T(0)), iterations = 16, damping = T(1.0))
+    wr.attachWeld(0'i32, buoy, vec3(T(0), T(0.8), T(0)))
+    discard w.addCosseratRod(wr)
+    var rod = initStraightRod[T](16, T(1), T(0.02), T(1200), T(5.0e6), T(0.35), iterations = 24, damping = T(1.5))
+    rod.clampNode(0)
+    discard w.addCosseratRod(rod)
+    w
+
+  proc buildRod1000Scene(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.substeps = 4
+    var w = initWorld[T](cfg = cfg)
+    var rod = initStraightRod[T](999, T(50), T(0.02), T(1200), T(5.0e6), T(0.35),
+      iterations = 16, damping = T(1.0))
+    rod.clampNode(0)
+    discard w.addCosseratRod(rod)
+    w
+
+  proc measureOne(sceneLabel: string; wInit: PhysicsWorld[T]; records: var seq[BenchRecord]; hashOk: var bool) =
+    var w = wInit
+    for _ in 0 ..< warmup: w.step(dt)
+    var stepSamples = newSeq[float64](iters)
+    for it in 0 ..< iters:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      stepSamples[it] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    var cp = initWorldCheckpoint[T]()
+    for _ in 0 ..< 3:
+      doAssert saveCheckpoint(w, cp) == seOk
+      doAssert restoreCheckpoint(w, cp) == seOk
+    var saveSamples = newSeq[float64](iters)
+    var restoreSamples = newSeq[float64](iters)
+    let hBefore = worldStateHash(w)
+    let allocs = measureAllocDelta:
+      for it in 0 ..< iters:
+        let t0 = getMonoTime()
+        doAssert saveCheckpoint(w, cp) == seOk
+        let t1 = getMonoTime()
+        doAssert restoreCheckpoint(w, cp) == seOk
+        let t2 = getMonoTime()
+        saveSamples[it] = float64(inNanoseconds(t1 - t0)) * 1e-6
+        restoreSamples[it] = float64(inNanoseconds(t2 - t1)) * 1e-6
+    let hAfter = worldStateHash(w)
+    if opt.validateHashes and hAfter != hBefore:
+      echo "HASH MISMATCH ", sceneLabel, " (", precName, ")"
+      hashOk = false
+    let allocPerOp = if opt.allocAudit: float64(allocs.allocs) / float64(iters) else: -1.0
+    let stepStats = computeBenchStats(stepSamples)
+    let saveStats = computeBenchStats(saveSamples)
+    let restoreStats = computeBenchStats(restoreSamples)
+    emitRecord(records, BenchRecord(name: sceneLabel & "_step", prec: precName, threads: 1,
+      stats: stepStats, allocsPerStep: -1.0, hashHex: toHex(hAfter, 16)))
+    emitRecord(records, BenchRecord(name: sceneLabel & "_save", prec: precName, threads: 1,
+      stats: saveStats, allocsPerStep: allocPerOp, hashHex: toHex(hAfter, 16)))
+    emitRecord(records, BenchRecord(name: sceneLabel & "_restore", prec: precName, threads: 1,
+      stats: restoreStats, allocsPerStep: allocPerOp, hashHex: toHex(hAfter, 16)))
+    let stepUs = stepStats.medianMs * 1000.0
+    let saveUs = saveStats.medianMs * 1000.0
+    let restoreUs = restoreStats.medianMs * 1000.0
+    echo "  [", sceneLabel, " ", precName, "] bytes=", checkpointLen(cp),
+      " step_us=", formatFloat(stepUs, ffDecimal, 1),
+      " save_us=", formatFloat(saveUs, ffDecimal, 1),
+      " (", formatFloat(100.0 * saveUs / max(stepUs, 1e-6), ffDecimal, 2), "%)",
+      " restore_us=", formatFloat(restoreUs, ffDecimal, 1),
+      " (", formatFloat(100.0 * restoreUs / max(stepUs, 1e-6), ffDecimal, 2), "%)",
+      " allocs_per_op=", (if opt.allocAudit: formatFloat(allocPerOp, ffDecimal, 2) else: "n/a")
+
+  measureOne("snapshot_subsystems_ocean", buildOceanScene(), records, hashOk)
+  measureOne("snapshot_subsystems_rod1000", buildRod1000Scene(), records, hashOk)
+
 proc runMarineWorldBench[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -2299,6 +2411,8 @@ proc runAllForPrec[T: SomeFloat](
   if shouldRunScene(opt, "snapshot_save_restore"):
     runSnapshotSaveRestoreBench[T](precName, 100, opt, records, hashOk)
     runSnapshotSaveRestoreBench[T](precName, 1000, opt, records, hashOk)
+  if shouldRunScene(opt, "snapshot_subsystems"):
+    runSnapshotSubsystemBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "marine_world"):
     runMarineWorldBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "mooring_world"):

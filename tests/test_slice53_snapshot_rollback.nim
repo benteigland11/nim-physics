@@ -353,8 +353,12 @@ proc runGates[T: SomeFloat](label: string) =
         var d = good; d[0] = byte('X'); fixCrc(d)
         expect(d, seBadMagic, "bad magic")
       block:
+        var d = good; d[4] = 3; fixCrc(d)
+        expect(d, seUnsupportedVersion, "version 3")
+      block:
+        # Slice 57: version 2 is now valid, but a v2 header must carry a non-zero subsystemMask.
         var d = good; d[4] = 2; fixCrc(d)
-        expect(d, seUnsupportedVersion, "version 2")
+        expect(d, seBadFlags, "version 2 with subsystemMask 0")
       block:
         var d = good; d[7] = d[7] or 0x04; fixCrc(d)
         expect(d, seBadFlags, "bad flags")
@@ -589,10 +593,7 @@ proc runGates[T: SomeFloat](label: string) =
         var w = initWorld[T]()
         w.articulations.add(default(typeof(w.articulations[0])))
         checkGuard(w, "articulations")
-      block:
-        var w = initWorld[T]()
-        w.cosseratRods.add(default(typeof(w.cosseratRods[0])))
-        checkGuard(w, "cosseratRods")
+      # Slice 57: cosseratRods is now a covered subsystem (see covered block below).
       block:
         var w = initWorld[T]()
         w.mpmSystems.add(default(typeof(w.mpmSystems[0])))
@@ -621,6 +622,29 @@ proc runGates[T: SomeFloat](label: string) =
         var w = initWorld[T]()
         w.fractureSystem.enabled = true
         checkGuard(w, "fractureSystem")
+      # Slice 57 covered block: cosseratRods saves without allowPartial, sfPartial clear, round-trips.
+      block:
+        var w = initWorld[T]()
+        var rod = initStraightRod[T](8, T(2), T(0.02), T(1200), T(5.0e6), T(0.35))
+        rod.clampNode(0)
+        discard w.addCosseratRod(rod)
+        for _ in 0 ..< 10: w.step(dt)
+        check "cosseratRods" notin activeOptionalSubsystems(w)
+        check coveredSubsystems(w) == {ssCosseratRods}
+        let s = saveWorldBytes(w)
+        check s.error == seOk
+        check (s.data[7] and 2'u8) == 0
+        check s.data[4] == 2
+        check snapshotSubsystems(s.data) == {ssCosseratRods}
+        let h = w.worldStateHash()
+        var lw = initWorld[T]()
+        check restoreWorldBytes(lw, s.data) == seOk
+        check lw.cosseratRods.len == 1
+        check lw.worldStateHash() == h
+        var cp = initWorldCheckpoint[T]()
+        check saveCheckpoint(w, cp) == seOk
+        check (checkpointBytes(cp)[7] and 2'u8) == 0
+
       # passing sfPartial in flags is ignored
       block:
         var w = initWorld[T]()

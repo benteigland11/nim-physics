@@ -339,10 +339,19 @@ suite "Slice 54 — 3D Marine Hydrodynamics (S54-1..S54-9)":
 
   test "S54-6: End-to-end PhysicsWorld.step() barge+deck crate, Trap #2 sleep/wake, snapshot guard":
     var (w, barge, crate, _, _) = buildMarineRigidScene[float64](substeps = 4)
-    # Snapshot guard must reject active marineSystem unless allowPartial = true
-    check "marineSystem" in activeOptionalSubsystems(w)
-    check saveWorldBytes(w).error == seUnsupportedActiveSubsystem
-    check saveWorldBytes(w, allowPartial = true).error == seOk
+    # Slice 57: marineSystem is a covered subsystem; save without allowPartial succeeds and round-trips
+    check "marineSystem" notin activeOptionalSubsystems(w)
+    check coveredSubsystems(w) == {ssMarine}
+    block:
+      let snap54 = saveWorldBytes(w)
+      check snap54.error == seOk
+      check (snap54.data[7] and 2'u8) == 0
+      check snapshotSubsystems(snap54.data) == {ssMarine}
+      check saveWorldBytes(w, allowPartial = true).error == seOk
+      let h54 = w.worldStateHash()
+      var lw54 = initWorld[float64]()
+      check restoreWorldBytes(lw54, snap54.data) == seOk
+      check lw54.worldStateHash() == h54
 
     for _ in 0 ..< 180:
       w.step(1.0 / 60.0)

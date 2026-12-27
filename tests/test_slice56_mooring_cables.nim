@@ -642,7 +642,7 @@ template runSlice56Suite(T: typedesc, label: string) =
           moorBody(buoy, vec3(T(1), T(-0.3), T(0))))
         let dt = T(1.0 / 60.0)
         if threads == 0:
-          for _ in 0 ..< 30: w.step(dt)
+          for _ in 0 ..< 30: w.step(T(1.0 / 60.0))
         else:
           var pool = initForkJoinPool(threads)
           defer: pool.shutdown()
@@ -711,15 +711,29 @@ template runSlice56Suite(T: typedesc, label: string) =
           else:
             check rms / sag <= T(0.002)
 
-    test "S56-12: snapshot guard returns seUnsupportedActiveSubsystem":
+    test "S56-12: snapshot round-trip (Slice 57)":
       var w = makeDryWorld[T](substeps = 4)
       var lt = defaultMoorLineType[T]()
       discard w.addMooringLine(lt, 8, T(50),
         moorFixed(vec3(T(0), T(0), T(0))),
         moorFixed(vec3(T(40), T(0), T(0))))
-      check "mooringSystem" in activeOptionalSubsystems(w)
-      check saveWorldBytes(w).error == seUnsupportedActiveSubsystem
+      for _ in 0 ..< 30: w.step(T(1.0 / 60.0))
+      check "mooringSystem" notin activeOptionalSubsystems(w)
+      check coveredSubsystems(w) == {ssMooring}
+      let snap56 = saveWorldBytes(w)
+      check snap56.error == seOk
+      check (snap56.data[7] and 2'u8) == 0
+      check snapshotSubsystems(snap56.data) == {ssMooring}
       check saveWorldBytes(w, allowPartial = true).error == seOk
+      let h56 = w.worldStateHash()
+      var lw56 = initWorld[T]()
+      check restoreWorldBytes(lw56, snap56.data) == seOk
+      check lw56.mooringSystem.lines.len == 1
+      check lw56.worldStateHash() == h56
+      for _ in 0 ..< 60:
+        w.step(T(1.0 / 60.0))
+        lw56.step(T(1.0 / 60.0))
+      check lw56.worldStateHash() == w.worldStateHash()
 
     test "S56-13: added mass transverse & axial periods (none / isotropic / anisotropic)":
       # Taut horizontal line: L=100, N=32, EA=2.515288e6, d=0.124, rhoV=12.378, Can=1, Cat=0.5
