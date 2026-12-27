@@ -1,0 +1,23 @@
+== G. C0 blend across n=0 (bw=0.1 on cos(beta)), B4-70
+   u=  4.0: max |step| for dn=1e-5 over n in [-0.2,0.2]: 0.000120; u_R(n=0)=2.22897; (1-w)u=2.4400
+   u= -4.0: max |step| for dn=1e-5 over n in [-0.2,0.2]: 0.000214; u_R(n=0)=-2.73462; (1-w)u=-2.4400
+   u=  1.0: max |step| for dn=1e-5 over n in [-0.2,0.2]: 0.000120; u_R(n=0)=0.55724; (1-w)u=0.6100
+   u= -1.0: max |step| for dn=1e-5 over n in [-0.2,0.2]: 0.000214; u_R(n=0)=-0.68365; (1-w)u=-0.6100
+   u=  8.0: max |step| for dn=1e-5 over n in [-0.2,0.2]: 0.000120; u_R(n=0)=4.45794; (1-w)u=4.8800
+   u= -8.0: max |step| for dn=1e-5 over n in [-0.2,0.2]: 0.000214; u_R(n=0)=-5.46923; (1-w)u=-4.8800
+== H. Blend leaves Q1/bollard unchanged: ahead bollard, reverse bollard, Q1 samples
+   ahead bollard blended u_R = 5.22866
+   reverse bollard blended u_R = -3.76254
+   max rel diff blended vs MMG over u in (0,20], n=2.05: 4.832e-16
+== I. Global sweep with blend: finiteness and largest step
+   u sweep n=2.05: finite=True max step=0.06015 at -4.2590
+   u sweep n=-2.05: finite=True max step=0.05328 at 3.1810
+   n sweep u=4.0: finite=True max step=0.02156 at -2.5772
+   n sweep u=-4.0: finite=True max step=0.02669 at 1.9254
+   n sweep u=0.0: finite=True max step=0.00026 at 1.8190
+== J. f32 blend near n=0
+   u=4 n=-0.100 f32=2.36558 f64=2.36558
+   u=4 n=-0.010 f32=2.32967 f64=2.32967
+   u=4 n= 0.000 f32=2.22897 f64=2.22897
+   u=4 n= 0.010 f32=2.11120 f64=2.11120
+   u=4 n= 0.100 f32=1.85971 f64=1.85971

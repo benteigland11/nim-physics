@@ -1,0 +1,39 @@
+== f64: m = 536.689 kg, A_surge = 268.344 kg, (m+A)/m = 1.5000
+   expected vx after 1 s: no added mass F/m = 1.863277; added mass F/(m+A) = 1.242185; impulse bypass with added mass F/m = 1.863277
+   addedMass=false substeps=1 parallel=false: base=0.000000e+00 force=1.863277 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726555 y=-3.0000
+   addedMass=false substeps=1 parallel=true: base=0.000000e+00 force=1.863277 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726555 y=-3.0000
+   addedMass=false substeps=2 parallel=false: base=0.000000e+00 force=1.863277 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726555 y=-3.0000
+   addedMass=false substeps=2 parallel=true: base=0.000000e+00 force=1.863277 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726555 y=-3.0000
+   addedMass=false substeps=4 parallel=false: base=0.000000e+00 force=1.863277 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726555 y=-3.0000
+   addedMass=false substeps=4 parallel=true: base=0.000000e+00 force=1.863277 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726555 y=-3.0000
+   addedMass=false substeps=8 parallel=false: base=0.000000e+00 force=1.863277 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726555 y=-3.0000
+   addedMass=false substeps=8 parallel=true: base=0.000000e+00 force=1.863277 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726555 y=-3.0000
+   addedMass=true substeps=1 parallel=false: base=0.000000e+00 force=1.242185 impulse=1.863277 ratio_impulse/force=1.50000 doubleForce=2.484370 y=-3.0000
+   addedMass=true substeps=1 parallel=true: base=0.000000e+00 force=1.242185 impulse=1.863277 ratio_impulse/force=1.50000 doubleForce=2.484370 y=-3.0000
+   addedMass=true substeps=2 parallel=false: base=0.000000e+00 force=1.242185 impulse=1.863277 ratio_impulse/force=1.50000 doubleForce=2.484370 y=-3.0000
+   addedMass=true substeps=2 parallel=true: base=0.000000e+00 force=1.242185 impulse=1.863277 ratio_impulse/force=1.50000 doubleForce=2.484370 y=-3.0000
+   addedMass=true substeps=4 parallel=false: base=0.000000e+00 force=1.242185 impulse=1.863277 ratio_impulse/force=1.50000 doubleForce=2.484370 y=-3.0000
+   addedMass=true substeps=4 parallel=true: base=0.000000e+00 force=1.242185 impulse=1.863277 ratio_impulse/force=1.50000 doubleForce=2.484370 y=-3.0000
+   addedMass=true substeps=8 parallel=false: base=0.000000e+00 force=1.242185 impulse=1.863277 ratio_impulse/force=1.50000 doubleForce=2.484370 y=-3.0000
+   addedMass=true substeps=8 parallel=true: base=0.000000e+00 force=1.242185 impulse=1.863277 ratio_impulse/force=1.50000 doubleForce=2.484370 y=-3.0000
+   torque test: I_yy = 53.6689, expected wy = tau/I = 3.726555
+   addedMass=false substeps=4 torque-accumulator wy=3.726555
+   addedMass=true substeps=4 torque-accumulator wy=3.726555
+== f32: m = 536.689 kg, A_surge = 268.344 kg, (m+A)/m = 1.5000
+   expected vx after 1 s: no added mass F/m = 1.863277; added mass F/(m+A) = 1.242185; impulse bypass with added mass F/m = 1.863277
+   addedMass=false substeps=1 parallel=false: base=0.000000e+00 force=1.863277 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726554 y=-3.0000
+   addedMass=false substeps=1 parallel=true: base=0.000000e+00 force=1.863277 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726554 y=-3.0000
+   addedMass=false substeps=2 parallel=false: base=0.000000e+00 force=1.863280 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726561 y=-3.0000
+   addedMass=false substeps=2 parallel=true: base=0.000000e+00 force=1.863280 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726561 y=-3.0000
+   addedMass=false substeps=4 parallel=false: base=0.000000e+00 force=1.863276 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726551 y=-3.0000
+   addedMass=false substeps=4 parallel=true: base=0.000000e+00 force=1.863276 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726551 y=-3.0000
+   addedMass=false substeps=8 parallel=false: base=0.000000e+00 force=1.863273 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726545 y=-3.0000
+   addedMass=false substeps=8 parallel=true: base=0.000000e+00 force=1.863273 impulse=1.863277 ratio_impulse/force=1.00000 doubleForce=3.726545 y=-3.0000
+   addedMass=true substeps=1 parallel=false: base=0.000000e+00 force=1.242185 impulse=1.863277 ratio_impulse/force=1.50000 doubleForce=2.484370 y=-3.0000
+SIGSEGV: Illegal storage access. (Attempt to read from nil?)
+   addedMass=true substeps=1 parallel=true: base=0.000000e+00 force=1.242185 impulse=1.863277 ratio_impulse/force=1.50000 doubleForce=2.484370 y=-3.0000
+   addedMass=true substeps=2 parallel=false: base=0.000000e+00 force=1.242185 impulse=1.863277 ratio_impulse/force=1.50000 doubleForce=2.484370 y=-3.0000
+   addedMass=true substeps=2 parallel=true: base=0.000000e+00 force=1.242185 impulse=1.863277 ratio_impulse/force=1.50000 doubleForce=2.484370 y=-3.0000
+   addedMass=true substeps=4 parallel=false: base=0.000000e+00 force=1.242187 impulse=1.863277 ratio_impulse/force=1.50000 doubleForce=2.484375 y=-3.0000
+Segmentation fault
+Error: execution of an external program failed: '/workspace/nim-physics/vault/prototypes/cycle229_propulsion_coupling_probe'
