@@ -1,0 +1,28 @@
+== float64 nrCoef=0.0
+  S58-3 self-prop n=2.0: u*=7.16642 m/s T=217.146 kN (1-t)T-R=2.008e-04 N v=0.00e+00 r=0.00e+00 uR=7.2402
+  S58-4 35deg sgn=+1.: finite=true advance=1.9881L transfer=0.4858L TD=1.1239L steadyR=0.2433L Ustd/U0=0.1158 r=-0.03410 drift=-52.287deg
+  S58-4 35deg sgn=-1.: finite=true advance=1.9881L transfer=0.4858L TD=1.1239L steadyR=0.2433L Ustd/U0=0.1158 r=+0.03410 drift=+52.287deg
+  S58-5 zigzag 10/10 (+delta turns starboard; heading measured -psi): overshoots=@[189.04658731785398, 31.25372264212647]
+  S58-6 crash stop n:+2->-2 (tau=5s): finite=true stop time=165.20s track reach=5.6463L max|dT|/step=14.1390 kN at t=0.05s n=1.9604 u=7.1663 max|duR|/step=0.23276 uR range=[-3.6688,7.2402]
+  S58-A force sweep u[-8,8] n[-3,3] delta[-90,90]: non-finite 0/8177
+== float32 nrCoef=0.0
+  S58-3 self-prop n=2.0: u*=7.16597 m/s T=217.162 kN (1-t)T-R=3.448e+01 N v=0.00e+00 r=0.00e+00 uR=7.2400
+  S58-4 35deg sgn=+1.: finite=true advance=1.9881L transfer=0.4857L TD=1.1239L steadyR=0.2433L Ustd/U0=0.1158 r=-0.03410 drift=-52.287deg
+  S58-4 35deg sgn=-1.: finite=true advance=1.9881L transfer=0.4857L TD=1.1239L steadyR=0.2433L Ustd/U0=0.1158 r=+0.03410 drift=+52.287deg
+  S58-5 zigzag 10/10 (+delta turns starboard; heading measured -psi): overshoots=@[189.04898, 31.23722]
+  S58-6 crash stop n:+2->-2 (tau=5s): finite=true stop time=165.20s track reach=5.6459L max|dT|/step=14.1391 kN at t=0.05s n=1.9604 u=7.1659 max|duR|/step=0.23276 uR range=[-3.6690,7.2400]
+  S58-A force sweep u[-8,8] n[-3,3] delta[-90,90]: non-finite 0/8177
+== float64 nrCoef=0.25
+  S58-3 self-prop n=2.0: u*=7.16642 m/s T=217.146 kN (1-t)T-R=2.008e-04 N v=0.00e+00 r=0.00e+00 uR=7.2402
+  S58-4 35deg sgn=+1.: finite=true advance=2.7315L transfer=0.8255L TD=1.9290L steadyR=0.4002L Ustd/U0=0.1507 r=-0.02698 drift=-48.064deg
+  S58-4 35deg sgn=-1.: finite=true advance=2.7315L transfer=0.8255L TD=1.9290L steadyR=0.4002L Ustd/U0=0.1507 r=+0.02698 drift=+48.064deg
+  S58-5 zigzag 10/10 (+delta turns starboard; heading measured -psi): overshoots=@[37.71508257567253, 44.31482156966863]
+  S58-6 crash stop n:+2->-2 (tau=5s): finite=true stop time=165.20s track reach=5.6463L max|dT|/step=14.1390 kN at t=0.05s n=1.9604 u=7.1663 max|duR|/step=0.23276 uR range=[-3.6688,7.2402]
+  S58-A force sweep u[-8,8] n[-3,3] delta[-90,90]: non-finite 0/8177
+== float32 nrCoef=0.25
+  S58-3 self-prop n=2.0: u*=7.16597 m/s T=217.162 kN (1-t)T-R=3.448e+01 N v=0.00e+00 r=0.00e+00 uR=7.2400
+  S58-4 35deg sgn=+1.: finite=true advance=2.7314L transfer=0.8255L TD=1.9289L steadyR=0.4002L Ustd/U0=0.1507 r=-0.02698 drift=-48.064deg
+  S58-4 35deg sgn=-1.: finite=true advance=2.7314L transfer=0.8255L TD=1.9289L steadyR=0.4002L Ustd/U0=0.1507 r=+0.02698 drift=+48.064deg
+  S58-5 zigzag 10/10 (+delta turns starboard; heading measured -psi): overshoots=@[37.707764, 44.26778]
+  S58-6 crash stop n:+2->-2 (tau=5s): finite=true stop time=165.20s track reach=5.6459L max|dT|/step=14.1391 kN at t=0.05s n=1.9604 u=7.1659 max|duR|/step=0.23276 uR range=[-3.6690,7.2400]
+  S58-A force sweep u[-8,8] n[-3,3] delta[-90,90]: non-finite 0/8177

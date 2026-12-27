@@ -1,0 +1,26 @@
+== float64
+  turning 35deg sgn=+1. rate=0.0deg/s unified=false: AD/L=2.3712 TR/L=1.0855 TD/L=2.6830 drift=+19.372deg U/U0=0.5582
+  turning 35deg sgn=+1. rate=15.8deg/s unified=false: AD/L=2.5584 TR/L=1.0978 TD/L=2.7022 drift=+19.372deg U/U0=0.5582
+  turning 35deg sgn=-1. rate=0.0deg/s unified=false: AD/L=2.2485 TR/L=0.9813 TD/L=2.4419 drift=-20.476deg U/U0=0.5165
+  turning 35deg sgn=-1. rate=15.8deg/s unified=false: AD/L=2.4334 TR/L=0.9936 TD/L=2.4605 drift=-20.476deg U/U0=0.5165
+  zigzag 10/10 unified=false: overshoots(deg)=@[4.678168253246845, 12.173748109685352]
+  turning 35deg sgn=+1. rate=0.0deg/s unified=true: AD/L=2.3712 TR/L=1.0855 TD/L=2.6830 drift=+19.372deg U/U0=0.5582
+  turning 35deg sgn=+1. rate=15.8deg/s unified=true: AD/L=2.5584 TR/L=1.0978 TD/L=2.7022 drift=+19.372deg U/U0=0.5582
+  turning 35deg sgn=-1. rate=0.0deg/s unified=true: AD/L=2.2485 TR/L=0.9813 TD/L=2.4419 drift=-20.476deg U/U0=0.5165
+  turning 35deg sgn=-1. rate=15.8deg/s unified=true: AD/L=2.4334 TR/L=0.9936 TD/L=2.4605 drift=-20.476deg U/U0=0.5165
+  zigzag 10/10 unified=true: overshoots(deg)=@[4.678168253246845, 12.173748109685352]
+  h-halving check unified sgn=+1 h=0.005: AD/L=2.5588 TD/L=2.7021
+  straight-run du/dt at u=1.179, n=17.95 (orig MMG): +0.02306 m/s^2
+== float32
+  turning 35deg sgn=+1. rate=0.0deg/s unified=false: AD/L=2.3712 TR/L=1.0855 TD/L=2.6830 drift=+19.372deg U/U0=0.5582
+  turning 35deg sgn=+1. rate=15.8deg/s unified=false: AD/L=2.5584 TR/L=1.0978 TD/L=2.7022 drift=+19.372deg U/U0=0.5582
+  turning 35deg sgn=-1. rate=0.0deg/s unified=false: AD/L=2.2485 TR/L=0.9813 TD/L=2.4419 drift=-20.476deg U/U0=0.5165
+  turning 35deg sgn=-1. rate=15.8deg/s unified=false: AD/L=2.4334 TR/L=0.9936 TD/L=2.4605 drift=-20.476deg U/U0=0.5165
+  zigzag 10/10 unified=false: overshoots(deg)=@[4.6781654, 12.173798]
+  turning 35deg sgn=+1. rate=0.0deg/s unified=true: AD/L=2.3712 TR/L=1.0855 TD/L=2.6830 drift=+19.372deg U/U0=0.5582
+  turning 35deg sgn=+1. rate=15.8deg/s unified=true: AD/L=2.5584 TR/L=1.0978 TD/L=2.7022 drift=+19.372deg U/U0=0.5582
+  turning 35deg sgn=-1. rate=0.0deg/s unified=true: AD/L=2.2485 TR/L=0.9813 TD/L=2.4419 drift=-20.476deg U/U0=0.5165
+  turning 35deg sgn=-1. rate=15.8deg/s unified=true: AD/L=2.4334 TR/L=0.9936 TD/L=2.4605 drift=-20.476deg U/U0=0.5165
+  zigzag 10/10 unified=true: overshoots(deg)=@[4.6781635, 12.173794]
+  h-halving check unified sgn=+1 h=0.005: AD/L=2.5588 TD/L=2.7021
+  straight-run du/dt at u=1.179, n=17.95 (orig MMG): +0.02306 m/s^2
