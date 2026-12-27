@@ -564,3 +564,9 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 
 ### Built Slice 57 — NPHY v2 Snapshot Coverage Wave 1 (Cycle 227, Slot 3 — Note 228)
 - `dynamics/snapshot.nim` now writes v2 (with `subsystemMask`) whenever rods, marine or mooring are active, and byte-identical v1 otherwise. ROD1/MARN/MOOR are ranks 9–11; restore is staged and all-or-nothing, with handle validation; derived scratch is rebuilt. Those three subsystems no longer block `saveCheckpoint` without `allowPartial`. Reuses the Cartograph `universal-binary-codec-nim` v1.0.0; no extraction, because save/restore is ≤ 1.24% of step.
+
+### Planned Slice 58 — 3D Ship Propulsion & Maneuvering (Cycle 228, Slot 0 — Note 229)
+- **Track:** Even Creative Physics Exploration (builds on Slice 54 marine hydrodynamics and Slice 56 moorings).
+- **Scope (preliminary):** propellers on marine bodies with four-quadrant $C_T(\beta), C_Q(\beta)$ (default Wageningen B4-70 Fourier table), wake fraction and thrust deduction, shaft reaction torque; rudder with Fujii normal-force slope, propeller slipstream inflow and hull interaction ($a_H, x_H, t_R$); hull cross-flow drag strips for sway/yaw damping.
+- **Planned files:** NEW `universal-marine-propulsion3d-nim` v1.0.0 (Gate 4 `48/48 -> 49/49`), thin `src/nim_physics/fields/propulsion.nim`, pre-solve hook beside `stepMarineSubstep`, `worldStateHash`, snapshot guard or chunk (Slot 2), `tests/test_slice58_marine_propulsion.nim`, example and benchmark row.
+- **Candidate trap:** propulsion wrench should be in the force accumulator before `integrateBodyForces`, because `stepMarineSubstep` undoes and re-solves external forces through the 6x6 added-mass system; aero-style velocity impulses would bypass added-mass scaling.

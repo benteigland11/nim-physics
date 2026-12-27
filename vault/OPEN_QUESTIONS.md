@@ -540,3 +540,11 @@ Answered in `038-coupled-joints-exact-swing-twist-jacobians-and-speculative-limi
 - **Done (Cycle 222, Slot 2 — Note 223):** Froze the Slice 56 spec: widget API (line-local coordinates, non-negative tension, anisotropic added mass, clump weights/inline buoys in v1, iterations max(8, 4N)), world/snapshot/hash integration, wave-time rule, gates `S56-1..S56-15` with separate f64/f32 tolerances, adversarial sweep `S56-A`, example and benchmark row. Found an f32 precision floor (RMS/sag stalls near 0.05–0.13%); build must re-measure it with line-local storage.
 - **Queued (Cycle 223, Slot 3):** Build Slice 56 implementation, widget extraction/validation, example, benchmark and tests; Gate 4 `48/48`.
 - **Remaining Marine Backlog (Even Creative Track):** Nonlinear Stokes/Gerstner steep waves; propeller/rudder maneuvering models; sloping bathymetry and bending-stiff umbilicals.
+
+## Active: Build Slice 58 (Cycles 228–231 — Even Creative Physics Track: 3D Ship Propulsion & Maneuvering)
+
+- **Done (Cycle 228, Slot 0 — Note 229):** Selected **3D Ship Propulsion & Maneuvering** (four-quadrant propellers, slipstream rudders, hull cross-flow drag) from the Remaining Marine Backlog. Checked B4-70 four-quadrant coefficients against published bollard values; identified MMG slipstream singularity and added-mass coupling trap; Cartograph has no propulsion widget -> NEW `universal-marine-propulsion3d-nim` v1.0.0 (Gate 4 `48/48 -> 49/49`).
+- **Queued (Cycle 229, Slot 1):** Standalone prototype (f64/f32 x ARC/ORC); singularity-free slipstream at bollard/reverse; live probe of force-accumulator vs impulse coupling with marine added mass; cross-flow strip discretisation; rudder post-stall model.
+- **Queued (Cycle 230, Slot 2):** Pre-flight spec freeze: widget API, world/snapshot/hash integration, S58-1..8 + S58-A gates, example and benchmark.
+- **Queued (Cycle 231, Slot 3):** Build Slice 58.
+- **Remaining Marine Backlog after Slice 58:** Nonlinear Stokes/Gerstner steep waves; sloping bathymetry and bending-stiff umbilicals.
