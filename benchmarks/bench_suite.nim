@@ -2136,6 +2136,102 @@ proc runMarineWorldBench[T: SomeFloat](
       hashHex: toHex(h, 16),
     ))
 
+proc runMooringWorldBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Slice 56: 4 catenary mooring lines x 32 segments + marine buoy in JONSWAP sea + current.
+  proc buildMooringWorld(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.substeps = 2
+    cfg.enableSleeping = false
+    result = initWorld[T](cfg = cfg, initialBodyCap = 16)
+    result.reserveScratch(16, 128, 128)
+    result.marineSystem = initMarineSystem[T](waterY = T(0), rho = T(1025), g = T(9.81), depth = T(30))
+    addDirectionalJonswapSpectrum(
+      result.marineSystem.env, hs = T(1.0), tp = T(6.5), gamma = T(3.3),
+      nFreq = 8, nDir = 4, meanDirRad = T(0.2), spreadS = T(2.0), seed = 0x56BEEF01'u64
+    )
+    let buoyS = boxShape(vec3(T(2.0), T(0.8), T(2.0)))
+    let buoy = result.createBody(defaultBodyDef[T](buoyS, btDynamic, pos = vec3(T(0), T(0), T(0)), mass = T(8000)))
+    discard result.marineSystem.attachMarineBody(
+      buoy, hullPartFromShape(buoyS),
+      addedMass = diagonalAddedMass[T](T(2000), T(6000), T(2000), T(3500), T(3500), T(3500)),
+      hasAddedMass = true, useFroudeKrylov = true,
+      morison = MorisonParams[T](cdLin: T(0.2), cdQuad: T(0.8), cdAng: T(0.4), areaRef: T(4.0), lengthRef: T(4.0))
+    )
+    result.setMooringEnvironment(waterY = T(0), rho = T(1025), depth = T(30), seabedEnabled = true, useMarineEnv = true)
+    result.setMooringCurrent(vec3(T(0.6), T(0), T(0.15)))
+    var lt = defaultMoorLineType[T]()
+    lt.diameter = T(0.08)
+    lt.massPerLen = T(35)
+    lt.ea = T(4e7)
+    lt.dampingBA = T(-0.05)
+    lt.seabedMuAxial = T(0.2)
+    lt.seabedMuTransverse = T(0.5)
+    for d in [vec3(T(1), T(0), T(0)), vec3(T(-1), T(0), T(0)), vec3(T(0), T(0), T(1)), vec3(T(0), T(0), T(-1))]:
+      discard result.addMooringLine(
+        lt, 32, T(65),
+        moorFixed(vec3(d.x * T(52), T(-29.96), d.z * T(52))),
+        moorBody(buoy, vec3(d.x * T(1.6), T(-0.5), d.z * T(1.6)))
+      )
+
+  let dt = T(1.0 / 60.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+  var refHash = 0'u64
+
+  block:
+    var w = buildMooringWorld()
+    for _ in 0 ..< warmup:
+      w.step(dt)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.step(dt)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    refHash = worldStateHash(w)
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "mooring_world",
+      prec: precName,
+      threads: 1,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(refHash, 16),
+    ))
+
+  for nt in selectedThreadCounts(opt):
+    var w = buildMooringWorld()
+    var pool = initForkJoinPool(nt)
+    for _ in 0 ..< warmup:
+      w.stepParallel(dt, pool)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.stepParallel(dt, pool)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    let h = worldStateHash(w)
+    pool.shutdown()
+    if opt.validateHashes and h != refHash:
+      echo "HASH MISMATCH mooring_world (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: "mooring_world_par",
+      prec: precName,
+      threads: nt,
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(h, 16),
+    ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -2205,6 +2301,8 @@ proc runAllForPrec[T: SomeFloat](
     runSnapshotSaveRestoreBench[T](precName, 1000, opt, records, hashOk)
   if shouldRunScene(opt, "marine_world"):
     runMarineWorldBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "mooring_world"):
+    runMooringWorldBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

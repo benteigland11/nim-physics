@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "id": "universal-mooring-cable3d-nim",
+    "name": "Mooring Cable3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "mooring",
+      "subsea-cable",
+      "catenary",
+      "xpbd",
+      "morison",
+      "hydrodynamics"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency generic 3D dynamic mooring line and subsea cable library over float32 and float64: tension-only XPBD segment constraints with axial damping, anisotropic (normal/axial) added mass, Morison normal/axial drag, fluid inertia, buoyancy with partial submergence, positional seabed contact with split axial/transverse Coulomb friction, clump weights and inline buoys, line-local coordinates for float32 precision, and analytic elastic catenary initialisation (free-hanging and seabed touchdown).",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T03:49:54.826522+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

@@ -29,6 +29,7 @@ import ../fields/electromagnetics
 import ../fields/aerodynamics
 import ../fields/orbital
 import ../fields/marine
+import ../fields/mooring
 import ../fracture/brittle_fracture
 import cg/universal_pair_events_nim/src/pair_events_lib
 
@@ -205,6 +206,7 @@ type
     vehicleSystem*: VehicleSystem[T]
     orbitalSystem*: OrbitalSystem[T]
     marineSystem*: MarineSystem[T]
+    mooringSystem*: MooringSystem[T]
     fractureSystem*: BrittleFractureSystem[T]
     pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
     lastContactEvents*: ContactEventBuffers[T]
@@ -322,6 +324,7 @@ proc initWorld*[T: SomeFloat](
     vehicleSystem: initVehicleSystem[T](),
     orbitalSystem: initOrbitalSystem[T](),
     marineSystem: initMarineSystem[T](),
+    mooringSystem: initMooringSystem[T](),
     fractureSystem: initBrittleFractureSystem[T](),
     pairEventTracker: initPairEventTracker[ContactPairPayload[T]](initialBodyCap * 4),
   )
@@ -3924,6 +3927,225 @@ proc stepCosseratRodsSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       solveRodWorldContacts(w, ri, h, invH)
     updateRodVelocities(w.cosseratRods[ri].core, invH)
 
+# --- 3D Dynamic Mooring Lines & Subsea Cables (Slice 56) ---
+
+proc mooringBodyAnchorWorld[T: SomeFloat](
+  w: PhysicsWorld[T]; body: BodyHandle; localAnchor: Vec3[T]
+): tuple[p: Vec3[T], ok: bool, ib: int] =
+  let ib = int(w.arena.denseIndex(body))
+  if ib < 0: return (zeroVec3[T](), false, -1)
+  let (bp, br, _) = liveBodyPoseForRod(w, ib)
+  (bp + rotate(br, localAnchor), true, ib)
+
+proc addMooringLine*[T: SomeFloat](
+  w: var PhysicsWorld[T]; lt: MoorLineType[T]; nSegments: int; length: T;
+  endA, endB: MooringEndDesc[T]
+): int32 =
+  ## Adds a mooring line. Each end is `moorFixed(pos)`, `moorBody(body, localAnchor)` or `moorFree()`.
+  proc endWorld(w: PhysicsWorld[T]; e: MooringEndDesc[T]): tuple[p: Vec3[T], ok: bool] =
+    if e.kind == meBody:
+      let r = w.mooringBodyAnchorWorld(e.body, e.localAnchor)
+      (r.p, r.ok)
+    else:
+      (e.pos, true)
+  let pa = endWorld(w, endA)
+  let pb = endWorld(w, endB)
+  if not pa.ok or not pb.ok or nSegments < 1 or length <= T(0):
+    return -1'i32
+  var pbPos = pb.p
+  if endB.kind == meFree and endA.kind == meFree and moorNorm(toMoor(pbPos - pa.p)) == T(0):
+    pbPos = pa.p + vec3(length, T(0), T(0))
+  var env = w.mooringSystem.env
+  if w.mooringSystem.useMarineEnv and w.marineSystem.env.depth > T(0):
+    env.waterY = w.marineSystem.env.waterY
+    env.rho = w.marineSystem.env.rho
+    env.g = w.marineSystem.env.g
+    if env.seabedEnabled:
+      env.seabedY = w.marineSystem.env.waterY - w.marineSystem.env.depth
+  var line = initMoorLine(lt, nSegments, length, toMoor(pa.p), toMoor(pbPos), env)
+  line.setMoorEndKinds(endA.kind, endB.kind)
+  line.endA.localAnchor = toMoor(endA.localAnchor)
+  line.endB.localAnchor = toMoor(endB.localAnchor)
+  w.mooringSystem.lines.add(line)
+  w.mooringSystem.endBodies.add((endA.body, endB.body))
+  int32(w.mooringSystem.lines.len - 1)
+
+proc setMooringNodeAttachment*[T: SomeFloat](
+  w: var PhysicsWorld[T]; line: int32; node: int; extraMass, extraVol: T
+) =
+  if line < 0 or int(line) >= w.mooringSystem.lines.len: return
+  setMoorNodeAttachment(w.mooringSystem.lines[line], node, extraMass, extraVol)
+
+proc setMooringCurrent*[T: SomeFloat](w: var PhysicsWorld[T]; current: Vec3[T]) =
+  w.mooringSystem.env.current = toMoor(current)
+
+proc setMooringEnvironment*[T: SomeFloat](
+  w: var PhysicsWorld[T]; waterY, rho, depth: T; seabedEnabled: bool; useMarineEnv = true; g: T = T(9.81)
+) =
+  let cur = w.mooringSystem.env.current
+  w.mooringSystem.env = MoorEnv[T](waterY: waterY, rho: rho, g: g,
+    seabedY: waterY - depth, seabedEnabled: seabedEnabled, current: cur)
+  w.mooringSystem.useMarineEnv = useMarineEnv
+
+func mooringSegmentTension*[T: SomeFloat](w: PhysicsWorld[T]; line: int32; e: int; h: T): T =
+  if line < 0 or int(line) >= w.mooringSystem.lines.len: return T(0)
+  segmentTension(w.mooringSystem.lines[line], e, h)
+
+func mooringEndTension*[T: SomeFloat](w: PhysicsWorld[T]; line: int32; endB: bool): Vec3[T] =
+  ## Force exerted by the line on the end (N), last substep.
+  if line < 0 or int(line) >= w.mooringSystem.lines.len: return zeroVec3[T]()
+  let ln = w.mooringSystem.lines[line]
+  if endB: fromMoor(ln.endB.tension) else: fromMoor(ln.endA.tension)
+
+func mooringFairleadTension*[T: SomeFloat](w: PhysicsWorld[T]; line: int32): T =
+  ## Magnitude of the force exerted by the line on end B (fairlead).
+  length(mooringEndTension(w, line, true))
+
+func mooringNodePositions*[T: SomeFloat](w: PhysicsWorld[T]; line: int32): seq[Vec3[T]] =
+  result = @[]
+  if line < 0 or int(line) >= w.mooringSystem.lines.len: return
+  let ln = w.mooringSystem.lines[line]
+  for k in 0 .. ln.nSegments:
+    result.add(fromMoor(nodeWorldPos(ln, k)))
+
+proc solveMooringBodyEnd[T: SomeFloat](
+  w: var PhysicsWorld[T]; li: int; endB: bool; env: MoorEnv[T]; h, invH: T
+) =
+  template ln: untyped = w.mooringSystem.lines[li]
+  let n = ln.nSegments
+  let k = if endB: n else: 0
+  let body = if endB: w.mooringSystem.endBodies[li][1] else: w.mooringSystem.endBodies[li][0]
+  let la = if endB: ln.endB.localAnchor else: ln.endA.localAnchor
+  let ib = int(w.arena.denseIndex(body))
+  if ib < 0: return
+  let (bPos, bRot, invIW) = liveBodyPoseForRod(w, ib)
+  let bInvM = if w.arena.sims[ib].kind == btDynamic: w.arena.sims[ib].invMass else: T(0)
+  let rArm = rotate(bRot, fromMoor(la))
+  let pWorld = bPos + rArm
+  let pNode = fromMoor(ln.origin + ln.pos[k])
+  let errP = pNode - pWorld
+  if lengthSq(errP) > T(0):
+    let mInv = nodeInvMassMatrix(ln, env, k)
+    let rx = skew(rArm)
+    var kMat = identity3[T]() * bInvM - rx * invIW * rx
+    # add node inverse mass matrix (row-major array -> columns)
+    let c0 = col(kMat, 0); let c1 = col(kMat, 1); let c2 = col(kMat, 2)
+    kMat = mat3FromColumns(
+      vec3(c0.x + mInv[0], c0.y + mInv[3], c0.z + mInv[6]),
+      vec3(c1.x + mInv[1], c1.y + mInv[4], c1.z + mInv[7]),
+      vec3(c2.x + mInv[2], c2.y + mInv[5], c2.z + mInv[8]))
+    let imp = solveSpd3(kMat, -errP)
+    let dNode = vec3(
+      mInv[0] * imp.x + mInv[1] * imp.y + mInv[2] * imp.z,
+      mInv[3] * imp.x + mInv[4] * imp.y + mInv[5] * imp.z,
+      mInv[6] * imp.x + mInv[7] * imp.y + mInv[8] * imp.z)
+    ln.pos[k] = ln.pos[k] + toMoor(dNode)
+    if endB: ln.lambdaEndB = ln.lambdaEndB + toMoor(imp)
+    else: ln.lambdaEndA = ln.lambdaEndA + toMoor(imp)
+    if bInvM > T(0):
+      let dpB = -imp * bInvM
+      let dThB = invIW * cross(rArm, -imp)
+      w.applyBodyPosCorrectionForRod(ib, dpB, dThB, invH)
+  if endB: ln.endB.target = toMoor(pWorld - fromMoor(ln.origin))
+  else: ln.endA.target = toMoor(pWorld - fromMoor(ln.origin))
+
+proc refreshMooringBodyEnds[T: SomeFloat](w: var PhysicsWorld[T]; li: int) =
+  template ln: untyped = w.mooringSystem.lines[li]
+  for endB in [false, true]:
+    let kind = if endB: ln.endB.kind else: ln.endA.kind
+    if kind != meBody: continue
+    let body = if endB: w.mooringSystem.endBodies[li][1] else: w.mooringSystem.endBodies[li][0]
+    let la = if endB: ln.endB.localAnchor else: ln.endA.localAnchor
+    let r = w.mooringBodyAnchorWorld(body, fromMoor(la))
+    if not r.ok: continue
+    let tl = toMoor(r.p - fromMoor(ln.origin))
+    if endB: ln.endB.target = tl
+    else: ln.endA.target = tl
+
+proc finishMooringEndTensions[T: SomeFloat](w: var PhysicsWorld[T]; li: int; h: T) =
+  template ln: untyped = w.mooringSystem.lines[li]
+  let n = ln.nSegments
+  let invH2 = T(1) / (h * h)
+  # End A: segment 0 pulls node 0 toward node 1.
+  block:
+    case ln.endA.kind
+    of meBody:
+      ln.endA.tension = -ln.lambdaEndA * invH2
+    of meFixed:
+      let d = ln.pos[1] - ln.pos[0]
+      let dl = moorNorm(d)
+      ln.endA.tension = if dl > T(1e-15): (d / dl) * (ln.tensionLambda[0] * invH2) else: moorZero[T]()
+    of meFree:
+      ln.endA.tension = moorZero[T]()
+  block:
+    case ln.endB.kind
+    of meBody:
+      ln.endB.tension = -ln.lambdaEndB * invH2
+    of meFixed:
+      let d = ln.pos[n - 1] - ln.pos[n]
+      let dl = moorNorm(d)
+      ln.endB.tension = if dl > T(1e-15): (d / dl) * (ln.tensionLambda[n - 1] * invH2) else: moorZero[T]()
+    of meFree:
+      ln.endB.tension = moorZero[T]()
+
+proc stepMooringSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
+  ## Advances all active mooring lines by one substep h (post-solve subsystem,
+  ## identical placement in serial, team and island-parallel kernels).
+  if not w.mooringSystem.isActive() or h <= T(0): return
+  let invH = T(1) / h
+  let marineActive = w.marineSystem.isActive()
+  var env = w.mooringSystem.env
+  var tSample: T
+  var useWaves = false
+  if w.mooringSystem.useMarineEnv and (marineActive or w.marineSystem.env.depth > T(0) or w.marineSystem.env.nWaves > 0):
+    if w.marineSystem.env.depth > T(0):
+      env.waterY = w.marineSystem.env.waterY
+      env.rho = w.marineSystem.env.rho
+      env.g = w.marineSystem.env.g
+      if env.seabedEnabled:
+        env.seabedY = w.marineSystem.env.waterY - w.marineSystem.env.depth
+    tSample = if marineActive: w.marineSystem.time - h else: w.mooringSystem.time
+    useWaves = w.marineSystem.env.nWaves > 0
+  else:
+    tSample = w.mooringSystem.time
+  w.mooringSystem.lastSampleTime = tSample
+  let grav = toMoor(w.cfg.gravity)
+  for li in 0 ..< w.mooringSystem.lines.len:
+    if not w.mooringSystem.lines[li].active: continue
+    w.refreshMooringBodyEnds(li)
+    template ln: untyped = w.mooringSystem.lines[li]
+    ln.useFluidSamples = useWaves
+    if useWaves:
+      for k in 0 .. ln.nSegments:
+        let pw = nodeWorldPos(ln, k)
+        let kin = evalWaveKinematics(w.marineSystem.env, marVec3(pw.x, pw.y, pw.z), tSample, true)
+        ln.fluidU[k] = moorVec3(kin.vel.x, kin.vel.y, kin.vel.z)
+        ln.fluidDuDt[k] = moorVec3(kin.accel.x, kin.accel.y, kin.accel.z)
+        ln.fluidEta[k] = kin.eta
+    predictMoorNodes(ln, env, nil, tSample, h, grav)
+    let iters = ln.iterations
+    let nSeg = ln.nSegments
+    for it in 0 ..< iters:
+      var e = 0
+      while e < nSeg:
+        solveMoorSegmentEnv(ln, env, e, h)
+        e += 2
+      e = 1
+      while e < nSeg:
+        solveMoorSegmentEnv(ln, env, e, h)
+        e += 2
+      for k in 0 .. nSeg:
+        solveMoorSeabed(ln, env, k)
+      if ln.endA.kind == meBody: w.solveMooringBodyEnd(li, false, env, h, invH)
+      else: discard solveMoorEndEnv(ln, env, false, h)
+      if ln.endB.kind == meBody: w.solveMooringBodyEnd(li, true, env, h, invH)
+      else: discard solveMoorEndEnv(ln, env, true, h)
+    updateMoorVelocities(ln, h)
+    w.finishMooringEndTensions(li, h)
+  if not marineActive:
+    w.mooringSystem.time += h
+  inc w.mooringSystem.substepCount
+
 # --- 3D Electromagnetics & Magneto-Mechanical World Coupling (Slice 44) ---
 
 func emLivePose[T: SomeFloat](w: PhysicsWorld[T]; idx: int): tuple[pos: Vec3[T], rot: Quat[T]] {.inline.} =
@@ -5889,13 +6111,15 @@ proc stepPreSolveFieldsSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T) {.inl
   if w.marineSystem.isActive(): w.stepMarineSubstep(h)
 
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
-  w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0
+  w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0 or
+    w.mooringSystem.isActive()
 
 proc stepPostSolveSubsystemsSubstep[T: SomeFloat](
   w: var PhysicsWorld[T]; h: T; velIters: int;
 ) {.inline.} =
   if w.articulations.len > 0: w.stepArticulationsSubstep(h, velIters)
   if w.cosseratRods.len > 0: w.stepCosseratRodsSubstep(h)
+  if w.mooringSystem.isActive(): w.stepMooringSubstep(h)
   if w.mpmSystems.len > 0: w.stepMlsMpmSubstep(h)
 
 func canRunIslandParallel[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
@@ -6641,6 +6865,8 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     hashOrbitalSystem(h, w.orbitalSystem)
   if w.marineSystem.isActive():
     hashMarineSystem(h, w.marineSystem)
+  if w.mooringSystem.isActive():
+    hashMooringSystem(h, w.mooringSystem)
   if w.fractureSystem.enabled and w.fractureSystem.bodies.len > 0:
     hashFractureSystem(h, w.fractureSystem)
   h.finish()
