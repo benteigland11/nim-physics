@@ -1,0 +1,42 @@
+== A. settling floor f64
+  f64 N=32 vd=0.01 dur=120.0: rms/sag=0.03926% vmax=4.083e-11 maxVLast10s=9.492e-11
+  f64 N=32 vd=0.05 dur=120.0: rms/sag=0.05652% vmax=1.114e-03 maxVLast10s=2.059e-03
+  f64 N=64 vd=0.01 dur=120.0: rms/sag=0.00990% vmax=9.131e-11 maxVLast10s=1.557e-10
+  f64 N=64 vd=0.05 dur=120.0: rms/sag=0.04304% vmax=1.105e-03 maxVLast10s=2.046e-03
+  f64 N=128 vd=0.01 dur=120.0: rms/sag=0.00250% vmax=7.566e-11 maxVLast10s=1.621e-10
+  f64 N=128 vd=0.05 dur=120.0: rms/sag=0.04235% vmax=1.104e-03 maxVLast10s=2.044e-03
+== A. settling floor f32
+  f32 N=32 vd=0.01 dur=120.0: rms/sag=0.12884% vmax=2.364e-02 maxVLast10s=3.319e-02
+  f32 N=32 vd=0.05 dur=120.0: rms/sag=0.13067% vmax=5.401e-03 maxVLast10s=1.555e-02
+  f32 N=64 vd=0.01 dur=120.0: rms/sag=0.07385% vmax=2.687e-02 maxVLast10s=5.992e-02
+  f32 N=64 vd=0.05 dur=120.0: rms/sag=0.09786% vmax=1.084e-02 maxVLast10s=1.849e-02
+  f32 N=128 vd=0.01 dur=120.0: rms/sag=0.11468% vmax=3.106e-02 maxVLast10s=7.015e-02
+  f32 N=128 vd=0.05 dur=120.0: rms/sag=0.12690% vmax=1.705e-02 maxVLast10s=2.609e-02
+== B. taut line added mass f64
+  f64 m'=49.513 rhoV=12.378 mode=0 T=50305.8 N | transverse period=6.21513 s theory=6.27451 ratio=0.9905 (9 cr) | axial period=0.87030 s theory(fixed-fixed fund.)=0.88735 ratio=0.9808 (6 cr)
+  f64 m'=49.513 rhoV=12.378 mode=1 T=50305.8 N | transverse period=6.94871 s theory=7.01511 ratio=0.9905 (8 cr) | axial period=0.97290 s theory(fixed-fixed fund.)=0.99209 ratio=0.9807 (6 cr)
+  f64 m'=49.513 rhoV=12.378 mode=2 T=50305.8 N | transverse period=6.94871 s theory=7.01511 ratio=0.9905 (8 cr) | axial period=0.92300 s theory(fixed-fixed fund.)=0.94118 ratio=0.9807 (6 cr)
+  f64 m'=11.140 rhoV=12.378 mode=0 T=50305.8 N | transverse period=2.94811 s theory=2.97626 ratio=0.9905 (20 cr) | axial period=0.41281 s theory(fixed-fixed fund.)=0.42091 ratio=0.9808 (14 cr)
+  f64 m'=11.140 rhoV=12.378 mode=1 T=50305.8 N | transverse period=4.28350 s theory=4.32441 ratio=0.9905 (14 cr) | axial period=0.59983 s theory(fixed-fixed fund.)=0.61156 ratio=0.9808 (10 cr)
+  f64 m'=11.140 rhoV=12.378 mode=2 T=50305.8 N | transverse period=4.28350 s theory=4.32441 ratio=0.9905 (14 cr) | axial period=0.51490 s theory(fixed-fixed fund.)=0.52496 ratio=0.9808 (11 cr)
+== B. taut line added mass f32
+  f32 m'=49.513 rhoV=12.378 mode=0 T=50305.8 N | transverse period=6.21529 s theory=6.27451 ratio=0.9906 (9 cr) | axial period=0.00000 s theory(fixed-fixed fund.)=0.88735 ratio=0.0000 (0 cr)
+  f32 m'=49.513 rhoV=12.378 mode=1 T=50305.8 N | transverse period=6.95261 s theory=7.01511 ratio=0.9911 (8 cr) | axial period=0.00000 s theory(fixed-fixed fund.)=0.99209 ratio=0.0000 (0 cr)
+  f32 m'=49.513 rhoV=12.378 mode=2 T=50305.8 N | transverse period=7.04048 s theory=7.01511 ratio=1.0036 (8 cr) | axial period=0.00000 s theory(fixed-fixed fund.)=0.94118 ratio=0.0000 (0 cr)
+  f32 m'=11.140 rhoV=12.378 mode=0 T=50305.8 N | transverse period=2.94919 s theory=2.97626 ratio=0.9909 (20 cr) | axial period=0.00000 s theory(fixed-fixed fund.)=0.42091 ratio=0.0000 (0 cr)
+  f32 m'=11.140 rhoV=12.378 mode=1 T=50305.8 N | transverse period=4.28346 s theory=4.32441 ratio=0.9905 (14 cr) | axial period=0.00000 s theory(fixed-fixed fund.)=0.61156 ratio=0.0000 (0 cr)
+  f32 m'=11.140 rhoV=12.378 mode=2 T=50380.9 N | transverse period=4.27896 s theory=4.32118 ratio=0.9902 (14 cr) | axial period=0.00000 s theory(fixed-fixed fund.)=0.52496 ratio=0.0000 (0 cr)
+== C. friction split f64
+  f64 muA=0.3 muT=0.3 axial:  F/(mu W)=0.9: midDisp=0.000e+00 m  F/(mu W)=1.1: midDisp=3.682e+00 m
+  f64 muA=0.3 muT=0.3 trans:  F/(mu W)=0.9: midDisp=0.000e+00 m  F/(mu W)=1.1: midDisp=3.682e+00 m
+  f64 muA=0.1 muT=0.6 axial:  F/(mu W)=0.9: midDisp=0.000e+00 m  F/(mu W)=1.1: midDisp=1.227e+00 m
+  f64 muA=0.1 muT=0.6 trans:  F/(mu W)=0.9: midDisp=0.000e+00 m  F/(mu W)=1.1: midDisp=7.364e+00 m
+  f64 muA=0.6 muT=0.1 axial:  F/(mu W)=0.9: midDisp=0.000e+00 m  F/(mu W)=1.1: midDisp=7.364e+00 m
+  f64 muA=0.6 muT=0.1 trans:  F/(mu W)=0.9: midDisp=0.000e+00 m  F/(mu W)=1.1: midDisp=1.227e+00 m
+== C. friction split f32
+  f32 muA=0.3 muT=0.3 axial:  F/(mu W)=0.9: midDisp=0.000e+00 m  F/(mu W)=1.1: midDisp=4.134e+00 m
+  f32 muA=0.3 muT=0.3 trans:  F/(mu W)=0.9: midDisp=0.000e+00 m  F/(mu W)=1.1: midDisp=3.686e+00 m
+  f32 muA=0.1 muT=0.6 axial:  F/(mu W)=0.9: midDisp=0.000e+00 m  F/(mu W)=1.1: midDisp=2.060e+00 m
+  f32 muA=0.1 muT=0.6 trans:  F/(mu W)=0.9: midDisp=0.000e+00 m  F/(mu W)=1.1: midDisp=7.373e+00 m
+  f32 muA=0.6 muT=0.1 axial:  F/(mu W)=0.9: midDisp=0.000e+00 m  F/(mu W)=1.1: midDisp=6.884e+00 m
+  f32 muA=0.6 muT=0.1 trans:  F/(mu W)=0.9: midDisp=0.000e+00 m  F/(mu W)=1.1: midDisp=1.228e+00 m
