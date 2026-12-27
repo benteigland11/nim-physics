@@ -556,3 +556,6 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 
 ### Built Slice 56 — 3D Dynamic Mooring Lines & Subsea Cables (Cycle 223, Slot 3 — Note 224)
 - Widget `cg/universal_mooring_cable3d_nim` (live-imported) + adapter `src/nim_physics/fields/mooring.nim` (`MooringSystem[T]` on `PhysicsWorld[T]`). Stepped in `stepPostSolveSubsystemsSubstep` after rods; disables island-parallel while active; snapshot returns `seUnsupportedActiveSubsystem`; included in `worldStateHash`. Verified by `tests/test_slice56_mooring_cables.nim` (S56-1..15 + S56-A, f32/f64). Example `examples/mooring_cable.nim`; bench row `runMooringWorldBench`.
+
+### Planned Slice 57 — Snapshot Coverage Wave 1 (Cycle 224, Slot 0 — Note 225)
+- Extend `dynamics/snapshot.nim` with `ROD1`/`MARN`/`MOOR` chunks (ranks 9–11, marine before mooring). Proposed `SnapshotFormatVersion = 2` with a `subsystemMask` u32 at old reserved offset 16; v1 stays readable. Covered subsystems leave `hasActiveOptionalSubsystem`. Restore stays staged and all-or-nothing, with `snapAlive` validation of every embedded `BodyHandle`. Scratch is rebuilt, never serialized. Proc fields (`aeroSystem.wind`, `pairFrictionOverride`) are not serialized.
