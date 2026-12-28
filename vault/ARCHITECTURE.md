@@ -639,3 +639,9 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - Rolling k_r is user-set, with a labelled heuristic default k_r = k_t R*². Twisting deferred.
 - Verified: test_slice64 20 OK; full suite 65 files, 965 OK, 0 failures (497.6 s parallel); verify_pkg green; bench granular_pour; example granular_hopper.
 
+
+### Planned Slice 65 — NPHY v2 Snapshot Coverage Wave 4: MPMS / GRAN (Cycles 256–259, Odd Hardening — Note 257)
+- `SnapshotSubsystem` gains `ssMpm` (bit 11 → MPMS, rank 20) and `ssGranular` (bit 12 → GRAN, rank 21). `NumChunkRanks` becomes 22 and the mask 0x1FFF (computed).
+- MPM decode rebuilds through `initMpmCore(cfg)`, restores particles, particleTau, tauDirty and stepStamp, and **zero-fills nodeStamp / clears activeNodes** (stamp-aliasing fix, preferably as widget `resetGridStamps` in universal-mls-mpm3d-nim v1.1.0). The grid is never serialized.
+- GRAN decode restores grains, sorted history, refPos and stats, rebuilds the Verlet list from refPos without bumping stats, and sets dtDirty = true.
+- `hashMpmSystem` gains particleTau, tauDirty and stepStamp. `hasActiveOptionalSubsystem` reduces to the anonymous-wind case.
