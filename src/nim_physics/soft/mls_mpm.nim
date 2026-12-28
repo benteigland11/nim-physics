@@ -2,7 +2,7 @@
 ## parameterized over `T: SomeFloat`.
 ##
 ## Thin engine adapter over Cartograph widget `cg/universal_mls_mpm3d_nim`
-## (`universal-mls-mpm3d-nim` v1.0.0) with zero shadow duplication.
+## (`universal-mls-mpm3d-nim` v1.1.0) with zero shadow duplication.
 ##
 ## Provides:
 ## - `MlsMpmSystem[T]` wrapping `MpmCore[T]` + pre-allocated rigid-coupling snapshot buffers
@@ -27,7 +27,8 @@ export mpm_lib.MpmVec3, mpm_lib.MpmMat3, mpm_lib.MpmQuat,
        mpm_lib.addParticleBox, mpm_lib.addParticleSphere, mpm_lib.addParticleCylinder,
        mpm_lib.computeCflSubsteps, mpm_lib.p2gAndGridGravity,
        mpm_lib.applyDomainBoundaries, mpm_lib.g2pAndUpdateStress, mpm_lib.stepMpmCore,
-       mpm_lib.totalMpmMomentum, mpm_lib.totalMpmKineticEnergy
+       mpm_lib.totalMpmMomentum, mpm_lib.totalMpmKineticEnergy,
+       mpm_lib.resetGridStamps
 
 type
   MlsMpmSystem*[T: SomeFloat] = object
@@ -115,9 +116,14 @@ func addMpmBox*[T: SomeFloat](
   sys: var MlsMpmSystem[T];
   minCorner, maxCorner, vel: Vec3[T];
   density, spacing: T;
-  matIdx: int32
+  matIdx: int32;
+  snapCount = false
 ): int {.inline.} =
-  addParticleBox(sys.core, toMpmVec3(minCorner), toMpmVec3(maxCorner), toMpmVec3(vel), density, spacing, matIdx)
+  ## `snapCount` (widget v1.1.0, opt-in): round a near-integer per-axis count, so
+  ## exact integer multiples of `spacing` give the same count in f32 and f64.
+  ## The default keeps the previous counts.
+  addParticleBox(sys.core, toMpmVec3(minCorner), toMpmVec3(maxCorner), toMpmVec3(vel), density, spacing, matIdx,
+                 snapCount)
 
 func addMpmSphere*[T: SomeFloat](
   sys: var MlsMpmSystem[T];
@@ -162,6 +168,15 @@ func hashMpmSystem*[T: SomeFloat](h: var StateHasher; sys: MlsMpmSystem[T]) =
     h.update(fromMpmVec3(p.C.c0))
     h.update(fromMpmVec3(p.C.c1))
     h.update(fromMpmVec3(p.C.c2))
+  # Slice 65 hash-gap fix (Note 257 §3.1/§3.2): the cached plastic tau, the
+  # pending re-projection flag and the grid stamp counter are state.
+  h.updateUint64(uint64(sys.core.stepStamp))
+  h.updateUint64(if sys.core.tauDirty: 1'u64 else: 0'u64)
+  h.updateUint64(uint64(sys.core.particleTau.len))
+  for t in sys.core.particleTau:
+    h.update(fromMpmVec3(t.c0))
+    h.update(fromMpmVec3(t.c1))
+    h.update(fromMpmVec3(t.c2))
 
 # --- Exact world-space SDFs for ConvexShape[T] and HeightField[T] ---
 

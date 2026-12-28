@@ -25,6 +25,7 @@
 ## `universal-gen-arena-nim` v1.2.0; BVH `clear` from `universal-dynamic-bvh3d-nim` v1.3.0.
 
 import std/math
+
 import cg/universal_binary_codec_nim/src/binary_codec_lib as cgCodec
 import cg/universal_gen_arena_nim/src/gen_arena_lib as cgArena
 import cg/universal_pair_events_nim/src/pair_events_lib as cgPairs
@@ -37,6 +38,11 @@ import ../fields/[marine, mooring, propulsion, orbital, electromagnetics, aerody
 import ./[articulation, spatial]
 import ./vehicle
 import ../fracture/brittle_fracture
+import ../soft/mls_mpm
+import ../granular/dem
+import ../soft/spatial_hash  # SpatialHashPair `<` must be visible where rebuildNeighbors is instantiated
+
+# (GranularSystem snapshot fields are exported by dem.nim)
 
 type
   SnapshotError* = enum
@@ -113,6 +119,16 @@ type
     maxAeroAttachments*: int
     maxWagnerStrips*: int    ## per lifting surface
     maxRotorGrid*: int       ## nRadial * nAzimuth per rotor
+    # Slice 65 (NPHY v2 snapshot coverage wave 4: MPMS / GRAN)
+    maxMpmSystems*: int
+    maxMpmParticles*: int    ## total particles across all MPM systems
+    maxMpmMaterials*: int    ## per MPM system
+    maxMpmGridNodes*: int    ## nx * ny * nz per MPM system
+    maxGranularSystems*: int
+    maxGrains*: int          ## total grains across all granular systems
+    maxGranularMaterials*: int  ## per granular system
+    maxGranularPlanes*: int  ## per granular system
+    maxGranularHistory*: int ## total contact-history entries across all granular systems
 
   SnapshotSubsystem* = enum
     ## Bit order is the wire format of the v2 `subsystemMask`.
@@ -127,6 +143,8 @@ type
     ssArticulations  ## bit 8 -> ARTI (Slice 63)
     ssElectromagnetics ## bit 9 -> EMAG (Slice 63)
     ssAero           ## bit 10 -> AERO (Slice 63)
+    ssMpm            ## bit 11 -> MPMS (Slice 65)
+    ssGranular       ## bit 12 -> GRAN (Slice 65)
 
   SnapshotSubsystems* = set[SnapshotSubsystem]
 
@@ -178,6 +196,9 @@ type
     artLinkBuf: seq[ArtLinkDef[T]]
     artQBuf, artDqBuf, artTauBuf: seq[T]
     artFExtBuf: seq[SpatialVec[T]]
+    # Slice 65
+    mpmSystems: seq[MlsMpmSystem[T]]
+    granularSystems: seq[GranularSystem[T]]
     subsystems: SnapshotSubsystems
     version: uint16
 
@@ -215,8 +236,10 @@ const
   TagArti = ['A', 'R', 'T', 'I']
   TagEmag = ['E', 'M', 'A', 'G']
   TagAero = ['A', 'E', 'R', 'O']
-  NumChunkRanks = 20
-  ## Every bit that names a SnapshotSubsystem (0x7FF since Slice 63).
+  TagMpms = ['M', 'P', 'M', 'S']
+  TagGran = ['G', 'R', 'A', 'N']
+  NumChunkRanks = 22
+  ## Every bit that names a SnapshotSubsystem (0x1FFF since Slice 65).
   SubsystemMaskBits = (1'u32 shl (ord(high(SnapshotSubsystem)) + 1)) - 1'u32
 
 func defaultSnapshotLimits*(): SnapshotLimits =
@@ -261,6 +284,15 @@ func defaultSnapshotLimits*(): SnapshotLimits =
     maxAeroAttachments: 65_536,
     maxWagnerStrips: 4096,
     maxRotorGrid: 1 shl 16,
+    maxMpmSystems: 256,
+    maxMpmParticles: 1 shl 22,
+    maxMpmMaterials: 256,
+    maxMpmGridNodes: 1 shl 24,
+    maxGranularSystems: 256,
+    maxGrains: 1 shl 22,
+    maxGranularMaterials: 256,
+    maxGranularPlanes: 4096,
+    maxGranularHistory: 1 shl 24,
   )
 
 func snapshotErrorMessage*(e: SnapshotError): string =
@@ -465,18 +497,16 @@ func aeroWindAnonymous[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.aeroSystem.wind != nil and w.aeroSystem.windId == 0'u32
 
 func activeOptionalSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): seq[string] =
-  ## Optional subsystems that are active but not serialized. Slice 63: articulations,
-  ## emSystem and aeroSystem are covered; only an anonymous wind stays uncovered.
+  ## Optional subsystems that are active but not serialized. Slice 65: articulations,
+  ## emSystem, aeroSystem, mpmSystems and granularSystems are covered; only an
+  ## anonymous wind stays uncovered.
   result = @[]
-  if w.mpmSystems.len > 0: result.add("mpmSystems")
   if aeroWindAnonymous(w): result.add("aeroSystem(anonymous wind)")
   # Slice 61: vehicleSystem, orbitalSystem and fractureSystem are covered (VEHI / ORBT / FRAC).
 
 func hasActiveOptionalSubsystem[T: SomeFloat](w: PhysicsWorld[T]): bool =
-  if w.mpmSystems.len > 0: return true
-  if w.granularSystems.len > 0: return true
-  if aeroWindAnonymous(w): return true
-  false
+  ## Slice 65: only an anonymous aero wind is active-but-uncovered.
+  aeroWindAnonymous(w)
 
 func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
   ## The covered optional subsystems that the next save of `w` will include.
@@ -493,6 +523,9 @@ func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
   if w.articulations.len > 0: result.incl(ssArticulations)
   if w.emSystem.isActive(): result.incl(ssElectromagnetics)
   if w.aeroSystem.attachments.len > 0 or w.aeroSystem.wind != nil: result.incl(ssAero)
+  # Slice 65: systems, not particles, so an empty MPM / granular system round-trips.
+  if w.mpmSystems.len > 0: result.incl(ssMpm)
+  if w.granularSystems.len > 0: result.incl(ssGranular)
 
 func subsystemMaskOf(subs: SnapshotSubsystems): uint32 {.inline.} =
   for s in subs: result = result or (1'u32 shl ord(s))
@@ -581,6 +614,8 @@ proc encodeFracture[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
 proc encodeArticulations[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeEm[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeAero[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeMpm[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeGranular[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 
 proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter;
                                   slotSnap: var cgArena.GenSlotTableSnapshot;
@@ -819,6 +854,8 @@ proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
   if ssArticulations in subs: encodeArticulations(wld, w)
   if ssElectromagnetics in subs: encodeEm(wld, w)
   if ssAero in subs: encodeAero(wld, w)
+  if ssMpm in subs: encodeMpm(wld, w)
+  if ssGranular in subs: encodeGranular(wld, w)
 
   let total = w.len
   w.patchU32(8, uint32(total - SnapshotHeaderSize))
@@ -1346,6 +1383,89 @@ proc encodeAero[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter) =
     w.putBool(a.magnus)
   w.endChunk(tok)
 
+# ---------------------------------------------------------------------------
+# Slice 65: subsystem chunk encoders (MPMS / GRAN)
+# ---------------------------------------------------------------------------
+
+proc wrMpmVec3[T: SomeFloat](w: var cgCodec.BinWriter; v: MpmVec3[T]) {.inline.} =
+  w.putFloat(v.x); w.putFloat(v.y); w.putFloat(v.z)
+
+proc wrMpmMat3[T: SomeFloat](w: var cgCodec.BinWriter; m: MpmMat3[T]) {.inline.} =
+  w.wrMpmVec3(m.c0); w.wrMpmVec3(m.c1); w.wrMpmVec3(m.c2)
+
+proc encodeMpm[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter) =
+  ## MPMS chunk (Slice 65). Grid buffers, nodeStamp and activeNodes are derived;
+  ## the coupling snap buffers are scratch. particleTau / tauDirty / stepStamp are state.
+  let tok = w.beginChunk(TagMpms)
+  w.putU32(uint32(wld.mpmSystems.len))
+  for sys in wld.mpmSystems:
+    let c = sys.core
+    let cfg = c.cfg
+    w.putI32(cfg.nx); w.putI32(cfg.ny); w.putI32(cfg.nz)
+    w.wrMpmVec3(cfg.origin)
+    w.putFloat(cfg.h)
+    w.wrMpmVec3(cfg.gravity)
+    w.putFloat(cfg.cflFactor); w.putFloat(cfg.minSubstepDt)
+    w.putI32(cfg.maxSubsteps)
+    w.putFloat(cfg.wallFriction); w.putFloat(cfg.wallRestitution)
+    w.putI32(cfg.boundaryPad); w.putI32(cfg.couplingSweeps)
+    w.putU32(cfg.collisionMask)
+    w.putU32(uint32(c.materials.len))
+    for m in c.materials:
+      w.putU8(uint8(ord(m.kind)))
+      w.putFloat(m.mu0); w.putFloat(m.lam0); w.putFloat(m.thetaC); w.putFloat(m.thetaS)
+      w.putFloat(m.xi); w.putFloat(m.alphaDP); w.putFloat(m.sigmaY)
+    w.putU32(uint32(c.particles.len))
+    for p in c.particles:
+      w.wrMpmVec3(p.pos); w.wrMpmVec3(p.vel)
+      w.wrMpmMat3(p.C); w.wrMpmMat3(p.F)
+      w.putFloat(p.mass); w.putFloat(p.vol0); w.putFloat(p.Jp)
+      w.putI32(p.matIdx)
+    let tauCount = if c.particleTau.len == c.particles.len: c.particleTau.len else: 0
+    w.putU32(uint32(tauCount))
+    for k in 0 ..< tauCount:
+      w.wrMpmMat3(c.particleTau[k])
+    w.putBool(c.tauDirty)
+    w.putU32(c.stepStamp)
+  w.endChunk(tok)
+
+proc encodeGranular[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter) =
+  ## GRAN chunk (Slice 65). pairAlpha, the Verlet list and dtDem are derived
+  ## (rebuilt on decode); refPos is serialized because it sets the rebuild cadence.
+  let tok = w.beginChunk(TagGran)
+  w.putU32(uint32(wld.granularSystems.len))
+  for sys in wld.granularSystems:
+    let cfg = sys.cfg
+    w.putFloat(cfg.stiffnessScale)
+    w.putI32(int32(cfg.stepsPerContact))
+    w.putFloat(cfg.vRef); w.putFloat(cfg.skin)
+    w.wrVec3(cfg.gravity)
+    w.putBool(cfg.useWorldGravity); w.putBool(cfg.collideWithBodies)
+    w.putU32(cfg.collisionMask)
+    w.putU32(uint32(sys.materials.len))
+    for m in sys.materials:
+      w.putFloat(m.youngs); w.putFloat(m.poisson); w.putFloat(m.density); w.putFloat(m.restitution)
+      w.putFloat(m.friction); w.putFloat(m.rollingFriction); w.putFloat(m.rollingStiffness)
+    w.putU32(uint32(sys.planes.len))
+    for pl in sys.planes:
+      w.wrVec3(pl.point); w.wrVec3(pl.normal); w.putFloat(pl.friction)
+    let n = sys.pos.len
+    w.putU32(uint32(n))
+    for i in 0 ..< n:
+      w.wrVec3(sys.pos[i]); w.wrVec3(sys.vel[i]); w.wrVec3(sys.omega[i]); w.wrVec3(sys.refPos[i])
+      w.putFloat(sys.radius[i]); w.putFloat(sys.mass[i]); w.putFloat(sys.inertia[i])
+      w.putI32(sys.matIdx[i])
+    w.putU32(uint32(sys.hKey.len))
+    for i in 0 ..< sys.hKey.len:
+      w.putU64(cast[uint64](sys.hKey[i]))
+      w.wrVec3(sys.hSpring[i]); w.wrVec3(sys.hRoll[i])
+    w.putU64(uint64(sys.stats.contacts))
+    w.putU64(uint64(sys.stats.wallContacts))
+    w.putU64(uint64(sys.stats.neighborRebuilds))
+    w.putU64(uint64(sys.stats.demSteps))
+    w.putFloat(sys.stats.maxOverlapRatio)
+  w.endChunk(tok)
+
 var gEncodeWriter {.global.}: cgCodec.BinWriter
 var gEncodeSlotSnap {.global.}: cgArena.GenSlotTableSnapshot
 
@@ -1355,8 +1475,8 @@ proc encodeWorld[T: SomeFloat](wld: PhysicsWorld[T]; flags: SnapshotFlags;
   let active = hasActiveOptionalSubsystem(wld)
   if active and not allowPartial:
     return seUnsupportedActiveSubsystem
-  # Covered subsystems (rods, marine, mooring) are serialized even when an
-  # uncovered subsystem forces sfPartial.
+  # Covered subsystems (rods, marine, mooring, ..., MPM, granular) are serialized
+  # even when the uncovered anonymous wind forces sfPartial.
   encodeSnapshot(wld, gEncodeWriter, gEncodeSlotSnap, flags, active and allowPartial)
   copyBytesInto(outBytes, gEncodeWriter.data)
   seOk
@@ -1437,6 +1557,8 @@ func tagRank(tag: array[4, char]): int =
   elif cgCodec.tagEquals(tag, "ARTI"): 17
   elif cgCodec.tagEquals(tag, "EMAG"): 18
   elif cgCodec.tagEquals(tag, "AERO"): 19
+  elif cgCodec.tagEquals(tag, "MPMS"): 20
+  elif cgCodec.tagEquals(tag, "GRAN"): 21
   else: -1
 
 func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRanks, ChunkSpan]): SnapshotError =
@@ -2964,6 +3086,237 @@ proc decodeAero[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var Snapshot
     sys.scratchRot[i] = identityQuat[T]()
   finishSpan(sr)
 
+# ---------------------------------------------------------------------------
+# Slice 65: MPMS / GRAN decoders (staged; the target world is never touched)
+# ---------------------------------------------------------------------------
+
+proc rdMpmVec3[T: SomeFloat](sr: var SnapReader; d: openArray[byte]): MpmVec3[T] {.inline.} =
+  result.x = rdScalar[T](sr, d)
+  result.y = rdScalar[T](sr, d)
+  result.z = rdScalar[T](sr, d)
+
+proc rdMpmMat3[T: SomeFloat](sr: var SnapReader; d: openArray[byte]): MpmMat3[T] {.inline.} =
+  result.c0 = rdMpmVec3[T](sr, d)
+  result.c1 = rdMpmVec3[T](sr, d)
+  result.c2 = rdMpmVec3[T](sr, d)
+
+proc decodeMpm[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                             limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  let nSys = rdCount(sr, d, limits.maxMpmSystems, 4)
+  if not sr.ok(): return sr.err
+  if nSys == 0: return seInconsistentState
+  var staged = newSeq[MlsMpmSystem[T]](0)
+  var totalParticles = 0
+  for si in 0 ..< nSys:
+    var cfg: MpmConfig[T]
+    cfg.nx = rdI32(sr, d); cfg.ny = rdI32(sr, d); cfg.nz = rdI32(sr, d)
+    cfg.origin = rdMpmVec3[T](sr, d)
+    cfg.h = rdScalar[T](sr, d)
+    cfg.gravity = rdMpmVec3[T](sr, d)
+    cfg.cflFactor = rdScalar[T](sr, d); cfg.minSubstepDt = rdScalar[T](sr, d)
+    cfg.maxSubsteps = rdI32(sr, d)
+    cfg.wallFriction = rdScalar[T](sr, d); cfg.wallRestitution = rdScalar[T](sr, d)
+    cfg.boundaryPad = rdI32(sr, d); cfg.couplingSweeps = rdI32(sr, d)
+    cfg.collisionMask = rdU32(sr, d)
+    if not sr.ok(): return sr.err
+    if cfg.nx < 1 or cfg.ny < 1 or cfg.nz < 1: return seInconsistentState
+    if uint64(cfg.nx) * uint64(cfg.ny) * uint64(cfg.nz) > uint64(max(0, limits.maxMpmGridNodes)):
+      return seLimitExceeded
+    if not (cfg.h > T(0)): return seInconsistentState
+    let nMat = rdCount(sr, d, limits.maxMpmMaterials, 1 + 7 * sizeof(T))
+    if not sr.ok(): return sr.err
+    var mats = newSeq[MpmMaterial[T]](nMat)
+    for k in 0 ..< nMat:
+      mats[k].kind = rdEnum[MpmMaterialKind](sr, d)
+      mats[k].mu0 = rdScalar[T](sr, d); mats[k].lam0 = rdScalar[T](sr, d)
+      mats[k].thetaC = rdScalar[T](sr, d); mats[k].thetaS = rdScalar[T](sr, d)
+      mats[k].xi = rdScalar[T](sr, d); mats[k].alphaDP = rdScalar[T](sr, d)
+      mats[k].sigmaY = rdScalar[T](sr, d)
+    if not sr.ok(): return sr.err
+    let remainingBudget = max(0, limits.maxMpmParticles - totalParticles)
+    let nP = rdCount(sr, d, remainingBudget, 27 * sizeof(T) + 4)
+    if not sr.ok(): return sr.err
+    totalParticles += nP
+    var parts = newSeq[MpmParticle[T]](nP)
+    for k in 0 ..< nP:
+      parts[k].pos = rdMpmVec3[T](sr, d)
+      parts[k].vel = rdMpmVec3[T](sr, d)
+      parts[k].C = rdMpmMat3[T](sr, d)
+      parts[k].F = rdMpmMat3[T](sr, d)
+      parts[k].mass = rdScalar[T](sr, d)
+      parts[k].vol0 = rdScalar[T](sr, d)
+      parts[k].Jp = rdScalar[T](sr, d)
+      parts[k].matIdx = rdI32(sr, d)
+      if not sr.ok(): return sr.err
+      if parts[k].matIdx < 0 or int(parts[k].matIdx) >= nMat: return seInconsistentState
+      if not (parts[k].mass > T(0)) or not (parts[k].vol0 > T(0)): return seInconsistentState
+    let tauCount = rdCount(sr, d, nP, 9 * sizeof(T))
+    if not sr.ok(): return sr.err
+    if tauCount != 0 and tauCount != nP: return seInconsistentState
+    var taus = newSeq[MpmMat3[T]](nP)
+    for k in 0 ..< tauCount:
+      taus[k] = rdMpmMat3[T](sr, d)
+    when defined(nphyS65SkipTau):
+      # Test-only planted control (S65-4): drop the cached tau and force a re-projection.
+      for k in 0 ..< nP: taus[k] = zeroMpmMat3[T]()
+    let tauDirty = rdBool(sr, d)
+    let stepStamp = rdU32(sr, d)
+    if not sr.ok(): return sr.err
+    if tauCount == 0 and nP > 0 and not tauDirty:
+      # Without cached tau and without a pending recompute, P2G would read stale tau.
+      return seInconsistentState
+    # Build: initMlsMpmSystem recomputes invH and sizes grid and nodeStamp.
+    var sys = initMlsMpmSystem[T](cfg)
+    sys.core.materials = mats
+    sys.core.particles = parts
+    sys.core.particleTau = taus
+    sys.core.tauDirty = tauDirty
+    when defined(nphyS65SkipTau):
+      if nP > 0: sys.core.tauDirty = true
+    sys.core.stepStamp = stepStamp
+    when not defined(nphyS65NoStampReset):
+      sys.core.resetGridStamps()
+    if sys.core.nodeStamp.len != int(cfg.nx) * int(cfg.ny) * int(cfg.nz): return seInconsistentState
+    staged.add(sys)
+  st.mpmSystems = staged
+  finishSpan(sr)
+
+proc decodeGranular[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                                  limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  let nSys = rdCount(sr, d, limits.maxGranularSystems, 4)
+  if not sr.ok(): return sr.err
+  if nSys == 0: return seInconsistentState
+  let bodyCount = st.arenaStates.len
+  var staged = newSeq[GranularSystem[T]](0)
+  var totalGrains = 0
+  var totalHist = 0
+  for si in 0 ..< nSys:
+    var cfg: GranularConfig[T]
+    cfg.stiffnessScale = rdScalar[T](sr, d)
+    let spc = rdI32(sr, d)
+    cfg.vRef = rdScalar[T](sr, d)
+    cfg.skin = rdScalar[T](sr, d)
+    cfg.gravity = rdVec3[T](sr, d)
+    cfg.useWorldGravity = rdBool(sr, d)
+    cfg.collideWithBodies = rdBool(sr, d)
+    cfg.collisionMask = rdU32(sr, d)
+    if not sr.ok(): return sr.err
+    cfg.stepsPerContact = int(spc)
+    # Same predicates as initGranularSystem (which raises ValueError otherwise).
+    if not (cfg.stiffnessScale > T(0)) or spc < 1 or not (cfg.vRef > T(0)): return seInconsistentState
+    var sys = initGranularSystem[T](cfg)
+    let nMat = rdCount(sr, d, limits.maxGranularMaterials, 7 * sizeof(T))
+    if not sr.ok(): return sr.err
+    for k in 0 ..< nMat:
+      var m: GranularMaterial[T]
+      m.youngs = rdScalar[T](sr, d); m.poisson = rdScalar[T](sr, d); m.density = rdScalar[T](sr, d)
+      m.restitution = rdScalar[T](sr, d); m.friction = rdScalar[T](sr, d)
+      m.rollingFriction = rdScalar[T](sr, d); m.rollingStiffness = rdScalar[T](sr, d)
+      if not sr.ok(): return sr.err
+      # Same predicates as addGranularMaterial.
+      if not (m.youngs > T(0)): return seInconsistentState
+      if not (m.poisson > T(-1) and m.poisson < T(0.5)): return seInconsistentState
+      if not (m.density > T(0)): return seInconsistentState
+      if not (m.restitution > T(0) and m.restitution <= T(1)): return seInconsistentState
+      if not (m.friction >= T(0)): return seInconsistentState
+      if not (m.rollingFriction >= T(0)): return seInconsistentState
+      discard sys.addGranularMaterial(m)
+    let nPlanes = rdCount(sr, d, limits.maxGranularPlanes, 7 * sizeof(T))
+    if not sr.ok(): return sr.err
+    sys.planes.setLen(nPlanes)
+    for k in 0 ..< nPlanes:
+      # Assigned directly: addGranularPlane re-normalizes, which is not bit-exact.
+      sys.planes[k].point = rdVec3[T](sr, d)
+      sys.planes[k].normal = rdVec3[T](sr, d)
+      sys.planes[k].friction = rdScalar[T](sr, d)
+    if not sr.ok(): return sr.err
+    let grainBudget = max(0, limits.maxGrains - totalGrains)
+    let n = rdCount(sr, d, grainBudget, 15 * sizeof(T) + 4)
+    if not sr.ok(): return sr.err
+    totalGrains += n
+    sys.pos.setLen(n); sys.vel.setLen(n); sys.omega.setLen(n); sys.refPos.setLen(n)
+    sys.radius.setLen(n); sys.mass.setLen(n); sys.inertia.setLen(n); sys.matIdx.setLen(n)
+    sys.force.setLen(n); sys.torque.setLen(n)
+    var rMax = T(0)
+    for i in 0 ..< n:
+      sys.pos[i] = rdVec3[T](sr, d)
+      sys.vel[i] = rdVec3[T](sr, d)
+      sys.omega[i] = rdVec3[T](sr, d)
+      sys.refPos[i] = rdVec3[T](sr, d)
+      sys.radius[i] = rdScalar[T](sr, d)
+      sys.mass[i] = rdScalar[T](sr, d)
+      sys.inertia[i] = rdScalar[T](sr, d)
+      sys.matIdx[i] = rdI32(sr, d)
+      sys.force[i] = zeroVec3[T](); sys.torque[i] = zeroVec3[T]()
+      if not sr.ok(): return sr.err
+      if not (sys.radius[i] > T(0)) or not (sys.mass[i] > T(0)) or not (sys.inertia[i] > T(0)):
+        return seInconsistentState
+      if sys.matIdx[i] < 0 or int(sys.matIdx[i]) >= nMat: return seInconsistentState
+      rMax = max(rMax, sys.radius[i])
+    sys.rMax = rMax
+    let histBudget = max(0, limits.maxGranularHistory - totalHist)
+    let nH = rdCount(sr, d, histBudget, 8 + 6 * sizeof(T))
+    if not sr.ok(): return sr.err
+    totalHist += nH
+    sys.hKey.setLen(nH); sys.hSpring.setLen(nH); sys.hRoll.setLen(nH)
+    var prevKey = 0'i64
+    for k in 0 ..< nH:
+      let key = cast[int64](rdU64(sr, d))
+      sys.hKey[k] = key
+      sys.hSpring[k] = rdVec3[T](sr, d)
+      sys.hRoll[k] = rdVec3[T](sr, d)
+      if not sr.ok(): return sr.err
+      if k > 0 and key <= prevKey: return seInconsistentState
+      prevKey = key
+      let a = int(key shr 32)
+      let b = int(key and 0xFFFF_FFFF'i64) - 0x8000_0000
+      if a < 0 or a >= n: return seInconsistentState
+      if b >= 0:
+        if not (a < b and b < n): return seInconsistentState
+      else:
+        let wall = -1 - b
+        if wall >= nPlanes + bodyCount: return seInconsistentState
+    var stats: GranularStats[T]
+    let cC = rdU64(sr, d)
+    let cW = rdU64(sr, d)
+    let cR = rdU64(sr, d)
+    let cS = rdU64(sr, d)
+    stats.maxOverlapRatio = rdScalar[T](sr, d)
+    if not sr.ok(): return sr.err
+    if cC > uint64(high(int)) or cW > uint64(high(int)) or cR > uint64(high(int)) or cS > uint64(high(int)):
+      return seInconsistentState
+    stats.contacts = int(cC); stats.wallContacts = int(cW)
+    stats.neighborRebuilds = int(cR); stats.demSteps = int(cS)
+    # Rebuild the Verlet list from the serialized refPos (recipe B), then restore stats.
+    if n > 0:
+      # rebuildNeighbors rebuilds the list from `pos` and then overwrites refPos with pos,
+      # so rebuild with pos := serialized refPos and restore both arrays afterwards.
+      let savedPos = sys.pos
+      let savedRef = sys.refPos
+      # The Verlet rebuild hashes refPos / cellSize into int cell coordinates; a
+      # corrupted (finite but huge) refPos or a degenerate cell size would raise
+      # OverflowDefect inside the spatial hash. Reject such streams instead.
+      let skin = if sys.cfg.skin > T(0): sys.cfg.skin else: T(0.3) * rMax
+      let cell = T(2) * rMax + skin
+      if not (cell > T(0)) or cell.classify in {fcNan, fcInf}: return seInconsistentState
+      for i in 0 ..< n:
+        for c in [savedRef[i].x, savedRef[i].y, savedRef[i].z]:
+          let q = c / cell
+          if not (abs(q) < T(1e9)): return seInconsistentState
+      sys.pos = savedRef
+      sys.rebuildNeighbors()
+      sys.pos = savedPos
+      sys.refPos = savedRef
+    sys.stats = stats
+    sys.dtDirty = true
+    staged.add(sys)
+  st.granularSystems = staged
+  finishSpan(sr)
+
 proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
                                   st: var SnapshotStage[T]): SnapshotError =
   ## Full validation into staging buffers. Does not touch any world.
@@ -3074,6 +3427,17 @@ proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
     st.aero.windId = 0'u32
     st.aeroWindId = 0'u32
     st.aeroWindAnonymous = false
+  # Slice 65 wave 4 (GRAN after AREN: wall keys are bounded by planes + bodies)
+  if spans[20].present:
+    e = decodeMpm[T](d, spans[20], st, limits)
+    if e != seOk: return e
+  else:
+    st.mpmSystems.setLen(0)
+  if spans[21].present:
+    e = decodeGranular[T](d, spans[21], st, limits)
+    if e != seOk: return e
+  else:
+    st.granularSystems.setLen(0)
   seOk
 
 func staticRefsSatisfied[T: SomeFloat](st: SnapshotStage[T]; w: PhysicsWorld[T]): bool =
@@ -3319,6 +3683,15 @@ proc applySubsystems[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage
     w.aeroSystem.scratchForce.setLen(0)
     w.aeroSystem.scratchTorque.setLen(0)
     w.aeroSystem.scratchRot.setLen(0)
+  # Slice 65 wave 4
+  if ssMpm in st.subsystems:
+    swap(w.mpmSystems, st.mpmSystems)
+  elif not legacyPartial:
+    w.mpmSystems.setLen(0)
+  if ssGranular in st.subsystems:
+    swap(w.granularSystems, st.granularSystems)
+  elif not legacyPartial:
+    w.granularSystems.setLen(0)
 
 proc applyStage[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) =
   w.cfg = st.cfg

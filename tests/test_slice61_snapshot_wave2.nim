@@ -32,6 +32,13 @@ proc fixCrc(d: var seq[byte]) =
     crc = cgCodec.crc32cUpdate(crc, d.toOpenArray(24, d.len - 1))
   wrU32(d, 20, crc)
 
+const firstFreeMaskBit = ord(high(SnapshotSubsystem)) + 1
+  ## Slice 65: first subsystem-mask bit not naming a SnapshotSubsystem (computed,
+  ## so later waves do not turn an "unknown bit" probe into a valid bit).
+
+proc setMaskBit(d: var seq[byte]; bit: int) =
+  d[16 + bit div 8] = d[16 + bit div 8] or byte(1 shl (bit mod 8))
+
 type
   ChunkLoc = object
     tag: string
@@ -557,8 +564,9 @@ proc runGates[T: SomeFloat](label: string) =
         # mask bits
         block:
           # Slice 63: bits 8..10 are ARTI/EMAG/AERO; the unknown-bit case moves to bit 12.
-          var d = fs.data; d[17] = d[17] or 0x10'u8; fixCrc(d)
-          expectReject("mask bit 12", d, seBadFlags)
+          # Slice 65: bits 11..12 are now MPMS/GRAN, so use the computed first free bit.
+          var d = fs.data; d.setMaskBit(firstFreeMaskBit); fixCrc(d)
+          expectReject("mask bit " & $firstFreeMaskBit, d, seBadFlags)
         block:
           var d = fs.data; d[19] = d[19] or 0x80'u8; fixCrc(d)
           expectReject("mask bit 31", d, seBadFlags)
@@ -749,10 +757,11 @@ proc runGates[T: SomeFloat](label: string) =
         for _ in 0 ..< 10: result.step(T(Dt64))
       # Slice 63: articulations, emSystem and aeroSystem are covered now; only MPM
       # and an anonymous wind remain uncovered (fail loud).
-      block:
+      block: # Slice 65: MPM is covered (MPMS), so it no longer fails loud
         var w = withCovered[T]()
         w.mpmSystems.add(default(typeof(w.mpmSystems[0])))
-        stillLoud(w, "mpmSystems")
+        check "mpmSystems" notin activeOptionalSubsystems(w)
+        check saveWorldBytes(w).error == seOk
       block:
         proc anonWind(p: Vec3[T]; t: T; ctx: pointer): Vec3[T] {.nimcall, gcsafe.} =
           vec3(T(1), T(0), T(0))
@@ -821,10 +830,16 @@ proc runGates[T: SomeFloat](label: string) =
         echo &"  [S61-7 {label}] wave-1 MARN stream loaded into a VEHI+ORBT+FRAC world: wave-2 subsystems reset, hash equal={dst.worldStateHash() == mw.worldStateHash()}"
         # v1 sfPartial leaves them untouched (Trap T3)
         var pw = initWorld[T]()
-        # Slice 63: articulations are covered, so the v1 sfPartial stream comes from MPM.
-        pw.mpmSystems.add(default(typeof(pw.mpmSystems[0])))
-        let ps = saveWorldBytes(pw, allowPartial = true)
+        # Slice 65: every optional subsystem with state is covered now (an anonymous
+        # wind still writes AERO, i.e. v2), so no world produces a v1 sfPartial
+        # stream any more. Legacy v1 sfPartial streams must still load with Trap T3
+        # semantics, so craft one: a rigid-only v1 stream with the sfPartial flag set.
+        discard pw.createBody(defaultBodyDef[T](sphereShape(T(0.5)), btDynamic, pos = vec3(T(0), T(3), T(0))))
+        var ps = saveWorldBytes(pw)
         check ps.error == seOk
+        check ps.data[4] == 1
+        ps.data[7] = ps.data[7] or 2'u8
+        fixCrc(ps.data)
         check ps.data[4] == 1 and (ps.data[7] and 2'u8) != 0
         var dst2 = buildVehicle[T]()
         check restoreWorldBytes(dst2, ps.data) == seOk

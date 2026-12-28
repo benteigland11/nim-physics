@@ -629,7 +629,7 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 ### Planned Slice 64 — 3D Granular DEM (Cycles 252–255, Even Creative — Note 253)
 - New layer `src/nim_physics/granular/dem.nim`: `GranularSystem[T]` SoA spheres, material pair table, deterministic sorted contact-history arrays. Hertz normal + Tsuji δ^{1/4} damping, Mindlin tangential spring with rotation and Coulomb cap, type-C rolling + twisting resistance.
 - Broadphase reuses the Cartograph `universal-spatial-hash3d-nim` widget. Walls use the existing static geometry/BVH. Two-way rigid coupling uses averaged force and torque per world substep (MPM pattern). Substepped inside `PhysicsWorld.step` like `stepEmSubstep`, with an explicit dt advisor and `stiffnessScale` (never silent).
-- Snapshot coverage deferred (future GRAN chunk, bit 12). Until it lands, an active system reports seUnsupportedActiveSubsystem.
+- Snapshot coverage deferred (future GRAN chunk, bit 12). (Landed in Slice 65, Note 260.)
 - *Slice 64 probe decisions (Note 254):* α(e) by bisection at material set time. Default tangential model: displacement-history Mindlin spring with Coulomb-cap rescale. Verlet neighbor list (query 2r_max + skin, rebuild when max displacement > skin/2) on top of spatial-hash3d.
 - *Slice 64 spec freeze (Note 255):* `granularSystems*: seq[GranularSystem[T]]` on PhysicsWorld. The post-solve hook after MPM makes `canRunIslandParallel` false. DEM substep count = ceil(h / (t_c/stepsPerContact)). Two-way rigid coupling is explicit: forces are summed over DEM substeps with the body pose frozen, and the impulse is applied once per world substep. The hash term is added only when active.
 
@@ -640,7 +640,8 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - Verified: test_slice64 20 OK; full suite 65 files, 965 OK, 0 failures (497.6 s parallel); verify_pkg green; bench granular_pour; example granular_hopper.
 
 
-### Planned Slice 65 — NPHY v2 Snapshot Coverage Wave 4: MPMS / GRAN (Cycles 256–259, Odd Hardening — Note 257)
+### Built Slice 65 — NPHY v2 Snapshot Coverage Wave 4: MPMS / GRAN (Cycle 259, Slot 3 — Note 260; spec Notes 257–259)
+- BUILT: MPMS/GRAN encode + staged decode, coverage {ssMpm, ssGranular} without sfPartial; only an anonymous aero wind proc still forces sfPartial. hashMpmSystem covers particleTau + step stamp. Granular wall-key remap on destroyBody / addGranularPlane.
 - `SnapshotSubsystem` gains `ssMpm` (bit 11 → MPMS, rank 20) and `ssGranular` (bit 12 → GRAN, rank 21). `NumChunkRanks` becomes 22 and the mask 0x1FFF (computed).
 - MPM decode rebuilds through `initMpmCore(cfg)`, restores particles, particleTau, tauDirty and stepStamp, and **zero-fills nodeStamp / clears activeNodes** (stamp-aliasing fix, preferably as widget `resetGridStamps` in universal-mls-mpm3d-nim v1.1.0). The grid is never serialized.
 - GRAN decode restores grains, sorted history, refPos and stats, rebuilds the Verlet list from refPos without bumping stats, and sets dtDirty = true.

@@ -32,6 +32,13 @@ proc fixCrc(d: var seq[byte]) =
     crc = cgCodec.crc32cUpdate(crc, d.toOpenArray(24, d.len - 1))
   wrU32(d, 20, crc)
 
+const firstFreeMaskBit = ord(high(SnapshotSubsystem)) + 1
+  ## Slice 65: first subsystem-mask bit not naming a SnapshotSubsystem (computed,
+  ## so later waves do not turn an "unknown bit" probe into a valid bit).
+
+proc setMaskBit(d: var seq[byte]; bit: int) =
+  d[16 + bit div 8] = d[16 + bit div 8] or byte(1 shl (bit mod 8))
+
 type
   ChunkLoc = object
     tag: string
@@ -648,13 +655,15 @@ proc runGates[T: SomeFloat](label: string) =
         w.step(dt)
         let s = saveWorldBytes(w)
         var dst = initWorld[T]()
-        var d = s.data; d[17] = d[17] or 0x10'u8; fixCrc(d)
+        # Slice 65: bit 12 is now GRAN, so the unknown-bit probe uses the first free bit.
+        var d = s.data; d.setMaskBit(firstFreeMaskBit); fixCrc(d)
         check restoreWorldBytes(dst, d) == seBadFlags
         var d2 = s.data; d2[19] = d2[19] or 0x80'u8; fixCrc(d2)
         check restoreWorldBytes(dst, d2) == seBadFlags
-        # bit 11 (MPM, wave 4) is still unknown
+        # Slice 65: bit 11 is MPMS; set without its chunk -> layout error
         var d3 = s.data; d3[17] = d3[17] or 0x08'u8; fixCrc(d3)
-        check restoreWorldBytes(dst, d3) == seBadFlags
+        let e3 = restoreWorldBytes(dst, d3)
+        check e3 in {seBadChunkLayout, seMissingChunk}
         let c = findChunk(s.data, "ARTI")
         var d4 = s.data[0 ..< c.envStart] & s.data[c.envStart + 8 + c.len ..< s.data.len]
         wrU32(d4, 8, uint32(d4.len - 24))

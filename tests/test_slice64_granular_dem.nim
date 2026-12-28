@@ -7,7 +7,7 @@
 ##   S64-5: Rolling resistance: analytic stopping distance, no creep
 ##   S64-6a: Silo filling follows Janssen saturation; S64-6b: rolling friction steepens a collapsed column
 ##   S64-7: Adversarial sweep (30 m/s impacts, 1:4 radius ratio, invalid input)
-##   S64-8: World step(): serial == stepParallel(T4) hash, two-way momentum balance, snapshot refusal, bed supports a box
+##   S64-8: World step(): serial == stepParallel(T4) hash, two-way momentum balance, snapshot round-trip, bed supports a box
 ##   S64-9: Verlet neighbor list never misses a brute-force contact
 
 import std/[unittest, math, strformat, random, algorithm]
@@ -376,7 +376,7 @@ template granularSuite(T: typedesc; label: string) {.dirty.} =
       expect ValueError: discard s.addGranularMaterial(initGranularMaterial(T(1e7), T(0.5), T(2500), T(0.5), T(0.3)))
       expect ValueError: discard s.addGranularPlane(zeroVec3[T](), zeroVec3[T]())
 
-    test "S64-8: world step(): parity, two-way momentum, snapshot refusal, supported box":
+    test "S64-8: world step(): parity, two-way momentum, snapshot round-trip, supported box":
       proc bedWorld(): PhysicsWorld[T] =
         var wc = defaultSolverConfig[T]()
         wc.gravity = vec3(T(0), T(-9.81), T(0))
@@ -409,7 +409,12 @@ template granularSuite(T: typedesc; label: string) {.dirty.} =
       echo &"  [S64-8 {lbl}] serial hash {hs:#x} parallel(T4) {hp:#x}; box on bed y={boxY:.4f} m |v|={boxV:.3e} m/s"
       check boxY > T(0.015) + T(0.012)   # box rests on the bed (more than 1.5 grain layers above the floor)
       check boxV < T(0.05)
-      check saveWorldBytes(ws).error == seUnsupportedActiveSubsystem
+      # Slice 65 (snapshot wave 4) added the GRAN chunk: the granular world now saves and round-trips bit-exactly
+      let snap = saveWorldBytes(ws)
+      check snap.error == seOk
+      let ldw = loadWorldBytes[T](snap.data)
+      check ldw.error == seOk
+      check ldw.world.worldStateHash() == worldStateHash(ws)
       # two-way momentum balance in zero gravity
       var wc = defaultSolverConfig[T]()
       wc.gravity = zeroVec3[T]()

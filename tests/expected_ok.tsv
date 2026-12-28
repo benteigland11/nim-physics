@@ -58,9 +58,10 @@ test_slice59_test_runner	7
 test_slice60_steep_waves	11
 test_slice61_snapshot_wave2	16
 test_slice62_stream_function_waves	13
+test_slice63_snapshot_wave3	18
+test_slice64_granular_dem	20
+test_slice65_snapshot_wave4	20
 test_slice8_parallel_and_stack_epa	12
 test_slice9_terrain_and_narrowphase	14
 test_smoke	12
 test_soft_and_fields	20
-test_slice63_snapshot_wave3	18
-test_slice64_granular_dem	20

@@ -546,6 +546,10 @@ proc destroyBody*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle): bool =
     w.arena.metas[lastIdx].proxyId = w.bvh.insert(int32(dIdx), ab)
   w.sleepTrackers.setLen(lastIdx)
 
+  # Slice 65 (OQ-S65-3): granular rigid-wall history keys are planes.len + denseIdx.
+  for gi in 0 ..< w.granularSystems.len:
+    w.granularSystems[gi].remapHistoryForDestroyedBody(dIdx, lastIdx)
+
   for ji in 0 ..< w.joints.len:
     if w.joints[ji].alive and (w.joints[ji].def.bodyA == h or w.joints[ji].def.bodyB == h):
       w.joints[ji].alive = false

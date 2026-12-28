@@ -590,10 +590,7 @@ proc runGates[T: SomeFloat](label: string) =
         check restoreWorldBytes(lw, p.data) == seOk
 
       # Slice 57: cosseratRods is now a covered subsystem (see covered block below).
-      block:
-        var w = initWorld[T]()
-        w.mpmSystems.add(default(typeof(w.mpmSystems[0])))
-        checkGuard(w, "mpmSystems")
+      # Slice 65: mpmSystems / granularSystems are covered (MPMS / GRAN); see the covered block below.
       # Slice 61: vehicleSystem, orbitalSystem and fractureSystem are covered
       # (VEHI / ORBT / FRAC). They save without allowPartial with the right mask
       # bit. The default-filled entries carry invalid handles, so restore must
@@ -657,6 +654,10 @@ proc runGates[T: SomeFloat](label: string) =
         var w = initWorld[T]()
         w.aeroSystem.attachments.add(default(typeof(w.aeroSystem.attachments[0])))
         checkCovered(w, "aeroSystem", ssAero, restoreOk = false)
+      block: # Slice 65: a default MPM system is covered (MPMS) but degenerate, so restore rejects it
+        var w = initWorld[T]()
+        w.mpmSystems.add(default(typeof(w.mpmSystems[0])))
+        checkCovered(w, "mpmSystems", ssMpm, restoreOk = false)
       block: # Slice 63: an anonymous wind stays uncovered
         proc anonWind(p: Vec3[T]; t: T; ctx: pointer): Vec3[T] {.nimcall, gcsafe.} =
           vec3(T(1), T(0), T(0))

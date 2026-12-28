@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-mls-mpm3d-nim",
     "name": "MLS-MPM 3D",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "domain": "universal",
     "tags": [
       "mls-mpm",
@@ -20,7 +20,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-24T10:46:41.086975+00:00",
+    "validated_at": "2026-12-28T18:54:44.306496+00:00",
     "runtime": "nim 2.4.4"
   }
 }

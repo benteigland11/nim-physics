@@ -40,6 +40,13 @@ proc fixCrc(d: var seq[byte]) =
     crc = cgCodec.crc32cUpdate(crc, d.toOpenArray(24, d.len - 1))
   wrU32(d, 20, crc)
 
+const firstFreeMaskBit = ord(high(SnapshotSubsystem)) + 1
+  ## Slice 65: first subsystem-mask bit not naming a SnapshotSubsystem (computed,
+  ## so later waves do not turn an "unknown bit" probe into a valid bit).
+
+proc setMaskBit(d: var seq[byte]; bit: int) =
+  d[16 + bit div 8] = d[16 + bit div 8] or byte(1 shl (bit mod 8))
+
 proc fnv1a64(d: openArray[byte]): uint64 =
   result = 0xcbf29ce484222325'u64
   for b in d:
@@ -292,7 +299,8 @@ proc runGates[T: SomeFloat](label: string) =
           # uses bit 8 (byte 17 = 1); bit 31 is checked as well.
           # Slice 63: bits 8..10 are now ARTI/EMAG/AERO, so the unknown-bit case
           # moves to bit 12 (byte 17 = 0x10), skipping bit 11 (wave 4 MPM).
-          var d2 = good; d2[4] = 2; d2[17] = 0x10; fixCrc(d2)
+          # Slice 65: bits 11..12 are now MPMS/GRAN, so use the computed first free bit.
+          var d2 = good; d2[4] = 2; d2.setMaskBit(firstFreeMaskBit); fixCrc(d2)
           check restoreWorldBytes(dst, d2) == seBadFlags
           check validateWorldBytes(d2) == seBadFlags
           var d3 = good; d3[4] = 2; d3[19] = 0x80; fixCrc(d3)
@@ -475,9 +483,12 @@ proc runGates[T: SomeFloat](label: string) =
       check activeOptionalSubsystems(w).len == 0
       var pw = buildPyramid[T]()
       check coveredSubsystems(pw) == {}
-      # Slice 63: articulations are covered; MPM is the remaining uncovered subsystem.
-      w.mpmSystems.add(default(typeof(w.mpmSystems[0])))
-      check activeOptionalSubsystems(w) == @["mpmSystems"]
+      # Slice 65: MPM and granular are covered too; an anonymous aero wind is the
+      # only remaining uncovered state (the AERO chunk is written without the wind).
+      proc anonWind(p: Vec3[T]; t: T; ctx: pointer): Vec3[T] {.nimcall, gcsafe.} =
+        vec3(T(1), T(0), T(0))
+      w.aeroSystem.setWind(anonWind)
+      check activeOptionalSubsystems(w) == @["aeroSystem(anonymous wind)"]
       check saveWorldBytes(w).error == seUnsupportedActiveSubsystem
       var cp = initWorldCheckpoint[T]()
       check saveCheckpoint(w, cp) == seUnsupportedActiveSubsystem
@@ -485,7 +496,7 @@ proc runGates[T: SomeFloat](label: string) =
       check p.error == seOk
       check p.data[4] == 2
       check (p.data[7] and 2'u8) != 0
-      check snapshotSubsystems(p.data) == {ssCosseratRods, ssMarine, ssMooring}
+      check snapshotSubsystems(p.data) == {ssCosseratRods, ssMarine, ssMooring, ssAero}
       check hasChunk(p.data, "ROD1") and hasChunk(p.data, "MARN") and hasChunk(p.data, "MOOR")
       var lw = initWorld[T]()
       check restoreWorldBytes(lw, p.data) == seOk

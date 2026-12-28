@@ -70,14 +70,14 @@ type
     grid: SpatialHash3D[T]
     pairs*: seq[SpatialHashPair]
     pairStart: seq[int32]
-    refPos: seq[Vec3[T]]
-    hKey: seq[int64]
-    hSpring, hRoll: seq[Vec3[T]]
+    refPos*: seq[Vec3[T]]      ## Verlet reference positions (serialized by NPHY v2 GRAN, Slice 65)
+    hKey*: seq[int64]           ## sorted contact-history keys (serialized by NPHY v2 GRAN, Slice 65)
+    hSpring*, hRoll*: seq[Vec3[T]] ## contact-history springs (serialized by NPHY v2 GRAN, Slice 65)
     nKey: seq[int64]
     nSpring, nRoll: seq[Vec3[T]]
     order: seq[int32]
     dtDem: T
-    dtDirty: bool
+    dtDirty*: bool
     rMax*: T
     stats*: GranularStats[T]
     # rigid-coupling scratch (filled by the world adapter)
@@ -148,11 +148,76 @@ proc addGrain*[T: SomeFloat](sys: var GranularSystem[T]; pos: Vec3[T]; radius: T
   sys.pairStart.setLen(0)
   int32(sys.pos.len - 1)
 
+proc sortHistoryByKey[T: SomeFloat](sys: var GranularSystem[T]) =
+  ## Insertion sort of the parallel history arrays by key (few changes expected).
+  for i in 1 ..< sys.hKey.len:
+    if sys.hKey[i] < sys.hKey[i - 1]:
+      let k = sys.hKey[i]
+      let sp = sys.hSpring[i]
+      let ro = sys.hRoll[i]
+      var j = i - 1
+      while j >= 0 and sys.hKey[j] > k:
+        sys.hKey[j + 1] = sys.hKey[j]
+        sys.hSpring[j + 1] = sys.hSpring[j]
+        sys.hRoll[j + 1] = sys.hRoll[j]
+        dec j
+      sys.hKey[j + 1] = k
+      sys.hSpring[j + 1] = sp
+      sys.hRoll[j + 1] = ro
+
+func historyWallIndex(key: int64): int64 {.inline.} =
+  ## Wall index of a history key, or -1 for a grain-grain key.
+  let b = (key and 0xFFFF_FFFF'i64) - 0x8000_0000'i64
+  if b >= 0: -1'i64 else: -1'i64 - b
+
+func withWallIndex(key: int64; w: int64): int64 {.inline.} =
+  (key and not 0xFFFF_FFFF'i64) or ((-1'i64 - w) + 0x8000_0000'i64)
+
+proc remapHistoryForDestroyedBody*[T: SomeFloat](sys: var GranularSystem[T]; dIdx, lastIdx: int) =
+  ## Slice 65 (OQ-S65-3): rigid-wall history keys use `planes.len + denseIdx`.
+  ## Before the arena swap-removes dense body `dIdx`, drop the history of walls on
+  ## that body and rewrite the keys of the body moved from `lastIdx` to `dIdx`.
+  if sys.hKey.len == 0: return
+  let planeOff = int64(sys.planes.len)
+  let gone = planeOff + int64(dIdx)
+  let moved = planeOff + int64(lastIdx)
+  var w = 0
+  var changed = false
+  for i in 0 ..< sys.hKey.len:
+    let wi = historyWallIndex(sys.hKey[i])
+    if wi == gone:
+      changed = true
+      continue
+    var key = sys.hKey[i]
+    if dIdx != lastIdx and wi == moved:
+      key = withWallIndex(key, gone)
+      changed = true
+    sys.hKey[w] = key
+    sys.hSpring[w] = sys.hSpring[i]
+    sys.hRoll[w] = sys.hRoll[i]
+    inc w
+  if changed:
+    sys.hKey.setLen(w); sys.hSpring.setLen(w); sys.hRoll.setLen(w)
+    sys.sortHistoryByKey()
+
+proc shiftBodyWallKeysForNewPlane[T: SomeFloat](sys: var GranularSystem[T]; oldPlaneCount: int) =
+  ## Slice 65 (OQ-S65-3): a new plane shifts every body wall index up by one.
+  let planeOff = int64(oldPlaneCount)
+  var changed = false
+  for i in 0 ..< sys.hKey.len:
+    let wi = historyWallIndex(sys.hKey[i])
+    if wi >= planeOff:
+      sys.hKey[i] = withWallIndex(sys.hKey[i], wi + 1)
+      changed = true
+  if changed: sys.sortHistoryByKey()
+
 proc addGranularPlane*[T: SomeFloat](sys: var GranularSystem[T]; point, normal: Vec3[T]; friction: T = T(-1)): int32 =
   ## Adds a static half-space wall (grains live on the side the normal points to).
   if not (isFiniteV(point) and isFiniteV(normal) and length(normal) > T(0)):
     raise newException(ValueError, "plane point/normal must be finite and the normal non-zero")
+  let oldCount = sys.planes.len
   sys.planes.add(GranularPlane[T](point: point, normal: normalize(normal), friction: friction))
+  sys.shiftBodyWallKeysForNewPlane(oldCount)
   int32(sys.planes.len - 1)
 
 func grainCount*[T: SomeFloat](sys: GranularSystem[T]): int {.inline.} = sys.pos.len

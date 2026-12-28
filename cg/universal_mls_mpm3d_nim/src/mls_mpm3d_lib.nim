@@ -12,8 +12,10 @@
 ## - 1-SVD-per-step architecture: post-G2P yield projection caches `particleTau` for next P2G
 ## - Timestamped dense background grid with pre-allocated `activeNodes` (zero steady-state allocations)
 ## - Split-phase API (`p2gAndGridGravity`, `applyDomainBoundaries`, `g2pAndUpdateStress`) for external two-way coupling
+## - v1.1.0: `resetGridStamps` for snapshot/rollback restore, opt-in `snapCount` for `addParticleBox`
 
 import std/math
+import std/fenv
 
 type
   MpmVec3*[T: SomeFloat] = object
@@ -357,6 +359,12 @@ func mpmVonMises*[T: SomeFloat](youngModulus, poissonRatio, yieldStress: T): Mpm
 func projectAndComputeTau*[T: SomeFloat](p: var MpmParticle[T]; mat: MpmMaterial[T]): MpmMat3[T] =
   ## Projects `p.F` onto the material yield surface (updating `p.F` and `p.Jp`)
   ## and returns the Kirchhoff stress tensor `tau = P * F^T`.
+  ##
+  ## Note (v1.1.0): this projection is **not idempotent** in floating point for
+  ## the plastic models (`mmkSnow`, `mmkSand`, `mmkVonMises`): calling it again on
+  ## an already projected particle can change `p.F`, `p.Jp` and the returned tau
+  ## by rounding. A snapshot/rollback must therefore restore the cached
+  ## `particleTau` and `tauDirty` instead of recomputing them.
   let (U, S, V) = signedSvd3(p.F)
   let Vt = transpose(V)
   case mat.kind
@@ -508,17 +516,34 @@ func addParticle*[T: SomeFloat](
   core.particleTau.add(zeroMpmMat3[T]())
   core.tauDirty = true
 
+func boxAxisCount[T: SomeFloat](extent, spacing: T; snapCount: bool): int {.inline.} =
+  let r = extent / spacing
+  if snapCount:
+    let rr = round(r)
+    if abs(r - rr) <= T(64) * epsilon(T) * max(T(1), r):
+      return max(1, int(rr))
+  max(1, int(floor(r)))
+
 func addParticleBox*[T: SomeFloat](
   core: var MpmCore[T];
   minCorner, maxCorner, vel: MpmVec3[T];
   density, spacing: T;
-  matIdx: int32
+  matIdx: int32;
+  snapCount = false
 ): int =
+  ## Fills the box with particles on a `spacing` lattice. Per axis the particle
+  ## count is `floor((max - min) / spacing)` (at least 1).
+  ##
+  ## v1.1.0: with `snapCount = true`, a ratio within `64 * epsilon(T) * max(1, r)`
+  ## of an integer is rounded to that integer first, so a side that is an exact
+  ## integer multiple of `spacing` yields the same count regardless of precision
+  ## and box origin (plain `floor` drops one layer when the ratio lands at
+  ## e.g. 11.999999). The default `false` keeps the v1.0.0 counts exactly.
   let vol0 = spacing * spacing * spacing
   let mass = density * vol0
-  let nx = max(1, int(floor((maxCorner.x - minCorner.x) / spacing)))
-  let ny = max(1, int(floor((maxCorner.y - minCorner.y) / spacing)))
-  let nz = max(1, int(floor((maxCorner.z - minCorner.z) / spacing)))
+  let nx = boxAxisCount(maxCorner.x - minCorner.x, spacing, snapCount)
+  let ny = boxAxisCount(maxCorner.y - minCorner.y, spacing, snapCount)
+  let nz = boxAxisCount(maxCorner.z - minCorner.z, spacing, snapCount)
   let halfS = spacing * T(0.5)
   var added = 0
   for iz in 0 ..< nz:
@@ -803,6 +828,20 @@ func g2pAndUpdateStress*[T: SomeFloat](core: var MpmCore[T]; dt: T) =
     p.F = (identityMpmMat3[T]() + p.C * dt) * p.F
     core.particleTau[pIdx] = projectAndComputeTau(p, core.materials[int(p.matIdx)])
     core.particles[pIdx] = p
+
+proc resetGridStamps*[T: SomeFloat](core: var MpmCore[T]) =
+  ## Zero-fills `nodeStamp` and clears `activeNodes` (v1.1.0).
+  ##
+  ## Required after any external restore of `stepStamp` (snapshot load or
+  ## in-place rollback): the timestamped grid treats a node whose `nodeStamp`
+  ## equals the current `stepStamp` as already cleared in this substep, so stale
+  ## stamps from a later step can alias the restored stamp and leak leftover
+  ## mass and momentum into that node. Zeroed stamps make any restored
+  ## `stepStamp` safe. Grid mass/momentum buffers are rebuilt by P2G and are not
+  ## touched here.
+  for i in 0 ..< core.nodeStamp.len:
+    core.nodeStamp[i] = 0'u32
+  core.activeNodes.setLen(0)
 
 func stepMpmCore*[T: SomeFloat](core: var MpmCore[T]; dt: T) =
   ## Standalone full MLS-MPM step with automatic CFL substepping.
