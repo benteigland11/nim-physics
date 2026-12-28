@@ -645,3 +645,4 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - MPM decode rebuilds through `initMpmCore(cfg)`, restores particles, particleTau, tauDirty and stepStamp, and **zero-fills nodeStamp / clears activeNodes** (stamp-aliasing fix, preferably as widget `resetGridStamps` in universal-mls-mpm3d-nim v1.1.0). The grid is never serialized.
 - GRAN decode restores grains, sorted history, refPos and stats, rebuilds the Verlet list from refPos without bumping stats, and sets dtDirty = true.
 - `hashMpmSystem` gains particleTau, tauDirty and stepStamp. `hasActiveOptionalSubsystem` reduces to the anonymous-wind case.
+- Slot 1 (Note 258): world-level poison probe confirmed the MPMS/GRAN classification with rigid coupling. Wall-history keys rely on the dense order, which the slot table serializes. Widget v1.1.0 also fixes the addParticleBox floor-count defect.
