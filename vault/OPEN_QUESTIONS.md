@@ -566,6 +566,6 @@ Answered in `038-coupled-joints-exact-swing-twist-jacobians-and-speculative-limi
 ## Active: Build Slice 60 (Cycles 236–239 — Even Creative Physics Track: Nonlinear Steep Waves)
 
 - **Done (Cycle 236, Slot 0 — Note 237):** Selected Stokes 5th order (Fenton 1985) and Gerstner waves from the Remaining Marine Backlog. Cartograph has no wave widget, so NEW `universal-steep-waves-nim`. Draft API, snapshot plan and gates S60-1..9.
-- **Open (Slot 1):** (1) clean Fenton Table 1 coefficients plus a numeric check (O(ε⁶) boundary residuals); (2) raschii license and fixture generation; (3) verify the Constantin 2001 Gerstner citation; (4) direct Stokes-5 crest kinematics vs Wheeler (stretching-comparison paper); (5) whether out-of-validity input (λ > 10d, H/λ > 0.142) raises or falls back.
-- **Open (Slot 2):** MARN extension vs a new `WAVE` snapshot chunk; Gerstner Eulerian inversion robustness near kr → 1.
+- **Done (Cycle 237, Slot 1 — Note 238):** clean coefficients (raschii, Apache-2.0); prototype matches to 12 decimals; kinematic BC residual order about 6; Constantin 2001 verified; direct crest kinematics; ValueError outside validity with `allowOutOfRange`. Still open and not blocking: read the stretching-comparison paper.
+- **Open (Slot 2):** Gerstner prototype (exactness plus Eulerian inversion near kr → 1); MARN extension vs a new `WAVE` snapshot chunk; Stokes-drift e2e marker design; freeze gates with Bernoulli normalized by g/k and the Laplace gate as FD order.
 - **Queued (Cycle 239, Slot 3):** Build Slice 60.
