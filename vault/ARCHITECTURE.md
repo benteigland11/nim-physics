@@ -600,3 +600,10 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - **Validation:** `snapAlive` handles, face index and axle index ranges, and count caps checked before allocation.
 - **Hash:** `hashOrbitalSystem` now includes central body/atmosphere, `scaleInertiaWithMass` and n-body member handles.
 - **Cartograph:** reused `universal-binary-codec-nim` and `universal-gen-arena-nim`. Nothing extracted.
+
+### Planned Slice 62 — Fourier Stream-Function Waves (Cycles 244–247, Even Creative Track — Note 245)
+- **Model:** Rienecker & Fenton (1981) / Fenton (1988) stream-function waves, valid from deep to shallow water and close to the highest wave. Fills the Stokes-5 `L <= 10 d` gap (OQ-S60-1).
+- **Placement:** solver and evaluators in Cartograph widget `universal-steep-waves-nim` (planned v1.1, otherwise a sibling widget). `SteepWaveKind.swStreamFunction` in `fields/marine.nim` goes through the existing `evalSeaSurface`/`evalSeaKinematics` switch, so FK, Morison, mooring and `world.step()` pick it up. `swNone` stays bit-identical.
+- **Numerics:** f64 Newton with a forward-difference Jacobian and dense LU (candidate widget `universal-dense-lu-nim`), plus height stepping. Evaluation in T. Overflow-safe `sinh/cosh` ratios.
+- **Snapshot:** `WAVE` chunk payload by kind. Lean towards serializing the solved `B_j` and `η_m` (decided in Slot 2).
+
