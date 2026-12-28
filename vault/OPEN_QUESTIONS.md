@@ -1,7 +1,10 @@
 ## Active: Build Slice 64 (Cycles 252–255 — Even Creative Physics Track: 3D Granular DEM — Hertz–Mindlin, rolling resistance, bulk-flow validation)
 - **Question:** add a grain-resolved granular subsystem (spheres, Hertz normal + Tsuji damping, Mindlin tangential history, type-C rolling + twisting resistance, rigid/static walls, two-way rigid coupling) validated against analytic contact mechanics and published bulk benchmarks (oblique impact, Janssen, angle of repose, Beverloo).
 - *Cycle 252 (Slot 0, Note 253) Done:* sources and models chosen. The prototype matches the Hertz t_c closed form to +1.10e-4 (f64) for glass, steel and rubber at 0.01–10 m/s. Tsuji COR is speed-independent to 5 decimals (α 0.1/0.5/1.0/1.5 → e 0.87229/0.53941/0.33047/0.22055). Real-stiffness glass needs h ≈ 0.8 µs, hence stiffnessScale and a dt advisor. Cartograph: reuse spatial-hash3d. Extraction candidate universal-hertz-mindlin-contact-nim. Draft gates S64-1..8. Trap: S63-6 uses bit 12 as its unknown-bit probe.
-- *Cycle 253 (Slot 1) Next:* tangential-history prototype + oblique-impact reference curves, α↔e inversion, spatial-hash cost at 1k/10k grains, Janssen column probe.
+- *Cycle 253 (Slot 1, Note 254) Done:* α(e) bisection round-trip ≤ 6.7e-16 and speed/material-independent (Antypov not needed). Oblique sliding regime (ψ ≥ 7/2) matches the rigid Coulomb result to ≤ 2.7e-4 for both history variants. The micro-slip regime shows e_t reversal, but the two variants differ by up to 0.22, so S64-3b is report-only until the reference curves land. spatial-hash3d: 0.66–1.03 µs/grain per query (10k grains: 7.6 ms), so the design uses a Verlet list with skin plus new gate S64-9. Found that widget queryPairs fails under import nil.
+- *Cycle 254 (Slot 2) Next:* Janssen column probe; freeze API, step hook, coupling, skin rule, f32 tolerances, snapshot behaviour and the hertz-mindlin widget extraction plan.
+- **OQ-S64-5:** micro-slip reference curves (Thornton/Chung–Ooi); choose displacement vs incremental history.
+- **OQ-S64-6:** spatial-hash3d queryPairs fails to compile under `import nil` (`<` unbound); propose a widget patch.
 - **OQ-S64-1:** Verlet vs symplectic Euler; Vyas 2025 synchronized Verlet for tangential history.
 - **OQ-S64-2:** polydispersity above 3:1 vs the single-level hash.
 - **OQ-S64-3:** stiffness-reduction floor (Lommen 2014): warn or clamp.
