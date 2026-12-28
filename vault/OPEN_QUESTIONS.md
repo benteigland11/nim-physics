@@ -567,5 +567,6 @@ Answered in `038-coupled-joints-exact-swing-twist-jacobians-and-speculative-limi
 
 - **Done (Cycle 236, Slot 0 — Note 237):** Selected Stokes 5th order (Fenton 1985) and Gerstner waves from the Remaining Marine Backlog. Cartograph has no wave widget, so NEW `universal-steep-waves-nim`. Draft API, snapshot plan and gates S60-1..9.
 - **Done (Cycle 237, Slot 1 — Note 238):** clean coefficients (raschii, Apache-2.0); prototype matches to 12 decimals; kinematic BC residual order about 6; Constantin 2001 verified; direct crest kinematics; ValueError outside validity with `allowOutOfRange`. Still open and not blocking: read the stretching-comparison paper.
-- **Open (Slot 2):** Gerstner prototype (exactness plus Eulerian inversion near kr → 1); MARN extension vs a new `WAVE` snapshot chunk; Stokes-drift e2e marker design; freeze gates with Bernoulli normalized by g/k and the Laplace gate as FD order.
+- **Done (Cycle 238, Slot 2 — Note 239):** Gerstner prototype exact; damped inversion; new `WAVE` chunk (bit 4); Morison tracer for the drift e2e; gates frozen.
+- **Open (post-Slice 60):** nonlinear superposition (linear components on a Stokes carrier is only an approximation); Fenton stream-function waves (1988) for shallow and near-breaking water; read the stretching-comparison paper.
 - **Queued (Cycle 239, Slot 3):** Build Slice 60.
