@@ -646,3 +646,4 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - GRAN decode restores grains, sorted history, refPos and stats, rebuilds the Verlet list from refPos without bumping stats, and sets dtDirty = true.
 - `hashMpmSystem` gains particleTau, tauDirty and stepStamp. `hasActiveOptionalSubsystem` reduces to the anonymous-wind case.
 - Slot 1 (Note 258): world-level poison probe confirmed the MPMS/GRAN classification with rigid coupling. Wall-history keys rely on the dense order, which the slot table serializes. Widget v1.1.0 also fixes the addParticleBox floor-count defect.
+- Slot 2 (Note 259) SPEC FROZEN: NumChunkRanks 22; MPMS/GRAN decoded after AREN with staged commit; GRAN history keys validated against the restored dense body count; destroyBody/addGranularPlane remap granular wall keys; MPM widget v1.1.0 provides resetGridStamps.
