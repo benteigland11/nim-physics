@@ -619,3 +619,9 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - ARTI carries world `artGenCounter` plus per articulation handle, alive, floatingBase, link defs, base pose/vel and q/dq/tau. Derived ABA scratch is rebuilt via `finalizeArticulation` + `forwardKinematics` on decode.
 - AERO wind: a named registry (`registerWind`/`setWindByName`, FNV-1a id). The chunk stores `windId` only; decode binds from the target world's registry or fails with `seWindNotRegistered` (atomic). An anonymous `setWind` keeps the strict-save error, or saves with `sfPartial` under allowPartial.
 - *Spec frozen (Cycle 250, Note 251):* dead articulations are serialized in full. Restore keeps the target `windCtx` and the registry. A clear bit resets the subsystem. `hashArticulation`/`hashAeroSystem`/`hashEmSystem` are extended to cover every serialized config and state field.
+
+### Built Slice 63 — NPHY v2 Snapshot Coverage Wave 3: ARTI / EMAG / AERO (Cycle 251, Slot 3 — Note 252)
+- Chunks ARTI (bit 8, rank 17), EMAG (bit 9, rank 18), AERO (bit 10, rank 19); NumChunkRanks 20, mask 0x7FF. ARTI decode rebuilds via initArticulation/addLink/finalize then overwrites state; linkInertia/qTree recomputed.
+- Aero wind stored by registered name (FNV-1a id): registerWind / setWindByName / clearWind; unknown name on restore -> seWindNotRegistered with no mutation; anonymous setWind stays uncovered (strict error / sfPartial).
+- hashArticulation now covers tau, fExt and link config. Only MLS-MPM remains uncovered (wave 4).
+- Verified: test_slice63 18 OK; full suite 64 files, 945 OK, 0 failures (487.7 s parallel).

@@ -169,6 +169,13 @@ func isActive*[T: SomeFloat](sys: EmSystem[T]): bool {.inline.} =
 
 proc hashEmSystem*[T: SomeFloat](h: var StateHasher; sys: EmSystem[T]) =
   ## Canonical FNV-1a hash of active EmSystem state (called conditionally when sys.isActive()).
+  # Slice 63 hash-gap fix: the 6 cfg fields.
+  h.update(sys.cfg.globalDipoleSoftening)
+  h.updateUint64(if sys.cfg.enableDipoleDipole: 1'u64 else: 0'u64)
+  h.updateUint64(if sys.cfg.enableCoilReactions: 1'u64 else: 0'u64)
+  h.update(sys.cfg.wakeAccelThreshold)
+  h.update(sys.cfg.wakeAngAccelThreshold)
+  h.update(sys.cfg.speedOfLight)
   h.update(sys.uniformB)
   h.update(sys.uniformE)
   h.updateUint64(uint64(sys.dipoles.len))

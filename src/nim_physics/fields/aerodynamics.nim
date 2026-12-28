@@ -58,6 +58,7 @@ type
     attachments*: seq[AeroAttachment[T]]
     wind*: AeroWindFn[T]
     windCtx*: pointer
+    windId*: uint32           ## Slice 63: FNV-1a-32 of the registered wind name; 0 = anonymous or no wind
     rhoMode*: AeroRhoMode
     rho*: T
     groundY*: T
@@ -93,8 +94,24 @@ func isActive*[T: SomeFloat](sys: AeroSystem[T]): bool {.inline.} =
   false
 
 proc setWind*[T: SomeFloat](sys: var AeroSystem[T]; fn: AeroWindFn[T]; ctx: pointer = nil) =
+  ## Installs an anonymous wind. Anonymous winds cannot be serialized by name
+  ## (Slice 63): strict saves fail with seUnsupportedActiveSubsystem. Use
+  ## `PhysicsWorld.registerWind` + `setWindByName` for snapshot-safe winds.
   sys.wind = fn
   sys.windCtx = ctx
+  sys.windId = 0'u32
+
+func fnv1a32*(s: string): uint32 =
+  ## FNV-1a 32-bit hash of a name (Slice 63 named wind registry ids).
+  result = 2166136261'u32
+  for c in s:
+    result = (result xor uint32(ord(c))) * 16777619'u32
+
+type
+  WindRegistryEntry*[T: SomeFloat] = object
+    id*: uint32
+    name*: string
+    fn*: AeroWindFn[T]
 
 proc addLiftingSurface*[T: SomeFloat](
     sys: var AeroSystem[T];
@@ -223,10 +240,30 @@ func hashAeroSystem*[T: SomeFloat](h: var StateHasher; sys: AeroSystem[T]) =
   h.update(sys.rho)
   h.update(sys.groundY)
   h.updateUint64(uint64(ord(sys.rhoMode)))
+  h.updateUint64(uint64(sys.windId))   # Slice 63: the wind name id, never the pointer
   for i in 0 ..< sys.attachments.len:
     let a = sys.attachments[i]
     h.updateUint64(uint64(ord(a.kind)))
     h.updateUint64(if a.active: 1'u64 else: 0'u64)
+    # Slice 63 hash-gap fix: body handle and per-attachment configuration.
+    h.updateUint64(uint64(a.body.index))
+    h.updateUint64(uint64(a.body.gen))
+    h.update(a.span)
+    h.update(a.chord)
+    h.updateUint64(uint64(a.nStrips))
+    for p in [a.polar, a.rotor.polar]:
+      h.update(p.clAlpha); h.update(p.alphaZero); h.update(p.alphaStall); h.update(p.cd0)
+      h.update(p.cm0); h.update(p.aspectRatio); h.update(p.oswaldE)
+    h.update(a.tailArm); h.update(a.tailArea); h.update(a.tailIncidence); h.update(a.tailSlope)
+    h.updateUint64(if a.wagner: 1'u64 else: 0'u64)
+    h.updateUint64(if a.groundEffect: 1'u64 else: 0'u64)
+    h.updateUint64(uint64(a.rotor.numBlades))
+    h.update(a.rotor.radius); h.update(a.rotor.rHub); h.update(a.rotor.chord)
+    h.update(a.rotor.theta0); h.update(a.rotor.twist)
+    h.updateUint64(uint64(a.rotor.nRadial)); h.updateUint64(uint64(a.rotor.nAzimuth))
+    h.update(a.hubOffset)
+    h.update(a.shaftAxis)
+    h.updateUint64(if a.magnus: 1'u64 else: 0'u64)
     case a.kind
     of akLiftingSurface:
       h.update(a.incidence)

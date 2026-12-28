@@ -33,7 +33,8 @@ import ../collision/[shapes, broadphase, manifold, static_bvh, heightfield, comp
 import ../rotation_dynamics
 import ./[arena, sleeping, contact_cache, solver, joints, world]
 import ../soft/cosserat_rod
-import ../fields/[marine, mooring, propulsion, orbital]
+import ../fields/[marine, mooring, propulsion, orbital, electromagnetics, aerodynamics]
+import ./[articulation, spatial]
 import ./vehicle
 import ../fracture/brittle_fracture
 
@@ -59,6 +60,7 @@ type
     seUnsupportedActiveSubsystem
     seStaticGeometryRequired
     seEmptyCheckpoint
+    seWindNotRegistered  ## Slice 63: the AERO chunk names a wind id absent from the target world's registry
 
   SnapshotFlag* = enum
     sfStaticGeometry   ## bit 0: MESH/HFLD/COMP chunks are included
@@ -102,6 +104,15 @@ type
     maxChildHandlesPerEvent*: int
     # Slice 62 (Fourier stream-function WAVE kind 3)
     maxStreamFnTerms*: int   ## upper bound on stream-function Fourier terms n (4..maxStreamFnTerms)
+    # Slice 63 (NPHY v2 snapshot coverage wave 3: ARTI / EMAG / AERO)
+    maxArticulations*: int
+    maxArtLinks*: int        ## per articulation
+    maxArtCoords*: int       ## per articulation (nQ and nV)
+    maxEmItemsPerKind*: int
+    maxEmParticles*: int
+    maxAeroAttachments*: int
+    maxWagnerStrips*: int    ## per lifting surface
+    maxRotorGrid*: int       ## nRadial * nAzimuth per rotor
 
   SnapshotSubsystem* = enum
     ## Bit order is the wire format of the v2 `subsystemMask`.
@@ -113,6 +124,9 @@ type
     ssOrbital        ## bit 5 -> ORBT (Slice 61)
     ssVehicle        ## bit 6 -> VEHI (Slice 61)
     ssFracture       ## bit 7 -> FRAC (Slice 61)
+    ssArticulations  ## bit 8 -> ARTI (Slice 63)
+    ssElectromagnetics ## bit 9 -> EMAG (Slice 63)
+    ssAero           ## bit 10 -> AERO (Slice 63)
 
   SnapshotSubsystems* = set[SnapshotSubsystem]
 
@@ -154,6 +168,16 @@ type
     orbital: OrbitalSystem[T]
     vehicle: VehicleSystem[T]
     fracture: BrittleFractureSystem[T]
+    # Slice 63
+    articulations: seq[Articulation[T]]
+    artGenCounter: uint32
+    em: EmSystem[T]
+    aero: AeroSystem[T]
+    aeroWindId: uint32
+    aeroWindAnonymous: bool
+    artLinkBuf: seq[ArtLinkDef[T]]
+    artQBuf, artDqBuf, artTauBuf: seq[T]
+    artFExtBuf: seq[SpatialVec[T]]
     subsystems: SnapshotSubsystems
     version: uint16
 
@@ -188,8 +212,11 @@ const
   TagOrbt = ['O', 'R', 'B', 'T']
   TagVehi = ['V', 'E', 'H', 'I']
   TagFrac = ['F', 'R', 'A', 'C']
-  NumChunkRanks = 17
-  ## Every bit that names a SnapshotSubsystem (0xFF since Slice 61).
+  TagArti = ['A', 'R', 'T', 'I']
+  TagEmag = ['E', 'M', 'A', 'G']
+  TagAero = ['A', 'E', 'R', 'O']
+  NumChunkRanks = 20
+  ## Every bit that names a SnapshotSubsystem (0x7FF since Slice 63).
   SubsystemMaskBits = (1'u32 shl (ord(high(SnapshotSubsystem)) + 1)) - 1'u32
 
 func defaultSnapshotLimits*(): SnapshotLimits =
@@ -226,6 +253,14 @@ func defaultSnapshotLimits*(): SnapshotLimits =
     maxFractureEvents: 1_048_576,
     maxChildHandlesPerEvent: 65_536,
     maxStreamFnTerms: 64,
+    maxArticulations: 4096,
+    maxArtLinks: 1024,
+    maxArtCoords: 4096,
+    maxEmItemsPerKind: 65_536,
+    maxEmParticles: 1 shl 20,
+    maxAeroAttachments: 65_536,
+    maxWagnerStrips: 4096,
+    maxRotorGrid: 1 shl 16,
   )
 
 func snapshotErrorMessage*(e: SnapshotError): string =
@@ -250,6 +285,7 @@ func snapshotErrorMessage*(e: SnapshotError): string =
   of seUnsupportedActiveSubsystem: "an optional subsystem is active and is not serialized"
   of seStaticGeometryRequired: "snapshot references static geometry that is not available"
   of seEmptyCheckpoint: "checkpoint is empty or cleared"
+  of seWindNotRegistered: "snapshot names a wind that is not registered in the target world"
 
 # ---------------------------------------------------------------------------
 # Error mapping
@@ -425,19 +461,20 @@ func rdU32At(d: openArray[byte]; pos: int): uint32 {.inline.} =
 # Optional subsystem predicates (§3.5)
 # ---------------------------------------------------------------------------
 
+func aeroWindAnonymous[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
+  w.aeroSystem.wind != nil and w.aeroSystem.windId == 0'u32
+
 func activeOptionalSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): seq[string] =
+  ## Optional subsystems that are active but not serialized. Slice 63: articulations,
+  ## emSystem and aeroSystem are covered; only an anonymous wind stays uncovered.
   result = @[]
-  if w.articulations.len > 0: result.add("articulations")
   if w.mpmSystems.len > 0: result.add("mpmSystems")
-  if w.emSystem.isActive(): result.add("emSystem")
-  if w.aeroSystem.attachments.len > 0 or w.aeroSystem.wind != nil: result.add("aeroSystem")
+  if aeroWindAnonymous(w): result.add("aeroSystem(anonymous wind)")
   # Slice 61: vehicleSystem, orbitalSystem and fractureSystem are covered (VEHI / ORBT / FRAC).
 
 func hasActiveOptionalSubsystem[T: SomeFloat](w: PhysicsWorld[T]): bool =
-  if w.articulations.len > 0: return true
   if w.mpmSystems.len > 0: return true
-  if w.emSystem.isActive(): return true
-  if w.aeroSystem.attachments.len > 0 or w.aeroSystem.wind != nil: return true
+  if aeroWindAnonymous(w): return true
   false
 
 func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
@@ -452,6 +489,9 @@ func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
       w.orbitalSystem.nbodyBodies.len > 0: result.incl(ssOrbital)
   if w.vehicleSystem.vehicles.len > 0 or w.vehicleSystem.soils.len > 0: result.incl(ssVehicle)
   if w.fractureSystem.enabled or w.fractureSystem.bodies.len > 0: result.incl(ssFracture)
+  if w.articulations.len > 0: result.incl(ssArticulations)
+  if w.emSystem.isActive(): result.incl(ssElectromagnetics)
+  if w.aeroSystem.attachments.len > 0 or w.aeroSystem.wind != nil: result.incl(ssAero)
 
 func subsystemMaskOf(subs: SnapshotSubsystems): uint32 {.inline.} =
   for s in subs: result = result or (1'u32 shl ord(s))
@@ -537,6 +577,9 @@ proc encodeSteepWave[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWrite
 proc encodeOrbital[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeVehicle[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeFracture[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeArticulations[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeEm[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeAero[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 
 proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter;
                                   slotSnap: var cgArena.GenSlotTableSnapshot;
@@ -772,6 +815,9 @@ proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
   if ssOrbital in subs: encodeOrbital(wld, w)
   if ssVehicle in subs: encodeVehicle(wld, w)
   if ssFracture in subs: encodeFracture(wld, w)
+  if ssArticulations in subs: encodeArticulations(wld, w)
+  if ssElectromagnetics in subs: encodeEm(wld, w)
+  if ssAero in subs: encodeAero(wld, w)
 
   let total = w.len
   w.patchU32(8, uint32(total - SnapshotHeaderSize))
@@ -1168,6 +1214,137 @@ proc encodeFracture[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
     w.putI32(int32(e.generation))
   w.endChunk(tok)
 
+
+# ---------------------------------------------------------------------------
+# Slice 63: subsystem chunk encoders (ARTI / EMAG / AERO)
+# ---------------------------------------------------------------------------
+
+proc wrArtLink[T: SomeFloat](w: var cgCodec.BinWriter; l: ArtLinkDef[T]) =
+  w.putI32(l.parent)
+  w.putU8(uint8(ord(l.jointKind)))
+  w.wrVec3(l.axis)
+  w.wrMat3(l.xTree.E); w.wrVec3(l.xTree.r)
+  w.putFloat(l.mass)
+  w.wrVec3(l.com)
+  w.wrMat3(l.inertiaCom)
+  w.putFloat(l.armature); w.putFloat(l.damping); w.putFloat(l.stiffness); w.putFloat(l.targetPos)
+  w.putBool(l.limit.enabled)
+  w.putFloat(l.limit.lower); w.putFloat(l.limit.upper)
+  w.putFloat(l.limit.swingLimitY); w.putFloat(l.limit.swingLimitZ)
+  w.putFloat(l.limit.twistLower); w.putFloat(l.limit.twistUpper)
+  w.putFloat(l.limit.baumgarte)
+  w.putBool(l.hasCollider)
+  w.wrShape(l.shape)
+  w.wrTransform(l.colliderOffset)
+  w.putFloat(l.friction); w.putFloat(l.restitution)
+  w.putBool(l.selfCollide)
+
+proc encodeArticulations[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter) =
+  ## ARTI chunk (Slice 63). Dead articulations are written in full (they stay in
+  ## the seq and are hashed). Derived ABA scratch, linkInertia and qTree are rebuilt.
+  let tok = w.beginChunk(TagArti)
+  w.putU32(wld.artGenCounterOf())
+  w.putU32(uint32(wld.articulations.len))
+  for a in wld.articulations:
+    w.putU32(a.handle.index); w.putU32(a.handle.gen)
+    w.putBool(a.alive)
+    w.putBool(a.floatingBase)
+    w.putU32(uint32(a.links.len))
+    for l in a.links:
+      w.wrArtLink(l)
+    w.wrVec3(a.basePos)
+    w.wrQuat(a.baseRot)
+    w.wrVec3(a.baseVel.ang); w.wrVec3(a.baseVel.lin)
+    w.putU32(uint32(a.q.len))
+    for v in a.q: w.putFloat(v)
+    w.putU32(uint32(a.dq.len))
+    for v in a.dq: w.putFloat(v)
+    w.putU32(uint32(a.tau.len))
+    for v in a.tau: w.putFloat(v)
+    w.putU32(uint32(a.fExt.len))
+    for f in a.fExt:
+      w.wrVec3(f.ang); w.wrVec3(f.lin)
+  w.endChunk(tok)
+
+proc encodeEm[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter) =
+  ## EMAG chunk (Slice 63). Scratch is derived.
+  let tok = w.beginChunk(TagEmag)
+  template sys: untyped = wld.emSystem
+  w.putFloat(sys.cfg.globalDipoleSoftening)
+  w.putBool(sys.cfg.enableDipoleDipole)
+  w.putBool(sys.cfg.enableCoilReactions)
+  w.putFloat(sys.cfg.wakeAccelThreshold)
+  w.putFloat(sys.cfg.wakeAngAccelThreshold)
+  w.putFloat(sys.cfg.speedOfLight)
+  w.wrVec3(sys.uniformB)
+  w.wrVec3(sys.uniformE)
+  w.putU32(uint32(sys.dipoles.len))
+  for d in sys.dipoles:
+    w.wrBodyHandle(d.body); w.wrVec3(d.momentLocal); w.putFloat(d.softening); w.putBool(d.active)
+  w.putU32(uint32(sys.conductors.len))
+  for c in sys.conductors:
+    w.wrBodyHandle(c.body); w.putFloat(c.sigma); w.putFloat(c.radius); w.putBool(c.active)
+  w.putU32(uint32(sys.sheets.len))
+  for e in sys.sheets:
+    w.wrBodyHandle(e.body); w.wrVec3(e.localPoint); w.wrVec3(e.localNormal)
+    w.putFloat(e.v0); w.putFloat(e.softening); w.putBool(e.active)
+  w.putU32(uint32(sys.loops.len))
+  for lp in sys.loops:
+    w.wrBodyHandle(lp.body); w.wrVec3(lp.localCenter); w.wrVec3(lp.localAxis)
+    w.putFloat(lp.radius); w.putFloat(lp.current); w.putBool(lp.active)
+  w.putU32(uint32(sys.segments.len))
+  for sg in sys.segments:
+    w.wrBodyHandle(sg.body); w.wrVec3(sg.localP0); w.wrVec3(sg.localP1)
+    w.putFloat(sg.current); w.putFloat(sg.coreRadius); w.putBool(sg.active)
+  w.putU32(uint32(sys.particles.len))
+  for p in sys.particles:
+    w.wrVec3(p.pos); w.wrVec3(p.vel); w.putFloat(p.qOverM)
+    w.putU8(uint8(ord(p.pusher))); w.putBool(p.active)
+  w.endChunk(tok)
+
+proc wrPolar[T: SomeFloat](w: var cgCodec.BinWriter; p: AirfoilPolar[T]) =
+  w.putFloat(p.clAlpha); w.putFloat(p.alphaZero); w.putFloat(p.alphaStall); w.putFloat(p.cd0)
+  w.putFloat(p.cm0); w.putFloat(p.aspectRatio); w.putFloat(p.oswaldE)
+
+proc encodeAero[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter) =
+  ## AERO chunk (Slice 63). The wind callback is stored by registered name id only.
+  ## An anonymous wind is written as windId 0 with windWasAnonymous = 1 (only
+  ## reachable through allowPartial, which sets sfPartial).
+  let tok = w.beginChunk(TagAero)
+  template sys: untyped = wld.aeroSystem
+  w.putU8(uint8(ord(sys.rhoMode)))
+  w.putFloat(sys.rho)
+  w.putFloat(sys.groundY)
+  w.putFloat(sys.time)
+  let anon = sys.wind != nil and sys.windId == 0'u32
+  w.putU32(if sys.wind != nil: sys.windId else: 0'u32)
+  w.putBool(anon)
+  w.putU32(uint32(sys.attachments.len))
+  for a in sys.attachments:
+    w.putU8(uint8(ord(a.kind)))
+    w.wrBodyHandle(a.body)
+    w.putBool(a.active)
+    w.putFloat(a.span); w.putFloat(a.chord); w.putFloat(a.incidence); w.putFloat(a.dihedral)
+    w.putFloat(a.controlDeflection)
+    w.putU32(uint32(a.nStrips))
+    w.wrPolar(a.polar)
+    w.putFloat(a.tailArm); w.putFloat(a.tailArea); w.putFloat(a.tailIncidence); w.putFloat(a.tailSlope)
+    w.putBool(a.wagner); w.putBool(a.groundEffect)
+    w.putU32(uint32(a.wagY1.len))
+    for v in a.wagY1: w.putFloat(v)
+    for v in a.wagY2: w.putFloat(v)
+    w.putI32(int32(a.rotor.numBlades))
+    w.putFloat(a.rotor.radius); w.putFloat(a.rotor.rHub); w.putFloat(a.rotor.chord)
+    w.putFloat(a.rotor.theta0); w.putFloat(a.rotor.twist)
+    w.wrPolar(a.rotor.polar)
+    w.putI32(int32(a.rotor.nRadial)); w.putI32(int32(a.rotor.nAzimuth))
+    w.putFloat(a.omega)
+    w.wrVec3(a.hubOffset); w.wrVec3(a.shaftAxis)
+    w.putFloat(a.lastVi); w.putFloat(a.lastThrust); w.putFloat(a.lastTorque)
+    w.putFloat(a.radius)
+    w.putBool(a.magnus)
+  w.endChunk(tok)
+
 var gEncodeWriter {.global.}: cgCodec.BinWriter
 var gEncodeSlotSnap {.global.}: cgArena.GenSlotTableSnapshot
 
@@ -1256,6 +1433,9 @@ func tagRank(tag: array[4, char]): int =
   elif cgCodec.tagEquals(tag, "ORBT"): 14
   elif cgCodec.tagEquals(tag, "VEHI"): 15
   elif cgCodec.tagEquals(tag, "FRAC"): 16
+  elif cgCodec.tagEquals(tag, "ARTI"): 17
+  elif cgCodec.tagEquals(tag, "EMAG"): 18
+  elif cgCodec.tagEquals(tag, "AERO"): 19
   else: -1
 
 func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRanks, ChunkSpan]): SnapshotError =
@@ -2490,6 +2670,299 @@ proc decodeFracture[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var Snap
     e.generation = int(gen)
   finishSpan(sr)
 
+
+# ---------------------------------------------------------------------------
+# Slice 63: subsystem chunk decoders (ARTI / EMAG / AERO)
+# ---------------------------------------------------------------------------
+
+proc rdArtLink[T: SomeFloat](sr: var SnapReader; d: openArray[byte]; limits: SnapshotLimits;
+                             l: var ArtLinkDef[T]) =
+  l.parent = rdI32(sr, d)
+  l.jointKind = rdEnum[ArtJointKind](sr, d)
+  l.axis = rdVec3[T](sr, d)
+  l.xTree.E = rdMat3[T](sr, d); l.xTree.r = rdVec3[T](sr, d)
+  l.mass = rdScalar[T](sr, d)
+  l.com = rdVec3[T](sr, d)
+  l.inertiaCom = rdMat3[T](sr, d)
+  l.armature = rdScalar[T](sr, d); l.damping = rdScalar[T](sr, d)
+  l.stiffness = rdScalar[T](sr, d); l.targetPos = rdScalar[T](sr, d)
+  l.limit.enabled = rdBool(sr, d)
+  l.limit.lower = rdScalar[T](sr, d); l.limit.upper = rdScalar[T](sr, d)
+  l.limit.swingLimitY = rdScalar[T](sr, d); l.limit.swingLimitZ = rdScalar[T](sr, d)
+  l.limit.twistLower = rdScalar[T](sr, d); l.limit.twistUpper = rdScalar[T](sr, d)
+  l.limit.baumgarte = rdScalar[T](sr, d)
+  l.hasCollider = rdBool(sr, d)
+  rdShape[T](sr, d, limits, l.shape)
+  l.colliderOffset = rdTransform[T](sr, d)
+  l.friction = rdScalar[T](sr, d); l.restitution = rdScalar[T](sr, d)
+  l.selfCollide = rdBool(sr, d)
+
+proc expectedArtCoords[T: SomeFloat](floatingBase: bool; links: openArray[ArtLinkDef[T]]): tuple[nQ, nV: int] =
+  for i in 0 ..< links.len:
+    if i == 0 and floatingBase: continue
+    case links[i].jointKind
+    of ajFixed: discard
+    of ajRevolute, ajPrismatic:
+      inc result.nQ; inc result.nV
+    of ajSpherical:
+      result.nQ += 4; result.nV += 3
+
+proc clearArtSeqs[T: SomeFloat](a: var Articulation[T]) =
+  ## Empties every seq of the articulation while keeping capacity.
+  a.links.setLen(0); a.q.setLen(0); a.dq.setLen(0); a.tau.setLen(0); a.qOffset.setLen(0); a.vOffset.setLen(0)
+  a.xParent.setLen(0); a.xWorld.setLen(0); a.qWorld.setLen(0)
+  a.v.setLen(0); a.c.setLen(0); a.pA.setLen(0); a.a.setLen(0); a.fExt.setLen(0); a.fImp.setLen(0); a.dV.setLen(0)
+  a.IA.setLen(0); a.U1.setLen(0); a.D1.setLen(0); a.u1.setLen(0); a.U3.setLen(0); a.D3inv.setLen(0); a.u3.setLen(0)
+  a.impVisited.setLen(0); a.impPath.setLen(0); a.linkInertia.setLen(0); a.qTree.setLen(0)
+  a.impMu1.setLen(0); a.impMu3.setLen(0); a.impStamp.setLen(0); a.ddqBuf.setLen(0); a.rneaF.setLen(0)
+  a.nQ = 0
+  a.nV = 0
+
+proc decodeArticulations[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                                       limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  let genCounter = rdU32(sr, d)
+  let nArt = rdCount(sr, d, limits.maxArticulations, 8 + 8 + 1 + 1 + 4)
+  if not sr.ok(): return sr.err
+  resizeSeq(st.articulations, nArt)
+  for ai in 0 ..< nArt:
+    let hIdx = rdU32(sr, d)
+    let hGen = rdU32(sr, d)
+    let alive = rdBool(sr, d)
+    let floating = rdBool(sr, d)
+    let nLinks = rdCount(sr, d, limits.maxArtLinks, 40)
+    if not sr.ok(): return sr.err
+    if hIdx != uint32(ai): return seInconsistentState
+    if alive and (hGen == 0'u32 or hGen >= genCounter): return seInconsistentState
+    if alive and nLinks == 0: return seInconsistentState
+    # Decode link defs into the scratch buffer (validated before any rebuild).
+    resizeSeq(st.artLinkBuf, nLinks)
+    for li in 0 ..< nLinks:
+      rdArtLink[T](sr, d, limits, st.artLinkBuf[li])
+      if not sr.ok(): return sr.err
+      let p = st.artLinkBuf[li].parent
+      if li == 0:
+        if p != -1'i32: return seInconsistentState
+      elif p < 0'i32 or p >= int32(li):
+        return seInconsistentState
+    let basePos = rdVec3[T](sr, d)
+    let baseRot = rdQuat[T](sr, d)
+    let bvAng = rdVec3[T](sr, d)
+    let bvLin = rdVec3[T](sr, d)
+    let nQ = rdCount(sr, d, limits.maxArtCoords, sizeof(T))
+    if not sr.ok(): return sr.err
+    resizeSeq(st.artQBuf, nQ)
+    for k in 0 ..< nQ: st.artQBuf[k] = rdScalar[T](sr, d)
+    let nV = rdCount(sr, d, limits.maxArtCoords, sizeof(T))
+    if not sr.ok(): return sr.err
+    resizeSeq(st.artDqBuf, nV)
+    for k in 0 ..< nV: st.artDqBuf[k] = rdScalar[T](sr, d)
+    let nTau = rdCount(sr, d, limits.maxArtCoords, sizeof(T))
+    if not sr.ok(): return sr.err
+    resizeSeq(st.artTauBuf, nTau)
+    for k in 0 ..< nTau: st.artTauBuf[k] = rdScalar[T](sr, d)
+    let nF = rdCount(sr, d, limits.maxArtLinks, 6 * sizeof(T))
+    if not sr.ok(): return sr.err
+    resizeSeq(st.artFExtBuf, nF)
+    for k in 0 ..< nF:
+      st.artFExtBuf[k].ang = rdVec3[T](sr, d)
+      st.artFExtBuf[k].lin = rdVec3[T](sr, d)
+    if not sr.ok(): return sr.err
+    let (eQ, eV) = expectedArtCoords[T](floating, st.artLinkBuf)
+    if nQ != eQ or nV != eV or nTau != eV or nF != nLinks: return seInconsistentState
+    # Rebuild order (Note 251 section 2.1): addLink recomputes linkInertia, qTree,
+    # offsets and scratch exactly as the original construction did.
+    template `a`: untyped = st.articulations[ai]
+    clearArtSeqs(a)
+    a.floatingBase = floating
+    a.basePos = basePos
+    a.baseRot = baseRot
+    for li in 0 ..< nLinks:
+      discard a.addLink(st.artLinkBuf[li])
+    a.finalizeArticulation()
+    if a.q.len != nQ or a.dq.len != nV or a.tau.len != nTau or a.fExt.len != nF:
+      return seInconsistentState
+    for k in 0 ..< nQ: a.q[k] = st.artQBuf[k]
+    for k in 0 ..< nV:
+      a.dq[k] = st.artDqBuf[k]
+      a.tau[k] = st.artTauBuf[k]
+    for k in 0 ..< nF: a.fExt[k] = st.artFExtBuf[k]
+    a.baseVel = spatialVec(bvAng, bvLin)
+    a.handle = ArtHandle(index: hIdx, gen: hGen)
+    a.alive = alive
+    a.forwardKinematics()
+    a.baseRot = baseRot   # forwardKinematics normalizes a floating base; keep the raw bits
+  st.artGenCounter = genCounter
+  finishSpan(sr)
+
+func isInvalidBody(h: BodyHandle): bool {.inline.} =
+  h.index == InvalidBodyHandle.index and h.gen == InvalidBodyHandle.gen
+
+proc decodeEm[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                            limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  template `sys`: untyped = st.em
+  sys.cfg.globalDipoleSoftening = rdScalar[T](sr, d)
+  sys.cfg.enableDipoleDipole = rdBool(sr, d)
+  sys.cfg.enableCoilReactions = rdBool(sr, d)
+  sys.cfg.wakeAccelThreshold = rdScalar[T](sr, d)
+  sys.cfg.wakeAngAccelThreshold = rdScalar[T](sr, d)
+  sys.cfg.speedOfLight = rdScalar[T](sr, d)
+  sys.uniformB = rdVec3[T](sr, d)
+  sys.uniformE = rdVec3[T](sr, d)
+  if not sr.ok(): return sr.err
+  let nDip = rdCount(sr, d, limits.maxEmItemsPerKind, 8 + 4 * sizeof(T) + 1)
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.dipoles, nDip)
+  for i in 0 ..< nDip:
+    sys.dipoles[i].body = rdBodyHandle(sr, d)
+    sys.dipoles[i].momentLocal = rdVec3[T](sr, d)
+    sys.dipoles[i].softening = rdScalar[T](sr, d)
+    sys.dipoles[i].active = rdBool(sr, d)
+    if not sr.ok(): return sr.err
+    if not snapAlive(st.slotSnap, sys.dipoles[i].body.index, sys.dipoles[i].body.gen): return seInconsistentState
+  let nCond = rdCount(sr, d, limits.maxEmItemsPerKind, 8 + 2 * sizeof(T) + 1)
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.conductors, nCond)
+  for i in 0 ..< nCond:
+    sys.conductors[i].body = rdBodyHandle(sr, d)
+    sys.conductors[i].sigma = rdScalar[T](sr, d)
+    sys.conductors[i].radius = rdScalar[T](sr, d)
+    sys.conductors[i].active = rdBool(sr, d)
+    if not sr.ok(): return sr.err
+    if not snapAlive(st.slotSnap, sys.conductors[i].body.index, sys.conductors[i].body.gen): return seInconsistentState
+  let nSheet = rdCount(sr, d, limits.maxEmItemsPerKind, 8 + 8 * sizeof(T) + 1)
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.sheets, nSheet)
+  for i in 0 ..< nSheet:
+    sys.sheets[i].body = rdBodyHandle(sr, d)
+    sys.sheets[i].localPoint = rdVec3[T](sr, d)
+    sys.sheets[i].localNormal = rdVec3[T](sr, d)
+    sys.sheets[i].v0 = rdScalar[T](sr, d)
+    sys.sheets[i].softening = rdScalar[T](sr, d)
+    sys.sheets[i].active = rdBool(sr, d)
+    if not sr.ok(): return sr.err
+    if not snapAlive(st.slotSnap, sys.sheets[i].body.index, sys.sheets[i].body.gen): return seInconsistentState
+  let nLoop = rdCount(sr, d, limits.maxEmItemsPerKind, 8 + 8 * sizeof(T) + 1)
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.loops, nLoop)
+  for i in 0 ..< nLoop:
+    sys.loops[i].body = rdBodyHandle(sr, d)
+    sys.loops[i].localCenter = rdVec3[T](sr, d)
+    sys.loops[i].localAxis = rdVec3[T](sr, d)
+    sys.loops[i].radius = rdScalar[T](sr, d)
+    sys.loops[i].current = rdScalar[T](sr, d)
+    sys.loops[i].active = rdBool(sr, d)
+    if not sr.ok(): return sr.err
+    let b = sys.loops[i].body
+    if not isInvalidBody(b) and not snapAlive(st.slotSnap, b.index, b.gen): return seInconsistentState
+  let nSeg = rdCount(sr, d, limits.maxEmItemsPerKind, 8 + 8 * sizeof(T) + 1)
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.segments, nSeg)
+  for i in 0 ..< nSeg:
+    sys.segments[i].body = rdBodyHandle(sr, d)
+    sys.segments[i].localP0 = rdVec3[T](sr, d)
+    sys.segments[i].localP1 = rdVec3[T](sr, d)
+    sys.segments[i].current = rdScalar[T](sr, d)
+    sys.segments[i].coreRadius = rdScalar[T](sr, d)
+    sys.segments[i].active = rdBool(sr, d)
+    if not sr.ok(): return sr.err
+    let b = sys.segments[i].body
+    if not isInvalidBody(b) and not snapAlive(st.slotSnap, b.index, b.gen): return seInconsistentState
+  let nPart = rdCount(sr, d, limits.maxEmParticles, 7 * sizeof(T) + 2)
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.particles, nPart)
+  for i in 0 ..< nPart:
+    sys.particles[i].pos = rdVec3[T](sr, d)
+    sys.particles[i].vel = rdVec3[T](sr, d)
+    sys.particles[i].qOverM = rdScalar[T](sr, d)
+    sys.particles[i].pusher = rdEnum[EmPusherKind](sr, d)
+    sys.particles[i].active = rdBool(sr, d)
+  if not sr.ok(): return sr.err
+  finishSpan(sr)
+
+proc rdPolar[T: SomeFloat](sr: var SnapReader; d: openArray[byte]): AirfoilPolar[T] =
+  result.clAlpha = rdScalar[T](sr, d); result.alphaZero = rdScalar[T](sr, d)
+  result.alphaStall = rdScalar[T](sr, d); result.cd0 = rdScalar[T](sr, d)
+  result.cm0 = rdScalar[T](sr, d); result.aspectRatio = rdScalar[T](sr, d)
+  result.oswaldE = rdScalar[T](sr, d)
+
+proc decodeAero[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                              limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  template `sys`: untyped = st.aero
+  sys.rhoMode = rdEnum[AeroRhoMode](sr, d)
+  sys.rho = rdScalar[T](sr, d)
+  sys.groundY = rdScalar[T](sr, d)
+  sys.time = rdScalar[T](sr, d)
+  let windId = rdU32(sr, d)
+  let anon = rdBool(sr, d)
+  if not sr.ok(): return sr.err
+  if anon and windId != 0'u32: return seInconsistentState
+  let nAtt = rdCount(sr, d, limits.maxAeroAttachments, 60)
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.attachments, nAtt)
+  for i in 0 ..< nAtt:
+    template `a`: untyped = sys.attachments[i]
+    a.kind = rdEnum[AeroKind](sr, d)
+    a.body = rdBodyHandle(sr, d)
+    a.active = rdBool(sr, d)
+    a.span = rdScalar[T](sr, d); a.chord = rdScalar[T](sr, d); a.incidence = rdScalar[T](sr, d)
+    a.dihedral = rdScalar[T](sr, d); a.controlDeflection = rdScalar[T](sr, d)
+    let nStrips = rdU32(sr, d)
+    if sr.ok() and uint64(nStrips) > uint64(max(0, limits.maxWagnerStrips)): return seLimitExceeded
+    a.polar = rdPolar[T](sr, d)
+    a.tailArm = rdScalar[T](sr, d); a.tailArea = rdScalar[T](sr, d)
+    a.tailIncidence = rdScalar[T](sr, d); a.tailSlope = rdScalar[T](sr, d)
+    a.wagner = rdBool(sr, d); a.groundEffect = rdBool(sr, d)
+    let nWag = rdCount(sr, d, limits.maxWagnerStrips, sizeof(T))
+    if not sr.ok(): return sr.err
+    a.nStrips = int(nStrips)
+    if not (nWag == 0 or nWag == int(nStrips)): return seInconsistentState
+    if a.wagner and nWag != int(nStrips): return seInconsistentState
+    resizeSeq(a.wagY1, nWag)
+    resizeSeq(a.wagY2, nWag)
+    for k in 0 ..< nWag: a.wagY1[k] = rdScalar[T](sr, d)
+    for k in 0 ..< nWag: a.wagY2[k] = rdScalar[T](sr, d)
+    let nb = rdI32(sr, d)
+    a.rotor.radius = rdScalar[T](sr, d); a.rotor.rHub = rdScalar[T](sr, d); a.rotor.chord = rdScalar[T](sr, d)
+    a.rotor.theta0 = rdScalar[T](sr, d); a.rotor.twist = rdScalar[T](sr, d)
+    a.rotor.polar = rdPolar[T](sr, d)
+    let nRad = rdI32(sr, d)
+    let nAz = rdI32(sr, d)
+    a.omega = rdScalar[T](sr, d)
+    a.hubOffset = rdVec3[T](sr, d); a.shaftAxis = rdVec3[T](sr, d)
+    a.lastVi = rdScalar[T](sr, d); a.lastThrust = rdScalar[T](sr, d); a.lastTorque = rdScalar[T](sr, d)
+    a.radius = rdScalar[T](sr, d)
+    a.magnus = rdBool(sr, d)
+    if not sr.ok(): return sr.err
+    if nb < 0 or nRad < 0 or nAz < 0: return seInconsistentState
+    if a.kind == akRotor and (nRad < 1 or nAz < 1): return seInconsistentState
+    if uint64(nRad) * uint64(nAz) > uint64(max(0, limits.maxRotorGrid)): return seLimitExceeded
+    a.rotor.numBlades = int(nb)
+    a.rotor.nRadial = int(nRad)
+    a.rotor.nAzimuth = int(nAz)
+    if not snapAlive(st.slotSnap, a.body.index, a.body.gen): return seInconsistentState
+  sys.windId = windId
+  sys.wind = nil
+  sys.windCtx = nil
+  st.aeroWindId = windId
+  st.aeroWindAnonymous = anon
+  # Scratch is derived: resized to nAtt and reset.
+  resizeSeq(sys.scratchDenseIdx, nAtt)
+  resizeSeq(sys.scratchForce, nAtt)
+  resizeSeq(sys.scratchTorque, nAtt)
+  resizeSeq(sys.scratchRot, nAtt)
+  for i in 0 ..< nAtt:
+    sys.scratchDenseIdx[i] = -1'i32
+    sys.scratchForce[i] = zeroVec3[T]()
+    sys.scratchTorque[i] = zeroVec3[T]()
+    sys.scratchRot[i] = identityQuat[T]()
+  finishSpan(sr)
+
 proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
                                   st: var SnapshotStage[T]): SnapshotError =
   ## Full validation into staging buffers. Does not touch any world.
@@ -2568,6 +3041,38 @@ proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
     if e != seOk: return e
   else:
     st.fracture = initBrittleFractureSystem[T]()
+  # Slice 63 wave 3
+  if spans[17].present:
+    e = decodeArticulations[T](d, spans[17], st, limits)
+    if e != seOk: return e
+  else:
+    st.articulations.setLen(0)
+    st.artGenCounter = 1'u32
+  if spans[18].present:
+    e = decodeEm[T](d, spans[18], st, limits)
+    if e != seOk: return e
+  else:
+    let freshEm = initEmSystem[T]()
+    st.em.cfg = freshEm.cfg
+    st.em.uniformB = freshEm.uniformB
+    st.em.uniformE = freshEm.uniformE
+    st.em.dipoles.setLen(0); st.em.conductors.setLen(0); st.em.sheets.setLen(0)
+    st.em.loops.setLen(0); st.em.segments.setLen(0); st.em.particles.setLen(0)
+  if spans[19].present:
+    e = decodeAero[T](d, spans[19], st, limits)
+    if e != seOk: return e
+  else:
+    let freshAero = initAeroSystem[T]()
+    st.aero.attachments.setLen(0)
+    st.aero.rhoMode = freshAero.rhoMode
+    st.aero.rho = freshAero.rho
+    st.aero.groundY = freshAero.groundY
+    st.aero.time = freshAero.time
+    st.aero.wind = nil
+    st.aero.windCtx = nil
+    st.aero.windId = 0'u32
+    st.aeroWindId = 0'u32
+    st.aeroWindAnonymous = false
   seOk
 
 func staticRefsSatisfied[T: SomeFloat](st: SnapshotStage[T]; w: PhysicsWorld[T]): bool =
@@ -2699,6 +3204,12 @@ proc resetMooringInPlace[T: SomeFloat](sys: var MooringSystem[T]) =
   sys.lastSampleTime = fresh.lastSampleTime
   sys.substepCount = fresh.substepCount
 
+proc clearEmScratch[T: SomeFloat](sc: var EmSubstepScratch[T]) =
+  ## Empties EM scratch seqs (derived) while keeping their capacity.
+  for s in fields(sc):
+    when s is seq:
+      s.setLen(0)
+
 proc applySubsystems[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) =
   ## Per covered subsystem (Note 227 §3):
   ## * v2 with the bit set: swap the staged value in.
@@ -2758,6 +3269,55 @@ proc applySubsystems[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage
     w.fractureSystem.scratch = default(BrittleFractureScratch[T])
   elif not legacyPartial:
     w.fractureSystem = initBrittleFractureSystem[T]()
+  # Slice 63 wave 3
+  if ssArticulations in st.subsystems:
+    swap(w.articulations, st.articulations)
+    w.setArtGenCounter(st.artGenCounter)
+    var maxNV = 0
+    for a in w.articulations:
+      maxNV = max(maxNV, a.nV)
+    if w.scratch.artDdq.len < maxNV:
+      w.scratch.artDdq.setLen(maxNV)
+  elif not legacyPartial:
+    w.articulations.setLen(0)
+    w.setArtGenCounter(1'u32)
+  if ssElectromagnetics in st.subsystems:
+    swap(w.emSystem, st.em)
+    clearEmScratch(w.emSystem.scratch)
+  elif not legacyPartial:
+    let freshEm = initEmSystem[T]()
+    w.emSystem.cfg = freshEm.cfg
+    w.emSystem.uniformB = freshEm.uniformB
+    w.emSystem.uniformE = freshEm.uniformE
+    w.emSystem.dipoles.setLen(0); w.emSystem.conductors.setLen(0); w.emSystem.sheets.setLen(0)
+    w.emSystem.loops.setLen(0); w.emSystem.segments.setLen(0); w.emSystem.particles.setLen(0)
+    clearEmScratch(w.emSystem.scratch)
+  if ssAero in st.subsystems:
+    let targetCtx = w.aeroSystem.windCtx
+    swap(w.aeroSystem, st.aero)
+    # Wind: id 0 leaves wind and ctx nil; otherwise bind the target's registered
+    # callback and keep the target's current windCtx (checked before apply).
+    if st.aeroWindId == 0'u32:
+      w.aeroSystem.wind = nil
+      w.aeroSystem.windCtx = nil
+    else:
+      w.aeroSystem.wind = w.lookupWind(st.aeroWindId)
+      w.aeroSystem.windCtx = targetCtx
+    w.aeroSystem.windId = st.aeroWindId
+  elif not legacyPartial:
+    let freshAero = initAeroSystem[T]()
+    w.aeroSystem.attachments.setLen(0)
+    w.aeroSystem.rhoMode = freshAero.rhoMode
+    w.aeroSystem.rho = freshAero.rho
+    w.aeroSystem.groundY = freshAero.groundY
+    w.aeroSystem.time = freshAero.time
+    w.aeroSystem.wind = nil
+    w.aeroSystem.windCtx = nil
+    w.aeroSystem.windId = 0'u32
+    w.aeroSystem.scratchDenseIdx.setLen(0)
+    w.aeroSystem.scratchForce.setLen(0)
+    w.aeroSystem.scratchTorque.setLen(0)
+    w.aeroSystem.scratchRot.setLen(0)
 
 proc applyStage[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) =
   w.cfg = st.cfg
@@ -2791,6 +3351,8 @@ proc restoreFromBytes[T: SomeFloat](w: var PhysicsWorld[T]; d: openArray[byte];
                                     limits: SnapshotLimits; st: var SnapshotStage[T]): SnapshotError =
   let e = decodeSnapshot[T](d, limits, st)
   if e != seOk: return e
+  if ssAero in st.subsystems and st.aeroWindId != 0'u32 and w.lookupWind(st.aeroWindId).isNil:
+    return seWindNotRegistered
   if not staticRefsSatisfied(st, w): return seStaticGeometryRequired
   applyStage(w, st)
   seOk

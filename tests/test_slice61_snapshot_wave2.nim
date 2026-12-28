@@ -556,8 +556,9 @@ proc runGates[T: SomeFloat](label: string) =
           expectReject("FRAC bad enabled bool", d, seInvalidBool)
         # mask bits
         block:
-          var d = fs.data; d[17] = d[17] or 1'u8; fixCrc(d)
-          expectReject("mask bit 8", d, seBadFlags)
+          # Slice 63: bits 8..10 are ARTI/EMAG/AERO; the unknown-bit case moves to bit 12.
+          var d = fs.data; d[17] = d[17] or 0x10'u8; fixCrc(d)
+          expectReject("mask bit 12", d, seBadFlags)
         block:
           var d = fs.data; d[19] = d[19] or 0x80'u8; fixCrc(d)
           expectReject("mask bit 31", d, seBadFlags)
@@ -746,25 +747,36 @@ proc runGates[T: SomeFloat](label: string) =
         let blockH = result.createBody(defaultBodyDef[T](boxShape(vec3(T(0.5), T(0.5), T(0.5))), btDynamic, pos = vec3(T(20), T(0.5), T(20))))
         discard result.registerBrittleBody(blockH, defaultBrittleBodyDesc[T]())
         for _ in 0 ..< 10: result.step(T(Dt64))
-      block:
-        var w = withCovered[T]()
-        w.articulations.add(default(typeof(w.articulations[0])))
-        stillLoud(w, "articulations")
+      # Slice 63: articulations, emSystem and aeroSystem are covered now; only MPM
+      # and an anonymous wind remain uncovered (fail loud).
       block:
         var w = withCovered[T]()
         w.mpmSystems.add(default(typeof(w.mpmSystems[0])))
         stillLoud(w, "mpmSystems")
       block:
+        proc anonWind(p: Vec3[T]; t: T; ctx: pointer): Vec3[T] {.nimcall, gcsafe.} =
+          vec3(T(1), T(0), T(0))
         var w = withCovered[T]()
+        w.aeroSystem.setWind(anonWind)
+        stillLoud(w, "aeroSystem(anonymous wind)")
+      block: # Slice 63: covered wave-3 subsystems save strictly next to VEHI/FRAC
+        var w = withCovered[T]()
+        w.articulations.add(default(typeof(w.articulations[0])))
         w.emSystem.uniformB = vec3(T(0), T(1), T(0))
-        stillLoud(w, "emSystem")
-      block:
-        var w = withCovered[T]()
-        w.aeroSystem.attachments.add(default(typeof(w.aeroSystem.attachments[0])))
-        stillLoud(w, "aeroSystem")
-      block: # orbital alongside aero, partial carries ORBT
+        check "articulations" notin activeOptionalSubsystems(w)
+        check "emSystem" notin activeOptionalSubsystems(w)
+        let s = saveWorldBytes(w)
+        check s.error == seOk
+        check (s.data[7] and 2'u8) == 0
+        let subs = snapshotSubsystems(s.data)
+        check ssArticulations in subs and ssElectromagnetics in subs
+        check hasChunk(s.data, "ARTI") and hasChunk(s.data, "EMAG")
+        echo &"  [S61-6 {label}] covered articulations + emSystem: save={s.error} mask={subs}"
+      block: # orbital alongside an anonymous wind, partial carries ORBT
+        proc anonWind(p: Vec3[T]; t: T; ctx: pointer): Vec3[T] {.nimcall, gcsafe.} =
+          vec3(T(1), T(0), T(0))
         var w = buildOrbital[T]()
-        w.aeroSystem.attachments.add(default(typeof(w.aeroSystem.attachments[0])))
+        w.aeroSystem.setWind(anonWind)
         check saveWorldBytes(w).error == seUnsupportedActiveSubsystem
         let p = saveWorldBytes(w, allowPartial = true)
         check p.error == seOk
@@ -809,7 +821,8 @@ proc runGates[T: SomeFloat](label: string) =
         echo &"  [S61-7 {label}] wave-1 MARN stream loaded into a VEHI+ORBT+FRAC world: wave-2 subsystems reset, hash equal={dst.worldStateHash() == mw.worldStateHash()}"
         # v1 sfPartial leaves them untouched (Trap T3)
         var pw = initWorld[T]()
-        pw.articulations.add(default(typeof(pw.articulations[0])))
+        # Slice 63: articulations are covered, so the v1 sfPartial stream comes from MPM.
+        pw.mpmSystems.add(default(typeof(pw.mpmSystems[0])))
         let ps = saveWorldBytes(pw, allowPartial = true)
         check ps.error == seOk
         check ps.data[4] == 1 and (ps.data[7] and 2'u8) != 0

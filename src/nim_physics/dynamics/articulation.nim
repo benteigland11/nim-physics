@@ -1288,3 +1288,47 @@ proc hashArticulation*[T: SomeFloat](h: var StateHasher; art: Articulation[T]) =
   h.updateUint64(uint64(art.dq.len))
   for v in art.dq:
     h.update(v)
+  # Slice 63 hash-gap fix: handle, applied joint forces, external link wrenches
+  # and per-link configuration (Note 250 §3, Note 251 §3).
+  h.updateUint64(uint64(art.handle.index))
+  h.updateUint64(uint64(art.handle.gen))
+  h.updateUint64(uint64(art.tau.len))
+  for v in art.tau:
+    h.update(v)
+  h.updateUint64(uint64(art.fExt.len))
+  for f in art.fExt:
+    h.update(f.ang)
+    h.update(f.lin)
+  h.updateUint64(uint64(art.links.len))
+  for l in art.links:
+    h.updateUint64(uint64(cast[uint32](l.parent)))
+    h.updateUint64(uint64(ord(l.jointKind)))
+    h.update(l.axis)
+    for c in 0 ..< 3: h.update(l.xTree.E.cols[c])
+    h.update(l.xTree.r)
+    h.update(l.mass)
+    h.update(l.com)
+    for c in 0 ..< 3: h.update(l.inertiaCom.cols[c])
+    h.update(l.armature); h.update(l.damping); h.update(l.stiffness); h.update(l.targetPos)
+    h.updateUint64(if l.limit.enabled: 1'u64 else: 0'u64)
+    h.update(l.limit.lower); h.update(l.limit.upper)
+    h.update(l.limit.swingLimitY); h.update(l.limit.swingLimitZ)
+    h.update(l.limit.twistLower); h.update(l.limit.twistUpper); h.update(l.limit.baumgarte)
+    h.updateUint64(if l.hasCollider: 1'u64 else: 0'u64)
+    h.update(l.shape.convexRadius)
+    h.updateUint64(uint64(ord(l.shape.kind)))
+    case l.shape.kind
+    of skSphere: h.update(l.shape.radius)
+    of skBox: h.update(l.shape.halfExtents)
+    of skCapsule:
+      h.update(l.shape.halfHeight); h.update(l.shape.capsuleRadius)
+    of skConvexHull:
+      h.updateUint64(uint64(l.shape.vertices.len))
+      for v in l.shape.vertices: h.update(v)
+      h.updateUint64(uint64(l.shape.hullTris.len))
+      for t in l.shape.hullTris:
+        for k in 0 ..< 3: h.updateUint64(uint64(cast[uint32](t[k])))
+    h.update(l.colliderOffset.rotation)
+    h.update(l.colliderOffset.translation)
+    h.update(l.friction); h.update(l.restitution)
+    h.updateUint64(if l.selfCollide: 1'u64 else: 0'u64)

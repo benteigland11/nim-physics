@@ -290,7 +290,9 @@ proc runGates[T: SomeFloat](label: string) =
           check restoreWorldBytes(dst, d) == seBadFlags
           # Slice 61: bits 5..7 are now ORBT/VEHI/FRAC, so the unknown-bit case
           # uses bit 8 (byte 17 = 1); bit 31 is checked as well.
-          var d2 = good; d2[4] = 2; d2[17] = 1; fixCrc(d2)
+          # Slice 63: bits 8..10 are now ARTI/EMAG/AERO, so the unknown-bit case
+          # moves to bit 12 (byte 17 = 0x10), skipping bit 11 (wave 4 MPM).
+          var d2 = good; d2[4] = 2; d2[17] = 0x10; fixCrc(d2)
           check restoreWorldBytes(dst, d2) == seBadFlags
           check validateWorldBytes(d2) == seBadFlags
           var d3 = good; d3[4] = 2; d3[19] = 0x80; fixCrc(d3)
@@ -473,8 +475,9 @@ proc runGates[T: SomeFloat](label: string) =
       check activeOptionalSubsystems(w).len == 0
       var pw = buildPyramid[T]()
       check coveredSubsystems(pw) == {}
-      w.articulations.add(default(typeof(w.articulations[0])))
-      check activeOptionalSubsystems(w) == @["articulations"]
+      # Slice 63: articulations are covered; MPM is the remaining uncovered subsystem.
+      w.mpmSystems.add(default(typeof(w.mpmSystems[0])))
+      check activeOptionalSubsystems(w) == @["mpmSystems"]
       check saveWorldBytes(w).error == seUnsupportedActiveSubsystem
       var cp = initWorldCheckpoint[T]()
       check saveCheckpoint(w, cp) == seUnsupportedActiveSubsystem

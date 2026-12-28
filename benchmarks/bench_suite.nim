@@ -2118,6 +2118,110 @@ proc runSnapshotWave2Bench[T: SomeFloat](
     " restore_median_us=", formatFloat(restoreStats.medianMs * 1000.0, ffDecimal, 3),
     " iters=", iters
 
+proc benchGust[T: SomeFloat](p: Vec3[T]; t: T; ctx: pointer): Vec3[T] {.nimcall, gcsafe.} =
+  vec3(T(3) + T(2) * sin(T(0.7) * t + T(0.1) * p.x), T(0), T(0.5) * cos(t))
+
+proc runSnapshotWave3Bench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Build Slice 63: snapshot_wave3_save_restore on a ragdoll chain + dipoles + rotor (registered wind) scene.
+  proc buildScene(): PhysicsWorld[T] =
+    ## Ragdoll-like floating 7-link chain + stacked boxes + dipoles + rotor in a registered wind.
+    var cfg = defaultSolverConfig[T]()
+    cfg.gravity = vec3(T(0), T(-9.81), T(0))
+    cfg.substeps = 4
+    cfg.enableSleeping = false
+    result = initWorld[T](cfg)
+    discard result.createStaticBox(vec3(T(30), T(0.5), T(30)), vec3(T(0), T(-0.5), T(0)), friction = T(0.5))
+    for i in 0 ..< 3:
+      discard result.createBody(defaultBodyDef[T](boxShape(vec3(T(0.3), T(0.3), T(0.3))), btDynamic,
+        pos = vec3(T(0.2) * T(i), T(0.3) + T(0.61) * T(i), T(0)), mass = T(2)))
+    var rag = initArticulation[T](floatingBase = true, basePos = vec3(T(0.1), T(3.2), T(0.05)))
+    var root = defaultArtLinkDef[T](-1'i32, ajFixed, T(4), diagonalInertia(T(0.4), T(0.4), T(0.4)))
+    root.hasCollider = true
+    root.shape = boxShape(vec3(T(0.2), T(0.2), T(0.2)))
+    var prev = rag.addLink(root)
+    for i in 1 ..< 7:
+      let kind = if i mod 2 == 1: ajSpherical else: ajRevolute
+      var d = defaultArtLinkDef[T](prev, kind, T(1.5), diagonalInertia(T(0.05), T(0.02), T(0.05)),
+        xTree = SpatialTransform[T](E: identity3[T](), r: vec3(T(0), T(-0.45), T(0))),
+        axis = vec3(T(1), T(0), T(0)), com = vec3(T(0), T(-0.2), T(0)))
+      d.damping = T(0.3)
+      d.hasCollider = true
+      d.shape = boxShape(vec3(T(0.08), T(0.2), T(0.08)))
+      prev = rag.addLink(d)
+    discard result.addArticulation(rag)
+    let dA = result.createBody(defaultBodyDef[T](sphereShape(T(0.3)), btDynamic, pos = vec3(T(-6), T(4), T(3)), mass = T(1)))
+    let dB = result.createBody(defaultBodyDef[T](sphereShape(T(0.3)), btDynamic, pos = vec3(T(-5), T(4.2), T(3)), mass = T(1)))
+    discard result.addEmDipole(dA, vec3(T(0), T(2), T(0)))
+    discard result.addEmDipole(dB, vec3(T(0.3), T(-2), T(0)))
+    result.emSystem.uniformB = vec3(T(0), T(0), T(0.2))
+    let rp = AirfoilPolar[T](clAlpha: T(2.0 * PI), alphaZero: T(0), alphaStall: T(14.0 * PI / 180.0),
+      cd0: T(0.012), cm0: T(0), aspectRatio: T(1000), oswaldE: T(1))
+    let rs = RotorSpec[T](numBlades: 2, radius: T(0.5), rHub: T(0.08), chord: T(0.05),
+      theta0: T(10.0 * PI / 180.0), twist: T(0), polar: rp, nRadial: 8, nAzimuth: 16)
+    let hb = result.createBody(defaultBodyDef[T](boxShape(vec3(T(0.2), T(0.1), T(0.2))), btDynamic, pos = vec3(T(8), T(20), T(3)), mass = T(1.5)))
+    discard result.aeroSystem.addRotor(hb, rs, omega = T(150))
+    discard result.registerWind("gust", benchGust[T])
+    result.setWindByName("gust")
+
+  let dt = T(1.0 / 60.0)
+  var w = buildScene()
+  for _ in 0 ..< 60:
+    w.step(dt)
+  var cp = initWorldCheckpoint[T]()
+  var dst: seq[byte] = @[]
+  let warmup = max(opt.warmup, 10)
+  for _ in 0 ..< warmup:
+    doAssert saveCheckpoint(w, cp) == seOk
+    doAssert restoreCheckpoint(w, cp) == seOk
+    doAssert saveWorldBytesInto(w, dst) == seOk
+  let iters = max(opt.frames, 1)
+  var saveSamples = newSeq[float64](iters)
+  var restoreSamples = newSeq[float64](iters)
+  let hBefore = worldStateHash(w)
+  let allocs = measureAllocDelta:
+    for it in 0 ..< iters:
+      let t0 = getMonoTime()
+      doAssert saveCheckpoint(w, cp) == seOk
+      let t1 = getMonoTime()
+      doAssert restoreCheckpoint(w, cp) == seOk
+      let t2 = getMonoTime()
+      saveSamples[it] = float64(inNanoseconds(t1 - t0)) * 1e-6
+      restoreSamples[it] = float64(inNanoseconds(t2 - t1)) * 1e-6
+  let hAfter = worldStateHash(w)
+  if opt.validateHashes and hAfter != hBefore:
+    echo "HASH MISMATCH snapshot_wave3_save_restore (", precName, ")"
+    hashOk = false
+  let subs = snapshotSubsystems(checkpointBytes(cp))
+  let allocPerOp = if opt.allocAudit: float64(allocs.allocs) / float64(iters) else: -1.0
+  let saveStats = computeBenchStats(saveSamples)
+  let restoreStats = computeBenchStats(restoreSamples)
+  emitRecord(records, BenchRecord(
+    name: "snapshot_wave3_save_restore_save",
+    prec: precName,
+    threads: 1,
+    stats: saveStats,
+    allocsPerStep: allocPerOp,
+    hashHex: toHex(hAfter, 16),
+  ))
+  emitRecord(records, BenchRecord(
+    name: "snapshot_wave3_save_restore_restore",
+    prec: precName,
+    threads: 1,
+    stats: restoreStats,
+    allocsPerStep: allocPerOp,
+    hashHex: toHex(hAfter, 16),
+  ))
+  echo "  [snapshot_wave3_save_restore ", precName, "] snapshot_bytes=", checkpointLen(cp),
+    " subsystems=", subs,
+    " save_median_us=", formatFloat(saveStats.medianMs * 1000.0, ffDecimal, 3),
+    " restore_median_us=", formatFloat(restoreStats.medianMs * 1000.0, ffDecimal, 3),
+    " iters=", iters
+
 proc runSnapshotSubsystemBench[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -2678,6 +2782,8 @@ proc runAllForPrec[T: SomeFloat](
     runSnapshotSaveRestoreBench[T](precName, 1000, opt, records, hashOk)
   if shouldRunScene(opt, "snapshot_wave2_save_restore"):
     runSnapshotWave2Bench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "snapshot_wave3_save_restore"):
+    runSnapshotWave3Bench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "snapshot_subsystems"):
     runSnapshotSubsystemBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "marine_world"):

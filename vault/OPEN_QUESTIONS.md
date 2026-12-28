@@ -1,9 +1,12 @@
-## Active: Build Slice 63 (Cycles 248–251 — Odd Hardening Track: Snapshot Coverage Wave 3 — ARTI / EMAG / AERO + wind registry)
+## Done: Build Slice 63 (Cycles 248–251 — Odd Hardening Track: Snapshot Coverage Wave 3 — ARTI / EMAG / AERO + wind registry)
 - **Question (Backlog #6, wave 3):** cover articulations, EM and aero (with a serializable wind design) in NPHY v2 so rollback, replay and save games work for robots, ragdolls, magnets and rotorcraft. MPM is wave 4.
 - *Cycle 248 (Slot 0, Note 249) Done:* audited all four subsystems. Proposed bits 8–10 and ranks 17–19, and split the fields into state, config and derived. Wind: named FNV-1a registry (Option R), pointers never serialized (Jolt, MuJoCo and Rapier precedent). Traps T1–T7, draft gates S63-1..8. Sharding was deferred because the suite is Σ/8-bound.
 - *Cycle 249 (Slot 1, Note 250) Done:* poison probe found 0 surprises in f64 and f32. fExt is user-input STATE (the ABA reads it), so ARTI serializes it. linkInertia/qTree are recomputed via addLink. Aero last* outputs are DERIVED but hashed, so they are serialized for parity. Hash gap: `hashArticulation` skips tau, fExt and link config (new gate). No persistent art↔body joints. Wind registry prototype verified the FNV-1a collision path ("costarring"/"liquid" = 1582148253). Payload ≈ 490 B per link (f64). Limits proposed.
 - *Cycle 250 (Slot 2, Note 251) Done — SPEC FROZEN:* payloads, rebuild order, wind registry API and errors, hash-gap fixes (no golden literals), test amendments (unknown mask fuzz moves to bit 12), gates S63-1..8 and limits. See Note 251 §8 for the build checklist.
-- *Cycle 251 (Slot 3) Next:* Build Slice 63 per Note 251.
+- *Cycle 251 (Slot 3) Done — BUILT (Note 252):* ARTI/EMAG/AERO chunks + named wind registry + articulation hash gap closed. test_slice63 18 OK (S63-1..8, f32+f64); full parallel nimble test 64 files / 945 OK / 0 failures / 487.7 s wall. Backlog item 6: 11 of 12 optional subsystems covered; MPM remains (wave 4, OQ-S63-2).
+- **OQ-S63-5:** 64-link chain rollback sweep used collider-free links; long collidable chains untested.
+- **OQ-S63-6:** EMAG restore = 13.75% of a 408 µs EM step (f64); consider in-place decode.
+- *Next: Build Slice 64 (even — Creative Physics), Cycles 252–255; pick in Slot 0.*
 - **OQ-S63-4:** generalize the aero wind registry into a `NamedFnRegistry[F]` Cartograph widget once a second subsystem-held callback exists. `pairFrictionOverride` is world config and intentionally not serialized.
 - **OQ-S63-3:** a NaN articulation `fExt` crashes `step` with `IndexDefect: index -1 not in 0 .. 2` instead of failing gracefully. Non-finite inputs need validation or an index clamp (later hardening slice).
 - **OQ-S63-1:** articulation `curStamp` is never written and `impStamp` only resized, so `onChain` in `applyImpulseInternal` (articulation.nim:999) is always true. Is this a missed chain-only optimization or a latent bug?

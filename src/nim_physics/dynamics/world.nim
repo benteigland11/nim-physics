@@ -200,6 +200,7 @@ type
     scratch*: WorldScratch[T]
     articulations*: seq[Articulation[T]]
     artGenCounter: uint32
+    windRegistry: seq[WindRegistryEntry[T]]  ## Slice 63: named wind callbacks (process config, never serialized)
     cosseratRods*: seq[CosseratRod3D[T]]
     mpmSystems*: seq[MlsMpmSystem[T]]
     emSystem*: EmSystem[T]
@@ -332,6 +333,63 @@ proc initWorld*[T: SomeFloat](
     pairEventTracker: initPairEventTracker[ContactPairPayload[T]](initialBodyCap * 4),
   )
   result.reserveScratch(initialBodyCap, initialBodyCap * 4, initialBodyCap * 4)
+
+func artGenCounterOf*[T: SomeFloat](w: PhysicsWorld[T]): uint32 {.inline.} =
+  ## Slice 63 snapshot support: the next articulation generation counter.
+  w.artGenCounter
+
+proc setArtGenCounter*[T: SomeFloat](w: var PhysicsWorld[T]; v: uint32) {.inline.} =
+  ## Slice 63 snapshot support: restores the articulation generation counter.
+  w.artGenCounter = v
+
+# --- Slice 63: named wind registry (Option R, Note 249 §3) ---
+
+proc registerWind*[T: SomeFloat](w: var PhysicsWorld[T]; name: string; fn: AeroWindFn[T]): uint32 =
+  ## Registers a named wind callback under fnv1a32(name) and returns the id.
+  ## Raises ValueError on an empty name, a nil fn, an id of 0, or an FNV-1a-32
+  ## collision with a different name. Re-registering the same name replaces the
+  ## callback and rebinds the active wind if it uses that id.
+  if name.len == 0:
+    raise newException(ValueError, "registerWind: empty wind name")
+  if fn.isNil:
+    raise newException(ValueError, "registerWind: nil wind callback")
+  let id = fnv1a32(name)
+  if id == 0'u32:
+    raise newException(ValueError, "registerWind: wind name hashes to the reserved id 0")
+  for e in w.windRegistry.mitems:
+    if e.id == id:
+      if e.name != name:
+        raise newException(ValueError, "registerWind: FNV-1a-32 collision between '" & e.name & "' and '" & name & "'")
+      e.fn = fn
+      if w.aeroSystem.windId == id:
+        w.aeroSystem.wind = fn
+      return id
+  w.windRegistry.add(WindRegistryEntry[T](id: id, name: name, fn: fn))
+  id
+
+func lookupWind*[T: SomeFloat](w: PhysicsWorld[T]; id: uint32): AeroWindFn[T] {.inline.} =
+  ## Slice 63 snapshot support: the registered callback for id, or nil.
+  if id == 0'u32: return nil
+  for e in w.windRegistry:
+    if e.id == id: return e.fn
+  nil
+
+proc setWindByName*[T: SomeFloat](w: var PhysicsWorld[T]; name: string; ctx: pointer = nil) =
+  ## Activates the registered wind 'name' (snapshot-safe). Raises KeyError if unregistered.
+  let id = fnv1a32(name)
+  for e in w.windRegistry:
+    if e.id == id and e.name == name:
+      w.aeroSystem.wind = e.fn
+      w.aeroSystem.windCtx = ctx
+      w.aeroSystem.windId = id
+      return
+  raise newException(KeyError, "setWindByName: wind '" & name & "' is not registered")
+
+proc clearWind*[T: SomeFloat](w: var PhysicsWorld[T]) =
+  ## Removes the active wind (callback, ctx and name id).
+  w.aeroSystem.wind = nil
+  w.aeroSystem.windCtx = nil
+  w.aeroSystem.windId = 0'u32
 
 func sleepTrackersView*[T: SomeFloat](w: PhysicsWorld[T]): lent seq[SleepTracker[T]] {.inline.} =
   ## Read-only view of the per-body sleep trackers (Slice 53 snapshot support).
