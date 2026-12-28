@@ -607,3 +607,4 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - **Numerics:** f64 Newton with a forward-difference Jacobian and dense LU (candidate widget `universal-dense-lu-nim`), plus height stepping. Evaluation in T. Overflow-safe `sinh/cosh` ratios.
 - **Snapshot:** `WAVE` chunk payload by kind. Lean towards serializing the solved `B_j` and `η_m` (decided in Slot 2).
 - *Cycle 245 (Note 246) — prototype:* the f64 solver matches Fenton 1988 Table 3 exactly. Jacobian step δ = 1e-7·max(|z|, 1e-3). Solving is a one-time setup cost (N = 24 ≈ 5–25 ms), outside `step()`. Widget host: `universal-steep-waves-nim` v1.1 via `checkin --bump minor`.
+- *Cycle 246 (Note 247) — spec frozen:* `StreamFnWave[T]` and `solveStreamFunction` in steep-waves v1.1, with a private dense LU (widgets may not depend on widgets), a single-crest guard (`sfMultiCrest`), auto N/M, `swStreamFunction` = ord 3, and a WAVE kind-3 payload that appends the solution vectors (no re-solve on load).
