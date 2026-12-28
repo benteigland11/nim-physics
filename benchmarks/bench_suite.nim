@@ -2572,6 +2572,43 @@ proc runSteepWavesBench[T: SomeFloat](
     emitRecord(records, BenchRecord(name: label, prec: precName, threads: 1,
       stats: computeBenchStats(samples), allocsPerStep: -1.0, hashHex: "-"))
 
+  # Build Slice 62: Fourier stream-function solve time (N = 16/32/56) and eval throughput.
+  block:
+    var solveCases: seq[tuple[label: string, hd, ld: float64, n: int]] = @[]
+    solveCases.add(("streamfn_solve_N16_ms", 0.3, 6.0, 16))
+    solveCases.add(("streamfn_solve_N32_ms", 0.3, 20.0, 32))
+    solveCases.add(("streamfn_solve_N56_ms", 0.3, 50.0, 56))
+    for cse in solveCases:
+      var ss = newSeq[float64](nTrials)
+      for tr in 0 ..< nTrials:
+        let t0 = getMonoTime()
+        let (wv, stt) = solveStreamFunction[float64](cse.hd, 1.0, cse.ld, sfiLength, n = cse.n)
+        let t1 = getMonoTime()
+        if stt != sfOk or wv.n != cse.n: echo "streamfn solve unexpected status ", stt
+        ss[tr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+      emitRecord(records, BenchRecord(name: cse.label, prec: "f64", threads: 1,
+        stats: computeBenchStats(ss), allocsPerStep: -1.0, hashHex: "-"))
+    var sysSf = initMarineSystem[T](waterY = T(0), rho = T(1025), g = T(9.81), depth = T(4))
+    sysSf.setStreamFunctionWave(height = T(1.2), period = T(9.0), dirX = T(1), dirZ = T(0))
+    var ptsSf = newSeq[MarVec3[T]](nPts)
+    for i in 0 ..< nPts:
+      let x = T(float64(i mod 1000) * 0.1)
+      let y = T(-0.2 - float64((i div 1000) mod 20) * 0.15)
+      ptsSf[i] = marVec3(x, y, T(0))
+    var samplesSf = newSeq[float64](nTrials)
+    var accSf = T(0)
+    for tr in 0 ..< nTrials:
+      let t0 = getMonoTime()
+      let tVal = T(0.5 + float64(tr) * 0.1)
+      for i in 0 ..< nPts:
+        let kin = evalSeaKinematics(sysSf, ptsSf[i], tVal, true)
+        accSf += kin.vel.x + kin.vel.y + kin.pDyn * T(1e-4)
+      let t1 = getMonoTime()
+      samplesSf[tr] = (float64(inNanoseconds(t1 - t0)) * 1e-6) * scaleTo1M
+    if accSf == T(987654321): echo "unreachable"
+    emitRecord(records, BenchRecord(name: "steep_waves_streamfn_ms_per_1M", prec: precName, threads: 1,
+      stats: computeBenchStats(samplesSf), allocsPerStep: -1.0, hashHex: "-"))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;

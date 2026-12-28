@@ -690,3 +690,537 @@ func gerstnerKinematics*[T: SomeFloat](
   let (u, v, ax, ay) = gerstnerLabelVelAcc(w, a, b, t)
   let pDyn = gerstnerPressureDyn(w, a, b, t, rho)
   (u, v, ax, ay, pDyn, a, b, iters)
+
+# ---------------------------------------------------------------------------
+# Fourier stream-function steady waves (Rienecker & Fenton 1981; Fenton 1988)
+# ---------------------------------------------------------------------------
+
+type
+  SfInput* = enum
+    ## Whether the third length/time argument of solveStreamFunction is a wavelength or a period.
+    sfiLength
+    sfiPeriod
+
+  SfCurrentKind* = enum
+    ## Which mean current is specified.
+    sfcEulerian  ## Mean Eulerian current (time-mean velocity at a fixed point below the trough)
+    sfcStokes    ## Mass-transport velocity c - Q/d
+
+  SfStatus* = enum
+    sfOk
+    sfNoConvergence
+    sfMultiCrest  ## Converged only to a spurious multi-crested branch
+    sfBadInput
+
+  StreamFnWave*[T: SomeFloat] = object
+    ## Fourier stream-function steady wave (finite depth), 2D.
+    ## Bed at z = 0, still-water level at z = depth; phase x = 0 at the crest at t = 0.
+    n*: int              ## Number of Fourier terms N
+    height*: T           ## Wave height H (crest-to-trough)
+    depth*: T            ## Mean depth d (> 0)
+    wavelength*: T       ## Wavelength L
+    period*: T           ## Wave period tau = L / c (lab frame)
+    k*: T                ## Wavenumber 2*pi / L
+    c*: T                ## Phase speed in the lab frame
+    uEulerian*: T        ## Mean Eulerian current cE
+    uStokes*: T          ## Mass-transport velocity cS = c - Q/d
+    ubar*: T             ## Mean fluid speed relative to the wave
+    q*: T                ## Volume flux due to the waves, q = ubar*d - Q (dimensional)
+    bernoulliR*: T       ## Wave-frame Bernoulli constant r = R - g*d (relative to mean level)
+    g*: T
+    keta*: seq[T]        ## k*eta_m, m = 0..n, crest -> trough
+    b*: seq[T]           ## B_1..B_n (dimensionless stream-function coefficients)
+    y*: seq[T]           ## Cosine coefficients Y_0..Y_n of k*eta (derived)
+    iterations*, heightSteps*: int
+    residual*: T         ## max |f_i| of the nondimensional equations at the solution
+    truncationRatio*: T  ## |B_n / B_1|
+
+const
+  SfMaxN = 64
+  SfMinN = 4
+
+func sfFinite(x: float64): bool {.inline.} =
+  x.classify notin {fcNan, fcInf, fcNegInf}
+
+func sfLuSolve(a: var seq[float64]; b: var seq[float64]; n: int): bool =
+  ## Private dense LU with partial pivoting (row-major n x n). Widgets are self-contained.
+  for c in 0 ..< n:
+    var piv = c
+    for r in c + 1 ..< n:
+      if abs(a[r * n + c]) > abs(a[piv * n + c]): piv = r
+    if not (abs(a[piv * n + c]) > 1e-300): return false
+    if piv != c:
+      for k in 0 ..< n: swap(a[piv * n + k], a[c * n + k])
+      swap(b[piv], b[c])
+    for r in c + 1 ..< n:
+      let fct = a[r * n + c] / a[c * n + c]
+      if fct != 0.0:
+        for k in c ..< n: a[r * n + k] -= fct * a[c * n + k]
+        b[r] -= fct * b[c]
+  for c in countdown(n - 1, 0):
+    var s = b[c]
+    for k in c + 1 ..< n: s -= a[c * n + k] * b[k]
+    b[c] = s / a[c * n + c]
+    if not sfFinite(b[c]): return false
+  true
+
+func sfEckartKd(alpha: float64): float64 =
+  ## Eckart (1952) approximation to kd given alpha = omega^2 d / g, refined by Newton steps.
+  if alpha <= 0.0: return 0.0
+  let be = alpha * sqrt(1.0 / tanh(alpha))
+  let sh = 1.0 / cosh(min(be, 350.0))
+  var kd = (alpha + be * be * sh * sh) / (tanh(be) + be * sh * sh)
+  for _ in 0 ..< 3:
+    let th = tanh(min(kd, 350.0))
+    let f = kd * th - alpha
+    let df = th + kd * (1.0 - th * th)
+    kd -= f / df
+  kd
+
+type
+  SfProb = object
+    n: int
+    hOverD: float64
+    specVal: float64
+    spec: SfInput
+    cur: SfCurrentKind
+    curVal: float64
+    cosT, sinT: seq[float64]  # [j*(n+1) + m] = cos/sin(j*m*pi/n), j = 0..n
+
+func sfMakeProb(n: int; hOverD, specVal: float64; spec: SfInput; cur: SfCurrentKind; curVal: float64): SfProb =
+  result = SfProb(n: n, hOverD: hOverD, specVal: specVal, spec: spec, cur: cur, curVal: curVal)
+  result.cosT = newSeq[float64]((n + 1) * (n + 1))
+  result.sinT = newSeq[float64]((n + 1) * (n + 1))
+  for j in 0 .. n:
+    for m in 0 .. n:
+      let ang = float64(j * m) * PI / float64(n)
+      result.cosT[j * (n + 1) + m] = cos(ang)
+      result.sinT[j * (n + 1) + m] = sin(ang)
+
+func sfResidual(p: SfProb; frac: float64; z: seq[float64]; f: var seq[float64]) =
+  let n = p.n
+  let kd = z[0]
+  let kH = z[1]
+  f[0] = kH - frac * p.hOverD * kd
+  f[1] = (if p.spec == sfiLength: kH - 2.0 * PI * frac * p.specVal else: kH - frac * p.specVal * z[2] * z[2])
+  f[2] = z[3] * z[2] - 2.0 * PI
+  f[3] = z[4] + z[6] - z[3]
+  f[4] = z[5] + z[6] - z[3] - z[7] / kd
+  let cv = p.curVal * sqrt(max(kH, 0.0))
+  f[5] = (if p.cur == sfcEulerian: z[4] - cv else: z[5] - cv)
+  var s = z[9] + z[9 + n]
+  for m in 1 ..< n: s += 2.0 * z[9 + m]
+  f[6] = s
+  f[7] = z[9] - z[9 + n] - kH
+  let ub = z[6]
+  let q = z[7]
+  let r = z[8]
+  let e2kd = exp(-2.0 * kd)
+  for m in 0 .. n:
+    let keta = z[9 + m]
+    var psi = -q - keta * ub
+    var u = -ub
+    var v = 0.0
+    # recurrence for exp(j*keta), exp(-2*j*(kd+keta)), exp(-2*j*kd)
+    let e1 = exp(keta)
+    let a1 = exp(-2.0 * (kd + keta))
+    let ekd1 = exp(-kd)
+    var ej = 1.0
+    var aj = 1.0
+    var bj = 1.0
+    var ekj = 1.0
+    for j in 1 .. n:
+      ej *= e1
+      aj *= a1
+      bj *= e2kd
+      ekj *= ekd1
+      let er = ej
+      let sr = er * (1.0 - aj) / (1.0 + bj)
+      let cr = er * (1.0 + aj) / (1.0 + bj)
+      let coef = z[n + 9 + j]
+      let idx = j * (n + 1) + m
+      psi += coef * sr * p.cosT[idx]
+      u += float64(j) * coef * cr * p.cosT[idx]
+      v += float64(j) * coef * sr * p.sinT[idx]
+    f[8 + m] = psi
+    f[n + 9 + m] = 0.5 * (u * u + v * v) + keta - r
+
+func sfLinearGuess(p: SfProb; frac: float64): seq[float64] =
+  let n = p.n
+  result = newSeq[float64](2 * n + 10)
+  var kd: float64
+  if p.spec == sfiLength:
+    kd = 2.0 * PI * p.specVal / p.hOverD
+  else:
+    kd = sfEckartKd(4.0 * PI * PI * p.specVal / p.hOverD)
+  let th = tanh(kd)
+  let kH = frac * p.hOverD * kd
+  result[0] = kd
+  result[1] = kH
+  result[2] = 2.0 * PI / sqrt(th)
+  result[3] = sqrt(th)
+  let cv = p.curVal * sqrt(max(kH, 0.0))
+  if p.cur == sfcEulerian:
+    result[4] = cv; result[6] = result[3] - cv; result[5] = cv
+  else:
+    result[5] = cv; result[6] = result[3] - cv; result[4] = cv
+  result[7] = 0.0
+  result[8] = 0.5 * th
+  for m in 0 .. n: result[9 + m] = 0.5 * kH * cos(float64(m) * PI / float64(n))
+  result[n + 10] = 0.5 * kH / sqrt(th)
+
+func sfNewton(p: SfProb; frac: float64; z: var seq[float64]; tol: float64; maxIt: int; iters: var int): bool =
+  let nv = z.len
+  var f0 = newSeq[float64](nv)
+  var f1 = newSeq[float64](nv)
+  var a = newSeq[float64](nv * nv)
+  for it in 1 .. maxIt:
+    sfResidual(p, frac, z, f0)
+    for j in 0 ..< nv:
+      let zj = z[j]
+      let d = 1e-7 * max(abs(zj), 1e-3)
+      z[j] = zj + d
+      sfResidual(p, frac, z, f1)
+      z[j] = zj
+      for i in 0 ..< nv: a[i * nv + j] = (f1[i] - f0[i]) / d
+    var rhs = newSeq[float64](nv)
+    for i in 0 ..< nv: rhs[i] = -f0[i]
+    if not sfLuSolve(a, rhs, nv): return false
+    var s = 0.0
+    for j in 0 ..< nv:
+      z[j] += rhs[j]
+      s += abs(rhs[j])
+    inc iters
+    if not sfFinite(s): return false
+    if not (z[0] > 0.0): return false
+    if s < tol: return true
+  false
+
+type
+  SfSolveOut = object
+    z: seq[float64]
+    iters, steps: int
+    ok: bool
+    resid: float64
+
+func sfSolveSteps(p: SfProb; m: int; tol: float64; maxIt: int): SfSolveOut =
+  var prev2 = sfLinearGuess(p, 0.0)
+  var prev1: seq[float64]
+  result.ok = true
+  for i in 1 .. m:
+    let frac = float64(i) / float64(m)
+    var z: seq[float64]
+    if i == 1: z = sfLinearGuess(p, frac)
+    else:
+      z = newSeq[float64](prev1.len)
+      for kk in 0 ..< z.len: z[kk] = 2.0 * prev1[kk] - prev2[kk]
+    let t = (if i == m: tol else: max(tol, 1e-3))
+    if not sfNewton(p, frac, z, t, maxIt, result.iters):
+      result.ok = false
+      result.z = z
+      result.steps = i
+      return
+    if i >= 2: prev2 = prev1
+    prev1 = z
+  result.z = prev1
+  result.steps = m
+  var f = newSeq[float64](prev1.len)
+  sfResidual(p, 1.0, prev1, f)
+  for x in f:
+    if not sfFinite(x): result.ok = false
+    result.resid = max(result.resid, abs(x))
+
+func sfSingleCrest(z: seq[float64]; n: int): bool =
+  ## k*eta non-increasing from crest to trough within 1e-7*kH (frozen spec said 1e-9; relaxed, see note 248), and |B_1| = max_j |B_j|.
+  let kH = z[1]
+  let tol = 1e-7 * abs(kH)
+  for m in 1 .. n:
+    if z[9 + m] > z[9 + m - 1] + tol: return false
+  var bmax = 0.0
+  for j in 1 .. n: bmax = max(bmax, abs(z[n + 9 + j]))
+  abs(z[n + 10]) >= bmax
+
+func sfCosineCoeffs[T: SomeFloat](keta: seq[T]; n: int): seq[T] =
+  ## Y_j = (2/N) sum''_m k*eta_m cos(j m pi / N), end terms halved (Fenton 1988 output).
+  result = newSeq[T](n + 1)
+  for j in 0 .. n:
+    var s = 0.5 * (float64(keta[0]) + float64(keta[n]) * (if (j and 1) == 1: -1.0 else: 1.0))
+    for m in 1 ..< n:
+      s += float64(keta[m]) * cos(float64(m * j) * PI / float64(n))
+    result[j] = T(2.0 * s / float64(n))
+
+func streamFnFromSolution*[T: SomeFloat](
+  n: int; height, depth, wavelength, period, k, c: T;
+  ubar, q, bernoulliR, uStokes, g: T;
+  keta, b: openArray[T]
+): StreamFnWave[T] =
+  ## Rebuilds a stream-function wave from a stored solution (no re-solve). y is recomputed.
+  result.n = n
+  result.height = height
+  result.depth = depth
+  result.wavelength = wavelength
+  result.period = period
+  result.k = k
+  result.c = c
+  result.ubar = ubar
+  result.q = q
+  result.bernoulliR = bernoulliR
+  result.uStokes = uStokes
+  result.uEulerian = c - ubar
+  result.g = g
+  result.keta = @keta
+  result.b = @b
+  if n >= 1 and keta.len == n + 1:
+    result.y = sfCosineCoeffs(result.keta, n)
+  else:
+    result.y = @[]
+  if b.len > 0 and abs(b[0]) > T(0):
+    result.truncationRatio = abs(b[^1] / b[0])
+
+func sfAutoN(ld: float64): int =
+  let raw = 16.0 + 0.8 * max(0.0, ld - 3.0)
+  let up = 8 * int(ceil(raw / 8.0 - 1e-12))
+  clamp(up, 16, 64)
+
+func solveStreamFunction*[T: SomeFloat](
+  height, depth, lengthOrPeriod: T,
+  input: SfInput,
+  currentKind = sfcEulerian,
+  uCurrent: T = T(0),
+  n = 0,
+  heightSteps = 0,
+  g: T = T(9.81),
+  tol = 1e-12,
+  maxIter = 60,
+  allowRetry = true
+): tuple[wave: StreamFnWave[T], status: SfStatus] =
+  ## Solves the Fourier stream-function equations (always in float64) for a finite-depth
+  ## steady wave. Applies the single-crest guard and retries with doubled height steps.
+  let H = float64(height)
+  let d = float64(depth)
+  let lp = float64(lengthOrPeriod)
+  let gg = float64(g)
+  let uc = float64(uCurrent)
+  if not (sfFinite(H) and sfFinite(d) and sfFinite(lp) and sfFinite(gg) and sfFinite(uc)):
+    return (result.wave, sfBadInput)
+  if H < 0.0 or d <= 0.0 or lp <= 0.0 or gg <= 0.0:
+    return (result.wave, sfBadInput)
+  if n != 0 and (n < SfMinN or n > SfMaxN):
+    return (result.wave, sfBadInput)
+  if heightSteps < 0 or heightSteps > 4096 or maxIter < 1:
+    return (result.wave, sfBadInput)
+
+  # Estimate L/d (Eckart for period input) for auto N / auto M.
+  var ldEst: float64
+  if input == sfiLength:
+    ldEst = lp / d
+  else:
+    let alpha = 4.0 * PI * PI * d / (gg * lp * lp)
+    ldEst = 2.0 * PI / sfEckartKd(alpha)
+  if not sfFinite(ldEst) or ldEst <= 0.0:
+    return (result.wave, sfBadInput)
+  let nUse = if n == 0: sfAutoN(ldEst) else: n
+
+  if H == 0.0:
+    # Linear wave.
+    var kd: float64
+    if input == sfiLength:
+      kd = 2.0 * PI * d / lp
+    else:
+      kd = sfEckartKd(4.0 * PI * PI * d / (gg * lp * lp))
+    let kk = kd / d
+    let cRel = sqrt(gg * tanh(min(kd, 350.0)) / kk)
+    var cc, cE, cS: float64
+    if currentKind == sfcEulerian:
+      cE = uc; cc = cRel + cE; cS = cE
+    else:
+      cS = uc; cc = cRel + cS; cE = cS
+    let ub = cc - cE
+    var w = StreamFnWave[T](n: nUse, height: T(0), depth: depth, wavelength: T(2.0 * PI / kk),
+      period: T(2.0 * PI / (kk * cc)), k: T(kk), c: T(cc), uEulerian: T(cE), uStokes: T(cS),
+      ubar: T(ub), q: T(0), bernoulliR: T(0.5 * ub * ub), g: g)
+    w.keta = newSeq[T](nUse + 1)
+    w.b = newSeq[T](nUse)
+    w.y = newSeq[T](nUse + 1)
+    return (w, sfOk)
+
+  let hOverD = H / d
+  let specVal = if input == sfiLength: H / lp else: H / (gg * lp * lp)
+  let curVal = uc / sqrt(gg * H)
+  let p = sfMakeProb(nUse, hOverD, specVal, input, currentKind, curVal)
+  var m = heightSteps
+  if m == 0:
+    m = clamp(int(ceil(hOverD * ldEst / 4.0 - 1e-12)), 1, 16)
+
+  var best: SfSolveOut
+  var haveConverged = false
+  var status = sfNoConvergence
+  var totalIters = 0
+  var mUsed = m
+  while true:
+    let s = sfSolveSteps(p, m, tol, maxIter)
+    totalIters += s.iters
+    mUsed = m
+    if s.ok:
+      best = s
+      haveConverged = true
+      if sfSingleCrest(s.z, nUse):
+        status = sfOk
+        break
+      status = sfMultiCrest
+    elif not haveConverged:
+      best = s
+      status = sfNoConvergence
+    if not allowRetry or m >= 64: break
+    m = min(64, 2 * m)
+
+  if best.z.len != 2 * nUse + 10:
+    return (result.wave, status)
+  let z = best.z
+  let kd = z[0]
+  if not (kd > 0.0) or not sfFinite(kd):
+    return (result.wave, sfNoConvergence)
+  let kk = kd / d
+  let vs = sqrt(gg / kk)       # velocity scale
+  let qs = sqrt(gg / (kk * kk * kk))
+  var w: StreamFnWave[T]
+  w.n = nUse
+  w.height = T(z[1] / kk)
+  w.depth = depth
+  w.k = T(kk)
+  w.wavelength = T(2.0 * PI / kk)
+  w.period = T(z[2] / sqrt(gg * kk))
+  w.c = T(z[3] * vs)
+  w.uEulerian = T(z[4] * vs)
+  w.uStokes = T(z[5] * vs)
+  w.ubar = T(z[6] * vs)
+  w.q = T(z[7] * qs)
+  w.bernoulliR = T(z[8] * gg / kk)
+  w.g = g
+  w.keta = newSeq[T](nUse + 1)
+  for i in 0 .. nUse: w.keta[i] = T(z[9 + i])
+  w.b = newSeq[T](nUse)
+  for j in 1 .. nUse: w.b[j - 1] = T(z[nUse + 9 + j])
+  w.y = sfCosineCoeffs(w.keta, nUse)
+  w.iterations = totalIters
+  w.heightSteps = mUsed
+  w.residual = T(best.resid)
+  w.truncationRatio = T(if z[nUse + 10] != 0.0: abs(z[nUse + 9 + nUse] / z[nUse + 10]) else: 0.0)
+  if not haveConverged: status = sfNoConvergence
+  (w, status)
+
+# --- evaluation helpers (in T) ---
+
+func sfRatiosT[T: SomeFloat](j: int; kd, ky: T): (T, T) {.inline.} =
+  let fj = T(j)
+  let a = fj * (kd + ky)
+  let bb = fj * kd
+  let eb = exp(-T(2) * bb)
+  if a >= T(0):
+    let e = exp(min(a - bb, T(80)))
+    let ea = exp(-T(2) * a)
+    (e * (T(1) - ea) / (T(1) + eb), e * (T(1) + ea) / (T(1) + eb))
+  else:
+    # Below the bed (only reachable for non-converged iterates): rewrite with
+    # non-positive exponents so nothing overflows.
+    let e2 = exp(min(-a - bb, T(80)))
+    let e2a = exp(T(2) * a)
+    (e2 * (e2a - T(1)) / (T(1) + eb), e2 * (e2a + T(1)) / (T(1) + eb))
+
+func sfKEtaTheta[T: SomeFloat](w: StreamFnWave[T]; th: T): T =
+  let n = w.n
+  if w.y.len != n + 1 or n < 1: return T(0)
+  var s = T(0.5) * w.y[n] * cos(T(n) * th)
+  for j in 1 ..< n:
+    s += w.y[j] * cos(T(j) * th)
+  s
+
+func sfEta*[T: SomeFloat](w: StreamFnWave[T]; x, t: T): T =
+  ## Free-surface elevation above the bed.
+  if w.k <= T(0): return w.depth
+  w.depth + sfKEtaTheta(w, w.k * (x - w.c * t)) / w.k
+
+func sfEtaSlope*[T: SomeFloat](w: StreamFnWave[T]; x, t: T): T =
+  ## Free-surface slope d(eta)/dx.
+  let n = w.n
+  if w.k <= T(0) or w.y.len != n + 1 or n < 1: return T(0)
+  let th = w.k * (x - w.c * t)
+  var s = -T(0.5) * T(n) * w.y[n] * sin(T(n) * th)
+  for j in 1 ..< n:
+    s -= T(j) * w.y[j] * sin(T(j) * th)
+  s
+
+func sfVel*[T: SomeFloat](w: StreamFnWave[T]; x, z, t: T): tuple[u, v: T] =
+  ## Earth-frame velocity at (x, z, t), z above the bed; includes the Eulerian current.
+  if w.k <= T(0) or w.b.len != w.n: return (w.uEulerian, T(0))
+  let kd = w.k * w.depth
+  let ky = w.k * (z - w.depth)
+  let th = w.k * (x - w.c * t)
+  var u = T(0)
+  var v = T(0)
+  for j in 1 .. w.n:
+    let (sr, cr) = sfRatiosT(j, kd, ky)
+    let fj = T(j)
+    u += fj * w.b[j - 1] * cr * cos(fj * th)
+    v += fj * w.b[j - 1] * sr * sin(fj * th)
+  let vs = sqrt(w.g / w.k)
+  (w.uEulerian + u * vs, v * vs)
+
+func sfAccel*[T: SomeFloat](w: StreamFnWave[T]; x, z, t: T): tuple[ax, ay: T] =
+  ## Local Eulerian acceleration d(u,v)/dt = -c d(u,v)/dx.
+  if w.k <= T(0) or w.b.len != w.n: return (T(0), T(0))
+  let kd = w.k * w.depth
+  let ky = w.k * (z - w.depth)
+  let th = w.k * (x - w.c * t)
+  var duth = T(0)
+  var dvth = T(0)
+  for j in 1 .. w.n:
+    let (sr, cr) = sfRatiosT(j, kd, ky)
+    let fj = T(j)
+    duth -= fj * fj * w.b[j - 1] * cr * sin(fj * th)
+    dvth += fj * fj * w.b[j - 1] * sr * cos(fj * th)
+  let vs = sqrt(w.g / w.k)
+  (-w.c * w.k * vs * duth, -w.c * w.k * vs * dvth)
+
+func sfPressureDyn*[T: SomeFloat](w: StreamFnWave[T]; x, z, t, rho: T): T =
+  ## Dynamic pressure p - rho*g*(depth - z) from the wave-frame Bernoulli equation.
+  if w.k <= T(0): return T(0)
+  let (u, v) = sfVel(w, x, z, t)
+  let ur = u - w.c
+  rho * (w.bernoulliR - T(0.5) * (ur * ur + v * v))
+
+func sfPsi*[T: SomeFloat](w: StreamFnWave[T]; x, z, t: T): T =
+  ## Wave-frame stream function (dimensional), z above the bed.
+  if w.k <= T(0) or w.b.len != w.n: return -w.ubar * z
+  let kd = w.k * w.depth
+  let ky = w.k * (z - w.depth)
+  let th = w.k * (x - w.c * t)
+  var s = T(0)
+  for j in 1 .. w.n:
+    let (sr, _) = sfRatiosT(j, kd, ky)
+    s += w.b[j - 1] * sr * cos(T(j) * th)
+  -w.ubar * z + s * sqrt(w.g / w.k) / w.k
+
+func sfIntegrals*[T: SomeFloat](w: StreamFnWave[T]): tuple[impulse, kinetic, potential, bedVelSq, sxx, power: T] =
+  ## Cokelet (1977) integral quantities as printed by Fenton (1988), nondimensionalized by k, g.
+  let n = w.n
+  if w.k <= T(0) or w.depth <= T(0) or w.keta.len != n + 1:
+    return (T(0), T(0), T(0), T(0), T(0), T(0))
+  let kk = float64(w.k)
+  let vs = sqrt(float64(w.g) / kk)
+  let kd = kk * float64(w.depth)
+  let cc = float64(w.c) / vs
+  let cE = float64(w.uEulerian) / vs
+  let ub = float64(w.ubar) / vs
+  let q = float64(w.q) / (vs / kk)
+  let r = float64(w.bernoulliR) * kk / float64(w.g)
+  let pulse = q + kd * cE
+  let ke = 0.5 * (cc * pulse + cE * (q - ub * kd))
+  var pe = 0.5 * (float64(w.keta[0])^2 + float64(w.keta[n])^2)
+  for i in 1 ..< n: pe += float64(w.keta[i])^2
+  pe = pe / (2.0 * float64(n))
+  let ub2 = 2.0 * r - cc * cc
+  let sxx = 4.0 * ke - 3.0 * pe + ub2 * kd + 2.0 * cE * (ub * kd - q)
+  let f = cc * (3.0 * ke - 2.0 * pe) + 0.5 * ub2 * (pulse + cc * kd) +
+          cc * cE * (kd * ub - q)
+  (T(pulse), T(ke), T(pe), T(ub2), T(sxx), T(f))

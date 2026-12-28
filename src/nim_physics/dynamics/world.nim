@@ -5388,6 +5388,27 @@ proc setGerstnerWave*[T: SomeFloat](
     allowOutOfRange = allowOutOfRange
   )
 
+proc setStreamFunctionWave*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  height, period: T;
+  dir: Vec3[T] = zeroVec3[T]();
+  depthFromEnv: bool = true;
+  depth: T = T(-1);
+  phase: T = T(0);
+  currentKind: SfCurrentKind = sfcEulerian;
+  uCurrent: T = T(0);
+  n: int = 0;
+  allowOutOfRange: bool = false
+) =
+  ## Configures a Fourier stream-function (Fenton 1988) steep wave on w.marineSystem.
+  let dUse = if depthFromEnv and depth <= T(0): w.marineSystem.env.depth else: depth
+  w.marineSystem.setStreamFunctionWave(
+    height = height, period = period,
+    dirX = dir.x, dirZ = dir.z, phase = phase, depth = dUse,
+    currentKind = currentKind, uCurrent = uCurrent, n = n,
+    allowOutOfRange = allowOutOfRange
+  )
+
 proc clearSteepWave*[T: SomeFloat](w: var PhysicsWorld[T]) =
   w.marineSystem.clearSteepWave()
 

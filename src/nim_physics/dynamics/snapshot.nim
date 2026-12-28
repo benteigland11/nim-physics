@@ -24,6 +24,7 @@
 ## `universal-binary-codec-nim` v1.0.0; slot-table snapshots from
 ## `universal-gen-arena-nim` v1.2.0; BVH `clear` from `universal-dynamic-bvh3d-nim` v1.3.0.
 
+import std/math
 import cg/universal_binary_codec_nim/src/binary_codec_lib as cgCodec
 import cg/universal_gen_arena_nim/src/gen_arena_lib as cgArena
 import cg/universal_pair_events_nim/src/pair_events_lib as cgPairs
@@ -99,6 +100,8 @@ type
     maxFaceVerts*: int       ## per face (and a face must have >= 3 vertices)
     maxFractureEvents*: int
     maxChildHandlesPerEvent*: int
+    # Slice 62 (Fourier stream-function WAVE kind 3)
+    maxStreamFnTerms*: int   ## upper bound on stream-function Fourier terms n (4..maxStreamFnTerms)
 
   SnapshotSubsystem* = enum
     ## Bit order is the wire format of the v2 `subsystemMask`.
@@ -222,6 +225,7 @@ func defaultSnapshotLimits*(): SnapshotLimits =
     maxFaceVerts: 256,
     maxFractureEvents: 1_048_576,
     maxChildHandlesPerEvent: 65_536,
+    maxStreamFnTerms: 64,
   )
 
 func snapshotErrorMessage*(e: SnapshotError): string =
@@ -1005,6 +1009,25 @@ proc encodeSteepWave[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWrite
     w.putFloat(gw.yBar)
     w.putU8(0'u8)
     w.putFloat(T(0))
+  of swStreamFunction:
+    let sf = sw.streamFn
+    w.putFloat(sf.height)
+    w.putFloat(sf.period)
+    w.putFloat(sf.wavelength)
+    w.putFloat(sf.k)
+    w.putFloat(sf.c)
+    w.putFloat(sf.depth)
+    w.putFloat(sf.g)
+    w.putFloat(sf.ubar) # yBar slot carries ubar for kind 3
+    w.putU8(0'u8)       # curKind: 0 = Eulerian (uCurrent = uEulerian)
+    w.putFloat(sf.uEulerian)
+    # Slice 62 append: u32 n, q, R, uStokes, n+1 k*eta, n B
+    w.putU32(uint32(sf.n))
+    w.putFloat(sf.q)
+    w.putFloat(sf.bernoulliR)
+    w.putFloat(sf.uStokes)
+    for m in 0 .. sf.n: w.putFloat(sf.keta[m])
+    for j in 0 ..< sf.n: w.putFloat(sf.b[j])
   w.endChunk(tok)
 
 # ---------------------------------------------------------------------------
@@ -2122,7 +2145,8 @@ proc decodePropulsion[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var Sn
   finishSpan(sr)
 
 proc decodeSteepWave[T: SomeFloat](d: openArray[byte]; s: ChunkSpan;
-                                   st: var SnapshotStage[T]): SnapshotError =
+                                   st: var SnapshotStage[T];
+                                   limits: SnapshotLimits): SnapshotError =
   var sr = SnapReader()
   sr.enterSpan(s)
   let kind = rdEnum[SteepWaveKind](sr, d)
@@ -2140,8 +2164,9 @@ proc decodeSteepWave[T: SomeFloat](d: openArray[byte]; s: ChunkSpan;
   let curKind = rdEnum[StokesCurrentKind](sr, d)
   let uCur = rdScalar[T](sr, d)
   if not sr.ok(): return sr.err
-  let fe = finishSpan(sr)
-  if fe != seOk: return fe
+  if kind != swStreamFunction:
+    let fe = finishSpan(sr)
+    if fe != seOk: return fe
   case kind
   of swNone:
     st.steepWave = SteepWave[T](kind: swNone, dirX: T(1), dirZ: T(0), phase: T(0))
@@ -2169,6 +2194,42 @@ proc decodeSteepWave[T: SomeFloat](d: openArray[byte]; s: ChunkSpan;
     gw.yBar = yBar
     st.steepWave = SteepWave[T](
       kind: swGerstner, dirX: dirX, dirZ: dirZ, phase: phase, gerstner: gw
+    )
+  of swStreamFunction:
+    # Slice 62: appended solution; rebuilt without re-solving (bit-exact).
+    let nU = rdU32(sr, d)
+    if not sr.ok(): return sr.err
+    if nU < 4'u32 or uint64(nU) > uint64(max(0, limits.maxStreamFnTerms)) or nU > 4096'u32:
+      return seLimitExceeded
+    let n = int(nU)
+    let q = rdScalar[T](sr, d)
+    let rr = rdScalar[T](sr, d)
+    let uS = rdScalar[T](sr, d)
+    var keta = newSeq[T](n + 1)
+    for m in 0 .. n: keta[m] = rdScalar[T](sr, d)
+    var bb = newSeq[T](n)
+    for j in 0 ..< n: bb[j] = rdScalar[T](sr, d)
+    if not sr.ok(): return sr.err
+    let fe = finishSpan(sr)
+    if fe != seOk: return fe
+    if height < T(0) or wavelength <= T(0) or depthOrWaterY <= T(0) or g <= T(0) or period <= T(0) or k <= T(0):
+      return seInconsistentState
+    for v in [dirX, dirZ, phase, height, period, wavelength, k, cOrOmega, depthOrWaterY,
+              g, yBar, uCur, q, rr, uS]:
+      if v.classify in {fcNan, fcInf, fcNegInf}: return seInconsistentState
+    for v in keta:
+      if v.classify in {fcNan, fcInf, fcNegInf}: return seInconsistentState
+    for v in bb:
+      if v.classify in {fcNan, fcInf, fcNegInf}: return seInconsistentState
+    if abs(k * wavelength - T(2.0 * PI)) > T(1e-3) * T(2.0 * PI):
+      return seInconsistentState
+    let sf = streamFnFromSolution[T](
+      n = n, height = height, depth = depthOrWaterY, wavelength = wavelength,
+      period = period, k = k, c = cOrOmega, ubar = yBar, q = q, bernoulliR = rr,
+      uStokes = uS, g = g, keta = keta, b = bb
+    )
+    st.steepWave = SteepWave[T](
+      kind: swStreamFunction, dirX: dirX, dirZ: dirZ, phase: phase, streamFn: sf
     )
   return seOk
 
@@ -2488,7 +2549,7 @@ proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
   else:
     st.propulsion = PropulsionSystem[T]()
   if spans[13].present:
-    e = decodeSteepWave[T](d, spans[13], st)
+    e = decodeSteepWave[T](d, spans[13], st, limits)
     if e != seOk: return e
   else:
     st.steepWave = SteepWave[T](kind: swNone, dirX: T(1), dirZ: T(0), phase: T(0))

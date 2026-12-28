@@ -34,6 +34,10 @@ export mar_lib.zeroAddedMass, mar_lib.diagonalAddedMass, mar_lib.sphereAddedMass
 export mar_lib.kirchhoffCoriolisWrench, mar_lib.solveAddedMass6x6Cholesky
 export mar_lib.stepPronyZOH, mar_lib.checkPronyPassivity, mar_lib.evalMorisonWrench
 export steep_lib.StokesCurrentKind, steep_lib.StokesCoeffs, steep_lib.Stokes5Wave
+export steep_lib.SfInput, steep_lib.SfCurrentKind, steep_lib.SfStatus, steep_lib.StreamFnWave
+export steep_lib.solveStreamFunction, steep_lib.streamFnFromSolution
+export steep_lib.sfEta, steep_lib.sfEtaSlope, steep_lib.sfVel, steep_lib.sfAccel
+export steep_lib.sfPressureDyn, steep_lib.sfPsi, steep_lib.sfIntegrals
 export steep_lib.GerstnerWave, steep_lib.SteepValidity
 export steep_lib.steepValidity, steep_lib.stokesCoefficients
 export steep_lib.initStokes5FromLength, steep_lib.initStokes5FromPeriod
@@ -113,6 +117,7 @@ type
     swNone
     swStokes5
     swGerstner
+    swStreamFunction  ## Fourier stream-function wave (Slice 62, ord 3)
 
   SteepWave*[T: SomeFloat] = object
     kind*: SteepWaveKind
@@ -120,6 +125,7 @@ type
     phase*: T
     stokes5*: Stokes5Wave[T]
     gerstner*: GerstnerWave[T]
+    streamFn*: StreamFnWave[T]
 
   MarineSystem*[T: SomeFloat] = object
     env*: MarineEnv[T]
@@ -239,6 +245,57 @@ proc setGerstnerWave*[T: SomeFloat](
     gerstner: gw
   )
 
+proc setStreamFunctionWave*[T: SomeFloat](
+  sys: var MarineSystem[T];
+  height, period: T;
+  dirX: T = T(1);
+  dirZ: T = T(0);
+  phase: T = T(0);
+  depth: T = T(-1);
+  currentKind: SfCurrentKind = sfcEulerian;
+  uCurrent: T = T(0);
+  n: int = 0;
+  allowOutOfRange: bool = false
+) =
+  ## Configures a Fourier stream-function (Fenton 1988) steady wave on MarineSystem[T]
+  ## from wave height and period. Raises ValueError unless the solver returns sfOk.
+  ## Unless allowOutOfRange, also raises when H > 0.85 * H_lim,
+  ## H_lim = min(0.142 * tanh(k*d) * L, 0.78 * d).
+  if not (isFiniteScalar(height) and isFiniteScalar(period) and
+          isFiniteScalar(dirX) and isFiniteScalar(dirZ) and
+          isFiniteScalar(phase) and isFiniteScalar(uCurrent) and
+          isFiniteScalar(sys.env.g)):
+    raise newException(ValueError, "setStreamFunctionWave: non-finite input parameter")
+  let dUse = if depth > T(0): depth else: sys.env.depth
+  if not isFiniteScalar(dUse) or dUse <= T(0):
+    raise newException(ValueError, "setStreamFunctionWave: depth must be finite and > 0")
+  if height < T(0) or period <= T(0) or sys.env.g <= T(0):
+    raise newException(ValueError, "setStreamFunctionWave: height >= 0, period > 0, g > 0 required")
+  let (dx, dz) = normalizeWaveDir(dirX, dirZ)
+  let (sf, status) = solveStreamFunction[T](
+    height = height, depth = dUse, lengthOrPeriod = period, input = sfiPeriod,
+    currentKind = currentKind, uCurrent = uCurrent, n = n, g = sys.env.g
+  )
+  if status != sfOk:
+    raise newException(ValueError, "setStreamFunctionWave: solver status " & $status)
+  if not (isFiniteScalar(sf.wavelength) and isFiniteScalar(sf.k) and
+          isFiniteScalar(sf.c) and isFiniteScalar(sf.bernoulliR)) or sf.k <= T(0):
+    raise newException(ValueError, "setStreamFunctionWave: solver produced non-finite wave")
+  if not allowOutOfRange and height > T(0):
+    let kd = float64(sf.k) * float64(sf.depth)
+    let hLim = min(0.142 * tanh(min(kd, 350.0)) * float64(sf.wavelength), 0.78 * float64(sf.depth))
+    if float64(height) > 0.85 * hLim:
+      raise newException(ValueError,
+        "setStreamFunctionWave: height " & $float64(height) &
+        " exceeds 0.85 * H_lim = " & $(0.85 * hLim))
+  sys.steep = SteepWave[T](
+    kind: swStreamFunction,
+    dirX: dx,
+    dirZ: dz,
+    phase: phase,
+    streamFn: sf
+  )
+
 func evalSeaSurface*[T: SomeFloat](
   sys: MarineSystem[T]; x, z, t: T
 ): tuple[eta, dEtaDx, dEtaDz: T, normal: MarVec3[T]] =
@@ -273,6 +330,15 @@ func evalSeaSurface*[T: SomeFloat](
       let s = dx * x + dz * z + sys.steep.phase / w.k
       let (ySurf, sSlope) = gerstnerEtaAndSlope(w, s, t)
       eta += ySurf - w.waterY
+      gx += sSlope * dx
+      gz += sSlope * dz
+  of swStreamFunction:
+    let w = sys.steep.streamFn
+    if w.height > T(0) and w.k > T(0):
+      let s = dx * x + dz * z + sys.steep.phase / w.k
+      let sEta = sfEta(w, s, t) - w.depth
+      let sSlope = sfEtaSlope(w, s, t)
+      eta += sEta
       gx += sSlope * dx
       gz += sSlope * dz
   let n = marNormalize(marVec3(-gx, T(1), -gz))
@@ -346,6 +412,27 @@ func evalSeaKinematics*[T: SomeFloat](
         acc.y += gk.ay
         acc.z += gk.ax * dz
         pDyn += gk.pDyn
+  of swStreamFunction:
+    let w = sys.steep.streamFn
+    if w.k > T(0):
+      let s = dx * p.x + dz * p.z + sys.steep.phase / w.k
+      let sEta = sfEta(w, s, t) - w.depth
+      let sSlope = sfEtaSlope(w, s, t)
+      eta += sEta
+      gx += sSlope * dx
+      gz += sSlope * dz
+      if p.y <= sys.env.waterY + sEta + epsAir and w.height > T(0):
+        let zBed = max(T(0), p.y - sys.env.waterY + w.depth)
+        let (u, v) = sfVel(w, s, zBed, t)
+        let (ax, ay) = sfAccel(w, s, zBed, t)
+        let pd = sfPressureDyn(w, s, zBed, t, sys.env.rho)
+        vel.x += u * dx
+        vel.y += v
+        vel.z += u * dz
+        acc.x += ax * dx
+        acc.y += ay
+        acc.z += ax * dz
+        pDyn += pd
   let n = marNormalize(marVec3(-gx, T(1), -gz))
   WaveKinematics[T](eta: eta, vel: vel, accel: acc, pDyn: pDyn, normal: n)
 
@@ -582,3 +669,10 @@ func hashMarineSystem*[T: SomeFloat](h: var StateHasher; sys: MarineSystem[T]) =
       let gw = sys.steep.gerstner
       h.update(gw.height); h.update(gw.wavelength); h.update(gw.period)
       h.update(gw.k); h.update(gw.omega); h.update(gw.waterY); h.update(gw.yBar)
+    of swStreamFunction:
+      let sf = sys.steep.streamFn
+      h.update(sf.height); h.update(sf.depth); h.update(sf.wavelength); h.update(sf.period)
+      h.update(sf.k); h.update(sf.c); h.update(sf.ubar); h.update(sf.q); h.update(sf.bernoulliR)
+      h.updateUint64(uint64(sf.n))
+      for e in sf.keta: h.update(e)
+      for b in sf.b: h.update(b)

@@ -4,7 +4,8 @@
 - *Cycle 245 (Slot 1, Note 246) Done:* The prototype reproduces Fenton 1988 Table 3 to every printed digit and Le Méhauté Fig. 9 (L/d = 31.157 at N = 24; 31.202 at N = 10). raschii is the c_E = 0 convention. It agrees to 1e-8–6e-8 relative on 7 cases (raschii tolerance 1e-8), so the S62-2 tolerance is 2e-7. The L/d = 50, N = 32 case differs at 1e-5 (open). Solve cost: 0.8/5.3/48 ms at N = 12/24/48. Draft auto-M rule. `cartograph checkin --bump minor --no-publish` makes steep-waves v1.1.0.
 - **Open (post-62):** report the raschii long-wave multi-crest branch upstream (draft only, through Ben); analytic Jacobian if N > 56 is needed; behaviour above 0.85·H_lim (near the highest wave); a deep-water (kd = ∞) mode.
 - *Cycle 246 (Slot 2, Note 247) Done — SPEC FROZEN:* the L/d = 50 mismatch is a spurious multi-crest branch, which raschii also lands on. Single-crest guard plus sfMultiCrest. Auto-M sweep 47/48. Auto-N rule. LU private in the widget (no widget-on-widget deps). WAVE kind-3 serializes the solution. Gates S62-1..8.
-- *Cycle 247 (Slot 3) Next:* build per Note 247 §3–4.
+- *Cycle 247 (Slot 3, Note 248) Done — Build Slice 62:* stream-function waves shipped in steep-waves v1.1.0, `swStreamFunction`, WAVE kind 3. 63 files, 927 OK, 0 failures, 606.0 s. Adjustments recorded in Note 248 §3 (guard tolerance 1e-7·kH, ⟨u_b²⟩ 1.1e-8 at N=10, S62-5 higher N for steep cases, S62-6a Airy reference). New: OQ-S62-1..4 (Note 248 §7).
+- *Next: Build Slice 63 (odd — Hardening), Cycles 248–251.*
 - **Open:** Is f32-only solving ever viable (no, per the draft: always solve in f64)? Behaviour within 5% of the highest wave (Newton oscillation, Fenton 1988 p. 362)? Should irregular seas (OQ-S60-1 second half) superpose stream-function components or stay linear?
 
 ## Slice 60 Open Questions (Cycle 239 — Note 240)
