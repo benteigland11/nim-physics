@@ -55,7 +55,8 @@ Alternates with Creative Physics Exploration on even build slices (40, 42, 44, .
    - *Next: Build Slice 58 (even — Creative Physics), Cycles 228–231.*
    - *Cycle 240 (Slot 0, Note 241) Done — WAVE 2 SELECTED for Build Slice 61 (Cycles 240–243):* ORBT/VEHI/FRAC (mask bits 5–7, ranks 14–16). All three hold only plain values. I split their fields into state, config and derived. `hashOrbitalSystem` skips the n-body handles and central config (hash gap, gate S61-5). Traps T1–T5, draft gates S61-1..8.
    - *Cycle 241 (Slot 1, Note 242) Done:* Poison probe found 0 surprises in f64 and f32. Hash gap confirmed. FRAC cascade is 13 entries, 180 vertices, 116 faces, about 6.9 KB (f64). `SubsystemMaskBits` must widen to 0xFF. New traps T6/T7. Limits proposed.
-   - *Cycle 242 (Slot 2) Next:* freeze the wire layouts, limits, replace/reset semantics, the hash-gap fix and golden-hash fallout, gates S61-1..8, and the example and benchmark row.
+   - *Cycle 242 (Slot 2, Note 243) Done — SPEC FROZEN:* see Note 243 §1–9. No stored golden orbital hashes exist, so the hash fix is safe. The slice53 guard blocks and the slice57 bit-5 fuzz case must be amended, not weakened.
+   - *Cycle 243 (Slot 3) Next:* Build Slice 61 per Note 243 §9.
    - *Deferred to wave 3+:* articulations (1,290 LOC, needs its own audit), MPM, EM, and the aero `wind` callback registry.
 
 ## Completed: Build Slice 58 (Cycles 228–231 — Even Creative Physics Track: 3D Ship Propulsion & Maneuvering)

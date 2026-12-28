@@ -591,3 +591,4 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - New `SnapshotLimits` caps for centrals, spacecraft, n-body bodies, vehicles, wheels, axles, soils, brittle bodies, polyhedron vertices/faces, events and child handles. Decoded polyhedron face indices are range-checked.
 - `hashOrbitalSystem` will also hash `nbodyBodies` handles and central `body`/atmosphere config (this changes the hash).
 - Codec reuse: `universal-binary-codec-nim` and `universal-gen-arena-nim`. No new codec code unless the Slot 2 bulk-helper gate passes.
+- *Cycle 242 (Note 243) — spec frozen:* ORBT/VEHI/FRAC layouts, limits, `snapAlive` validation, `groundDenseIdx` re-derived on apply, and `SubsystemMaskBits` computed from the enum. See Note 243.
