@@ -7,6 +7,15 @@
 - **OQ-S65-6 (new):** staged decode is ~10.6x encode (8.13 ms vs 0.77 ms, example scene, 205,743 B); profile refPos / neighbour-list rebuild and per-value validation.
 - **OQ-S65-7 (new, process):** spec freezes must grep the test tree for seUnsupportedActiveSubsystem assertions on the subsystem being covered.
 - *Next: Build Slice 66 (even — Creative), Cycles 260–263.*
+
+## Active: Build Slice 66 (Cycles 260–263 — Even Creative Physics Track: 3D Eulerian MAC-Grid Incompressible Flow & Smoke)
+- **Question:** add a staggered MAC-grid incompressible solver (advection, buoyancy, vorticity confinement, pressure projection, kinematic rigid boundaries) validated against Taylor–Green decay and the Ghia 1982 cavity.
+- *Cycle 260 (Slot 0, Note 261) Done:* literature + live TG probe (divergence at round-off; semi-Lag first-order dissipative; MacCormack error time-step dominated: 0.214 -> 0.052 from CFL 0.5 to 0.125 at n=32). No Cartograph grid/Poisson widget -> plan universal-mac-grid-poisson3d-nim. Draft gates S66-1..9.
+- **OQ-S66-1:** is the remaining first-order h-trend at fixed CFL from operator splitting or the frozen-field RK2 backtrace? Test BFECC and a full-stencil Selle clamp.
+- **OQ-S66-2:** MIC(0) vs multigrid-PCG iteration counts at 32^3/64^3/128^3; pick the default.
+- **OQ-S66-3:** spot-check the Ghia Table I/II values against the original PDF before freezing tolerances; retrieve Albensoeder & Kuhlmann 2005 3D cavity data.
+- **OQ-S66-4:** snapshot EGRD chunk now or explicit refusal (with a test, per OQ-S65-7).
+- *Next — Cycle 261 (Slot 1):* BFECC/splitting probe, preconditioner probe, Ghia Re=100 quasi-2D probe.
 - **OQ-S65-5:** flip the `addParticleBox` snapCount default to true after a full-suite measurement of how test_slice42 tolerances move.
 - **OQ-S65-3:** granular wall keys (planes.len + dense index) go stale when a body is destroyed or a plane is added mid-simulation, so springs attach to the wrong wall.
 - **OQ-S65-4:** MPM encode at ≈ 0.52 GB/s is ~12 % of a small step; consider a bulk LE array path or a codec `putFloatArray`.
