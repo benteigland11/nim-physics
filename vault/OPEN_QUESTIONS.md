@@ -562,3 +562,10 @@ Answered in `038-coupled-joints-exact-swing-twist-jacobians-and-speculative-limi
 - **Open (from Note 231):** (1) explain our KVLCC2 AD/TD being ~14–18% shorter than the SIMMAN excerpt (read Yasukawa & Yoshimura 2015 / SIMMAN data) before gating externally; (2) four-quadrant hull model for u < 0 (MMG assumes u > 0); (3) Clarke-type linear-derivative regression when no captive data exist.
 - **Queued (Cycle 231, Slot 3):** Build Slice 58.
 - **Remaining Marine Backlog after Slice 58:** Nonlinear Stokes/Gerstner steep waves; sloping bathymetry and bending-stiff umbilicals.
+
+## Active: Build Slice 60 (Cycles 236–239 — Even Creative Physics Track: Nonlinear Steep Waves)
+
+- **Done (Cycle 236, Slot 0 — Note 237):** Selected Stokes 5th order (Fenton 1985) and Gerstner waves from the Remaining Marine Backlog. Cartograph has no wave widget, so NEW `universal-steep-waves-nim`. Draft API, snapshot plan and gates S60-1..9.
+- **Open (Slot 1):** (1) clean Fenton Table 1 coefficients plus a numeric check (O(ε⁶) boundary residuals); (2) raschii license and fixture generation; (3) verify the Constantin 2001 Gerstner citation; (4) direct Stokes-5 crest kinematics vs Wheeler (stretching-comparison paper); (5) whether out-of-validity input (λ > 10d, H/λ > 0.142) raises or falls back.
+- **Open (Slot 2):** MARN extension vs a new `WAVE` snapshot chunk; Gerstner Eulerian inversion robustness near kr → 1.
+- **Queued (Cycle 239, Slot 3):** Build Slice 60.
