@@ -1,3 +1,12 @@
+## Active: Build Slice 64 (Cycles 252–255 — Even Creative Physics Track: 3D Granular DEM — Hertz–Mindlin, rolling resistance, bulk-flow validation)
+- **Question:** add a grain-resolved granular subsystem (spheres, Hertz normal + Tsuji damping, Mindlin tangential history, type-C rolling + twisting resistance, rigid/static walls, two-way rigid coupling) validated against analytic contact mechanics and published bulk benchmarks (oblique impact, Janssen, angle of repose, Beverloo).
+- *Cycle 252 (Slot 0, Note 253) Done:* sources and models chosen. The prototype matches the Hertz t_c closed form to +1.10e-4 (f64) for glass, steel and rubber at 0.01–10 m/s. Tsuji COR is speed-independent to 5 decimals (α 0.1/0.5/1.0/1.5 → e 0.87229/0.53941/0.33047/0.22055). Real-stiffness glass needs h ≈ 0.8 µs, hence stiffnessScale and a dt advisor. Cartograph: reuse spatial-hash3d. Extraction candidate universal-hertz-mindlin-contact-nim. Draft gates S64-1..8. Trap: S63-6 uses bit 12 as its unknown-bit probe.
+- *Cycle 253 (Slot 1) Next:* tangential-history prototype + oblique-impact reference curves, α↔e inversion, spatial-hash cost at 1k/10k grains, Janssen column probe.
+- **OQ-S64-1:** Verlet vs symplectic Euler; Vyas 2025 synchronized Verlet for tangential history.
+- **OQ-S64-2:** polydispersity above 3:1 vs the single-level hash.
+- **OQ-S64-3:** stiffness-reduction floor (Lommen 2014): warn or clamp.
+- **OQ-S64-4:** GRAN snapshot chunk (bit 12) and moving the S63-6 probe to bit 13.
+
 ## Done: Build Slice 63 (Cycles 248–251 — Odd Hardening Track: Snapshot Coverage Wave 3 — ARTI / EMAG / AERO + wind registry)
 - **Question (Backlog #6, wave 3):** cover articulations, EM and aero (with a serializable wind design) in NPHY v2 so rollback, replay and save games work for robots, ragdolls, magnets and rotorcraft. MPM is wave 4.
 - *Cycle 248 (Slot 0, Note 249) Done:* audited all four subsystems. Proposed bits 8–10 and ranks 17–19, and split the fields into state, config and derived. Wind: named FNV-1a registry (Option R), pointers never serialized (Jolt, MuJoCo and Rapier precedent). Traps T1–T7, draft gates S63-1..8. Sharding was deferred because the suite is Σ/8-bound.
@@ -6,7 +15,7 @@
 - *Cycle 251 (Slot 3) Done — BUILT (Note 252):* ARTI/EMAG/AERO chunks + named wind registry + articulation hash gap closed. test_slice63 18 OK (S63-1..8, f32+f64); full parallel nimble test 64 files / 945 OK / 0 failures / 487.7 s wall. Backlog item 6: 11 of 12 optional subsystems covered; MPM remains (wave 4, OQ-S63-2).
 - **OQ-S63-5:** 64-link chain rollback sweep used collider-free links; long collidable chains untested.
 - **OQ-S63-6:** EMAG restore = 13.75% of a 408 µs EM step (f64); consider in-place decode.
-- *Next: Build Slice 64 (even — Creative Physics), Cycles 252–255; pick in Slot 0.*
+- *Next: Build Slice 64 (even — Creative Physics), Cycles 252–255 — picked granular DEM (Note 253).*
 - **OQ-S63-4:** generalize the aero wind registry into a `NamedFnRegistry[F]` Cartograph widget once a second subsystem-held callback exists. `pairFrictionOverride` is world config and intentionally not serialized.
 - **OQ-S63-3:** a NaN articulation `fExt` crashes `step` with `IndexDefect: index -1 not in 0 .. 2` instead of failing gracefully. Non-finite inputs need validation or an index clamp (later hardening slice).
 - **OQ-S63-1:** articulation `curStamp` is never written and `impStamp` only resized, so `onChain` in `applyImpulseInternal` (articulation.nim:999) is always true. Is this a missed chain-only optimization or a latent bug?

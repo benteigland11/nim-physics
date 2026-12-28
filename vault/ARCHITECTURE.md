@@ -625,3 +625,8 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - Aero wind stored by registered name (FNV-1a id): registerWind / setWindByName / clearWind; unknown name on restore -> seWindNotRegistered with no mutation; anonymous setWind stays uncovered (strict error / sfPartial).
 - hashArticulation now covers tau, fExt and link config. Only MLS-MPM remains uncovered (wave 4).
 - Verified: test_slice63 18 OK; full suite 64 files, 945 OK, 0 failures (487.7 s parallel).
+
+### Planned Slice 64 — 3D Granular DEM (Cycles 252–255, Even Creative — Note 253)
+- New layer `src/nim_physics/granular/dem.nim`: `GranularSystem[T]` SoA spheres, material pair table, deterministic sorted contact-history arrays. Hertz normal + Tsuji δ^{1/4} damping, Mindlin tangential spring with rotation and Coulomb cap, type-C rolling + twisting resistance.
+- Broadphase reuses the Cartograph `universal-spatial-hash3d-nim` widget. Walls use the existing static geometry/BVH. Two-way rigid coupling uses averaged force and torque per world substep (MPM pattern). Substepped inside `PhysicsWorld.step` like `stepEmSubstep`, with an explicit dt advisor and `stiffnessScale` (never silent).
+- Snapshot coverage deferred (future GRAN chunk, bit 12). Until it lands, an active system reports seUnsupportedActiveSubsystem.
