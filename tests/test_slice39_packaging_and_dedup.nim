@@ -272,7 +272,7 @@ suite "Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps":
     check run32A.topY > 2.0'f32 and run32A.topY < 3.0'f32
 
 suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
-  test "all 49 cg/ widgets accounted for; 48 active src/ + 1 bench = 49 live-imported (100.0%), 0 deferred":
+  test "all 50 cg/ widgets accounted for; 48 active src/ + 1 bench + 1 tools = 50 live-imported (100.0%), 0 deferred":
     let cgDir = RepoRoot / "cg"
     var allWidgets: seq[string] = @[]
     for kind, path in walkDir(cgDir):
@@ -281,7 +281,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         if name.startsWith("universal_") and name.endsWith("_nim"):
           allWidgets.add(name)
     allWidgets.sort()
-    check allWidgets.len == 49
+    check allWidgets.len == 50
 
     # Scan src/ for live cg/universal_*_nim imports
     var srcFiles = walkNimFiles(RepoRoot / "src" / "nim_physics")
@@ -300,6 +300,8 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         benchImported = true
 
     check benchImported
+    # Build Slice 59: tools/run_tests.nim (the default nimble test runner) imports the test-runner widget
+    check readFile(RepoRoot / "tools" / "run_tests.nim").contains("universal_parallel_test_runner_nim/src/")
     check activeSrc.len == 48
 
     const ExpectedActiveSrc = [
@@ -366,9 +368,9 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
 
     var deferred: seq[string] = @[]
     for w in allWidgets:
-      if w notin activeSrc and w != "universal_bench_stats_nim":
+      if w notin activeSrc and w notin ["universal_bench_stats_nim", "universal_parallel_test_runner_nim"]:
         deferred.add(w)
     check deferred.len == 0
-    echo "Cartograph ledger: 49 total = ", activeSrc.len, " active src/ + 1 bench = ", activeSrc.len + 1,
-      " live-imported (", formatFloat((activeSrc.len + 1).float / 49.0 * 100.0, ffDecimal, 1), "%), ",
+    echo "Cartograph ledger: 50 total = ", activeSrc.len, " active src/ + 1 bench + 1 tools = ", activeSrc.len + 2,
+      " live-imported (", formatFloat((activeSrc.len + 2).float / 50.0 * 100.0, ffDecimal, 1), "%), ",
       deferred.len, " deferred shadow widgets"

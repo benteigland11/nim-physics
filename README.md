@@ -113,6 +113,26 @@ nimble verify_pkg
 nimble bench
 ```
 
+## Running tests
+
+`nimble test` runs every `tests/test_*.nim` file (float32 and float64 paths) in parallel through
+`tools/run_tests.nim`: a bounded worker pool (default `min(cores, 8)`), longest files first,
+each with its own nimcache and binary under `build/`. It exits nonzero if any file fails a check,
+crashes, times out, drops below its `[OK]` baseline in `tests/expected_ok.tsv`, or goes missing,
+and lists every failure with the tail of its log (full logs: `build/test_runs/current/`).
+
+```bash
+nimble test                      # full suite, parallel
+nimble test --resume             # after Ctrl-C or a crash: rerun only what has not passed yet
+nimble test -j:4                 # cap workers (or NIM_PHYSICS_TEST_JOBS=4)
+nimble test --only:slice58       # files whose name contains the substring (repeatable)
+nimble test --fast               # adds --opt:speed (same physics results, faster binaries)
+nimble test_serial               # one file at a time with live output, for debugging
+```
+
+If nimble swallows an option, pass it as `NIM_PHYSICS_TEST_ARGS="--resume"`. After adding tests,
+refresh the baseline with `nimble test --update-baseline`.
+
 ## License
 
 MIT License — Copyright (c) 2026 Ben Teigland. See [LICENSE](LICENSE).

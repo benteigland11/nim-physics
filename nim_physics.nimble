@@ -14,23 +14,26 @@ requires "nim >= 2.0.0"
 
 # Tasks
 
-import std/[algorithm, strutils]
+import std/[algorithm, strutils, os]
 
-task test, "Run all unit and physics invariant tests":
-  mkDir("build/tests")
-  var files = listFiles("tests")
-  files.sort()
-  var ran = 0
-  for path in files:
-    let fileName = path.split({'/', '\\'})[^1]
-    if fileName.startsWith("test_") and fileName.endsWith(".nim"):
-      let binName = "build/tests/" & fileName[0 .. ^5]
-      echo "=== Running " & path & " ==="
-      exec "nim c -r --hints:off --path:src -o:" & binName & " " & path
-      inc ran
-  if ran == 0:
-    echo "No tests/test_*.nim files found!"
-    quit(1)
+proc runTestRunner(extra: string) =
+  ## Build Slice 59: the suite runs in parallel through tools/run_tests.nim (vault Note 235).
+  ## Args after the task name are forwarded, e.g. nimble test --resume, nimble test -j:4.
+  ## NIM_PHYSICS_TEST_ARGS / NIM_PHYSICS_TEST_JOBS also work when nimble eats an option.
+  mkDir("build/tools")
+  exec "nim c -d:release --hints:off --path:. --nimcache:build/nimcache/_runner -o:build/tools/run_tests tools/run_tests.nim"
+  var args = extra
+  var seen = false
+  for p in commandLineParams():
+    if seen: args.add " " & quoteShell(p)
+    elif p == "test" or p == "test_serial": seen = true
+  exec "build/tools/run_tests" & args
+
+task test, "Run every tests/test_*.nim in parallel (bounded workers); --resume, -j:N, --only:X, --fast":
+  runTestRunner("")
+
+task test_serial, "Run the full suite one file at a time with live output (debugging)":
+  runTestRunner(" -j:1")
 
 task examples, "Compile and run all runnable examples/*.nim":
   mkDir("build/examples")

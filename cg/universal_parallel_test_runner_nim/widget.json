@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-parallel-test-runner-nim",
+    "name": "Parallel Test Runner",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "testing",
+      "scheduling",
+      "lpt",
+      "parallel",
+      "ci"
+    ]
+  },
+  "description": "Pure-Nim, I/O-free logic for running a suite of independent test programs in parallel: longest-processing-time-first ordering (with a Graham-bound makespan simulator), unittest log marker parsing, per-file verdicts against a baseline OK count (pass, fail, crash, timeout, missing, regressed, new), a stable FNV-1a resume key, and TSV encode/decode for results, timings and baselines.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-28T02:24:17.328552+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}
