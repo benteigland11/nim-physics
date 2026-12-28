@@ -606,4 +606,4 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - **Placement:** solver and evaluators in Cartograph widget `universal-steep-waves-nim` (planned v1.1, otherwise a sibling widget). `SteepWaveKind.swStreamFunction` in `fields/marine.nim` goes through the existing `evalSeaSurface`/`evalSeaKinematics` switch, so FK, Morison, mooring and `world.step()` pick it up. `swNone` stays bit-identical.
 - **Numerics:** f64 Newton with a forward-difference Jacobian and dense LU (candidate widget `universal-dense-lu-nim`), plus height stepping. Evaluation in T. Overflow-safe `sinh/cosh` ratios.
 - **Snapshot:** `WAVE` chunk payload by kind. Lean towards serializing the solved `B_j` and `η_m` (decided in Slot 2).
-
+- *Cycle 245 (Note 246) — prototype:* the f64 solver matches Fenton 1988 Table 3 exactly. Jacobian step δ = 1e-7·max(|z|, 1e-3). Solving is a one-time setup cost (N = 24 ≈ 5–25 ms), outside `step()`. Widget host: `universal-steep-waves-nim` v1.1 via `checkin --bump minor`.
