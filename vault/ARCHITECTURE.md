@@ -632,3 +632,10 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - Snapshot coverage deferred (future GRAN chunk, bit 12). Until it lands, an active system reports seUnsupportedActiveSubsystem.
 - *Slice 64 probe decisions (Note 254):* α(e) by bisection at material set time. Default tangential model: displacement-history Mindlin spring with Coulomb-cap rescale. Verlet neighbor list (query 2r_max + skin, rebuild when max displacement > skin/2) on top of spatial-hash3d.
 - *Slice 64 spec freeze (Note 255):* `granularSystems*: seq[GranularSystem[T]]` on PhysicsWorld. The post-solve hook after MPM makes `canRunIslandParallel` false. DEM substep count = ceil(h / (t_c/stepsPerContact)). Two-way rigid coupling is explicit: forces are summed over DEM substeps with the body pose frozen, and the impulse is applied once per world substep. The hash term is added only when active.
+
+### Built Slice 64 — 3D Granular DEM: Hertz–Mindlin + rolling + two-way rigid coupling (Cycle 255, Slot 3 — Note 256)
+- Layer `src/nim_physics/granular/dem.nim` on top of the Cartograph widget `universal-hertz-mindlin-contact-nim` (contact laws) and the engine spatial hash (Verlet skin list). SoA grains, sorted int64 history keys, symplectic-Euler substeps sized by `granularTimestep`.
+- PhysicsWorld: `granularSystems`, `addGranularSystem` / `granular(w,h)`; post-solve hook after MPM (serial path); body poses frozen per world substep, summed impulse applied once; hash term; snapshot refuses active granular systems (GRAN chunk = OQ-S64-4).
+- Rolling k_r is user-set, with a labelled heuristic default k_r = k_t R*². Twisting deferred.
+- Verified: test_slice64 20 OK; full suite 65 files, 965 OK, 0 failures (497.6 s parallel); verify_pkg green; bench granular_pour; example granular_hopper.
+

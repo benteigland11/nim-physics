@@ -474,6 +474,7 @@ func activeOptionalSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): seq[string] =
 
 func hasActiveOptionalSubsystem[T: SomeFloat](w: PhysicsWorld[T]): bool =
   if w.mpmSystems.len > 0: return true
+  if w.granularSystems.len > 0: return true
   if aeroWindAnonymous(w): return true
   false
 

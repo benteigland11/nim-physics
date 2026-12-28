@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "id": "universal-hertz-mindlin-contact-nim",
+    "name": "Hertz Mindlin Contact",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "dem",
+      "granular",
+      "hertz",
+      "mindlin",
+      "contact-law",
+      "restitution",
+      "rolling-resistance"
+    ]
+  },
+  "description": "Generic T: SomeFloat Hertz-Mindlin sphere contact law for discrete element simulations: effective pair properties (rigid/flat/immovable partners), Hertz normal force with Tsuji delta^(1/4) damping (speed-independent restitution), bisection damping coefficient for a target restitution, closed-form Hertz contact duration (2/5 B(2/5,1/2)) and time-step advisor, 3-D Mindlin tangential spring with tangent-plane rotation and Coulomb cap, and an elastic-plastic rolling-resistance moment spring.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-28T15:48:07.264735+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

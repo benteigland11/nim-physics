@@ -63,3 +63,4 @@ test_slice9_terrain_and_narrowphase	14
 test_smoke	12
 test_soft_and_fields	20
 test_slice63_snapshot_wave3	18
+test_slice64_granular_dem	20

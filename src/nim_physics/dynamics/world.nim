@@ -25,6 +25,7 @@ import ./articulation
 import ./vehicle
 import ../soft/cosserat_rod
 import ../soft/mls_mpm
+import ../granular/dem
 import ../fields/electromagnetics
 import ../fields/aerodynamics
 import ../fields/orbital
@@ -203,6 +204,7 @@ type
     windRegistry: seq[WindRegistryEntry[T]]  ## Slice 63: named wind callbacks (process config, never serialized)
     cosseratRods*: seq[CosseratRod3D[T]]
     mpmSystems*: seq[MlsMpmSystem[T]]
+    granularSystems*: seq[GranularSystem[T]]
     emSystem*: EmSystem[T]
     aeroSystem*: AeroSystem[T]
     vehicleSystem*: VehicleSystem[T]
@@ -322,6 +324,7 @@ proc initWorld*[T: SomeFloat](
     artGenCounter: 1'u32,
     cosseratRods: @[],
     mpmSystems: @[],
+    granularSystems: @[],
     emSystem: initEmSystem[T](),
     aeroSystem: initAeroSystem[T](),
     vehicleSystem: initVehicleSystem[T](),
@@ -6396,6 +6399,112 @@ proc stepMlsMpmSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       if w.mpmSystems[si].snapWoke[ib] != 0'u8:
         w.wakeIslandOf(ib)
 
+# --- Slice 64: Granular DEM with Two-Way Rigid Coupling ---
+
+proc addGranularSystem*[T: SomeFloat](w: var PhysicsWorld[T]; sys: sink GranularSystem[T]): GranularHandle =
+  ## Adds a granular DEM system to the world and returns its handle.
+  let idx = int32(w.granularSystems.len)
+  w.granularSystems.add(sys)
+  GranularHandle(idx)
+
+template granular*[T: SomeFloat](w: PhysicsWorld[T]; h: GranularHandle): untyped =
+  ## Access a granular system by handle (mutable when `w` is a var).
+  w.granularSystems[int(h)]
+
+func granularShapeBound[T: SomeFloat](s: ConvexShape[T]): T =
+  case s.kind
+  of skSphere: s.radius
+  of skBox: length(s.halfExtents) + s.convexRadius
+  of skCapsule: s.halfHeight + s.capsuleRadius
+  of skConvexHull:
+    var m = T(0)
+    for v in s.vertices: m = max(m, length(v))
+    m + s.convexRadius
+
+proc stepGranularSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
+  ## Advances every granular system by one world substep h with DEM sub-stepping.
+  ## Rigid bodies act as frozen walls during the DEM sub-steps; the summed impulse
+  ## is applied to dynamic bodies once at the end (explicit two-way coupling).
+  let nB = w.arena.len
+  for si in 0 ..< w.granularSystems.len:
+    template g: untyped = w.granularSystems[si]
+    if g.pos.len == 0: continue
+    let couple = g.cfg.collideWithBodies and nB > 0
+    if couple:
+      if g.snapPos.len < nB:
+        g.snapPos.setLen(nB); g.snapRot.setLen(nB); g.snapInvIW.setLen(nB)
+        g.bodyImpLin.setLen(nB); g.bodyImpAng.setLen(nB); g.bodyTouched.setLen(nB)
+      for ib in 0 ..< nB:
+        let (bp, br, biw) = liveBodyPoseForRod(w, ib)
+        g.snapPos[ib] = bp; g.snapRot[ib] = br; g.snapInvIW[ib] = biw
+        g.bodyImpLin[ib] = zeroVec3[T](); g.bodyImpAng[ib] = zeroVec3[T](); g.bodyTouched[ib] = 0'u8
+    let grav = if g.cfg.useWorldGravity: w.cfg.gravity else: g.cfg.gravity
+    let dtd = g.granularTimestep()
+    let nSub = max(1, int(ceil(h / dtd)))
+    let hd = h / T(nSub)
+    for _ in 0 ..< nSub:
+      g.demStepBegin()
+      g.demPairForces(hd)
+      g.demPlaneContacts(hd)
+      if couple:
+        let planeOff = int32(g.planes.len)
+        for a in 0 ..< g.pos.len:
+          let x = g.pos[a]
+          let r = g.radius[a]
+          for ib in 0 ..< nB:
+            let sim = w.arena.sims[ib]
+            if sim.isSensor: continue
+            if (sim.collisionLayer and g.cfg.collisionMask) == 0'u32: continue
+            let ck = sim.colliderKind
+            if ck == ckTriMesh: continue
+            let bp = g.snapPos[ib]
+            let br = g.snapRot[ib]
+            var phi = T(1e9)
+            var nrm = vec3(T(0), T(1), T(0))
+            if ck == ckConvex:
+              if length(x - bp) > granularShapeBound(sim.shape) + r: continue
+              let res = convexShapeSdfWorld(sim.shape, bp, br, x)
+              phi = res.phi; nrm = res.normal
+            elif ck == ckCompound:
+              let cIdx = int(sim.staticColliderIdx)
+              if cIdx >= 0 and cIdx < w.compounds.len:
+                for ci in 0 ..< w.compounds[cIdx].children.len:
+                  let ch = w.compounds[cIdx].children[ci]
+                  let cPos = bp + rotate(br, ch.localXf.translation)
+                  if length(x - cPos) > granularShapeBound(ch.shape) + r: continue
+                  let cRot = normalize(br * ch.localXf.rotation)
+                  let res = convexShapeSdfWorld(ch.shape, cPos, cRot, x)
+                  if res.phi < phi:
+                    phi = res.phi; nrm = res.normal
+            elif ck == ckHeightField:
+              let hIdx = int(sim.staticColliderIdx)
+              if hIdx >= 0 and hIdx < w.heightFields.len:
+                let res = heightFieldSdfWorld(w.heightFields[hIdx], bp, br, x)
+                if res.hit:
+                  phi = res.phi; nrm = res.normal
+            let gap = phi - r
+            if gap >= T(0): continue
+            let isDyn = sim.kind == btDynamic
+            let isKin = sim.kind == btKinematic
+            let bVel = if isDyn or isKin: w.arena.states[ib].linVel else: zeroVec3[T]()
+            let bAng = if isDyn or isKin: w.arena.states[ib].angVel else: zeroVec3[T]()
+            let cp = x - nrm * r
+            let vSurf = bVel + cross(bAng, cp - bp)
+            let fWall = g.demWallContact(a, planeOff + int32(ib), gap, nrm, vSurf, bAng, sim.friction, hd)
+            if isDyn:
+              g.bodyImpLin[ib] = g.bodyImpLin[ib] + fWall * hd
+              g.bodyImpAng[ib] = g.bodyImpAng[ib] + cross(cp - bp, fWall) * hd
+              g.bodyTouched[ib] = 1'u8
+      g.demStepEnd(hd, grav)
+    if couple:
+      for ib in 0 ..< nB:
+        if g.bodyTouched[ib] == 0'u8: continue
+        let sim = w.arena.sims[ib]
+        w.arena.states[ib].linVel = w.arena.states[ib].linVel + g.bodyImpLin[ib] * sim.invMass
+        w.arena.states[ib].angVel = w.arena.states[ib].angVel + g.snapInvIW[ib] * g.bodyImpAng[ib]
+        if w.arena.isSleeping(ib):
+          w.wakeIslandOf(ib)
+
 # --- Slice 55: Single-Source-of-Truth Subsystem, Narrowphase & Substep Helpers ---
 
 type
@@ -6424,7 +6533,7 @@ proc stepPreSolveFieldsSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T) {.inl
 
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0 or
-    w.mooringSystem.isActive()
+    w.granularSystems.len > 0 or w.mooringSystem.isActive()
 
 proc stepPostSolveSubsystemsSubstep[T: SomeFloat](
   w: var PhysicsWorld[T]; h: T; velIters: int;
@@ -6433,6 +6542,7 @@ proc stepPostSolveSubsystemsSubstep[T: SomeFloat](
   if w.cosseratRods.len > 0: w.stepCosseratRodsSubstep(h)
   if w.mooringSystem.isActive(): w.stepMooringSubstep(h)
   if w.mpmSystems.len > 0: w.stepMlsMpmSubstep(h)
+  if w.granularSystems.len > 0: w.stepGranularSubstep(h)
 
 func canRunIslandParallel[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   not w.hasActivePreSolveFields() and not w.hasActivePostSolveSubsystems()
@@ -7167,6 +7277,10 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     h.updateUint64(uint64(w.mpmSystems.len))
     for i in 0 ..< w.mpmSystems.len:
       hashMpmSystem(h, w.mpmSystems[i])
+  if w.granularSystems.len > 0:
+    h.updateUint64(uint64(w.granularSystems.len))
+    for i in 0 ..< w.granularSystems.len:
+      hashGranularSystem(h, w.granularSystems[i])
   if w.emSystem.isActive():
     hashEmSystem(h, w.emSystem)
   if w.aeroSystem.isActive():

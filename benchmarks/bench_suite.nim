@@ -7,6 +7,7 @@
 ##   4. soft_snh_cube        — Coupled 2x2 SNH tet cube (n=3, n=5 serial; n=12 parallel T=1,2,4,8)
 ##   5. cloth_self_collision — 16x16 & 24x24 cloth with dihedral bend + SpatialHash3D self-collision
 ##   6. fields_yoshida4      — 1,000 particles under 4th-order symplectic Yoshida4 conservative field
+##   (+ later slices, e.g. granular_pour — Slice 64 Hertz-Mindlin DEM pour with rigid coupling)
 
 import std/[math, monotimes, strutils, strformat, times]
 import ../src/nim_physics
@@ -2713,6 +2714,69 @@ proc runSteepWavesBench[T: SomeFloat](
     emitRecord(records, BenchRecord(name: "steep_waves_streamfn_ms_per_1M", prec: precName, threads: 1,
       stats: computeBenchStats(samplesSf), allocsPerStep: -1.0, hashHex: "-"))
 
+proc runGranularPourBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Slice 64: 216 Hertz-Mindlin grains pouring onto a static floor and a dynamic box inside 4 plane walls.
+  proc buildScene(): PhysicsWorld[T] =
+    var wCfg = defaultSolverConfig[T]()
+    wCfg.enableSleeping = false
+    wCfg.gravity = vec3(T(0), T(-9.81), T(0))
+    wCfg.substeps = 2
+    result = initWorld[T](cfg = wCfg, initialBodyCap = 8)
+    discard result.createStaticBox(vec3(T(0.5), T(0.05), T(0.5)), vec3(T(0.04), T(-0.05), T(0.04)))
+    discard result.createBoxBody(vec3(T(0.015), T(0.015), T(0.015)), vec3(T(0.04), T(0.015), T(0.04)), mass = T(0.05))
+    var g = initGranularSystem[T]()
+    let mat = g.addGranularMaterial(initGranularMaterial(T(1e6), T(0.3), T(2500), T(0.4), T(0.5), T(0.1)))
+    for i in 0 ..< 6:
+      for j in 0 ..< 6:
+        for k in 0 ..< 6:
+          discard g.addGrain(vec3(T(0.007) + T(i) * T(0.0132), T(0.05) + T(k) * T(0.0132), T(0.007) + T(j) * T(0.0132)),
+                             T(0.0055 + 0.0005 * float((i + 2 * j + 3 * k) mod 3)), mat)
+    discard g.addGranularPlane(zeroVec3[T](), vec3(T(1), T(0), T(0)))
+    discard g.addGranularPlane(zeroVec3[T](), vec3(T(0), T(0), T(1)))
+    discard g.addGranularPlane(vec3(T(0.08), T(0), T(0.08)), vec3(T(-1), T(0), T(0)))
+    discard g.addGranularPlane(vec3(T(0.08), T(0), T(0.08)), vec3(T(0), T(0), T(-1)))
+    discard result.addGranularSystem(g)
+
+  let dt = T(1.0 / 120.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+
+  var w = buildScene()
+  for _ in 0 ..< warmup:
+    w.step(dt)
+  var samples = newSeq[float64](frames)
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  let refHash = worldStateHash(w)
+
+  if opt.validateHashes:
+    var w2 = buildScene()
+    for _ in 0 ..< (warmup + frames):
+      w2.step(dt)
+    let h2 = worldStateHash(w2)
+    if h2 != refHash:
+      echo "HASH MISMATCH granular_pour (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "granular_pour",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -2794,6 +2858,8 @@ proc runAllForPrec[T: SomeFloat](
     runPropulsionWorldBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "steep_waves_eval"):
     runSteepWavesBench[T](precName, opt, records)
+  if shouldRunScene(opt, "granular_pour"):
+    runGranularPourBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

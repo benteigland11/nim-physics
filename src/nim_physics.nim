@@ -37,4 +37,6 @@ export kernels, boundary, rheology, view_factors, acoustic_probes, reverb_enclos
 import ./nim_physics/validation
 export validation
 import ./nim_physics/fracture/brittle_fracture
+import ./nim_physics/granular/dem
 export brittle_fracture
+export dem
