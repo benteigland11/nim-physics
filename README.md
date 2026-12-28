@@ -45,7 +45,7 @@ This repository is a live experiment in focused, long-running autonomous softwar
 
 ## Current Status & Roadmap
 
-As of **Cycle 163 (Build Slice 41)** — **42 test files** passing across both `float32` and `float64`, **38 validated Cartograph widgets (20 live-imported)**, `0.00` steady-state Allocs/step, **5 runnable examples**, and `nimble verify_pkg` passing across local, git-URL, and develop install modes:
+As of **Cycle 242 (Build Slice 60)** — **61 test files / 898 `[OK]` checks** passing across both `float32` and `float64` via the parallel `nimble test` runner, **51 validated Cartograph widgets** under `cg/`, `0.00` steady-state Allocs/step, **17 runnable examples**, and `nimble verify_pkg` passing across local, git-URL, and develop install modes:
 
 - [x] **Layer 0 — 3D Math, Morton & SIMD:** Generic `Vec3`, `Mat3`, `Quat`, `Transform`, `Aabb`, `Inertia` (composite + Kallay polyhedral), 3D Morton Z-order keys, and Wide-4 `Float4`/`Vec3x4`/`Mat3x4` (SSE2 / opt-in AVX2 / portable).
 - [x] **Layer 1 — Integrators & Determinism:** Symplectic Euler, Velocity Verlet, Yoshida4, torque-free rigid rotation, `-ffp-contract=off` cross-build bitwise determinism, and canonical FNV-1a state hashing.
@@ -82,11 +82,11 @@ nim-physics/
 │       ├── fields/              # Layer 5: conservative force fields
 │       ├── fluid/               # Layer 6: XPBD-PBF, kernels, Akinci boundaries, rheology, thermal/radiation/acoustics/PBE, 6/6 MultiPhysicsCoupler
 │       └── parallel/            # Deterministic fork-join pool, SenseBarrier, LSD radix sort & hypergraph coloring
-├── cg/                          # 38 validated Cartograph widgets (20 live-imported)
+├── cg/                          # 51 validated Cartograph widgets
 ├── examples/                    # 5 runnable examples (falling_boxes, box_stack, ragdoll, fluid_dam_break, cosserat_rod)
-├── tests/                       # 42 test files covering float32 & float64 invariants
+├── tests/                       # 61 test files covering float32 & float64 invariants
 ├── benchmarks/                  # Reproducible benchmark harness & canonical scenes
-├── vault/                       # Research notes (001–164), ARCHITECTURE.md, OPEN_QUESTIONS.md, CYCLE_STATE.json
+├── vault/                       # Research notes (001–243), ARCHITECTURE.md, OPEN_QUESTIONS.md, CYCLE_STATE.json
 ├── devlog/                      # Nightly build & research summaries
 ├── .github/workflows/ci.yml     # Automated CI running `nimble test`
 ├── nim_physics.nimble           # Nimble package manifest (`test`, `examples`, `bench`, `bench_allocs`, `verify_pkg`)
