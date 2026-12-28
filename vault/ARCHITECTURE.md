@@ -585,3 +585,9 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - **Cartograph:** `universal-steep-waves-nim` v1.0.0 (`cg/universal_steep_waves_nim`, live-imported by `src/nim_physics/fields/marine.nim`; Gate 4 `51/51 = 100.0%`).
 - **Marine & World:** `MarineSystem[T].steep: SteepWave[T]` (`swNone` default, `swStokes5`, `swGerstner`); `setStokes5Wave` / `setGerstnerWave`; `evalSeaSurface`, `evalSeaKinematics`, and `computeSeaFroudeKrylovWrench` wired into all 3 `world.nim` call sites with zero-overhead bit-identical `swNone` fast path.
 - **Snapshot:** NPHY v2 `WAVE` chunk (`ssSteepWave`, mask bit 4, rank 13); `MARN` unchanged so older snapshots load with `swNone`; Fenton coefficients and Bernoulli `R` recomputed bitwise-identically on load.
+
+### Planned Slice 61 — NPHY v2 Snapshot Coverage Wave 2 (Cycles 240–243, Odd Hardening — Note 241)
+- `SnapshotSubsystem` grows `ssOrbital` (bit 5 → ORBT, rank 14), `ssVehicle` (bit 6 → VEHI, rank 15) and `ssFracture` (bit 7 → FRAC, rank 16). `coveredSubsystems` and `hasActiveOptionalSubsystem` are updated, and articulations/MPM/EM/aero stay fail-loud.
+- New `SnapshotLimits` caps for centrals, spacecraft, n-body bodies, vehicles, wheels, axles, soils, brittle bodies, polyhedron vertices/faces, events and child handles. Decoded polyhedron face indices are range-checked.
+- `hashOrbitalSystem` will also hash `nbodyBodies` handles and central `body`/atmosphere config (this changes the hash).
+- Codec reuse: `universal-binary-codec-nim` and `universal-gen-arena-nim`. No new codec code unless the Slot 2 bulk-helper gate passes.
