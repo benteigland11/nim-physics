@@ -12,6 +12,9 @@
 ## subsystems (cosseratRods -> `ROD1`, marineSystem -> `MARN`, mooringSystem ->
 ## `MOOR`) are written as version 2, with the former reserved u32 at header
 ## offset 16 used as a `subsystemMask` (bit 0 ROD1, bit 1 MARN, bit 2 MOOR).
+##
+## Build Slice 58: propulsionSystem -> `PROP` (bit 3) joins the v2 subsystems;
+## per-marine-body index lists are derived and rebuilt on restore.
 ## Worlds without active covered subsystems still write exactly the Slice 53 v1
 ## bytes. Restore is all-or-nothing and staged; derived subsystem arrays
 ## (rod prevPos/prevRot/lambdaV/lambdaU, mooring prevPos/tangent/invM*/fluid*,
@@ -29,7 +32,7 @@ import ../collision/[shapes, broadphase, manifold, static_bvh, heightfield, comp
 import ../rotation_dynamics
 import ./[arena, sleeping, contact_cache, solver, joints, world]
 import ../soft/cosserat_rod
-import ../fields/[marine, mooring]
+import ../fields/[marine, mooring, propulsion]
 
 type
   SnapshotError* = enum
@@ -77,12 +80,16 @@ type
     maxMoorLines*: int
     maxMoorNodes*: int       ## total nodes across all mooring lines
     maxSubsystemIterations*: int  ## upper bound on rod / mooring solver iterations
+    maxPropellers*: int
+    maxRudders*: int
+    maxHullModels*: int
 
   SnapshotSubsystem* = enum
     ## Bit order is the wire format of the v2 `subsystemMask`.
     ssCosseratRods   ## bit 0 -> ROD1
     ssMarine         ## bit 1 -> MARN
     ssMooring        ## bit 2 -> MOOR
+    ssPropulsion     ## bit 3 -> PROP (Slice 58)
 
   SnapshotSubsystems* = set[SnapshotSubsystem]
 
@@ -119,6 +126,7 @@ type
     rods: seq[CosseratRod3D[T]]
     marine: MarineSystem[T]
     mooring: MooringSystem[T]
+    propulsion: PropulsionSystem[T]
     subsystems: SnapshotSubsystems
     version: uint16
 
@@ -148,8 +156,9 @@ const
   TagRod1 = ['R', 'O', 'D', '1']
   TagMarn = ['M', 'A', 'R', 'N']
   TagMoor = ['M', 'O', 'O', 'R']
-  NumChunkRanks = 12
-  SubsystemMaskBits = 0b111'u32
+  TagProp = ['P', 'R', 'O', 'P']
+  NumChunkRanks = 13
+  SubsystemMaskBits = 0b1111'u32
 
 func defaultSnapshotLimits*(): SnapshotLimits =
   SnapshotLimits(
@@ -168,6 +177,9 @@ func defaultSnapshotLimits*(): SnapshotLimits =
     maxMoorLines: 1_048_576,
     maxMoorNodes: 67_108_864,
     maxSubsystemIterations: 4096,
+    maxPropellers: 1_048_576,
+    maxRudders: 1_048_576,
+    maxHullModels: 1_048_576,
   )
 
 func snapshotErrorMessage*(e: SnapshotError): string =
@@ -395,6 +407,7 @@ func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
   if w.cosseratRods.len > 0: result.incl(ssCosseratRods)
   if w.marineSystem.isActive(): result.incl(ssMarine)
   if w.mooringSystem.isActive(): result.incl(ssMooring)
+  if w.propulsionSystem.isActive(): result.incl(ssPropulsion)
 
 func subsystemMaskOf(subs: SnapshotSubsystems): uint32 {.inline.} =
   for s in subs: result = result or (1'u32 shl ord(s))
@@ -475,6 +488,7 @@ proc wrHitEvent[T: SomeFloat](w: var cgCodec.BinWriter; e: ContactHitEvent[T]) =
 proc encodeRods[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeMarine[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeMooring[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodePropulsion[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 
 proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter;
                                   slotSnap: var cgArena.GenSlotTableSnapshot;
@@ -705,6 +719,7 @@ proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
   if ssCosseratRods in subs: encodeRods(wld, w)
   if ssMarine in subs: encodeMarine(wld, w)
   if ssMooring in subs: encodeMooring(wld, w)
+  if ssPropulsion in subs: encodePropulsion(wld, w)
 
   let total = w.len
   w.patchU32(8, uint32(total - SnapshotHeaderSize))
@@ -859,6 +874,51 @@ proc encodeMooring[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
       w.putFloat(ln.tensionLambda[e])
   w.endChunk(tok)
 
+proc encodePropulsion[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter) =
+  let tok = w.beginChunk(TagProp)
+  template sys: untyped = wld.propulsionSystem
+  w.putU32(uint32(sys.propellers.len))
+  for p in sys.propellers:
+    w.wrBodyHandle(p.body)
+    w.wrVec3(p.localPos); w.wrVec3(p.axis)
+    w.putFloat(p.diameter); w.putFloat(p.wP0); w.putFloat(p.tP); w.putFloat(p.xPdash)
+    w.putU8(uint8(ord(p.curve.kind)))
+    case p.curve.kind
+    of pcFourier4Q:
+      for k in 0 .. 20:
+        w.putFloat(p.curve.fourier.aT[k]); w.putFloat(p.curve.fourier.bT[k])
+        w.putFloat(p.curve.fourier.aQ[k]); w.putFloat(p.curve.fourier.bQ[k])
+    of pcQuadraticKT:
+      w.putFloat(p.curve.k0); w.putFloat(p.curve.k1); w.putFloat(p.curve.k2)
+    w.putFloat(p.shaftTau)
+    w.putFloat(p.cmdRps); w.putFloat(p.rps)
+    w.putFloat(p.lastThrust); w.putFloat(p.lastTorque); w.putFloat(p.lastVa); w.putFloat(p.lastUR)
+  w.putU32(uint32(sys.rudders.len))
+  for r in sys.rudders:
+    w.wrBodyHandle(r.body)
+    w.putI32(int32(r.prop))
+    let c = r.coeffs
+    for x in [c.area, c.fAlpha, c.tR, c.aH, c.xHdash, c.xRdash, c.lRdash, c.gammaMinus,
+              c.gammaPlus, c.eps, c.kappa, c.etaRatio, c.blendCosBeta]:
+      w.putFloat(x)
+    w.putFloat(r.maxAngle); w.putFloat(r.maxRate)
+    w.putFloat(r.cmdAngle); w.putFloat(r.angle)
+    w.putFloat(r.lastFN); w.putFloat(r.lastUR); w.putFloat(r.lastAlphaR)
+  w.putU32(uint32(sys.hulls.len))
+  for hm in sys.hulls:
+    w.wrBodyHandle(hm.body)
+    w.putU8(uint8(ord(hm.kind)))
+    let c = hm.coeffs
+    w.putFloat(c.lpp); w.putFloat(c.draft); w.putFloat(c.xG)
+    for x in [c.r0, c.xvv, c.xvr, c.xrr, c.xvvvv, c.yv, c.yr, c.yvvv, c.yvvr, c.yvrr, c.yrrr,
+              c.nv, c.nr, c.nvvv, c.nvvr, c.nvrr, c.nrrr]:
+      w.putFloat(x)
+    w.wrVec3(hm.fwdAxis); w.wrVec3(hm.upAxis); w.wrVec3(hm.latAxis)
+    w.putBool(hm.hasCrossFlow)
+    w.putFloat(hm.crossFlowCd)
+    w.putI32(int32(hm.nStrips))
+  w.endChunk(tok)
+
 var gEncodeWriter {.global.}: cgCodec.BinWriter
 var gEncodeSlotSnap {.global.}: cgArena.GenSlotTableSnapshot
 
@@ -942,6 +1002,7 @@ func tagRank(tag: array[4, char]): int =
   elif cgCodec.tagEquals(tag, "ROD1"): 9
   elif cgCodec.tagEquals(tag, "MARN"): 10
   elif cgCodec.tagEquals(tag, "MOOR"): 11
+  elif cgCodec.tagEquals(tag, "PROP"): 12
   else: -1
 
 func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRanks, ChunkSpan]): SnapshotError =
@@ -976,7 +1037,7 @@ func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRank
     for i in 9 ..< NumChunkRanks:
       if spans[i].present: return seBadChunkLayout
   else:
-    for i in 0 ..< 3:
+    for i in 0 ..< 4:
       let bitSet = SnapshotSubsystem(i) in h.subsystems
       if bitSet != spans[9 + i].present: return seBadChunkLayout
   seOk
@@ -1751,6 +1812,84 @@ proc decodeMooring[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var Snaps
     if not sr.ok(): return sr.err
   finishSpan(sr)
 
+
+proc decodePropulsion[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                                   limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  template sys: untyped = st.propulsion
+  sys = PropulsionSystem[T]()
+  let nP = rdCount(sr, d, limits.maxPropellers, 8 + 6 * sizeof(T) + 1 + 3 * sizeof(T) + 4 * sizeof(T) + 4 * sizeof(T))
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.propellers, nP)
+  for i in 0 ..< nP:
+    template p: untyped = sys.propellers[i]
+    p.body = rdBodyHandle(sr, d)
+    p.localPos = rdVec3[T](sr, d); p.axis = rdVec3[T](sr, d)
+    p.diameter = rdScalar[T](sr, d); p.wP0 = rdScalar[T](sr, d)
+    p.tP = rdScalar[T](sr, d); p.xPdash = rdScalar[T](sr, d)
+    let kind = rdEnum[PropellerCurveKind](sr, d)
+    if not sr.ok(): return sr.err
+    p.curve = PropellerCurve[T](kind: kind)
+    case kind
+    of pcFourier4Q:
+      for k in 0 .. 20:
+        p.curve.fourier.aT[k] = rdScalar[T](sr, d); p.curve.fourier.bT[k] = rdScalar[T](sr, d)
+        p.curve.fourier.aQ[k] = rdScalar[T](sr, d); p.curve.fourier.bQ[k] = rdScalar[T](sr, d)
+    of pcQuadraticKT:
+      p.curve.k0 = rdScalar[T](sr, d); p.curve.k1 = rdScalar[T](sr, d); p.curve.k2 = rdScalar[T](sr, d)
+    p.shaftTau = rdScalar[T](sr, d)
+    p.cmdRps = rdScalar[T](sr, d); p.rps = rdScalar[T](sr, d)
+    p.lastThrust = rdScalar[T](sr, d); p.lastTorque = rdScalar[T](sr, d)
+    p.lastVa = rdScalar[T](sr, d); p.lastUR = rdScalar[T](sr, d)
+    if not sr.ok(): return sr.err
+    if not (p.diameter > T(0)): return seInconsistentState
+    if not snapAlive(st.slotSnap, p.body.index, p.body.gen): return seInconsistentState
+  let nR = rdCount(sr, d, limits.maxRudders, 8 + 4 + 20 * sizeof(T))
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.rudders, nR)
+  for i in 0 ..< nR:
+    template r: untyped = sys.rudders[i]
+    r.body = rdBodyHandle(sr, d)
+    r.prop = PropellerHandle(rdI32(sr, d))
+    template c: untyped = r.coeffs
+    c.area = rdScalar[T](sr, d); c.fAlpha = rdScalar[T](sr, d); c.tR = rdScalar[T](sr, d)
+    c.aH = rdScalar[T](sr, d); c.xHdash = rdScalar[T](sr, d); c.xRdash = rdScalar[T](sr, d)
+    c.lRdash = rdScalar[T](sr, d); c.gammaMinus = rdScalar[T](sr, d); c.gammaPlus = rdScalar[T](sr, d)
+    c.eps = rdScalar[T](sr, d); c.kappa = rdScalar[T](sr, d); c.etaRatio = rdScalar[T](sr, d)
+    c.blendCosBeta = rdScalar[T](sr, d)
+    r.maxAngle = rdScalar[T](sr, d); r.maxRate = rdScalar[T](sr, d)
+    r.cmdAngle = rdScalar[T](sr, d); r.angle = rdScalar[T](sr, d)
+    r.lastFN = rdScalar[T](sr, d); r.lastUR = rdScalar[T](sr, d); r.lastAlphaR = rdScalar[T](sr, d)
+    if not sr.ok(): return sr.err
+    if not snapAlive(st.slotSnap, r.body.index, r.body.gen): return seInconsistentState
+    let pi = int32(r.prop)
+    if pi < -1 or pi >= int32(nP): return seInconsistentState
+  let nH = rdCount(sr, d, limits.maxHullModels, 8 + 1 + 20 * sizeof(T) + 9 * sizeof(T) + 1 + 4)
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.hulls, nH)
+  for i in 0 ..< nH:
+    template hm: untyped = sys.hulls[i]
+    hm.body = rdBodyHandle(sr, d)
+    hm.kind = rdEnum[HullModelKind](sr, d)
+    template c: untyped = hm.coeffs
+    c.lpp = rdScalar[T](sr, d); c.draft = rdScalar[T](sr, d); c.xG = rdScalar[T](sr, d)
+    c.r0 = rdScalar[T](sr, d); c.xvv = rdScalar[T](sr, d); c.xvr = rdScalar[T](sr, d)
+    c.xrr = rdScalar[T](sr, d); c.xvvvv = rdScalar[T](sr, d)
+    c.yv = rdScalar[T](sr, d); c.yr = rdScalar[T](sr, d); c.yvvv = rdScalar[T](sr, d)
+    c.yvvr = rdScalar[T](sr, d); c.yvrr = rdScalar[T](sr, d); c.yrrr = rdScalar[T](sr, d)
+    c.nv = rdScalar[T](sr, d); c.nr = rdScalar[T](sr, d); c.nvvv = rdScalar[T](sr, d)
+    c.nvvr = rdScalar[T](sr, d); c.nvrr = rdScalar[T](sr, d); c.nrrr = rdScalar[T](sr, d)
+    hm.fwdAxis = rdVec3[T](sr, d); hm.upAxis = rdVec3[T](sr, d); hm.latAxis = rdVec3[T](sr, d)
+    hm.hasCrossFlow = rdBool(sr, d)
+    hm.crossFlowCd = rdScalar[T](sr, d)
+    let ns = rdI32(sr, d)
+    if not sr.ok(): return sr.err
+    if ns < 0: return seInconsistentState
+    hm.nStrips = int(ns)
+    if not snapAlive(st.slotSnap, hm.body.index, hm.body.gen): return seInconsistentState
+  finishSpan(sr)
+
 proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
                                   st: var SnapshotStage[T]): SnapshotError =
   ## Full validation into staging buffers. Does not touch any world.
@@ -1804,6 +1943,11 @@ proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
   if spans[11].present:
     e = decodeMooring[T](d, spans[11], st, limits)
     if e != seOk: return e
+  if spans[12].present:
+    e = decodePropulsion[T](d, spans[12], st, limits)
+    if e != seOk: return e
+  else:
+    st.propulsion = PropulsionSystem[T]()
   seOk
 
 func staticRefsSatisfied[T: SomeFloat](st: SnapshotStage[T]; w: PhysicsWorld[T]): bool =
@@ -1956,6 +2100,14 @@ proc applySubsystems[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage
     rebuildMooringDerived(w.mooringSystem)
   elif not legacyPartial:
     resetMooringInPlace(w.mooringSystem)
+  if ssPropulsion in st.subsystems:
+    swap(w.propulsionSystem, st.propulsion)
+    var bodies = newSeq[BodyHandle](w.marineSystem.bodies.len)
+    for i in 0 ..< bodies.len:
+      bodies[i] = w.marineSystem.bodies[i].body
+    w.propulsionSystem.rebuildPropulsionIndex(bodies)
+  elif not legacyPartial:
+    w.propulsionSystem = PropulsionSystem[T]()
 
 proc applyStage[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) =
   w.cfg = st.cfg

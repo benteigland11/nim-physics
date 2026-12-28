@@ -30,6 +30,7 @@ import ../fields/aerodynamics
 import ../fields/orbital
 import ../fields/marine
 import ../fields/mooring
+import ../fields/propulsion
 import ../fracture/brittle_fracture
 import cg/universal_pair_events_nim/src/pair_events_lib
 
@@ -207,6 +208,7 @@ type
     orbitalSystem*: OrbitalSystem[T]
     marineSystem*: MarineSystem[T]
     mooringSystem*: MooringSystem[T]
+    propulsionSystem*: PropulsionSystem[T]
     fractureSystem*: BrittleFractureSystem[T]
     pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
     lastContactEvents*: ContactEventBuffers[T]
@@ -325,6 +327,7 @@ proc initWorld*[T: SomeFloat](
     orbitalSystem: initOrbitalSystem[T](),
     marineSystem: initMarineSystem[T](),
     mooringSystem: initMooringSystem[T](),
+    propulsionSystem: PropulsionSystem[T](),
     fractureSystem: initBrittleFractureSystem[T](),
     pairEventTracker: initPairEventTracker[ContactPairPayload[T]](initialBodyCap * 4),
   )
@@ -3927,6 +3930,136 @@ proc stepCosseratRodsSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       solveRodWorldContacts(w, ri, h, invH)
     updateRodVelocities(w.cosseratRods[ri].core, invH)
 
+# --- 3D Ship Propulsion & Maneuvering (Slice 58) ---
+
+proc propulsionMarineIndex[T: SomeFloat](w: PhysicsWorld[T]; body: BodyHandle): int =
+  for i in 0 ..< w.marineSystem.bodies.len:
+    if w.marineSystem.bodies[i].body == body and w.marineSystem.bodies[i].active:
+      return i
+  -1
+
+proc rebuildPropulsionLists[T: SomeFloat](w: var PhysicsWorld[T]) =
+  var bodies = newSeq[BodyHandle](w.marineSystem.bodies.len)
+  for i in 0 ..< bodies.len:
+    bodies[i] = w.marineSystem.bodies[i].body
+  w.propulsionSystem.rebuildPropulsionIndex(bodies)
+
+proc attachPropeller*[T: SomeFloat](
+  w: var PhysicsWorld[T]; body: BodyHandle; localPos, axis: Vec3[T];
+  diameter, wP0, tP, xPdash: T; curve: PropellerCurve[T]; shaftTau: T = T(0)
+): PropellerHandle =
+  ## Attaches a propeller to a marine body. `axis` is the body-frame ahead thrust
+  ## direction; thrust acts at `localPos` (relative to the CoM).
+  if w.propulsionMarineIndex(body) < 0:
+    raise newException(ValueError, "attachPropeller: body is not an active marine body")
+  let al = length(axis)
+  if not (al > T(0)) or not (diameter > T(0)):
+    raise newException(ValueError, "attachPropeller: axis must be non-zero and diameter > 0")
+  w.propulsionSystem.propellers.add(Propeller[T](
+    body: body, localPos: localPos, axis: axis / al, diameter: diameter, wP0: wP0,
+    tP: tP, xPdash: xPdash, curve: curve, shaftTau: max(T(0), shaftTau)))
+  w.rebuildPropulsionLists()
+  PropellerHandle(int32(w.propulsionSystem.propellers.len - 1))
+
+proc attachRudder*[T: SomeFloat](
+  w: var PhysicsWorld[T]; body: BodyHandle; prop: PropellerHandle; c: RudderMmgCoeffs[T];
+  maxAngle: T = T(35.0 * PI / 180.0); maxRate: T = T(0)
+): RudderHandle =
+  ## Attaches an MMG rudder to a marine body, optionally linked to a propeller on
+  ## the same body (`NoPropeller` for none). `maxRate` <= 0 means instantaneous.
+  if w.propulsionMarineIndex(body) < 0:
+    raise newException(ValueError, "attachRudder: body is not an active marine body")
+  if prop != NoPropeller:
+    let pi = int(int32(prop))
+    if pi < 0 or pi >= w.propulsionSystem.propellers.len or w.propulsionSystem.propellers[pi].body != body:
+      raise newException(ValueError, "attachRudder: propeller is not attached to this body")
+  if not (maxAngle > T(0)):
+    raise newException(ValueError, "attachRudder: maxAngle must be > 0")
+  w.propulsionSystem.rudders.add(Rudder[T](
+    body: body, prop: prop, coeffs: c, maxAngle: maxAngle, maxRate: max(T(0), maxRate)))
+  w.rebuildPropulsionLists()
+  RudderHandle(int32(w.propulsionSystem.rudders.len - 1))
+
+proc attachHullMmg*[T: SomeFloat](
+  w: var PhysicsWorld[T]; body: BodyHandle; c: HullMmgCoeffs[T]; fwdAxis, upAxis: Vec3[T]
+) =
+  ## Attaches MMG hull manoeuvring forces to a marine body. Lateral axis = up x fwd.
+  ## Note: set the body's Morison surge/sway/yaw drag to zero to avoid double
+  ## counting the MMG resistance R'_0 and the hull sway/yaw derivatives.
+  if w.propulsionMarineIndex(body) < 0:
+    raise newException(ValueError, "attachHullMmg: body is not an active marine body")
+  let fl = length(fwdAxis)
+  if not (fl > T(0)) or not (length(upAxis) > T(0)):
+    raise newException(ValueError, "attachHullMmg: axes must be non-zero")
+  let fwd = fwdAxis / fl
+  var up = upAxis - fwd * dot(upAxis, fwd)
+  let ul = length(up)
+  if not (ul > T(1e-6)):
+    raise newException(ValueError, "attachHullMmg: fwdAxis and upAxis must not be parallel")
+  up = up / ul
+  let lat = cross(up, fwd)
+  let hi = w.propulsionSystem.findHullModel(body)
+  if hi >= 0:
+    w.propulsionSystem.hulls[hi].kind = hmMmg
+    w.propulsionSystem.hulls[hi].coeffs = c
+    w.propulsionSystem.hulls[hi].fwdAxis = fwd
+    w.propulsionSystem.hulls[hi].upAxis = up
+    w.propulsionSystem.hulls[hi].latAxis = lat
+  else:
+    w.propulsionSystem.hulls.add(HullModel[T](body: body, kind: hmMmg, coeffs: c,
+      fwdAxis: fwd, upAxis: up, latAxis: lat))
+  w.rebuildPropulsionLists()
+
+proc attachHullCrossFlow*[T: SomeFloat](
+  w: var PhysicsWorld[T]; body: BodyHandle; cd: T; nStrips: int
+) =
+  ## Enables optional cross-flow drag strips (uses lpp/draft of the body's MMG hull).
+  if w.propulsionMarineIndex(body) < 0:
+    raise newException(ValueError, "attachHullCrossFlow: body is not an active marine body")
+  let hi = w.propulsionSystem.findHullModel(body)
+  if hi < 0 or w.propulsionSystem.hulls[hi].kind != hmMmg:
+    raise newException(ValueError, "attachHullCrossFlow: body has no MMG hull model (attachHullMmg first)")
+  if nStrips <= 0:
+    raise newException(ValueError, "attachHullCrossFlow: nStrips must be > 0")
+  w.propulsionSystem.hulls[hi].hasCrossFlow = true
+  w.propulsionSystem.hulls[hi].crossFlowCd = cd
+  w.propulsionSystem.hulls[hi].nStrips = nStrips
+
+proc setPropellerRps*[T: SomeFloat](w: var PhysicsWorld[T]; p: PropellerHandle; rps: T) =
+  let i = int(int32(p))
+  if i < 0 or i >= w.propulsionSystem.propellers.len: return
+  w.propulsionSystem.propellers[i].cmdRps = rps
+
+proc setRudderAngle*[T: SomeFloat](w: var PhysicsWorld[T]; r: RudderHandle; delta: T) =
+  let i = int(int32(r))
+  if i < 0 or i >= w.propulsionSystem.rudders.len: return
+  w.propulsionSystem.rudders[i].cmdAngle = delta
+
+func propellerThrust*[T: SomeFloat](w: PhysicsWorld[T]; p: PropellerHandle): T =
+  let i = int(int32(p))
+  if i < 0 or i >= w.propulsionSystem.propellers.len: return T(0)
+  w.propulsionSystem.propellers[i].lastThrust
+
+func propellerRps*[T: SomeFloat](w: PhysicsWorld[T]; p: PropellerHandle): T =
+  let i = int(int32(p))
+  if i < 0 or i >= w.propulsionSystem.propellers.len: return T(0)
+  w.propulsionSystem.propellers[i].rps
+
+func rudderAngle*[T: SomeFloat](w: PhysicsWorld[T]; r: RudderHandle): T =
+  let i = int(int32(r))
+  if i < 0 or i >= w.propulsionSystem.rudders.len: return T(0)
+  w.propulsionSystem.rudders[i].angle
+
+func rudderNormalForce*[T: SomeFloat](w: PhysicsWorld[T]; r: RudderHandle): T =
+  let i = int(int32(r))
+  if i < 0 or i >= w.propulsionSystem.rudders.len: return T(0)
+  w.propulsionSystem.rudders[i].lastFN
+
+func rudderInflow*[T: SomeFloat](w: PhysicsWorld[T]; r: RudderHandle): T =
+  let i = int(int32(r))
+  if i < 0 or i >= w.propulsionSystem.rudders.len: return T(0)
+  w.propulsionSystem.rudders[i].lastUR
+
 # --- 3D Dynamic Mooring Lines & Subsea Cables (Slice 56) ---
 
 proc mooringBodyAnchorWorld[T: SomeFloat](
@@ -5232,6 +5365,8 @@ proc stepMarineSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
   let t = w.marineSystem.time
   let env = w.marineSystem.env
   let nBodies = w.marineSystem.bodies.len
+  if w.propulsionSystem.isActive() and w.propulsionSystem.bodyHull.len != nBodies:
+    w.rebuildPropulsionLists()
 
   for bi in 0 ..< nBodies:
     if not w.marineSystem.bodies[bi].active:
@@ -5390,6 +5525,67 @@ proc stepMarineSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       fRadWorld = rotate(rotCur, fRadB)
       fHydro = fHydro + fRadWorld
       tauHydro = tauHydro + rotate(rotCur, tauRadB)
+
+    # Slice 58: propulsion & maneuvering wrench (propellers, slipstream rudders,
+    # MMG hull, cross-flow strips), evaluated from vEval/wEval and added to the
+    # hydro wrench so it passes through the added-mass solve (Note 231 §1).
+    if w.propulsionSystem.isActive():
+      var plane = zeroVec3[T]()
+      w.propulsionSystem.evalPropulsionBody(bi, rotCur, vEval, wEval, env.rho, h, fHydro, tauHydro, plane)
+      # MMG equations of motion are written for midship velocities and carry the
+      # rotating-frame momentum terms (m + m_y) v r, (m + m_x) u r and the x_G
+      # coupling. The world stores velocities in the world frame and solves
+      # (M + A) dnu = F h in body axes, so only the kinematic frame rotation is
+      # present. For bodies with an MMG hull, add the difference as a correction
+      # wrench so the body-frame accelerations equal the MMG 3-DOF equations
+      # (Note 232). The marine Kirchhoff term is not used for this: it also adds
+      # the Munk moment, which MMG hull derivatives already include.
+      let hullIdx = if bi < w.propulsionSystem.bodyHull.len: int(w.propulsionSystem.bodyHull[bi]) else: -1
+      if hullIdx >= 0 and w.propulsionSystem.hulls[hullIdx].kind == hmMmg:
+        template hm: untyped = w.propulsionSystem.hulls[hullIdx]
+        let fwd = hm.fwdAxis
+        let up = hm.upAxis
+        let lat = hm.latAxis
+        let xG = hm.coeffs.xG
+        let vB = rotate(rotInv, vEval)
+        let wB = rotate(rotInv, wEval)
+        let u = dot(vB, fwd)
+        let vG = dot(vB, lat)
+        let r = dot(wB, up)
+        let vm = vG - xG * r
+        var amx, amy, ajz = T(0)
+        if w.marineSystem.bodies[bi].hasAddedMass and subFrac > T(0):
+          template am: untyped = w.marineSystem.bodies[bi].addedMass
+          amx = (fwd.x * fwd.x * am.m[0][0] + fwd.y * fwd.y * am.m[1][1] + fwd.z * fwd.z * am.m[2][2]) * subFrac
+          amy = (lat.x * lat.x * am.m[0][0] + lat.y * lat.y * am.m[1][1] + lat.z * lat.z * am.m[2][2]) * subFrac
+          ajz = (up.x * up.x * am.m[3][3] + up.y * up.y * am.m[4][4] + up.z * up.z * am.m[5][5]) * subFrac
+        let ib = w.arena.sims[idx].invInertiaBody
+        let invIz = up.x * up.x * ib.x + up.y * up.y * ib.y + up.z * up.z * ib.z
+        let izz = if invIz > T(0): T(1) / invIz else: T(1e30)
+        let xF = plane.x
+        let yF = plane.y
+        let nG = plane.z
+        let nM = nG + xG * yF
+        let duRef = (xF + (mass + amy) * vm * r + xG * mass * r * r) / (mass + amx)
+        let a11 = mass + amy
+        let a12 = xG * mass
+        let a22 = izz + xG * xG * mass + ajz
+        let b1 = yF - (mass + amx) * u * r
+        let b2 = nM - xG * mass * u * r
+        let det = a11 * a22 - a12 * a12
+        if abs(det) > T(0):
+          let dvm = (b1 * a22 - a12 * b2) / det
+          let dr = (a11 * b2 - a12 * b1) / det
+          let dvG = dvm + xG * dr
+          let duW = xF / (mass + amx) + vG * r
+          let dvW = yF / (mass + amy) - u * r
+          let drW = nG / (izz + ajz)
+          let dFx = (duRef - duW) * (mass + amx)
+          let dFy = (dvG - dvW) * (mass + amy)
+          let dN = (dr - drW) * (izz + ajz)
+          let corrB = fwd * dFx + lat * dFy
+          fHydro = fHydro + rotate(rotCur, corrB)
+          tauHydro = tauHydro + rotate(rotCur, up * dN)
 
     w.marineSystem.bodies[bi].lastSubmergedVol = totalProps.volume
     w.marineSystem.bodies[bi].lastBuoyancyForce = fBuoy
@@ -6865,6 +7061,8 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     hashOrbitalSystem(h, w.orbitalSystem)
   if w.marineSystem.isActive():
     hashMarineSystem(h, w.marineSystem)
+  if w.propulsionSystem.isActive():
+    hashPropulsionSystem(h, w.propulsionSystem)
   if w.mooringSystem.isActive():
     hashMooringSystem(h, w.mooringSystem)
   if w.fractureSystem.enabled and w.fractureSystem.bodies.len > 0:

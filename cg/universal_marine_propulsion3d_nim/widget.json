@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "id": "universal-marine-propulsion3d-nim",
+    "name": "Marine Propulsion3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "propeller",
+      "rudder",
+      "manoeuvring",
+      "four-quadrant",
+      "mmg",
+      "hydrodynamics"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency generic marine propulsion and manoeuvring kernels over float32 and float64: four-quadrant propeller thrust and torque from Fourier coefficients in the advance angle (Wageningen B4-70 table included), first-quadrant quadratic KT curves, MMG effective propeller wake, a singularity-free blended rudder slipstream inflow valid at bollard and in reverse, MMG rudder and hull manoeuvring forces, cross-flow drag strips, and KVLCC2 L7 model coefficient fixtures.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T22:16:41.101292+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

@@ -10,6 +10,8 @@
 
 import std/[math, monotimes, strutils, strformat, times]
 import ../src/nim_physics
+import cg/universal_marine_propulsion3d_nim/src/marine_propulsion3d_lib as mpProp
+import ../src/nim_physics/fields/propulsion
 import ./bench_harness
 
 type
@@ -2344,6 +2346,97 @@ proc runMooringWorldBench[T: SomeFloat](
       hashHex: toHex(h, 16),
     ))
 
+proc runPropulsionWorldBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Slice 58: 100 KVLCC2-like hulls, each with 1 propeller + 1 slipstream rudder + MMG hull.
+  proc buildPropulsionWorld(parallel: bool; threads: int): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.substeps = 2
+    cfg.enableSleeping = false
+    result = initWorld[T](cfg = cfg, initialBodyCap = 128)
+    result.marineSystem = initMarineSystem[T](waterY = T(0), rho = T(1025), g = T(9.81), depth = T(100))
+    let height = T(0.92)
+    let shape = boxShape(vec3(T(3.5), height / T(2), T(0.635)))
+    let dEq = T(3.27 / (7.0 * 1.27))
+    for k in 0 ..< 100:
+      let x = T(float(k mod 10) * 12.0)
+      let z = T(float(k div 10) * 6.0)
+      let b = result.createBody(defaultBodyDef[T](shape, btDynamic, pos = vec3(x, height / T(2) - dEq, z), mass = T(3351.75)))
+      discard result.marineSystem.attachMarineBody(b, hullPartFromShape(shape), useFroudeKrylov = false)
+      result.attachHullMmg(b, mpProp.kvlcc2L7Hull[T](), vec3(T(1), T(0), T(0)), vec3(T(0), T(1), T(0)))
+      let p = result.attachPropeller(b, vec3(T(-4.83), T(0), T(0)), vec3(T(1), T(0), T(0)),
+        T(0.216), T(0.40), T(0.220), T(-0.69), mpProp.kvlcc2L7PropellerCurve[T](), shaftTau = T(0.5))
+      let r = result.attachRudder(b, p, mpProp.kvlcc2L7Rudder[T](), maxRate = T(0.2758))
+      result.setPropellerRps(p, T(17.95))
+      result.setRudderAngle(r, T(if k mod 2 == 0: 0.6109 else: -0.6109))
+      discard result.setBodyLinVel(b, vec3(T(1.179), T(0), T(0)))
+
+  let dt = T(1.0 / 60.0)
+  let warmup = max(1, opt.warmup)
+  let frames = max(1, opt.frames)
+  var refHash = 0'u64
+  block:
+    var w = buildPropulsionWorld(false, 1)
+    for _ in 0 ..< warmup: w.step(dt)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.step(dt)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    refHash = worldStateHash(w)
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(name: "propulsion_world", prec: precName, threads: 1,
+      stats: computeBenchStats(samples), allocsPerStep: allocPerStep, hashHex: toHex(refHash, 16)))
+
+  for nt in selectedThreadCounts(opt):
+    var w = buildPropulsionWorld(true, nt)
+    var pool = initForkJoinPool(nt)
+    for _ in 0 ..< warmup: w.stepParallel(dt, pool)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.stepParallel(dt, pool)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    let h = worldStateHash(w)
+    pool.shutdown()
+    if opt.validateHashes and h != refHash:
+      echo "HASH MISMATCH propulsion_world (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(name: "propulsion_world_par", prec: precName, threads: nt,
+      stats: computeBenchStats(samples), allocsPerStep: allocPerStep, hashHex: toHex(h, 16)))
+
+  # Kernel cost: propeller + slipstream + rudder + MMG hull evaluation per body.
+  block:
+    let pc = mpProp.kvlcc2L7PropellerCurve[T]()
+    let rc = mpProp.kvlcc2L7Rudder[T]()
+    let hc = mpProp.kvlcc2L7Hull[T]()
+    let nEval = 200_000
+    var acc = T(0)
+    let t0 = getMonoTime()
+    for k in 0 ..< nEval:
+      let u = T(1.0) + T(k mod 100) * T(0.001)
+      let pe = mpProp.evalPropeller(pc, T(0.6) * u, T(17.95), T(0.216), T(1025))
+      let ur = mpProp.rudderSlipstreamUR(T(0.6) * u, T(0.6) * u, T(17.95), pe.thrust, T(0.216), T(1025),
+        rc.kappa, rc.etaRatio, rc.eps, rc.blendCosBeta)
+      let rf = mpProp.evalRudderMmg(rc, T(1025), ur, u, T(0.05), T(0.1), T(0.3))
+      let hf = mpProp.evalHullMmg(hc, T(1025), u, T(-0.05), T(0.1))
+      acc += pe.thrust + ur + rf.fN + hf.x
+    let t1 = getMonoTime()
+    let nsPer = float64(inNanoseconds(t1 - t0)) / float64(nEval)
+    var samples = @[nsPer]
+    if acc == T(123456789): echo "unreachable"
+    emitRecord(records, BenchRecord(name: "propulsion_kernel_ns_per_body", prec: precName, threads: 1,
+      stats: computeBenchStats(samples), allocsPerStep: -1.0, hashHex: "-"))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -2417,6 +2510,8 @@ proc runAllForPrec[T: SomeFloat](
     runMarineWorldBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "mooring_world"):
     runMooringWorldBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "propulsion_world"):
+    runPropulsionWorldBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()
