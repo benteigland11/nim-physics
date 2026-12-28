@@ -56,6 +56,7 @@ test_slice57_snapshot_subsystems	14
 test_slice58_marine_propulsion	22
 test_slice59_test_runner	7
 test_slice60_steep_waves	11
+test_slice61_snapshot_wave2	16
 test_slice8_parallel_and_stack_epa	12
 test_slice9_terrain_and_narrowphase	14
 test_smoke	12

@@ -32,7 +32,9 @@ import ../collision/[shapes, broadphase, manifold, static_bvh, heightfield, comp
 import ../rotation_dynamics
 import ./[arena, sleeping, contact_cache, solver, joints, world]
 import ../soft/cosserat_rod
-import ../fields/[marine, mooring, propulsion]
+import ../fields/[marine, mooring, propulsion, orbital]
+import ./vehicle
+import ../fracture/brittle_fracture
 
 type
   SnapshotError* = enum
@@ -83,6 +85,20 @@ type
     maxPropellers*: int
     maxRudders*: int
     maxHullModels*: int
+    # Slice 61 (NPHY v2 snapshot coverage wave 2: ORBT / VEHI / FRAC)
+    maxOrbitalCentrals*: int
+    maxSpacecraft*: int
+    maxNBodyBodies*: int
+    maxVehicles*: int
+    maxWheelsPerVehicle*: int
+    maxAxlesPerVehicle*: int
+    maxSoils*: int
+    maxBrittleBodies*: int
+    maxPolyVertices*: int    ## per polyhedron
+    maxPolyFaces*: int       ## per polyhedron
+    maxFaceVerts*: int       ## per face (and a face must have >= 3 vertices)
+    maxFractureEvents*: int
+    maxChildHandlesPerEvent*: int
 
   SnapshotSubsystem* = enum
     ## Bit order is the wire format of the v2 `subsystemMask`.
@@ -91,6 +107,9 @@ type
     ssMooring        ## bit 2 -> MOOR
     ssPropulsion     ## bit 3 -> PROP (Slice 58)
     ssSteepWave      ## bit 4 -> WAVE (Slice 60)
+    ssOrbital        ## bit 5 -> ORBT (Slice 61)
+    ssVehicle        ## bit 6 -> VEHI (Slice 61)
+    ssFracture       ## bit 7 -> FRAC (Slice 61)
 
   SnapshotSubsystems* = set[SnapshotSubsystem]
 
@@ -129,6 +148,9 @@ type
     mooring: MooringSystem[T]
     propulsion: PropulsionSystem[T]
     steepWave: SteepWave[T]
+    orbital: OrbitalSystem[T]
+    vehicle: VehicleSystem[T]
+    fracture: BrittleFractureSystem[T]
     subsystems: SnapshotSubsystems
     version: uint16
 
@@ -160,8 +182,12 @@ const
   TagMoor = ['M', 'O', 'O', 'R']
   TagProp = ['P', 'R', 'O', 'P']
   TagWave = ['W', 'A', 'V', 'E']
-  NumChunkRanks = 14
-  SubsystemMaskBits = 0b11111'u32
+  TagOrbt = ['O', 'R', 'B', 'T']
+  TagVehi = ['V', 'E', 'H', 'I']
+  TagFrac = ['F', 'R', 'A', 'C']
+  NumChunkRanks = 17
+  ## Every bit that names a SnapshotSubsystem (0xFF since Slice 61).
+  SubsystemMaskBits = (1'u32 shl (ord(high(SnapshotSubsystem)) + 1)) - 1'u32
 
 func defaultSnapshotLimits*(): SnapshotLimits =
   SnapshotLimits(
@@ -183,6 +209,19 @@ func defaultSnapshotLimits*(): SnapshotLimits =
     maxPropellers: 1_048_576,
     maxRudders: 1_048_576,
     maxHullModels: 1_048_576,
+    maxOrbitalCentrals: 64,
+    maxSpacecraft: 1_048_576,
+    maxNBodyBodies: 16_777_216,
+    maxVehicles: 65_536,
+    maxWheelsPerVehicle: 64,
+    maxAxlesPerVehicle: 32,
+    maxSoils: 1_048_576,
+    maxBrittleBodies: 1_048_576,
+    maxPolyVertices: 4096,
+    maxPolyFaces: 4096,
+    maxFaceVerts: 256,
+    maxFractureEvents: 1_048_576,
+    maxChildHandlesPerEvent: 65_536,
   )
 
 func snapshotErrorMessage*(e: SnapshotError): string =
@@ -388,20 +427,13 @@ func activeOptionalSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): seq[string] =
   if w.mpmSystems.len > 0: result.add("mpmSystems")
   if w.emSystem.isActive(): result.add("emSystem")
   if w.aeroSystem.attachments.len > 0 or w.aeroSystem.wind != nil: result.add("aeroSystem")
-  if w.vehicleSystem.vehicles.len > 0 or w.vehicleSystem.soils.len > 0: result.add("vehicleSystem")
-  if w.orbitalSystem.centrals.len > 0 or w.orbitalSystem.spacecraft.len > 0 or
-      w.orbitalSystem.nbodyBodies.len > 0: result.add("orbitalSystem")
-  if w.fractureSystem.enabled or w.fractureSystem.bodies.len > 0: result.add("fractureSystem")
+  # Slice 61: vehicleSystem, orbitalSystem and fractureSystem are covered (VEHI / ORBT / FRAC).
 
 func hasActiveOptionalSubsystem[T: SomeFloat](w: PhysicsWorld[T]): bool =
   if w.articulations.len > 0: return true
   if w.mpmSystems.len > 0: return true
   if w.emSystem.isActive(): return true
   if w.aeroSystem.attachments.len > 0 or w.aeroSystem.wind != nil: return true
-  if w.vehicleSystem.vehicles.len > 0 or w.vehicleSystem.soils.len > 0: return true
-  if w.orbitalSystem.centrals.len > 0 or w.orbitalSystem.spacecraft.len > 0 or
-      w.orbitalSystem.nbodyBodies.len > 0: return true
-  if w.fractureSystem.enabled or w.fractureSystem.bodies.len > 0: return true
   false
 
 func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
@@ -412,6 +444,10 @@ func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
   if w.mooringSystem.isActive(): result.incl(ssMooring)
   if w.propulsionSystem.isActive(): result.incl(ssPropulsion)
   if w.marineSystem.steep.kind != swNone: result.incl(ssSteepWave)
+  if w.orbitalSystem.centrals.len > 0 or w.orbitalSystem.spacecraft.len > 0 or
+      w.orbitalSystem.nbodyBodies.len > 0: result.incl(ssOrbital)
+  if w.vehicleSystem.vehicles.len > 0 or w.vehicleSystem.soils.len > 0: result.incl(ssVehicle)
+  if w.fractureSystem.enabled or w.fractureSystem.bodies.len > 0: result.incl(ssFracture)
 
 func subsystemMaskOf(subs: SnapshotSubsystems): uint32 {.inline.} =
   for s in subs: result = result or (1'u32 shl ord(s))
@@ -494,6 +530,9 @@ proc encodeMarine[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeMooring[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodePropulsion[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeSteepWave[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeOrbital[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeVehicle[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeFracture[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 
 proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter;
                                   slotSnap: var cgArena.GenSlotTableSnapshot;
@@ -726,6 +765,9 @@ proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
   if ssMooring in subs: encodeMooring(wld, w)
   if ssPropulsion in subs: encodePropulsion(wld, w)
   if ssSteepWave in subs: encodeSteepWave(wld, w)
+  if ssOrbital in subs: encodeOrbital(wld, w)
+  if ssVehicle in subs: encodeVehicle(wld, w)
+  if ssFracture in subs: encodeFracture(wld, w)
 
   let total = w.len
   w.patchU32(8, uint32(total - SnapshotHeaderSize))
@@ -965,6 +1007,144 @@ proc encodeSteepWave[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWrite
     w.putFloat(T(0))
   w.endChunk(tok)
 
+# ---------------------------------------------------------------------------
+# Slice 61: snapshot coverage wave 2 chunk encoders (ORBT / VEHI / FRAC)
+# ---------------------------------------------------------------------------
+
+proc encodeOrbital[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter) =
+  ## ORBT chunk (Slice 61). Only plain values; scratch and bhTree are derived.
+  let tok = w.beginChunk(TagOrbt)
+  template sys: untyped = wld.orbitalSystem
+  w.putFloat(sys.time)
+  w.putFloat(sys.nbodyG); w.putFloat(sys.nbodyEps); w.putFloat(sys.nbodyTheta)
+  w.putU8(uint8(ord(sys.nbodyMode)))
+  w.putBool(sys.nbodyUseQuadrupole)
+  w.putU32(uint32(sys.centrals.len))
+  for c in sys.centrals:
+    w.wrVec3(c.pos)
+    w.wrBodyHandle(c.body)
+    w.wrVec3(c.poleAxis); w.wrVec3(c.omegaVec)
+    w.putFloat(c.mu); w.putFloat(c.rEq); w.putFloat(c.j2); w.putFloat(c.j3); w.putFloat(c.j4)
+    w.putFloat(c.atmoRefRadius); w.putFloat(c.atmoRho0); w.putFloat(c.atmoScaleHeight)
+  w.putU32(uint32(sys.spacecraft.len))
+  for sc in sys.spacecraft:
+    w.wrBodyHandle(sc.body)
+    w.putBool(sc.enableGravityGradient)
+    w.putFloat(sc.dragAreaCd)
+    w.putBool(sc.thruster.active)
+    w.wrVec3(sc.thruster.dirLocal)
+    w.putFloat(sc.thruster.dryMass); w.putFloat(sc.thruster.propellantMass)
+    w.putFloat(sc.thruster.mdot); w.putFloat(sc.thruster.exhaustVel)
+    w.putBool(sc.thruster.scaleInertiaWithMass)
+  w.putU32(uint32(sys.nbodyBodies.len))
+  for h in sys.nbodyBodies:
+    w.wrBodyHandle(h)
+  w.endChunk(tok)
+
+proc wrPacejka[T: SomeFloat](w: var cgCodec.BinWriter; p: PacejkaParams[T]) =
+  ## Declaration order fz0 .. cRoll.
+  for x in [p.fz0, p.r0, p.pCx1, p.pDx1, p.pDx2, p.pEx1, p.pKx1, p.pKx2, p.pKx3,
+            p.pCy1, p.pDy1, p.pDy2, p.pEy1, p.pKy1, p.pKy2, p.kYgamma,
+            p.rBx1, p.rBx2, p.cXa, p.rBy1, p.rBy2, p.rBy3, p.cYk,
+            p.qBz1, p.qCz1, p.qDz1, p.qEz1, p.qBr1, p.qDr1,
+            p.sigmaKappa, p.sigmaAlpha, p.vLow, p.vDamp, p.cLowX, p.cLowY, p.cRoll]:
+    w.putFloat(x)
+
+proc encodeVehicle[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter) =
+  ## VEHI chunk (Slice 61). groundDenseIdx is derived and not written (Trap T4);
+  ## derived-but-hashed wheel outputs are written (Trap T6).
+  let tok = w.beginChunk(TagVehi)
+  template sys: untyped = wld.vehicleSystem
+  w.putFloat(sys.time)
+  w.putU32(uint32(sys.vehicles.len))
+  for v in sys.vehicles:
+    w.wrBodyHandle(v.chassis)
+    w.putFloat(v.wheelbase)
+    w.putFloat(v.controls.throttle); w.putFloat(v.controls.brake); w.putFloat(v.controls.handbrake)
+    w.putFloat(v.controls.steerAngle); w.putFloat(v.controls.maxDriveTorque)
+    w.putFloat(v.controls.maxBrakeTorque); w.putFloat(v.controls.maxHandbrakeTorque)
+    w.putU32(uint32(v.wheels.len))
+    for wi in 0 ..< v.wheels.len:
+      let c = v.wheels[wi]
+      let ws = if wi < v.states.len: v.states[wi] else: WheelState[T]()
+      w.wrVec3(c.hardpointLocal); w.wrVec3(c.suspDirLocal)
+      for x in [c.restLength, c.minLength, c.radius, c.width, c.inertia, c.springK,
+                c.bumpDamp, c.reboundDamp, c.bumpStopK, c.camberAngle]:
+        w.putFloat(x)
+      w.wrPacejka(c.tire)
+      w.putBool(c.clampEllipse)
+      w.putBool(ws.inContact)
+      w.wrBodyHandle(ws.groundBody)
+      w.wrVec3(ws.contactPoint); w.wrVec3(ws.contactNormal)
+      for x in [ws.compression, ws.compressionVel, ws.suspForce, ws.normalLoad, ws.steerAngle,
+                ws.omega, ws.spinAngle, ws.transient.u, ws.transient.v, ws.fx, ws.fy, ws.mz,
+                ws.sinkage]:
+        w.putFloat(x)
+    w.putU32(uint32(v.axles.len))
+    for a in v.axles:
+      w.putI32(int32(a.leftWheel)); w.putI32(int32(a.rightWheel))
+      w.putFloat(a.antiRollK)
+      w.putU8(uint8(ord(a.diffKind)))
+      w.putFloat(a.diffLockFactor); w.putFloat(a.torsenBias)
+      w.putBool(a.steerEnabled)
+      w.putFloat(a.ackermannFactor); w.putFloat(a.driveRatio); w.putFloat(a.brakeRatio)
+      w.putFloat(a.handbrakeRatio)
+  w.putU32(uint32(sys.soils.len))
+  for e in sys.soils:
+    w.wrBodyHandle(e.body)
+    let s = e.soil
+    for x in [s.kc, s.kPhi, s.n, s.c, s.phi, s.kShear, s.c1, s.c2, s.kappaExit]:
+      w.putFloat(x)
+  w.endChunk(tok)
+
+proc encodeFracture[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter) =
+  ## FRAC chunk (Slice 61). lastEvents is written so fractureEvents() matches
+  ## right after a restore (Trap T7); scratch is derived.
+  let tok = w.beginChunk(TagFrac)
+  template sys: untyped = wld.fractureSystem
+  w.putBool(sys.enabled)
+  w.putU64(sys.nextSeed)
+  w.putU64(sys.totalEvents)
+  w.putU32(uint32(sys.bodies.len))
+  for b in sys.bodies:
+    w.wrBodyHandle(b.handle)
+    w.putI32(int32(b.generation))
+    w.putI32(int32(b.cooldownRemaining))
+    w.putBool(b.active)
+    let d = b.desc
+    w.putFloat(d.impulseThreshold); w.putFloat(d.fractureToughnessGc); w.putFloat(d.density)
+    w.putI32(int32(d.fragmentCount))
+    w.putU8(uint8(ord(d.seedMode)))
+    w.putFloat(d.radialPower); w.putFloat(d.radialFraction)
+    w.wrVec3(d.sliceNormal)
+    w.putFloat(d.blastSpeed); w.putFloat(d.staticBlastSpeed)
+    w.putI32(int32(d.maxGeneration))
+    w.putFloat(d.minFragmentMass); w.putFloat(d.minFragmentVolume)
+    w.putI32(int32(d.cooldownSteps))
+    w.putFloat(d.skinInset)
+    w.putU64(d.seed)
+    w.wrVec3(d.anchorPlaneNormal)
+    w.putFloat(d.anchorPlaneDist)
+    w.putU32(uint32(d.poly.vertices.len))
+    for v in d.poly.vertices:
+      w.putFloat(v.x); w.putFloat(v.y); w.putFloat(v.z)
+    w.putU32(uint32(d.poly.faces.len))
+    for f in d.poly.faces:
+      w.putU32(uint32(f.verts.len))
+      for idx in f.verts:
+        w.putI32(idx)
+  w.putU32(uint32(sys.lastEvents.len))
+  for e in sys.lastEvents:
+    w.wrBodyHandle(e.parentHandle)
+    w.putU32(uint32(e.childHandles.len))
+    for h in e.childHandles:
+      w.wrBodyHandle(h)
+    w.wrVec3(e.impactPoint); w.wrVec3(e.impactNormal)
+    w.putFloat(e.totalImpulse); w.putFloat(e.availableEnergy)
+    w.putFloat(e.griffithEnergy); w.putFloat(e.crackArea)
+    w.putI32(int32(e.generation))
+  w.endChunk(tok)
+
 var gEncodeWriter {.global.}: cgCodec.BinWriter
 var gEncodeSlotSnap {.global.}: cgArena.GenSlotTableSnapshot
 
@@ -1012,7 +1192,7 @@ func parseHeader(d: openArray[byte]; limits: SnapshotLimits; expectScalar: int;
   if ver == SnapshotFormatVersion:
     if mask != 0'u32: return seBadFlags
   else:
-    # v2: subsystemMask must be non-zero and only bits 0..2 are allowed.
+    # v2: subsystemMask must be non-zero and only bits naming a SnapshotSubsystem are allowed.
     if mask == 0'u32 or (mask and not SubsystemMaskBits) != 0'u32: return seBadFlags
     subs = subsystemsOfMask(mask)
   let payloadLen = rdU32At(d, 8)
@@ -1050,6 +1230,9 @@ func tagRank(tag: array[4, char]): int =
   elif cgCodec.tagEquals(tag, "MOOR"): 11
   elif cgCodec.tagEquals(tag, "PROP"): 12
   elif cgCodec.tagEquals(tag, "WAVE"): 13
+  elif cgCodec.tagEquals(tag, "ORBT"): 14
+  elif cgCodec.tagEquals(tag, "VEHI"): 15
+  elif cgCodec.tagEquals(tag, "FRAC"): 16
   else: -1
 
 func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRanks, ChunkSpan]): SnapshotError =
@@ -1084,8 +1267,9 @@ func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRank
     for i in 9 ..< NumChunkRanks:
       if spans[i].present: return seBadChunkLayout
   else:
-    for i in 0 ..< 5:
-      let bitSet = SnapshotSubsystem(i) in h.subsystems
+    for s in SnapshotSubsystem:
+      let i = ord(s)
+      let bitSet = s in h.subsystems
       if bitSet != spans[9 + i].present: return seBadChunkLayout
   seOk
 
@@ -1988,6 +2172,263 @@ proc decodeSteepWave[T: SomeFloat](d: openArray[byte]; s: ChunkSpan;
     )
   return seOk
 
+# ---------------------------------------------------------------------------
+# Slice 61: snapshot coverage wave 2 chunk decoders (ORBT / VEHI / FRAC)
+# ---------------------------------------------------------------------------
+
+func informationalHandleOk(h: BodyHandle): bool {.inline.} =
+  ## Fracture entries/events that are not required to be alive: only the
+  ## `gen != 0` sanity check applies (InvalidBodyHandle, gen 0, is allowed).
+  (h.index == InvalidBodyHandle.index and h.gen == InvalidBodyHandle.gen) or h.gen != 0'u32
+
+proc decodeOrbital[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                                limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  template sys: untyped = st.orbital
+  sys = initOrbitalSystem[T]()
+  sys.time = rdScalar[T](sr, d)
+  sys.nbodyG = rdScalar[T](sr, d); sys.nbodyEps = rdScalar[T](sr, d); sys.nbodyTheta = rdScalar[T](sr, d)
+  sys.nbodyMode = rdEnum[OrbitalNBodyMode](sr, d)
+  sys.nbodyUseQuadrupole = rdBool(sr, d)
+  const centralBytes = 3 * sizeof(T) + 8 + 6 * sizeof(T) + 8 * sizeof(T)
+  let nC = rdCount(sr, d, limits.maxOrbitalCentrals, centralBytes)
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.centrals, nC)
+  for i in 0 ..< nC:
+    template c: untyped = sys.centrals[i]
+    c.pos = rdVec3[T](sr, d)
+    c.body = rdBodyHandle(sr, d)
+    c.poleAxis = rdVec3[T](sr, d); c.omegaVec = rdVec3[T](sr, d)
+    c.mu = rdScalar[T](sr, d); c.rEq = rdScalar[T](sr, d)
+    c.j2 = rdScalar[T](sr, d); c.j3 = rdScalar[T](sr, d); c.j4 = rdScalar[T](sr, d)
+    c.atmoRefRadius = rdScalar[T](sr, d); c.atmoRho0 = rdScalar[T](sr, d)
+    c.atmoScaleHeight = rdScalar[T](sr, d)
+    if not sr.ok(): return sr.err
+    if not (c.body.index == InvalidBodyHandle.index and c.body.gen == InvalidBodyHandle.gen) and not snapAlive(st.slotSnap, c.body.index, c.body.gen):
+      return seInconsistentState
+  const craftBytes = 8 + 1 + sizeof(T) + 1 + 3 * sizeof(T) + 4 * sizeof(T) + 1
+  let nS = rdCount(sr, d, limits.maxSpacecraft, craftBytes)
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.spacecraft, nS)
+  for i in 0 ..< nS:
+    template sc: untyped = sys.spacecraft[i]
+    sc.body = rdBodyHandle(sr, d)
+    sc.enableGravityGradient = rdBool(sr, d)
+    sc.dragAreaCd = rdScalar[T](sr, d)
+    sc.thruster.active = rdBool(sr, d)
+    sc.thruster.dirLocal = rdVec3[T](sr, d)
+    sc.thruster.dryMass = rdScalar[T](sr, d); sc.thruster.propellantMass = rdScalar[T](sr, d)
+    sc.thruster.mdot = rdScalar[T](sr, d); sc.thruster.exhaustVel = rdScalar[T](sr, d)
+    sc.thruster.scaleInertiaWithMass = rdBool(sr, d)
+    if not sr.ok(): return sr.err
+    if not snapAlive(st.slotSnap, sc.body.index, sc.body.gen): return seInconsistentState
+  let nN = rdCount(sr, d, limits.maxNBodyBodies, 8)
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.nbodyBodies, nN)
+  for i in 0 ..< nN:
+    sys.nbodyBodies[i] = rdBodyHandle(sr, d)
+    if not sr.ok(): return sr.err
+    if not snapAlive(st.slotSnap, sys.nbodyBodies[i].index, sys.nbodyBodies[i].gen):
+      return seInconsistentState
+  finishSpan(sr)
+
+proc rdPacejka[T: SomeFloat](sr: var SnapReader; d: openArray[byte]): PacejkaParams[T] =
+  result.fz0 = rdScalar[T](sr, d); result.r0 = rdScalar[T](sr, d)
+  result.pCx1 = rdScalar[T](sr, d); result.pDx1 = rdScalar[T](sr, d)
+  result.pDx2 = rdScalar[T](sr, d); result.pEx1 = rdScalar[T](sr, d)
+  result.pKx1 = rdScalar[T](sr, d); result.pKx2 = rdScalar[T](sr, d); result.pKx3 = rdScalar[T](sr, d)
+  result.pCy1 = rdScalar[T](sr, d); result.pDy1 = rdScalar[T](sr, d)
+  result.pDy2 = rdScalar[T](sr, d); result.pEy1 = rdScalar[T](sr, d)
+  result.pKy1 = rdScalar[T](sr, d); result.pKy2 = rdScalar[T](sr, d); result.kYgamma = rdScalar[T](sr, d)
+  result.rBx1 = rdScalar[T](sr, d); result.rBx2 = rdScalar[T](sr, d); result.cXa = rdScalar[T](sr, d)
+  result.rBy1 = rdScalar[T](sr, d); result.rBy2 = rdScalar[T](sr, d)
+  result.rBy3 = rdScalar[T](sr, d); result.cYk = rdScalar[T](sr, d)
+  result.qBz1 = rdScalar[T](sr, d); result.qCz1 = rdScalar[T](sr, d)
+  result.qDz1 = rdScalar[T](sr, d); result.qEz1 = rdScalar[T](sr, d)
+  result.qBr1 = rdScalar[T](sr, d); result.qDr1 = rdScalar[T](sr, d)
+  result.sigmaKappa = rdScalar[T](sr, d); result.sigmaAlpha = rdScalar[T](sr, d)
+  result.vLow = rdScalar[T](sr, d); result.vDamp = rdScalar[T](sr, d)
+  result.cLowX = rdScalar[T](sr, d); result.cLowY = rdScalar[T](sr, d)
+  result.cRoll = rdScalar[T](sr, d)
+
+proc decodeVehicle[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                                 limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  template sys: untyped = st.vehicle
+  sys = initVehicleSystem[T]()
+  sys.time = rdScalar[T](sr, d)
+  const wheelBytes = 6 * sizeof(T) + 10 * sizeof(T) + 36 * sizeof(T) + 1 +
+    1 + 8 + 6 * sizeof(T) + 13 * sizeof(T)
+  let nV = rdCount(sr, d, limits.maxVehicles, 8 + 8 * sizeof(T) + 4 + 4)
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.vehicles, nV)
+  for vi in 0 ..< nV:
+    template v: untyped = sys.vehicles[vi]
+    v.chassis = rdBodyHandle(sr, d)
+    v.wheelbase = rdScalar[T](sr, d)
+    v.controls.throttle = rdScalar[T](sr, d); v.controls.brake = rdScalar[T](sr, d)
+    v.controls.handbrake = rdScalar[T](sr, d); v.controls.steerAngle = rdScalar[T](sr, d)
+    v.controls.maxDriveTorque = rdScalar[T](sr, d); v.controls.maxBrakeTorque = rdScalar[T](sr, d)
+    v.controls.maxHandbrakeTorque = rdScalar[T](sr, d)
+    if not sr.ok(): return sr.err
+    if not snapAlive(st.slotSnap, v.chassis.index, v.chassis.gen): return seInconsistentState
+    let nW = rdCount(sr, d, limits.maxWheelsPerVehicle, wheelBytes)
+    if not sr.ok(): return sr.err
+    resizeSeq(v.wheels, nW)
+    resizeSeq(v.states, nW)
+    for wi in 0 ..< nW:
+      template c: untyped = v.wheels[wi]
+      template ws: untyped = v.states[wi]
+      c.hardpointLocal = rdVec3[T](sr, d); c.suspDirLocal = rdVec3[T](sr, d)
+      c.restLength = rdScalar[T](sr, d); c.minLength = rdScalar[T](sr, d)
+      c.radius = rdScalar[T](sr, d); c.width = rdScalar[T](sr, d)
+      c.inertia = rdScalar[T](sr, d); c.springK = rdScalar[T](sr, d)
+      c.bumpDamp = rdScalar[T](sr, d); c.reboundDamp = rdScalar[T](sr, d)
+      c.bumpStopK = rdScalar[T](sr, d); c.camberAngle = rdScalar[T](sr, d)
+      c.tire = rdPacejka[T](sr, d)
+      c.clampEllipse = rdBool(sr, d)
+      ws.inContact = rdBool(sr, d)
+      ws.groundBody = rdBodyHandle(sr, d)
+      ws.contactPoint = rdVec3[T](sr, d); ws.contactNormal = rdVec3[T](sr, d)
+      ws.compression = rdScalar[T](sr, d); ws.compressionVel = rdScalar[T](sr, d)
+      ws.suspForce = rdScalar[T](sr, d); ws.normalLoad = rdScalar[T](sr, d)
+      ws.steerAngle = rdScalar[T](sr, d); ws.omega = rdScalar[T](sr, d)
+      ws.spinAngle = rdScalar[T](sr, d)
+      ws.transient.u = rdScalar[T](sr, d); ws.transient.v = rdScalar[T](sr, d)
+      ws.fx = rdScalar[T](sr, d); ws.fy = rdScalar[T](sr, d); ws.mz = rdScalar[T](sr, d)
+      ws.sinkage = rdScalar[T](sr, d)
+      ws.groundDenseIdx = -1'i32   # derived on apply (Trap T4)
+      if not sr.ok(): return sr.err
+      let gAlive = snapAlive(st.slotSnap, ws.groundBody.index, ws.groundBody.gen)
+      if not (ws.groundBody.index == InvalidBodyHandle.index and ws.groundBody.gen == InvalidBodyHandle.gen) and not gAlive and ws.inContact:
+        return seInconsistentState
+    const axleBytes = 4 + 4 + sizeof(T) + 1 + 2 * sizeof(T) + 1 + 4 * sizeof(T)
+    let nA = rdCount(sr, d, limits.maxAxlesPerVehicle, axleBytes)
+    if not sr.ok(): return sr.err
+    resizeSeq(v.axles, nA)
+    for ai in 0 ..< nA:
+      template a: untyped = v.axles[ai]
+      let lw = rdI32(sr, d)
+      let rw = rdI32(sr, d)
+      a.antiRollK = rdScalar[T](sr, d)
+      a.diffKind = rdEnum[DifferentialKind](sr, d)
+      a.diffLockFactor = rdScalar[T](sr, d); a.torsenBias = rdScalar[T](sr, d)
+      a.steerEnabled = rdBool(sr, d)
+      a.ackermannFactor = rdScalar[T](sr, d); a.driveRatio = rdScalar[T](sr, d)
+      a.brakeRatio = rdScalar[T](sr, d); a.handbrakeRatio = rdScalar[T](sr, d)
+      if not sr.ok(): return sr.err
+      if lw < 0 or int(lw) >= nW or rw < 0 or int(rw) >= nW: return seInconsistentState
+      a.leftWheel = int(lw)
+      a.rightWheel = int(rw)
+  let nSoil = rdCount(sr, d, limits.maxSoils, 8 + 9 * sizeof(T))
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.soils, nSoil)
+  for i in 0 ..< nSoil:
+    template e: untyped = sys.soils[i]
+    e.body = rdBodyHandle(sr, d)
+    e.soil.kc = rdScalar[T](sr, d); e.soil.kPhi = rdScalar[T](sr, d); e.soil.n = rdScalar[T](sr, d)
+    e.soil.c = rdScalar[T](sr, d); e.soil.phi = rdScalar[T](sr, d); e.soil.kShear = rdScalar[T](sr, d)
+    e.soil.c1 = rdScalar[T](sr, d); e.soil.c2 = rdScalar[T](sr, d); e.soil.kappaExit = rdScalar[T](sr, d)
+    if not sr.ok(): return sr.err
+    if not snapAlive(st.slotSnap, e.body.index, e.body.gen): return seInconsistentState
+  finishSpan(sr)
+
+proc decodeFracture[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                                  limits: SnapshotLimits): SnapshotError =
+  var sr: SnapReader
+  sr.enterSpan(s)
+  template sys: untyped = st.fracture
+  sys = initBrittleFractureSystem[T]()
+  sys.enabled = rdBool(sr, d)
+  sys.nextSeed = rdU64(sr, d)
+  sys.totalEvents = rdU64(sr, d)
+  const bodyMinBytes = 8 + 4 + 4 + 1 + 3 * sizeof(T) + 4 + 1 + 2 * sizeof(T) + 3 * sizeof(T) +
+    2 * sizeof(T) + 4 + 2 * sizeof(T) + 4 + sizeof(T) + 8 + 3 * sizeof(T) + sizeof(T) + 4 + 4
+  let nB = rdCount(sr, d, limits.maxBrittleBodies, bodyMinBytes)
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.bodies, nB)
+  for bi in 0 ..< nB:
+    template b: untyped = sys.bodies[bi]
+    b.handle = rdBodyHandle(sr, d)
+    let gen = rdI32(sr, d)
+    let cool = rdI32(sr, d)
+    b.active = rdBool(sr, d)
+    template dsc: untyped = b.desc
+    dsc.impulseThreshold = rdScalar[T](sr, d); dsc.fractureToughnessGc = rdScalar[T](sr, d)
+    dsc.density = rdScalar[T](sr, d)
+    let fragCount = rdI32(sr, d)
+    dsc.seedMode = rdEnum[CfSeedMode](sr, d)
+    dsc.radialPower = rdScalar[T](sr, d); dsc.radialFraction = rdScalar[T](sr, d)
+    dsc.sliceNormal = rdVec3[T](sr, d)
+    dsc.blastSpeed = rdScalar[T](sr, d); dsc.staticBlastSpeed = rdScalar[T](sr, d)
+    let maxGen = rdI32(sr, d)
+    dsc.minFragmentMass = rdScalar[T](sr, d); dsc.minFragmentVolume = rdScalar[T](sr, d)
+    let coolSteps = rdI32(sr, d)
+    dsc.skinInset = rdScalar[T](sr, d)
+    dsc.seed = rdU64(sr, d)
+    dsc.anchorPlaneNormal = rdVec3[T](sr, d)
+    dsc.anchorPlaneDist = rdScalar[T](sr, d)
+    if not sr.ok(): return sr.err
+    if gen < 0 or cool < 0 or fragCount < 0 or maxGen < 0 or coolSteps < 0:
+      return seInconsistentState
+    b.generation = int(gen)
+    b.cooldownRemaining = int(cool)
+    dsc.fragmentCount = int(fragCount)
+    dsc.maxGeneration = int(maxGen)
+    dsc.cooldownSteps = int(coolSteps)
+    if b.active:
+      if not snapAlive(st.slotSnap, b.handle.index, b.handle.gen): return seInconsistentState
+    elif not informationalHandleOk(b.handle):
+      return seInconsistentState
+    let nVert = rdCount(sr, d, limits.maxPolyVertices, 3 * sizeof(T))
+    if not sr.ok(): return sr.err
+    resizeSeq(dsc.poly.vertices, nVert)
+    for k in 0 ..< nVert:
+      let x = rdScalar[T](sr, d); let y = rdScalar[T](sr, d); let z = rdScalar[T](sr, d)
+      dsc.poly.vertices[k] = cfVec3(x, y, z)
+    let nFace = rdCount(sr, d, limits.maxPolyFaces, 4)
+    if not sr.ok(): return sr.err
+    resizeSeq(dsc.poly.faces, nFace)
+    for fi in 0 ..< nFace:
+      let kRaw = rdU32(sr, d)
+      if not sr.ok(): return sr.err
+      if kRaw < 3'u32: return seInconsistentState
+      if uint64(kRaw) > uint64(max(0, limits.maxFaceVerts)): return seLimitExceeded
+      let k = int(kRaw)
+      if uint64(k) * 4'u64 > uint64(sr.r.remaining()): return seTruncated
+      resizeSeq(dsc.poly.faces[fi].verts, k)
+      for j in 0 ..< k:
+        let idx = rdI32(sr, d)
+        if not sr.ok(): return sr.err
+        if idx < 0 or int(idx) >= nVert: return seInconsistentState
+        dsc.poly.faces[fi].verts[j] = idx
+  const evMinBytes = 8 + 4 + 6 * sizeof(T) + 4 * sizeof(T) + 4
+  let nEv = rdCount(sr, d, limits.maxFractureEvents, evMinBytes)
+  if not sr.ok(): return sr.err
+  resizeSeq(sys.lastEvents, nEv)
+  for ei in 0 ..< nEv:
+    template e: untyped = sys.lastEvents[ei]
+    e.parentHandle = rdBodyHandle(sr, d)
+    if not sr.ok(): return sr.err
+    if not informationalHandleOk(e.parentHandle): return seInconsistentState
+    let nCh = rdCount(sr, d, limits.maxChildHandlesPerEvent, 8)
+    if not sr.ok(): return sr.err
+    resizeSeq(e.childHandles, nCh)
+    for j in 0 ..< nCh:
+      e.childHandles[j] = rdBodyHandle(sr, d)
+      if not sr.ok(): return sr.err
+      if not informationalHandleOk(e.childHandles[j]): return seInconsistentState
+    e.impactPoint = rdVec3[T](sr, d); e.impactNormal = rdVec3[T](sr, d)
+    e.totalImpulse = rdScalar[T](sr, d); e.availableEnergy = rdScalar[T](sr, d)
+    e.griffithEnergy = rdScalar[T](sr, d); e.crackArea = rdScalar[T](sr, d)
+    let gen = rdI32(sr, d)
+    if not sr.ok(): return sr.err
+    if gen < 0: return seInconsistentState
+    e.generation = int(gen)
+  finishSpan(sr)
+
 proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
                                   st: var SnapshotStage[T]): SnapshotError =
   ## Full validation into staging buffers. Does not touch any world.
@@ -2051,6 +2492,21 @@ proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
     if e != seOk: return e
   else:
     st.steepWave = SteepWave[T](kind: swNone, dirX: T(1), dirZ: T(0), phase: T(0))
+  if spans[14].present:
+    e = decodeOrbital[T](d, spans[14], st, limits)
+    if e != seOk: return e
+  else:
+    st.orbital = initOrbitalSystem[T]()
+  if spans[15].present:
+    e = decodeVehicle[T](d, spans[15], st, limits)
+    if e != seOk: return e
+  else:
+    st.vehicle = initVehicleSystem[T]()
+  if spans[16].present:
+    e = decodeFracture[T](d, spans[16], st, limits)
+    if e != seOk: return e
+  else:
+    st.fracture = initBrittleFractureSystem[T]()
   seOk
 
 func staticRefsSatisfied[T: SomeFloat](st: SnapshotStage[T]; w: PhysicsWorld[T]): bool =
@@ -2216,6 +2672,31 @@ proc applySubsystems[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage
     w.marineSystem.steep = st.steepWave
   elif not legacyPartial:
     w.marineSystem.steep = SteepWave[T](kind: swNone, dirX: T(1), dirZ: T(0), phase: T(0))
+  # Slice 61 wave 2
+  if ssOrbital in st.subsystems:
+    swap(w.orbitalSystem, st.orbital)
+    w.orbitalSystem.scratchPos.setLen(0)
+    w.orbitalSystem.scratchAcc.setLen(0)
+    w.orbitalSystem.scratchMass.setLen(0)
+    w.orbitalSystem.scratchDenseIdx.setLen(0)
+    w.orbitalSystem.bhTree = initBarnesHutTree[T](16'i32, 28'i32)
+  elif not legacyPartial:
+    w.orbitalSystem = initOrbitalSystem[T]()
+  if ssVehicle in st.subsystems:
+    swap(w.vehicleSystem, st.vehicle)
+    # Trap T4: groundDenseIdx is re-derived from groundBody against the restored arena.
+    for vi in 0 ..< w.vehicleSystem.vehicles.len:
+      for wi in 0 ..< w.vehicleSystem.vehicles[vi].states.len:
+        let g = w.vehicleSystem.vehicles[vi].states[wi].groundBody
+        w.vehicleSystem.vehicles[vi].states[wi].groundDenseIdx =
+          if not (g.index == InvalidBodyHandle.index and g.gen == InvalidBodyHandle.gen) and w.arena.isAlive(g): w.arena.denseIndex(g) else: -1'i32
+  elif not legacyPartial:
+    w.vehicleSystem = initVehicleSystem[T]()
+  if ssFracture in st.subsystems:
+    swap(w.fractureSystem, st.fracture)
+    w.fractureSystem.scratch = default(BrittleFractureScratch[T])
+  elif not legacyPartial:
+    w.fractureSystem = initBrittleFractureSystem[T]()
 
 proc applyStage[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) =
   w.cfg = st.cfg

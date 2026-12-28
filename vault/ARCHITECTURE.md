@@ -592,3 +592,11 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - `hashOrbitalSystem` will also hash `nbodyBodies` handles and central `body`/atmosphere config (this changes the hash).
 - Codec reuse: `universal-binary-codec-nim` and `universal-gen-arena-nim`. No new codec code unless the Slot 2 bulk-helper gate passes.
 - *Cycle 242 (Note 243) — spec frozen:* ORBT/VEHI/FRAC layouts, limits, `snapAlive` validation, `groundDenseIdx` re-derived on apply, and `SubsystemMaskBits` computed from the enum. See Note 243.
+
+### Built Slice 61 — NPHY v2 Snapshot Coverage Wave 2: ORBT / VEHI / FRAC (Cycle 243, Slot 3 — Note 244)
+- **Snapshot:** `SnapshotSubsystem` = bits 0..7 (`ssOrbital`, `ssVehicle`, `ssFracture`). `SubsystemMaskBits` is computed from the enum (0xFF), and `NumChunkRanks` is 17. Chunks `ORBT`/`VEHI`/`FRAC` sit at ranks 14–16, and the bit/chunk consistency check covers all subsystems.
+- **Coverage:** vehicle, orbital and fracture scenes save without `allowPartial`. Articulations, MPM, EM and aero stay fail-loud (`seUnsupportedActiveSubsystem` / sfPartial).
+- **Derived rebuilds:** orbital scratch and `bhTree` are reset; VEHI `groundDenseIdx` is re-derived from `groundBody`; fracture `scratch` is reset while `lastEvents` is restored.
+- **Validation:** `snapAlive` handles, face index and axle index ranges, and count caps checked before allocation.
+- **Hash:** `hashOrbitalSystem` now includes central body/atmosphere, `scaleInertiaWithMass` and n-body member handles.
+- **Cartograph:** reused `universal-binary-codec-nim` and `universal-gen-arena-nim`. Nothing extracted.

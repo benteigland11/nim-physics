@@ -283,14 +283,19 @@ proc runGates[T: SomeFloat](label: string) =
           var dst = w
           check restoreWorldBytes(dst, d) == seUnsupportedVersion
           check validateWorldBytes(d) == seUnsupportedVersion
-        # (c) v2 with mask 0 or mask bit 5 (bit 3 ssPropulsion in S58, bit 4 ssSteepWave in S60)
+        # (c) v2 with mask 0 or an unknown mask bit (bit 3 ssPropulsion in S58, bit 4 ssSteepWave in S60)
         block:
           var d = good; d[4] = 2; fixCrc(d)
           var dst = w
           check restoreWorldBytes(dst, d) == seBadFlags
-          var d2 = good; d2[4] = 2; d2[16] = 32; fixCrc(d2)
+          # Slice 61: bits 5..7 are now ORBT/VEHI/FRAC, so the unknown-bit case
+          # uses bit 8 (byte 17 = 1); bit 31 is checked as well.
+          var d2 = good; d2[4] = 2; d2[17] = 1; fixCrc(d2)
           check restoreWorldBytes(dst, d2) == seBadFlags
           check validateWorldBytes(d2) == seBadFlags
+          var d3 = good; d3[4] = 2; d3[19] = 0x80; fixCrc(d3)
+          check restoreWorldBytes(dst, d3) == seBadFlags
+          check validateWorldBytes(d3) == seBadFlags
       # (d) layout mismatches
       var (ow, _) = buildOcean[T]()
       for _ in 0 ..< 60: ow.step(dt)

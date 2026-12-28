@@ -2026,6 +2026,98 @@ proc runSnapshotSaveRestoreBench[T: SomeFloat](
 
 
 
+
+proc runSnapshotWave2Bench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Build Slice 61: snapshot_wave2_save_restore on a vehicle + orbit + fracture scene.
+  proc buildScene(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.gravity = vec3(T(0), T(-9.81), T(0))
+    cfg.substeps = 2
+    cfg.enableSleeping = false
+    result = initWorld[T](cfg = cfg, initialBodyCap = 64)
+    let ground = result.createBody(defaultBodyDef[T](boxShape(vec3(T(200), T(1), T(200))), btStatic, pos = vec3(T(0), T(-1), T(0))))
+    result.registerBodySoil(ground, drySandSoil[T]())
+    let v0 = result.makeFourWheelVehicle(vec3(T(0), T(0.89), T(0)), mass = T(1500), arbK = T(12000))
+    var c0 = result.vehicleSystem.vehicles[int(v0)].controls
+    c0.throttle = T(0.6)
+    result.setVehicleControls(v0, c0)
+    let mu = T(100000)
+    result.orbitalSystem.addCentralBody(mu = mu, poleAxis = vec3(T(0), T(0), T(1)), rEq = T(90), j2 = T(1e-3))
+    for i in 0 ..< 3:
+      let r = T(100) + T(i) * T(3)
+      var bd = defaultBodyDef[T](sphereShape(T(0.5)), btDynamic, pos = vec3(T(60) + r, T(40), T(i) * T(0.5)), mass = T(10) + T(i))
+      bd.linVel = vec3(T(0), sqrt(mu / r), T(0))
+      let h = result.createBody(bd)
+      result.orbitalSystem.addNBodyMember(h)
+    result.orbitalSystem.nbodyG = T(1)
+    result.orbitalSystem.nbodyMode = onbBarnesHut
+    let blockH = result.createBody(BodyDef[T](kind: btDynamic, pos: vec3(T(30), T(0.5), T(30)), rot: identityQuat[T](),
+      mass: T(100), shape: boxShape(vec3(T(0.5), T(0.5), T(0.5))), friction: T(0.4), restitution: T(0.3)))
+    var d = defaultBrittleBodyDesc[T](impulseThreshold = T(40), fragmentCount = 12, density = T(100))
+    d.maxGeneration = 2
+    discard result.registerBrittleBody(blockH, d)
+    discard result.createBody(BodyDef[T](kind: btDynamic, pos: vec3(T(27.08), T(0.58), T(30.05)), rot: identityQuat[T](),
+      linVel: vec3(T(20), T(0), T(0)), mass: T(10), shape: sphereShape(T(0.25)), friction: T(0.4), restitution: T(0.3)))
+
+  let dt = T(1.0 / 60.0)
+  var w = buildScene()
+  for _ in 0 ..< 60:
+    w.step(dt)
+  var cp = initWorldCheckpoint[T]()
+  var dst: seq[byte] = @[]
+  let warmup = max(opt.warmup, 10)
+  for _ in 0 ..< warmup:
+    doAssert saveCheckpoint(w, cp) == seOk
+    doAssert restoreCheckpoint(w, cp) == seOk
+    doAssert saveWorldBytesInto(w, dst) == seOk
+  let iters = max(opt.frames, 1)
+  var saveSamples = newSeq[float64](iters)
+  var restoreSamples = newSeq[float64](iters)
+  let hBefore = worldStateHash(w)
+  let allocs = measureAllocDelta:
+    for it in 0 ..< iters:
+      let t0 = getMonoTime()
+      doAssert saveCheckpoint(w, cp) == seOk
+      let t1 = getMonoTime()
+      doAssert restoreCheckpoint(w, cp) == seOk
+      let t2 = getMonoTime()
+      saveSamples[it] = float64(inNanoseconds(t1 - t0)) * 1e-6
+      restoreSamples[it] = float64(inNanoseconds(t2 - t1)) * 1e-6
+  let hAfter = worldStateHash(w)
+  if opt.validateHashes and hAfter != hBefore:
+    echo "HASH MISMATCH snapshot_wave2_save_restore (", precName, ")"
+    hashOk = false
+  let subs = snapshotSubsystems(checkpointBytes(cp))
+  let allocPerOp = if opt.allocAudit: float64(allocs.allocs) / float64(iters) else: -1.0
+  let saveStats = computeBenchStats(saveSamples)
+  let restoreStats = computeBenchStats(restoreSamples)
+  emitRecord(records, BenchRecord(
+    name: "snapshot_wave2_save_restore_save",
+    prec: precName,
+    threads: 1,
+    stats: saveStats,
+    allocsPerStep: allocPerOp,
+    hashHex: toHex(hAfter, 16),
+  ))
+  emitRecord(records, BenchRecord(
+    name: "snapshot_wave2_save_restore_restore",
+    prec: precName,
+    threads: 1,
+    stats: restoreStats,
+    allocsPerStep: allocPerOp,
+    hashHex: toHex(hAfter, 16),
+  ))
+  echo "  [snapshot_wave2_save_restore ", precName, "] snapshot_bytes=", checkpointLen(cp),
+    " subsystems=", subs,
+    " save_median_us=", formatFloat(saveStats.medianMs * 1000.0, ffDecimal, 3),
+    " restore_median_us=", formatFloat(restoreStats.medianMs * 1000.0, ffDecimal, 3),
+    " iters=", iters
+
 proc runSnapshotSubsystemBench[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -2547,6 +2639,8 @@ proc runAllForPrec[T: SomeFloat](
   if shouldRunScene(opt, "snapshot_save_restore"):
     runSnapshotSaveRestoreBench[T](precName, 100, opt, records, hashOk)
     runSnapshotSaveRestoreBench[T](precName, 1000, opt, records, hashOk)
+  if shouldRunScene(opt, "snapshot_wave2_save_restore"):
+    runSnapshotWave2Bench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "snapshot_subsystems"):
     runSnapshotSubsystemBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "marine_world"):

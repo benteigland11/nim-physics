@@ -179,6 +179,9 @@ func hashOrbitalSystem*[T: SomeFloat](h: var StateHasher; sys: OrbitalSystem[T])
   for i in 0 ..< sys.centrals.len:
     let c = sys.centrals[i]
     h.update(c.pos)
+    # Slice 61 hash-gap fix: central body handle and atmosphere config.
+    h.updateUint64(uint64(c.body.index))
+    h.updateUint64(uint64(c.body.gen))
     h.update(c.poleAxis)
     h.update(c.omegaVec)
     h.update(c.mu)
@@ -186,6 +189,9 @@ func hashOrbitalSystem*[T: SomeFloat](h: var StateHasher; sys: OrbitalSystem[T])
     h.update(c.j2)
     h.update(c.j3)
     h.update(c.j4)
+    h.update(c.atmoRefRadius)
+    h.update(c.atmoRho0)
+    h.update(c.atmoScaleHeight)
   h.updateUint64(uint64(sys.spacecraft.len))
   for i in 0 ..< sys.spacecraft.len:
     let sc = sys.spacecraft[i]
@@ -199,9 +205,14 @@ func hashOrbitalSystem*[T: SomeFloat](h: var StateHasher; sys: OrbitalSystem[T])
     h.update(sc.thruster.propellantMass)
     h.update(sc.thruster.mdot)
     h.update(sc.thruster.exhaustVel)
+    h.updateUint64(if sc.thruster.scaleInertiaWithMass: 1'u64 else: 0'u64)
   h.updateUint64(uint64(sys.nbodyBodies.len))
   h.updateUint64(uint64(ord(sys.nbodyMode)))
   h.updateUint64(if sys.nbodyUseQuadrupole: 1'u64 else: 0'u64)
   h.update(sys.nbodyG)
   h.update(sys.nbodyEps)
   h.update(sys.nbodyTheta)
+  # Slice 61 hash-gap fix: n-body membership handles.
+  for i in 0 ..< sys.nbodyBodies.len:
+    h.updateUint64(uint64(sys.nbodyBodies[i].index))
+    h.updateUint64(uint64(sys.nbodyBodies[i].gen))

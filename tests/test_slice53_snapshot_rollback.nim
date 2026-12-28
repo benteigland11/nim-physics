@@ -606,22 +606,52 @@ proc runGates[T: SomeFloat](label: string) =
         var w = initWorld[T]()
         w.aeroSystem.attachments.add(default(typeof(w.aeroSystem.attachments[0])))
         checkGuard(w, "aeroSystem")
+      # Slice 61: vehicleSystem, orbitalSystem and fractureSystem are covered
+      # (VEHI / ORBT / FRAC). They save without allowPartial with the right mask
+      # bit. The default-filled entries carry invalid handles, so restore must
+      # reject them with seInconsistentState and leave the destination unchanged.
+      proc checkCovered(w: var PhysicsWorld[T]; name: string; sub: SnapshotSubsystem;
+                        restoreOk: bool) =
+        check name notin activeOptionalSubsystems(w)
+        check sub in coveredSubsystems(w)
+        let s = saveWorldBytes(w)
+        check s.error == seOk
+        check (s.data[7] and 2'u8) == 0
+        check s.data[4] == 2
+        check snapshotSubsystems(s.data) == {sub}
+        var cp = initWorldCheckpoint[T]()
+        check saveCheckpoint(w, cp) == seOk
+        check (checkpointBytes(cp)[7] and 2'u8) == 0
+        var dst = initWorld[T]()
+        discard dst.createBody(defaultBodyDef[T](sphereShape(T(0.5)), btDynamic, pos = vec3(T(0), T(3), T(0))))
+        dst.step(dt)
+        let hDst = dst.worldStateHash()
+        let e = restoreWorldBytes(dst, s.data)
+        if restoreOk:
+          check e == seOk
+          check dst.worldStateHash() == w.worldStateHash()
+        else:
+          check e == seInconsistentState
+          check dst.worldStateHash() == hDst
+          check dst.vehicleSystem.vehicles.len == 0 and dst.vehicleSystem.soils.len == 0
+          check dst.orbitalSystem.nbodyBodies.len == 0
+        echo &"  [S53-8 {label}] covered {name} ({sub}): save={s.error}, restore={e}"
       block:
         var w = initWorld[T]()
         w.vehicleSystem.vehicles.add(default(typeof(w.vehicleSystem.vehicles[0])))
-        checkGuard(w, "vehicleSystem")
+        checkCovered(w, "vehicleSystem", ssVehicle, restoreOk = false)
       block:
         var w = initWorld[T]()
         w.vehicleSystem.soils.add(default(typeof(w.vehicleSystem.soils[0])))
-        checkGuard(w, "vehicleSystem")
+        checkCovered(w, "vehicleSystem", ssVehicle, restoreOk = false)
       block:
         var w = initWorld[T]()
         w.orbitalSystem.nbodyBodies.add(default(BodyHandle))
-        checkGuard(w, "orbitalSystem")
+        checkCovered(w, "orbitalSystem", ssOrbital, restoreOk = false)
       block:
         var w = initWorld[T]()
         w.fractureSystem.enabled = true
-        checkGuard(w, "fractureSystem")
+        checkCovered(w, "fractureSystem", ssFracture, restoreOk = true)
       # Slice 57 covered block: cosseratRods saves without allowPartial, sfPartial clear, round-trips.
       block:
         var w = initWorld[T]()
