@@ -6,6 +6,7 @@
 
 import std/math
 import cg/universal_marine_hydro3d_nim/src/marine_hydro3d_lib as mar_lib
+import cg/universal_steep_waves_nim/src/steep_waves_lib as steep_lib
 import ../math/[vec3, quat]
 import ../collision/shapes
 import ../dynamics/arena
@@ -32,6 +33,16 @@ export mar_lib.computeFroudeKrylovWrench, mar_lib.computeLongWaveDiffractionForc
 export mar_lib.zeroAddedMass, mar_lib.diagonalAddedMass, mar_lib.sphereAddedMass
 export mar_lib.kirchhoffCoriolisWrench, mar_lib.solveAddedMass6x6Cholesky
 export mar_lib.stepPronyZOH, mar_lib.checkPronyPassivity, mar_lib.evalMorisonWrench
+export steep_lib.StokesCurrentKind, steep_lib.StokesCoeffs, steep_lib.Stokes5Wave
+export steep_lib.GerstnerWave, steep_lib.SteepValidity
+export steep_lib.steepValidity, steep_lib.stokesCoefficients
+export steep_lib.initStokes5FromLength, steep_lib.initStokes5FromPeriod
+export steep_lib.stokesEta, steep_lib.stokesEtaSlope, steep_lib.stokesPhi
+export steep_lib.stokesVel, steep_lib.stokesAccel, steep_lib.stokesPressureDyn
+export steep_lib.initGerstner, steep_lib.initGerstnerFromPeriod
+export steep_lib.gerstnerPos, steep_lib.gerstnerLabelVelAcc, steep_lib.gerstnerInvert
+export steep_lib.gerstnerSurfaceLabel, steep_lib.gerstnerEta, steep_lib.gerstnerEtaAndSlope
+export steep_lib.gerstnerPressure, steep_lib.gerstnerPressureDyn, steep_lib.gerstnerKinematics
 
 static:
   doAssert sizeof(MarVec3[float32]) == sizeof(Vec3[float32])
@@ -98,8 +109,21 @@ type
     lastHydroTorque*: Vec3[T]
     lastRadiationForce*: Vec3[T]
 
+  SteepWaveKind* = enum
+    swNone
+    swStokes5
+    swGerstner
+
+  SteepWave*[T: SomeFloat] = object
+    kind*: SteepWaveKind
+    dirX*, dirZ*: T
+    phase*: T
+    stokes5*: Stokes5Wave[T]
+    gerstner*: GerstnerWave[T]
+
   MarineSystem*[T: SomeFloat] = object
     env*: MarineEnv[T]
+    steep*: SteepWave[T]
     bodies*: seq[MarineBody[T]]
     time*: T
     scratch*: MarineScratch[T]
@@ -109,12 +133,275 @@ func initMarineSystem*[T: SomeFloat](
 ): MarineSystem[T] =
   MarineSystem[T](
     env: initMarineEnv[T](waterY = waterY, rho = rho, g = g, depth = depth),
+    steep: SteepWave[T](kind: swNone, dirX: T(1), dirZ: T(0), phase: T(0)),
     bodies: @[],
     time: T(0)
   )
 
 func isActive*[T: SomeFloat](sys: MarineSystem[T]): bool {.inline.} =
   sys.bodies.len > 0
+
+func hasWaves*[T: SomeFloat](sys: MarineSystem[T]): bool {.inline.} =
+  sys.env.nWaves > 0 or sys.steep.kind != swNone
+
+func isFiniteScalar[T: SomeFloat](x: T): bool {.inline.} =
+  x.classify notin {fcNan, fcInf, fcNegInf}
+
+func normalizeWaveDir[T: SomeFloat](dirX, dirZ: T): tuple[dx, dz: T] {.inline.} =
+  let lenSq = dirX * dirX + dirZ * dirZ
+  if lenSq <= T(1e-24):
+    (T(1), T(0))
+  else:
+    let invL = T(1) / sqrt(lenSq)
+    (dirX * invL, dirZ * invL)
+
+proc clearSteepWave*[T: SomeFloat](sys: var MarineSystem[T]) =
+  sys.steep = SteepWave[T](kind: swNone, dirX: T(1), dirZ: T(0), phase: T(0))
+
+proc setStokes5Wave*[T: SomeFloat](
+  sys: var MarineSystem[T];
+  height, period: T;
+  dirX: T = T(1);
+  dirZ: T = T(0);
+  phase: T = T(0);
+  depth: T = T(-1);
+  currentKind: StokesCurrentKind = scEulerian;
+  uCurrent: T = T(0);
+  allowOutOfRange: bool = false
+) =
+  ## Configures a Fenton (1985) fifth-order Stokes steep wave on MarineSystem[T].
+  if not (isFiniteScalar(height) and isFiniteScalar(period) and
+          isFiniteScalar(dirX) and isFiniteScalar(dirZ) and
+          isFiniteScalar(phase) and isFiniteScalar(uCurrent) and
+          isFiniteScalar(sys.env.g)):
+    raise newException(ValueError, "setStokes5Wave: non-finite input parameter")
+  let dUse = if depth > T(0): depth else: sys.env.depth
+  if not isFiniteScalar(dUse) or dUse <= T(0):
+    raise newException(ValueError, "setStokes5Wave: depth must be finite and > 0")
+  if height < T(0) or period <= T(0) or sys.env.g <= T(0):
+    raise newException(ValueError, "setStokes5Wave: height >= 0, period > 0, g > 0 required")
+  let (dx, dz) = normalizeWaveDir(dirX, dirZ)
+  let s5 = initStokes5FromPeriod[T](
+    height = height, depth = dUse, period = period,
+    currentKind = currentKind, uCurrent = uCurrent, g = sys.env.g
+  )
+  if not (isFiniteScalar(s5.wavelength) and isFiniteScalar(s5.k) and
+          isFiniteScalar(s5.c) and isFiniteScalar(s5.bernoulliR)):
+    raise newException(ValueError, "setStokes5Wave: solver produced non-finite wave")
+  if not allowOutOfRange:
+    let val = steepValidity(float64(s5.height), float64(s5.wavelength), float64(s5.depth))
+    if not val.stokes5Ok:
+      raise newException(ValueError,
+        "setStokes5Wave: parameters out of Stokes-5 validity range (H/L=" &
+        $val.steepness & ", Miche=" & $val.micheLimit & ", L/d=" & $val.depthRatio & ")")
+  sys.steep = SteepWave[T](
+    kind: swStokes5,
+    dirX: dx,
+    dirZ: dz,
+    phase: phase,
+    stokes5: s5
+  )
+
+proc setGerstnerWave*[T: SomeFloat](
+  sys: var MarineSystem[T];
+  height, period: T;
+  dirX: T = T(1);
+  dirZ: T = T(0);
+  phase: T = T(0);
+  allowOutOfRange: bool = false
+) =
+  ## Configures an exact deep-water Gerstner (1802) trochoidal wave on MarineSystem[T].
+  if not (isFiniteScalar(height) and isFiniteScalar(period) and
+          isFiniteScalar(dirX) and isFiniteScalar(dirZ) and
+          isFiniteScalar(phase) and isFiniteScalar(sys.env.g) and
+          isFiniteScalar(sys.env.waterY)):
+    raise newException(ValueError, "setGerstnerWave: non-finite input parameter")
+  if height < T(0) or period <= T(0) or sys.env.g <= T(0):
+    raise newException(ValueError, "setGerstnerWave: height >= 0, period > 0, g > 0 required")
+  let (dx, dz) = normalizeWaveDir(dirX, dirZ)
+  let gw = initGerstnerFromPeriod[T](
+    height = height, period = period, waterY = sys.env.waterY, g = sys.env.g
+  )
+  if not (isFiniteScalar(gw.wavelength) and isFiniteScalar(gw.k) and
+          isFiniteScalar(gw.omega) and isFiniteScalar(gw.yBar)):
+    raise newException(ValueError, "setGerstnerWave: non-finite Gerstner wave")
+  if not allowOutOfRange:
+    let val = steepValidity(float64(gw.height), float64(gw.wavelength), 1e6)
+    if not val.gerstnerOk:
+      raise newException(ValueError,
+        "setGerstnerWave: parameters out of Gerstner validity range (k*rs=" &
+        $val.gerstnerKrs & " >= 1.0)")
+  sys.steep = SteepWave[T](
+    kind: swGerstner,
+    dirX: dx,
+    dirZ: dz,
+    phase: phase,
+    gerstner: gw
+  )
+
+func evalSeaSurface*[T: SomeFloat](
+  sys: MarineSystem[T]; x, z, t: T
+): tuple[eta, dEtaDx, dEtaDz: T, normal: MarVec3[T]] =
+  ## Evaluates combined linear + steep-wave free surface.
+  ## Bit-identical to evalWaveSurface(sys.env, x, z, t) when sys.steep.kind == swNone.
+  if sys.steep.kind == swNone:
+    return evalWaveSurface(sys.env, x, z, t)
+  var eta = T(0)
+  var gx = T(0)
+  var gz = T(0)
+  if sys.env.nWaves > 0:
+    let lin = evalWaveSurface(sys.env, x, z, t)
+    eta = lin.eta
+    gx = lin.dEtaDx
+    gz = lin.dEtaDz
+  let dx = sys.steep.dirX
+  let dz = sys.steep.dirZ
+  case sys.steep.kind
+  of swNone: discard
+  of swStokes5:
+    let w = sys.steep.stokes5
+    if w.height > T(0) and w.k > T(0):
+      let s = dx * x + dz * z + sys.steep.phase / w.k
+      let sEta = stokesEta(w, s, t) - w.depth
+      let sSlope = stokesEtaSlope(w, s, t)
+      eta += sEta
+      gx += sSlope * dx
+      gz += sSlope * dz
+  of swGerstner:
+    let w = sys.steep.gerstner
+    if w.height > T(0) and w.k > T(0):
+      let s = dx * x + dz * z + sys.steep.phase / w.k
+      let (ySurf, sSlope) = gerstnerEtaAndSlope(w, s, t)
+      eta += ySurf - w.waterY
+      gx += sSlope * dx
+      gz += sSlope * dz
+  let n = marNormalize(marVec3(-gx, T(1), -gz))
+  (eta, gx, gz, n)
+
+func evalSeaKinematics*[T: SomeFloat](
+  sys: MarineSystem[T]; p: MarVec3[T]; t: T; useWheeler: bool = true
+): WaveKinematics[T] =
+  ## Evaluates combined linear (with optional Wheeler stretching) + steep-wave (direct)
+  ## kinematics: elevation, velocity, acceleration, dynamic pressure pDyn, and surface normal.
+  ## Bit-identical to evalWaveKinematics(sys.env, p, t, useWheeler) when sys.steep.kind == swNone.
+  if sys.steep.kind == swNone:
+    return evalWaveKinematics(sys.env, p, t, useWheeler)
+  var eta = T(0)
+  var gx = T(0)
+  var gz = T(0)
+  var vel = marZero[T]()
+  var acc = marZero[T]()
+  var pDyn = T(0)
+  if sys.env.nWaves > 0:
+    let linSurf = evalWaveSurface(sys.env, p.x, p.z, t)
+    let lin = evalWaveKinematics(sys.env, p, t, useWheeler)
+    eta = linSurf.eta
+    gx = linSurf.dEtaDx
+    gz = linSurf.dEtaDz
+    vel = lin.vel
+    acc = lin.accel
+    pDyn = lin.pDyn
+  let dx = sys.steep.dirX
+  let dz = sys.steep.dirZ
+  let epsAir = when T is float64: T(1e-9) else: T(1e-5)
+  case sys.steep.kind
+  of swNone: discard
+  of swStokes5:
+    let w = sys.steep.stokes5
+    if w.k > T(0):
+      let s = dx * p.x + dz * p.z + sys.steep.phase / w.k
+      let sEta = stokesEta(w, s, t) - w.depth
+      let sSlope = stokesEtaSlope(w, s, t)
+      eta += sEta
+      gx += sSlope * dx
+      gz += sSlope * dz
+      if p.y <= sys.env.waterY + sEta + epsAir:
+        let zBed = max(T(0), p.y - sys.env.waterY + w.depth)
+        let (u, v) = stokesVel(w, s, zBed, t)
+        let (ax, ay) = stokesAccel(w, s, zBed, t)
+        let pd = stokesPressureDyn(w, s, zBed, t, sys.env.rho)
+        vel.x += u * dx
+        vel.y += v
+        vel.z += u * dz
+        acc.x += ax * dx
+        acc.y += ay
+        acc.z += ax * dz
+        pDyn += pd
+  of swGerstner:
+    let w = sys.steep.gerstner
+    if w.k > T(0):
+      let s = dx * p.x + dz * p.z + sys.steep.phase / w.k
+      let (ySurf, sSlope) = gerstnerEtaAndSlope(w, s, t)
+      let sEta = ySurf - w.waterY
+      eta += sEta
+      gx += sSlope * dx
+      gz += sSlope * dz
+      if p.y <= sys.env.waterY + sEta + epsAir and w.height > T(0):
+        let yLocal = p.y - sys.env.waterY + w.waterY
+        let gk = gerstnerKinematics(w, s, yLocal, t, sys.env.rho)
+        vel.x += gk.u * dx
+        vel.y += gk.v
+        vel.z += gk.u * dz
+        acc.x += gk.ax * dx
+        acc.y += gk.ay
+        acc.z += gk.ax * dz
+        pDyn += gk.pDyn
+  let n = marNormalize(marVec3(-gx, T(1), -gz))
+  WaveKinematics[T](eta: eta, vel: vel, accel: acc, pDyn: pDyn, normal: n)
+
+const
+  SeaDun7W = [
+    0.225,
+    0.13239415278850618, 0.13239415278850618, 0.13239415278850618,
+    0.12593918054482715, 0.12593918054482715, 0.12593918054482715
+  ]
+  SeaDun7B = [
+    [1.0/3.0, 1.0/3.0, 1.0/3.0],
+    [0.05971587178976989, 0.47014206410511505, 0.47014206410511505],
+    [0.47014206410511505, 0.05971587178976989, 0.47014206410511505],
+    [0.47014206410511505, 0.47014206410511505, 0.05971587178976989],
+    [0.79742698535308732, 0.10128650732345633, 0.10128650732345633],
+    [0.10128650732345633, 0.79742698535308732, 0.10128650732345633],
+    [0.10128650732345633, 0.10128650732345633, 0.79742698535308732]
+  ]
+
+func computeSeaFroudeKrylovWrench*[T: SomeFloat](
+  clipped: HullMesh[T];
+  sys: MarineSystem[T];
+  t: T;
+  refP: MarVec3[T];
+  skipLastFaceCap: bool = true;
+  useWheeler: bool = true
+): MarineWrench[T] =
+  ## Integrates dynamic wave pressure -pDyn * n dA over submerged wetted faces.
+  ## Bit-identical to computeFroudeKrylovWrench when sys.steep.kind == swNone.
+  if sys.steep.kind == swNone:
+    return computeFroudeKrylovWrench(clipped, sys.env, t, refP, skipLastFaceCap, useWheeler)
+  if not sys.hasWaves() or clipped.nf == 0'u16:
+    return MarineWrench[T]()
+  var fTot = marZero[T]()
+  var tauTot = marZero[T]()
+  let nFaces = if skipLastFaceCap and clipped.nf > 0'u16: int(clipped.nf) - 1 else: int(clipped.nf)
+  for fi in 0 ..< nFaces:
+    let off = int(clipped.faceOff[fi])
+    let fn = int(clipped.faceLen[fi])
+    if fn < 3: continue
+    let p0 = clipped.verts[int(clipped.indices[off])]
+    for j in 1 ..< fn - 1:
+      let p1 = clipped.verts[int(clipped.indices[off + j])]
+      let p2 = clipped.verts[int(clipped.indices[off + j + 1])]
+      let cr = marCross(p1 - p0, p2 - p0)
+      let area2 = marNorm(cr)
+      if area2 <= T(1e-30): continue
+      let nOut = cr / area2
+      let area = T(0.5) * area2
+      for q in 0 ..< 7:
+        let qp = p0 * T(SeaDun7B[q][0]) + p1 * T(SeaDun7B[q][1]) + p2 * T(SeaDun7B[q][2])
+        let kin = evalSeaKinematics(sys, qp, t, useWheeler)
+        let df = nOut * (-kin.pDyn * area * T(SeaDun7W[q]))
+        fTot = fTot + df
+        tauTot = tauTot + marCross(qp - refP, df)
+  MarineWrench[T](force: fTot, torque: tauTot)
 
 func hullPartFromShape*[T: SomeFloat](
   shape: ConvexShape[T];
@@ -277,3 +564,21 @@ func hashMarineSystem*[T: SomeFloat](h: var StateHasher; sys: MarineSystem[T]) =
       for m in 0 ..< cnt:
         h.update(mb[].pronyStates[dof].zr[m])
         h.update(mb[].pronyStates[dof].zi[m])
+  # Only hash steep wave when active so swNone hashes remain bit-identical to Slices 54/56/58.
+  if sys.steep.kind != swNone:
+    h.updateUint64(0x57415645533630'u64)
+    h.updateUint64(uint64(ord(sys.steep.kind)))
+    h.update(sys.steep.dirX)
+    h.update(sys.steep.dirZ)
+    h.update(sys.steep.phase)
+    case sys.steep.kind
+    of swNone: discard
+    of swStokes5:
+      let s5 = sys.steep.stokes5
+      h.update(s5.height); h.update(s5.depth); h.update(s5.wavelength); h.update(s5.period)
+      h.update(s5.k); h.update(s5.c); h.updateUint64(uint64(ord(s5.currentKind)))
+      h.update(s5.uCurrent); h.update(s5.bernoulliR)
+    of swGerstner:
+      let gw = sys.steep.gerstner
+      h.update(gw.height); h.update(gw.wavelength); h.update(gw.period)
+      h.update(gw.k); h.update(gw.omega); h.update(gw.waterY); h.update(gw.yBar)

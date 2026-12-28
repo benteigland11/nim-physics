@@ -2437,6 +2437,49 @@ proc runPropulsionWorldBench[T: SomeFloat](
     emitRecord(records, BenchRecord(name: "propulsion_kernel_ns_per_body", prec: precName, threads: 1,
       stats: computeBenchStats(samples), allocsPerStep: -1.0, hashHex: "-"))
 
+
+proc runSteepWavesBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+) =
+  ## Build Slice 60: eval throughput (ms per 1e6 points) for linear Airy, Stokes-5, and Gerstner.
+  const nPts = 200_000
+  const scaleTo1M = 1_000_000.0 / float64(nPts)
+  var sysLin = initMarineSystem[T](waterY = T(0), rho = T(1025), g = T(9.81), depth = T(50))
+  let omega = T(2.0 * PI / 7.0)
+  discard sysLin.env.addAiryWave(T(1.5), omega, T(0), T(1), T(0))
+
+  var sysS5 = initMarineSystem[T](waterY = T(0), rho = T(1025), g = T(9.81), depth = T(50))
+  sysS5.setStokes5Wave(height = T(3.0), period = T(7.0), dirX = T(1), dirZ = T(0))
+
+  var sysGer = initMarineSystem[T](waterY = T(0), rho = T(1025), g = T(9.81), depth = T(50))
+  sysGer.setGerstnerWave(height = T(3.0), period = T(7.0), dirX = T(1), dirZ = T(0))
+
+  var pts = newSeq[MarVec3[T]](nPts)
+  for i in 0 ..< nPts:
+    let x = T(float64(i mod 1000) * 0.1)
+    let y = T(-1.0 - float64((i div 1000) mod 20) * 0.5)
+    pts[i] = marVec3(x, y, T(0))
+
+  let nTrials = max(1, min(5, opt.frames))
+  for (label, sys) in [("steep_waves_linear_ms_per_1M", sysLin),
+                       ("steep_waves_stokes5_ms_per_1M", sysS5),
+                       ("steep_waves_gerstner_ms_per_1M", sysGer)]:
+    var samples = newSeq[float64](nTrials)
+    var acc = T(0)
+    for tr in 0 ..< nTrials:
+      let t0 = getMonoTime()
+      let tVal = T(0.5 + float64(tr) * 0.1)
+      for i in 0 ..< nPts:
+        let kin = evalSeaKinematics(sys, pts[i], tVal, true)
+        acc += kin.vel.x + kin.vel.y + kin.pDyn * T(1e-4)
+      let t1 = getMonoTime()
+      samples[tr] = (float64(inNanoseconds(t1 - t0)) * 1e-6) * scaleTo1M
+    if acc == T(987654321): echo "unreachable"
+    emitRecord(records, BenchRecord(name: label, prec: precName, threads: 1,
+      stats: computeBenchStats(samples), allocsPerStep: -1.0, hashHex: "-"))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -2512,6 +2555,8 @@ proc runAllForPrec[T: SomeFloat](
     runMooringWorldBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "propulsion_world"):
     runPropulsionWorldBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "steep_waves_eval"):
+    runSteepWavesBench[T](precName, opt, records)
 
 proc main() =
   let opt = parseBenchCli()

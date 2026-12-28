@@ -90,6 +90,7 @@ type
     ssMarine         ## bit 1 -> MARN
     ssMooring        ## bit 2 -> MOOR
     ssPropulsion     ## bit 3 -> PROP (Slice 58)
+    ssSteepWave      ## bit 4 -> WAVE (Slice 60)
 
   SnapshotSubsystems* = set[SnapshotSubsystem]
 
@@ -127,6 +128,7 @@ type
     marine: MarineSystem[T]
     mooring: MooringSystem[T]
     propulsion: PropulsionSystem[T]
+    steepWave: SteepWave[T]
     subsystems: SnapshotSubsystems
     version: uint16
 
@@ -157,8 +159,9 @@ const
   TagMarn = ['M', 'A', 'R', 'N']
   TagMoor = ['M', 'O', 'O', 'R']
   TagProp = ['P', 'R', 'O', 'P']
-  NumChunkRanks = 13
-  SubsystemMaskBits = 0b1111'u32
+  TagWave = ['W', 'A', 'V', 'E']
+  NumChunkRanks = 14
+  SubsystemMaskBits = 0b11111'u32
 
 func defaultSnapshotLimits*(): SnapshotLimits =
   SnapshotLimits(
@@ -408,6 +411,7 @@ func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
   if w.marineSystem.isActive(): result.incl(ssMarine)
   if w.mooringSystem.isActive(): result.incl(ssMooring)
   if w.propulsionSystem.isActive(): result.incl(ssPropulsion)
+  if w.marineSystem.steep.kind != swNone: result.incl(ssSteepWave)
 
 func subsystemMaskOf(subs: SnapshotSubsystems): uint32 {.inline.} =
   for s in subs: result = result or (1'u32 shl ord(s))
@@ -489,6 +493,7 @@ proc encodeRods[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeMarine[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeMooring[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodePropulsion[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeSteepWave[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 
 proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter;
                                   slotSnap: var cgArena.GenSlotTableSnapshot;
@@ -720,6 +725,7 @@ proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
   if ssMarine in subs: encodeMarine(wld, w)
   if ssMooring in subs: encodeMooring(wld, w)
   if ssPropulsion in subs: encodePropulsion(wld, w)
+  if ssSteepWave in subs: encodeSteepWave(wld, w)
 
   let total = w.len
   w.patchU32(8, uint32(total - SnapshotHeaderSize))
@@ -919,6 +925,46 @@ proc encodePropulsion[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWrit
     w.putI32(int32(hm.nStrips))
   w.endChunk(tok)
 
+proc encodeSteepWave[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter) =
+  ## WAVE chunk (Slice 60): carries kind, H, T, L, k, c/omega, d/waterY, current def & value,
+  ## direction (dirX, dirZ), phase, and yBar. Coefficients & Bernoulli R are recomputed on load.
+  let tok = w.beginChunk(TagWave)
+  let sw = wld.marineSystem.steep
+  w.putU8(uint8(ord(sw.kind)))
+  w.putFloat(sw.dirX)
+  w.putFloat(sw.dirZ)
+  w.putFloat(sw.phase)
+  case sw.kind
+  of swNone:
+    for _ in 0 ..< 8: w.putFloat(T(0))
+    w.putU8(0'u8)
+    w.putFloat(T(0))
+  of swStokes5:
+    let s5 = sw.stokes5
+    w.putFloat(s5.height)
+    w.putFloat(s5.period)
+    w.putFloat(s5.wavelength)
+    w.putFloat(s5.k)
+    w.putFloat(s5.c)
+    w.putFloat(s5.depth)
+    w.putFloat(s5.g)
+    w.putFloat(T(0)) # yBar unused for Stokes-5
+    w.putU8(uint8(ord(s5.currentKind)))
+    w.putFloat(s5.uCurrent)
+  of swGerstner:
+    let gw = sw.gerstner
+    w.putFloat(gw.height)
+    w.putFloat(gw.period)
+    w.putFloat(gw.wavelength)
+    w.putFloat(gw.k)
+    w.putFloat(gw.omega)
+    w.putFloat(gw.waterY)
+    w.putFloat(gw.g)
+    w.putFloat(gw.yBar)
+    w.putU8(0'u8)
+    w.putFloat(T(0))
+  w.endChunk(tok)
+
 var gEncodeWriter {.global.}: cgCodec.BinWriter
 var gEncodeSlotSnap {.global.}: cgArena.GenSlotTableSnapshot
 
@@ -1003,6 +1049,7 @@ func tagRank(tag: array[4, char]): int =
   elif cgCodec.tagEquals(tag, "MARN"): 10
   elif cgCodec.tagEquals(tag, "MOOR"): 11
   elif cgCodec.tagEquals(tag, "PROP"): 12
+  elif cgCodec.tagEquals(tag, "WAVE"): 13
   else: -1
 
 func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRanks, ChunkSpan]): SnapshotError =
@@ -1037,7 +1084,7 @@ func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRank
     for i in 9 ..< NumChunkRanks:
       if spans[i].present: return seBadChunkLayout
   else:
-    for i in 0 ..< 4:
+    for i in 0 ..< 5:
       let bitSet = SnapshotSubsystem(i) in h.subsystems
       if bitSet != spans[9 + i].present: return seBadChunkLayout
   seOk
@@ -1890,6 +1937,57 @@ proc decodePropulsion[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var Sn
     if not snapAlive(st.slotSnap, hm.body.index, hm.body.gen): return seInconsistentState
   finishSpan(sr)
 
+proc decodeSteepWave[T: SomeFloat](d: openArray[byte]; s: ChunkSpan;
+                                   st: var SnapshotStage[T]): SnapshotError =
+  var sr = SnapReader()
+  sr.enterSpan(s)
+  let kind = rdEnum[SteepWaveKind](sr, d)
+  let dirX = rdScalar[T](sr, d)
+  let dirZ = rdScalar[T](sr, d)
+  let phase = rdScalar[T](sr, d)
+  let height = rdScalar[T](sr, d)
+  let period = rdScalar[T](sr, d)
+  let wavelength = rdScalar[T](sr, d)
+  let k = rdScalar[T](sr, d)
+  let cOrOmega = rdScalar[T](sr, d)
+  let depthOrWaterY = rdScalar[T](sr, d)
+  let g = rdScalar[T](sr, d)
+  let yBar = rdScalar[T](sr, d)
+  let curKind = rdEnum[StokesCurrentKind](sr, d)
+  let uCur = rdScalar[T](sr, d)
+  if not sr.ok(): return sr.err
+  let fe = finishSpan(sr)
+  if fe != seOk: return fe
+  case kind
+  of swNone:
+    st.steepWave = SteepWave[T](kind: swNone, dirX: T(1), dirZ: T(0), phase: T(0))
+  of swStokes5:
+    if height < T(0) or wavelength <= T(0) or depthOrWaterY <= T(0) or g <= T(0):
+      return seInconsistentState
+    var s5 = initStokes5FromLength[T](
+      height = height, depth = depthOrWaterY, wavelength = wavelength,
+      currentKind = curKind, uCurrent = uCur, g = g
+    )
+    # Preserve exact serialized period/k/c if needed; coefficients & bernoulliR are recomputed.
+    s5.period = period
+    s5.k = k
+    s5.c = cOrOmega
+    st.steepWave = SteepWave[T](
+      kind: swStokes5, dirX: dirX, dirZ: dirZ, phase: phase, stokes5: s5
+    )
+  of swGerstner:
+    if height < T(0) or wavelength <= T(0) or g <= T(0):
+      return seInconsistentState
+    var gw = initGerstner[T](height = height, wavelength = wavelength, waterY = depthOrWaterY, g = g)
+    gw.period = period
+    gw.k = k
+    gw.omega = cOrOmega
+    gw.yBar = yBar
+    st.steepWave = SteepWave[T](
+      kind: swGerstner, dirX: dirX, dirZ: dirZ, phase: phase, gerstner: gw
+    )
+  return seOk
+
 proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
                                   st: var SnapshotStage[T]): SnapshotError =
   ## Full validation into staging buffers. Does not touch any world.
@@ -1948,6 +2046,11 @@ proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
     if e != seOk: return e
   else:
     st.propulsion = PropulsionSystem[T]()
+  if spans[13].present:
+    e = decodeSteepWave[T](d, spans[13], st)
+    if e != seOk: return e
+  else:
+    st.steepWave = SteepWave[T](kind: swNone, dirX: T(1), dirZ: T(0), phase: T(0))
   seOk
 
 func staticRefsSatisfied[T: SomeFloat](st: SnapshotStage[T]; w: PhysicsWorld[T]): bool =
@@ -2064,6 +2167,7 @@ proc rebuildMooringDerived[T: SomeFloat](sys: var MooringSystem[T]) =
 proc resetMarineInPlace[T: SomeFloat](sys: var MarineSystem[T]) =
   let fresh = initMarineSystem[T]()
   sys.env = fresh.env
+  sys.steep = fresh.steep
   sys.bodies.setLen(0)
   sys.time = fresh.time
   sys.scratch = default(MarineScratch[T])
@@ -2108,6 +2212,10 @@ proc applySubsystems[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage
     w.propulsionSystem.rebuildPropulsionIndex(bodies)
   elif not legacyPartial:
     w.propulsionSystem = PropulsionSystem[T]()
+  if ssSteepWave in st.subsystems:
+    w.marineSystem.steep = st.steepWave
+  elif not legacyPartial:
+    w.marineSystem.steep = SteepWave[T](kind: swNone, dirX: T(1), dirZ: T(0), phase: T(0))
 
 proc applyStage[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) =
   w.cfg = st.cfg

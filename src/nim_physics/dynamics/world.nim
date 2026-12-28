@@ -4238,7 +4238,7 @@ proc stepMooringSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       if env.seabedEnabled:
         env.seabedY = w.marineSystem.env.waterY - w.marineSystem.env.depth
     tSample = if marineActive: w.marineSystem.time - h else: w.mooringSystem.time
-    useWaves = w.marineSystem.env.nWaves > 0
+    useWaves = w.marineSystem.hasWaves()
   else:
     tSample = w.mooringSystem.time
   w.mooringSystem.lastSampleTime = tSample
@@ -4251,7 +4251,7 @@ proc stepMooringSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
     if useWaves:
       for k in 0 .. ln.nSegments:
         let pw = nodeWorldPos(ln, k)
-        let kin = evalWaveKinematics(w.marineSystem.env, marVec3(pw.x, pw.y, pw.z), tSample, true)
+        let kin = evalSeaKinematics(w.marineSystem, marVec3(pw.x, pw.y, pw.z), tSample, true)
         ln.fluidU[k] = moorVec3(kin.vel.x, kin.vel.y, kin.vel.z)
         ln.fluidDuDt[k] = moorVec3(kin.accel.x, kin.accel.y, kin.accel.z)
         ln.fluidEta[k] = kin.eta
@@ -5354,6 +5354,43 @@ proc stepOrbitalSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
 
   w.orbitalSystem.time += h
 
+proc setStokes5Wave*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  height, period: T;
+  dir: Vec3[T] = zeroVec3[T]();
+  depthFromEnv: bool = true;
+  depth: T = T(-1);
+  phase: T = T(0);
+  currentKind: StokesCurrentKind = scEulerian;
+  uCurrent: T = T(0);
+  allowOutOfRange: bool = false
+) =
+  ## Configures a fifth-order Stokes steep wave on w.marineSystem.
+  let dUse = if depthFromEnv and depth <= T(0): w.marineSystem.env.depth else: depth
+  w.marineSystem.setStokes5Wave(
+    height = height, period = period,
+    dirX = dir.x, dirZ = dir.z, phase = phase, depth = dUse,
+    currentKind = currentKind, uCurrent = uCurrent,
+    allowOutOfRange = allowOutOfRange
+  )
+
+proc setGerstnerWave*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  height, period: T;
+  dir: Vec3[T] = zeroVec3[T]();
+  phase: T = T(0);
+  allowOutOfRange: bool = false
+) =
+  ## Configures an exact deep-water Gerstner steep wave on w.marineSystem.
+  w.marineSystem.setGerstnerWave(
+    height = height, period = period,
+    dirX = dir.x, dirZ = dir.z, phase = phase,
+    allowOutOfRange = allowOutOfRange
+  )
+
+proc clearSteepWave*[T: SomeFloat](w: var PhysicsWorld[T]) =
+  w.marineSystem.clearSteepWave()
+
 proc stepMarineSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
   ## Advances 3D marine hydrodynamics (nonlinear CSR hydrostatics, analytic spheres,
   ## directional Airy waves, Dunavant 7-pt Froude-Krylov, long-wave diffraction,
@@ -5404,8 +5441,8 @@ proc stepMarineSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
 
       var nPlane = marVec3(T(0), T(1), T(0))
       var dPlane = env.waterY
-      if env.nWaves > 0:
-        let surf = evalWaveSurface(env, pPos.x, pPos.z, t)
+      if w.marineSystem.hasWaves():
+        let surf = evalSeaSurface(w.marineSystem, pPos.x, pPos.z, t)
         nPlane = surf.normal
         dPlane = marDot(nPlane, marVec3(pPos.x, env.waterY + surf.eta, pPos.z))
 
@@ -5421,10 +5458,10 @@ proc stepMarineSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
           toMarQuat(pRot), toMar(pPos), nPlane, dPlane,
           w.marineSystem.scratch
         )
-        if useFk and partProps.volume > T(0) and env.nWaves > 0:
+        if useFk and partProps.volume > T(0) and w.marineSystem.hasWaves():
           let hasCap = partProps.wpArea > T(0)
-          let fk = computeFroudeKrylovWrench(
-            w.marineSystem.scratch.clipped, env, t, toMar(posCur),
+          let fk = computeSeaFroudeKrylovWrench(
+            w.marineSystem.scratch.clipped, w.marineSystem, t, toMar(posCur),
             skipLastFaceCap = hasCap, useWheeler = true
           )
           fFk = fFk + fromMar(fk.force)
@@ -5478,8 +5515,8 @@ proc stepMarineSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
 
       var waveVel = zeroVec3[T]()
       var waveAcc = zeroVec3[T]()
-      if env.nWaves > 0:
-        let kin = evalWaveKinematics(env, totalProps.cb, t, useWheeler = true)
+      if w.marineSystem.hasWaves():
+        let kin = evalSeaKinematics(w.marineSystem, totalProps.cb, t, useWheeler = true)
         waveVel = fromMar(kin.vel)
         waveAcc = fromMar(kin.accel)
 
@@ -5491,7 +5528,7 @@ proc stepMarineSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
         fHydro = fHydro + rotate(rotCur, fromMar(mw.force))
         tauHydro = tauHydro + rotate(rotCur, fromMar(mw.torque))
 
-      if w.marineSystem.bodies[bi].useLongWaveDiffraction and w.marineSystem.bodies[bi].hasAddedMass and env.nWaves > 0:
+      if w.marineSystem.bodies[bi].useLongWaveDiffraction and w.marineSystem.bodies[bi].hasAddedMass and w.marineSystem.hasWaves():
         let accB = rotate(rotInv, waveAcc)
         let fDiffB = computeLongWaveDiffractionForce(aEff, toMar(accB))
         fHydro = fHydro + rotate(rotCur, fromMar(fDiffB))

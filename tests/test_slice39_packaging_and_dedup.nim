@@ -272,7 +272,7 @@ suite "Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps":
     check run32A.topY > 2.0'f32 and run32A.topY < 3.0'f32
 
 suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
-  test "all 50 cg/ widgets accounted for; 48 active src/ + 1 bench + 1 tools = 50 live-imported (100.0%), 0 deferred":
+  test "all 51 cg/ widgets accounted for; 49 active src/ + 1 bench + 1 tools = 51 live-imported (100.0%), 0 deferred":
     let cgDir = RepoRoot / "cg"
     var allWidgets: seq[string] = @[]
     for kind, path in walkDir(cgDir):
@@ -281,7 +281,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         if name.startsWith("universal_") and name.endsWith("_nim"):
           allWidgets.add(name)
     allWidgets.sort()
-    check allWidgets.len == 50
+    check allWidgets.len == 51
 
     # Scan src/ for live cg/universal_*_nim imports
     var srcFiles = walkNimFiles(RepoRoot / "src" / "nim_physics")
@@ -302,7 +302,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
     check benchImported
     # Build Slice 59: tools/run_tests.nim (the default nimble test runner) imports the test-runner widget
     check readFile(RepoRoot / "tools" / "run_tests.nim").contains("universal_parallel_test_runner_nim/src/")
-    check activeSrc.len == 48
+    check activeSrc.len == 49
 
     const ExpectedActiveSrc = [
       "universal_acoustic_probe3d_nim",
@@ -361,7 +361,9 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
       # Build Slice 58 3D ship propulsion & maneuvering (49/49 = 100%)
       "universal_marine_propulsion3d_nim",
       "universal_pbf_fluid3d_nim",
-      "universal_rheology3d_nim"
+      "universal_rheology3d_nim",
+      # Build Slice 60 nonlinear steep water waves (Stokes-5 & Gerstner) (51/51 = 100%)
+      "universal_steep_waves_nim"
     ]
     for w in ExpectedActiveSrc:
       check w in activeSrc
@@ -371,6 +373,6 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
       if w notin activeSrc and w notin ["universal_bench_stats_nim", "universal_parallel_test_runner_nim"]:
         deferred.add(w)
     check deferred.len == 0
-    echo "Cartograph ledger: 50 total = ", activeSrc.len, " active src/ + 1 bench + 1 tools = ", activeSrc.len + 2,
-      " live-imported (", formatFloat((activeSrc.len + 2).float / 50.0 * 100.0, ffDecimal, 1), "%), ",
+    echo "Cartograph ledger: 51 total = ", activeSrc.len, " active src/ + 1 bench + 1 tools = ", activeSrc.len + 2,
+      " live-imported (", formatFloat((activeSrc.len + 2).float / 51.0 * 100.0, ffDecimal, 1), "%), ",
       deferred.len, " deferred shadow widgets"

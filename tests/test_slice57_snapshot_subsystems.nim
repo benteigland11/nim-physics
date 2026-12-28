@@ -283,12 +283,12 @@ proc runGates[T: SomeFloat](label: string) =
           var dst = w
           check restoreWorldBytes(dst, d) == seUnsupportedVersion
           check validateWorldBytes(d) == seUnsupportedVersion
-        # (c) v2 with mask 0 or mask bit 4 (bit 3 became ssPropulsion in Slice 58)
+        # (c) v2 with mask 0 or mask bit 5 (bit 3 ssPropulsion in S58, bit 4 ssSteepWave in S60)
         block:
           var d = good; d[4] = 2; fixCrc(d)
           var dst = w
           check restoreWorldBytes(dst, d) == seBadFlags
-          var d2 = good; d2[4] = 2; d2[16] = 16; fixCrc(d2)
+          var d2 = good; d2[4] = 2; d2[16] = 32; fixCrc(d2)
           check restoreWorldBytes(dst, d2) == seBadFlags
           check validateWorldBytes(d2) == seBadFlags
       # (d) layout mismatches

@@ -580,3 +580,8 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 ### Planned Slice 60 — Nonlinear Steep Waves (Cycle 236, Slot 0 — Note 237)
 - `MarineEnv.waveModel` ∈ {wmLinear (default, hashes unchanged), wmStokes5, wmGerstner}, with one nonlinear regular wave per environment. Kernels go in NEW widget `universal-steep-waves-nim` and feed the existing `WaveKinematics` record, so Morison, Froude–Krylov, mooring and propulsion consume nonlinear kinematics unchanged.
 - *Cycle 238 (Note 239) — Slot 2:* Steep waves live in `MarineSystem.steep` (swNone/swStokes5/swGerstner). world.nim reads the sea only through `evalSeaSurface`/`evalSeaKinematics` (linear Wheeler sum plus direct steep evaluation), which is bit-identical when `swNone`. The new NPHY v2 `WAVE` chunk (`ssSteepWave`, bit 4) carries the parameters, and coefficients are recomputed on load.
+
+### Built Slice 60 — Nonlinear Steep Waves: Stokes-5 & Gerstner (Cycle 239, Slot 3 — Note 240)
+- **Cartograph:** `universal-steep-waves-nim` v1.0.0 (`cg/universal_steep_waves_nim`, live-imported by `src/nim_physics/fields/marine.nim`; Gate 4 `51/51 = 100.0%`).
+- **Marine & World:** `MarineSystem[T].steep: SteepWave[T]` (`swNone` default, `swStokes5`, `swGerstner`); `setStokes5Wave` / `setGerstnerWave`; `evalSeaSurface`, `evalSeaKinematics`, and `computeSeaFroudeKrylovWrench` wired into all 3 `world.nim` call sites with zero-overhead bit-identical `swNone` fast path.
+- **Snapshot:** NPHY v2 `WAVE` chunk (`ssSteepWave`, mask bit 4, rank 13); `MARN` unchanged so older snapshots load with `swNone`; Fenton coefficients and Bernoulli `R` recomputed bitwise-identically on load.
