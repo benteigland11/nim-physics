@@ -1,4 +1,11 @@
-## Active: Build Slice 62 (Cycles 244–247 — Even Creative Physics Track: Fourier Stream-Function Waves for All Depths)
+## Active: Build Slice 63 (Cycles 248–251 — Odd Hardening Track: Snapshot Coverage Wave 3 — ARTI / EMAG / AERO + wind registry)
+- **Question (Backlog #6, wave 3):** cover articulations, EM and aero (with a serializable wind design) in NPHY v2 so rollback, replay and save games work for robots, ragdolls, magnets and rotorcraft. MPM is wave 4.
+- *Cycle 248 (Slot 0, Note 249) Done:* audited all four subsystems. Proposed bits 8–10 and ranks 17–19, and split the fields into state, config and derived. Wind: named FNV-1a registry (Option R), pointers never serialized (Jolt, MuJoCo and Rapier precedent). Traps T1–T7, draft gates S63-1..8. Sharding was deferred because the suite is Σ/8-bound.
+- *Cycle 249 (Slot 1) Next:* poison probe (f64/f32) for ARTI/EMAG/AERO derived-field completeness; P1 fExt persistence, P2 lastVi not a warm start, P3 no persistent art↔body joint; payload sizes and `SnapshotLimits` caps; wind registry prototype.
+- **OQ-S63-1:** articulation `curStamp` is never written and `impStamp` only resized, so `onChain` in `applyImpulseInternal` (articulation.nim:999) is always true. Is this a missed chain-only optimization or a latent bug?
+- **OQ-S63-2 (wave 4):** MPM rollback grid-stamp trap: stale `nodeStamp` values from future steps alias after `stepStamp` is restored. Zero the grid stamps on restore. Also decide whether to serialize `particleTau` or prove the recompute is bitwise-equal.
+
+## Done: Build Slice 62 (Cycles 244–247 — Even Creative Physics Track: Fourier Stream-Function Waves for All Depths)
 - **Question (OQ-S60-1):** steep waves in shallow and intermediate water and near breaking, where Fenton Stokes-5 is invalid (`L > 10 d`).
 - *Cycle 244 (Slot 0, Note 245) Done:* read Fenton (1988) in full and specified its 2N+10 Newton system (numerical Jacobian, Eckart start, height stepping, "point" evaluation, Cokelet integrals). Confirmed raschii 2.0.0 is Apache-2.0 (PyPI classifier). The probe showed raschii FentonWave reproduces Fenton 1988 Table 3 (Cokelet A0#6) to 6 figures, and the L/d = 31 shallow case needs N >= 24. Drafted the API (widget `universal-steep-waves-nim` v1.1 host, `swStreamFunction`), gates S62-1..8 and the dense-LU extraction candidate.
 - *Cycle 245 (Slot 1, Note 246) Done:* The prototype reproduces Fenton 1988 Table 3 to every printed digit and Le Méhauté Fig. 9 (L/d = 31.157 at N = 24; 31.202 at N = 10). raschii is the c_E = 0 convention. It agrees to 1e-8–6e-8 relative on 7 cases (raschii tolerance 1e-8), so the S62-2 tolerance is 2e-7. The L/d = 50, N = 32 case differs at 1e-5 (open). Solve cost: 0.8/5.3/48 ms at N = 12/24/48. Draft auto-M rule. `cartograph checkin --bump minor --no-publish` makes steep-waves v1.1.0.
@@ -69,6 +76,7 @@ Alternates with Creative Physics Exploration on even build slices (40, 42, 44, .
    - *Cycle 243 (Slot 3, Note 244) Done — Build Slice 61:* ORBT/VEHI/FRAC shipped. 62 files, 914 OK, 0 failed, 576.6 s. `nimble examples` 18/18 and `verify_pkg` 3/3 passed. Alloc audit 0/0. Save/restore costs 76–342% of step on the small wave-2 scenes, so the ≤ 10% target is missed (open).
    - *Next: Build Slice 62 (even — Creative Physics), Cycles 244–247.*
    - *Deferred to wave 3+:* articulations (1,290 LOC, needs its own audit), MPM, EM, and the aero `wind` callback registry.
+   - *Cycle 248 (Slot 0, Note 249) Done — WAVE 3 PROPOSED for Build Slice 63 (Cycles 248–251):* ARTI/EMAG/AERO (bits 8–10, ranks 17–19), with a named wind registry. MPM is wave 4 (bit 11, rank 20), which closes item 6.
 
 ## Completed: Build Slice 58 (Cycles 228–231 — Even Creative Physics Track: 3D Ship Propulsion & Maneuvering)
 - Shipped per Note 231 (build record Note 232); all S58-1..10 + S58-A gates pass in f64/f32; widget `universal-marine-propulsion3d-nim` v1.0.0 checked in and live-imported; full suite 59 files / 880 OK / 0 failed. Follow-ups: island-parallel with propulsion active; S58-4 -1.5% AD/L offset vs 3-DOF reference.
