@@ -1,5 +1,13 @@
 ## Next: Build Slice 69 (Cycles 272–275 — Odd Hardening, Usability, Performance & External Validation Track)
-- *Cycle 272 (Slot 0) Next:* pick the top open item from the Hardening & Usability Backlog (candidates surfaced by Slice 68: OQ-S68-14 runner time, OQ-S68-11 grid walls as colliders for coupled bodies, OQ-S68-12 voxel-volume buoyancy bias).
+- **Question (Backlog #8, OQ-S68-14): Test-suite wall-time budget.** Bring the full default suite back toward 8–10 minutes without skipping or weakening tests.
+- *Cycle 272 (Slot 0, Note 273) Done:* chose the test-suite wall-time budget because long test runs interrupt nightly pushes and builds. Latest run: 928.7 s, 82 files, 1053 OK; Σ/8 = 894.5 s, longest file 533.1 s. The suite is throughput-bound (estimated 26.3 % compile, 73.7 % run), so the design reduces total work through selective checked optimization and hotspot removal; compile-once sharding is secondary. Adds a time-budget gate. Draft gates S69-1..10. OQ-S68-11 and OQ-S68-12 remain queued.
+- *Cycle 273 (Slot 1) Next:* prototype instrumentation, compare debug / checked `--opt:speed` / intermediate C optimization on the slowest files, profile already optimized hotspots, and test compile-once unittest sharding with exact output coverage.
+- **OQ-S69-1:** can selective optimization plus engine hotspot work reach ≤ 600 s when 18 files (2745.7 s) are already compiled with `--opt:speed`? Freeze a revised target in Cycle 274 if measured probes show it is infeasible.
+- **OQ-S69-2:** which files benefit from compile-once sharding after total runtime drops, and how should single long non-unittest gates be partitioned if needed?
+- **OQ-S69-3:** should the budget gate warn by default (strict only for build acceptance), or always fail full runs? Shared-box contention makes timings noisy.
+- **OQ-S69-4:** the current resume key does not include compiler flags or compiler version; include effective flags, compiler version and shard partition in Slice 69.
+- **OQ-S69-5:** should normal full runs ever disable line tracing? Default proposal keeps stack and line traces on.
+- **OQ-S69-6:** blanket `--checks:on` also enables optional NaN/Inf checks and caused four f32 `FloatOverflowDefect` failures in `test_slice30` (`view_factors.nim`); Slice 69 must preserve the default check set. Separately, are those floating-point exceptions intentional IEEE behavior?
 
 ## Completed: Build Slice 68 (Cycles 268–271 — Even Creative Physics Track: Two-Way Rigid-Body ↔ Eulerian MAC-Grid Coupling)
 - *Cycle 268 (Slot 0, Note 269) Done:* selected OQ-S66-8. Design: matrix-free Batty/Klingner rank-6 body term in the existing CG (avoids Robinson-Mosher's O(n⁴) objection). Draft gates S68-1..8.
@@ -179,6 +187,9 @@ Alternates with Creative Physics Exploration on even build slices (40, 42, 44, .
 
 7. **[DONE — Build Slice 67, Cycle 267, Note 268] World-wide non-finite input validation & graceful step failure (generalizes OQ-S63-3):** A NaN articulation `fExt` crashes `step()` with `IndexDefect`, and non-finite rigid-body inputs silently corrupt the world and can be saved into unloadable snapshots. Add shared pre-step and post-step checks to `step()` and `stepParallel()`, atomic checks on body creation and force/impulse APIs, a safe fallback in `collideBoxBox` and the granular spatial hash, and adversarial NaN/Inf/huge-value sweeps through `step()` in f32 and f64. Valid simulations must remain bit-identical with zero steady-state allocations.
    - *Cycle 264 (Slot 0, Note 265) Done:* selected after verifying all candidates; live audit, f64/f32 probe, reference-engine survey and Cartograph search recorded. Draft gates S67-1..9.
+
+8. **[SELECTED — Build Slice 69, Cycles 272–275] Test-suite wall-time budget (OQ-S68-14):** Full suite grew from 473.4 s (60 files, 887 OK) at Slice 59 to 928.7 s (82 files, 1053 OK) at Slice 68. Profile compile and run phases, reduce total work without removing or weakening any test, shard with compile-once filtering only where useful, and add per-file and full-suite time-budget regression checks. Target ≤ 600 s at 8 workers (stretch 480 s), same 82 files, ≥ 1053 OK, 0 failures; preserve serial and resume modes.
+   - *Cycle 272 (Slot 0, Note 273) Done:* recorded per-file data and reconstructed compile/run split; drafted design and gates S69-1..10.
 
 ## Completed: Build Slice 58 (Cycles 228–231 — Even Creative Physics Track: 3D Ship Propulsion & Maneuvering)
 - Shipped per Note 231 (build record Note 232); all S58-1..10 + S58-A gates pass in f64/f32; widget `universal-marine-propulsion3d-nim` v1.0.0 checked in and live-imported; full suite 59 files / 880 OK / 0 failed. Follow-ups: island-parallel with propulsion active; S58-4 -1.5% AD/L offset vs 3-DOF reference.
