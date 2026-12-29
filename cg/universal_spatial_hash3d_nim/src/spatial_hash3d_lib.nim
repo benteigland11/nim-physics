@@ -38,9 +38,26 @@ func `<`*(x, y: SpatialHashPair): bool {.inline.} =
   if x.a != y.a: x.a < y.a else: x.b < y.b
 
 func hashCell(ix, iy, iz, tableSize: int): int {.inline.} =
-  let h = (ix * 92837111) xor (iy * 689287499) xor (iz * 283923481)
+  # Wrapping multiplication equals signed multiplication whenever the latter did not overflow.
+  let hx = cast[uint](ix) * 92837111'u
+  let hy = cast[uint](iy) * 689287499'u
+  let hz = cast[uint](iz) * 283923481'u
+  let h = cast[int](hx xor hy xor hz)
   let m = h mod tableSize
   if m < 0: m + tableSize else: m
+
+func cellCoord[T: SomeFloat](c: T): int {.inline.} =
+  let f = floor(c)
+  # 2^62 is exactly representable in both precisions; 2^63 is not a valid int64.
+  when sizeof(int) == 8:
+    if f >= T(-9223372036854775808.0) and f < T(9223372036854775808.0):
+      return int(f)
+  else:
+    if f >= T(-2147483648.0) and f < T(2147483648.0):
+      return int(f)
+  if f != f: return 0
+  if f < T(0): return low(int) div 2
+  high(int) div 2
 
 func initSpatialHash3D*[T: SomeFloat](
   cellSize: T;
@@ -89,9 +106,9 @@ func rebuild*[T: SomeFloat; V](
   let invC = grid.invCellSize
   let tSize = grid.tableSize
   for i in 0 ..< n:
-    let ix = int(floor(T(points[i].x) * invC))
-    let iy = int(floor(T(points[i].y) * invC))
-    let iz = int(floor(T(points[i].z) * invC))
+    let ix = cellCoord(T(points[i].x) * invC)
+    let iy = cellCoord(T(points[i].y) * invC)
+    let iz = cellCoord(T(points[i].z) * invC)
     let h = hashCell(ix, iy, iz, tSize)
     grid.cellIdx[i] = int32(h)
     inc grid.cellStarts[h]
@@ -113,6 +130,15 @@ func rebuild*[T: SomeFloat; V](
     grid.cellStarts[i] = grid.cellStarts[i - 1]
   grid.cellStarts[0] = 0'i32
 
+func bruteQuery[T: SomeFloat; V](points: openArray[V]; rSq: T; outPairs: var seq[SpatialHashPair]) =
+  for i in 0 ..< points.len:
+    for j in i + 1 ..< points.len:
+      let dx = T(points[j].x) - T(points[i].x)
+      let dy = T(points[j].y) - T(points[i].y)
+      let dz = T(points[j].z) - T(points[i].z)
+      if dx * dx + dy * dy + dz * dz <= rSq:
+        outPairs.add SpatialHashPair(a: int32(i), b: int32(j))
+
 func queryPairs*[T: SomeFloat; V](
   grid: var SpatialHash3D[T];
   points: openArray[V];
@@ -129,7 +155,12 @@ func queryPairs*[T: SomeFloat; V](
   let rSq = queryRadius * queryRadius
   let invC = grid.invCellSize
   let tSize = grid.tableSize
-  let span = max(1, int(ceil(queryRadius * invC)))
+  let spanF = ceil(queryRadius * invC)
+  if not (spanF >= T(0) and spanF < T(1000)):
+    # Degenerate query: linear fallback preserves pairs for finite distances.
+    bruteQuery(points, rSq, outPairs)
+    return
+  let span = max(1, int(spanF))
 
   for i in 0 ..< n:
     inc grid.curStamp
@@ -143,14 +174,16 @@ func queryPairs*[T: SomeFloat; V](
     let pix = T(pi.x)
     let piy = T(pi.y)
     let piz = T(pi.z)
-    let ix0 = int(floor(pix * invC))
-    let iy0 = int(floor(piy * invC))
-    let iz0 = int(floor(piz * invC))
+    let ix0 = cellCoord(pix * invC)
+    let iy0 = cellCoord(piy * invC)
+    let iz0 = cellCoord(piz * invC)
 
     for dz in -span .. span:
       for dy in -span .. span:
         for dx in -span .. span:
-          let h = hashCell(ix0 + dx, iy0 + dy, iz0 + dz, tSize)
+          let h = hashCell(cast[int](cast[uint](ix0) + cast[uint](dx)),
+                           cast[int](cast[uint](iy0) + cast[uint](dy)),
+                           cast[int](cast[uint](iz0) + cast[uint](dz)), tSize)
           let sIdx = int(grid.cellStarts[h])
           let eIdx = int(grid.cellStarts[h + 1])
           for k in sIdx ..< eIdx:

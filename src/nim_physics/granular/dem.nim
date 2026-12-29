@@ -14,7 +14,7 @@
 ## Twisting resistance is not modelled yet (OQ-S64-8).
 
 import std/[math, algorithm]
-import ../math/[vec3, quat, mat3]
+import ../math/[scalar, vec3, quat, mat3]
 import ../soft/spatial_hash
 import ../determinism
 import cg/universal_hertz_mindlin_contact_nim/src/hertz_mindlin_contact_lib as hm
@@ -107,8 +107,8 @@ proc initGranularSystem*[T: SomeFloat](cfg: GranularConfig[T] = initGranularConf
   result.dtDirty = true
   result.grid = initSpatialHash3D[T](T(1))
 
-func isFiniteF[T: SomeFloat](x: T): bool {.inline.} = x == x and abs(x) < T(Inf)
-func isFiniteV[T: SomeFloat](v: Vec3[T]): bool {.inline.} = isFiniteF(v.x) and isFiniteF(v.y) and isFiniteF(v.z)
+func isFiniteF[T: SomeFloat](x: T): bool {.inline.} = scalar.isFinite(x)
+func isFiniteV[T: SomeFloat](v: Vec3[T]): bool {.inline.} = vec3.isFinite(v)
 
 proc addGranularMaterial*[T: SomeFloat](sys: var GranularSystem[T]; m: GranularMaterial[T]): int32 =
   ## Registers a material and returns its index. Raises ValueError on invalid input.

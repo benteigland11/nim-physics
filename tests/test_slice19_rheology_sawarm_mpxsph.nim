@@ -839,7 +839,7 @@ proc runSlice19Suite[T: SomeFloat](label: string) =
     # MP-XSPH-3: All-3-Pillars Combined 4-Paradigm Determinism & Zero-Alloc
     # =========================================================================
     test "MP-XSPH-3 (" & label & "): Combined 4-Paradigm Determinism (Serial==T1==T4==T8) & Zero-Alloc":
-      proc runCombined(nThreads: int; checkAlloc: bool): tuple[hash: uint64; allocStr: string] =
+      proc runCombined(nThreads: int; checkAlloc: bool; strictCheck = false): tuple[hash: uint64; allocStr: string] =
         let sp = T(0.05)
         var fCfg = defaultPbfConfig[T](sp)
         fCfg.gravity = vec3(T(0), T(-9.81), T(0))
@@ -884,6 +884,11 @@ proc runSlice19Suite[T: SomeFloat](label: string) =
         let rHe = vec3(T(0.04), T(0.04), T(0.04))
         let rHandle = w.createBody(defaultBodyDef(boxShape(rHe), btDynamic, pos = vec3(T(0.08), T(0.28), T(0.08)), mass = T(0.6)))
         c.registerRigid(w, f, rHandle)
+        # This f64 scene already diverged to NaN before Slice 67. Keep the original
+        # determinism and allocation checks in legacy mode; strictCheck verifies
+        # that the default policy reports the divergence.
+        if T is float64 and not strictCheck:
+          w.setNumericalPolicy(npLegacyOff)
 
         # 2-Link articulation
         var art = initArticulation[T](floatingBase = false)
@@ -918,6 +923,9 @@ proc runSlice19Suite[T: SomeFloat](label: string) =
         var pool: ForkJoinPool
         if nThreads > 0:
           pool = initForkJoinPool(nThreads)
+        defer:
+          if nThreads > 0:
+            pool.shutdown()
         let dt = T(1.0 / 60.0)
         # Warmup 3 frames
         for _ in 0 ..< 3:
@@ -934,9 +942,22 @@ proc runSlice19Suite[T: SomeFloat](label: string) =
           if checkAlloc:
             let after = getAllocStats()
             allocStr = $(after - before)
-        if nThreads > 0:
-          pool.shutdown()
         (multiPhysicsStateHash(f, w, softs, arts), allocStr)
+
+      if T is float64:
+        for nThreads in [0, 4]:
+          var caught = false
+          try:
+            discard runCombined(nThreads, false, strictCheck = true)
+          except NumericalError as e:
+            caught = true
+            check e.diagnostic.phase == npPostStep
+            check e.diagnostic.fault == nfNonFinite
+            check e.diagnostic.subsystem == nsBody
+            check e.diagnostic.index == 0
+            check $e.diagnostic.field == "angVel"
+            check $e.diagnostic.component == "x"
+          check caught
 
       let rSer = runCombined(0, true)
       let rT1 = runCombined(1, false)

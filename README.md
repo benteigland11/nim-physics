@@ -102,6 +102,10 @@ nim-physics/
 - **v1 / v2 compatibility rule:** Rigid-only worlds continue to emit byte-identical **NPHY v1** streams (`version = 1`, `subsystemMask = 0`). Worlds with any covered subsystem active emit **NPHY v2** streams (`version = 2`, non-zero `subsystemMask` matching the present `ROD1` / `MARN` / `MOOR` chunks). Restoring a non-partial v1 stream resets covered subsystems; legacy v1 streams with `sfPartial` leave them untouched. Uncovered optional subsystems (`mpmSystems`, and an anonymous aero wind) fail loudly with `seUnsupportedActiveSubsystem` unless `allowPartial = true` is passed (which sets `sfPartial` while still serializing covered subsystems).
 - **Examples:** See `examples/snapshot_rollback.nim` (rigid rollback) `examples/snapshot_rollback_ocean.nim` (coupled marine + mooring + Cosserat rod rollback), `examples/snapshot_rollback_vehicle.nim` (vehicle + brittle wall) and `examples/snapshot_rollback_ragdoll.nim` (ragdoll chain + dipoles + rotor with a registered wind).
 
+## Numerical Validation
+
+Every `PhysicsWorld[T]` validates its inputs and subsystems by default, in both `step()` and `stepParallel()`. An invalid value raises `NumericalError`; `tryStep()` and `tryStepParallel()` return the same information as a diagnostic instead. A pre-step rejection does not advance the world: correct the value and step again. A fault found during or after a step latches, stopping further steps until the state is repaired and `clearNumericalFault()` succeeds, or a valid checkpoint is restored. `tryStepRollback()` restores a checkpoint automatically when a step fails. `w.setNumericalPolicy(npSkipReported)` records failed steps without raising, and `w.setNumericalPolicy(npLegacyOff)` opts out of the validation checks. See `examples/numerical_validation.nim` and `nimble bench_validation`.
+
 ## Building, Examples & Verification
 
 Requires **Nim >= 2.0.0** (developed and tested on Nim 2.4.4).
@@ -110,6 +114,7 @@ Requires **Nim >= 2.0.0** (developed and tested on Nim 2.4.4).
 nimble test
 nimble examples
 nimble bench_allocs
+nimble bench_validation
 nimble verify_pkg
 nimble bench
 ```

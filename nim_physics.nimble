@@ -55,6 +55,20 @@ task bench, "Run reproducible benchmark suite (-d:release --mm:arc, no nimAllocS
   mkDir("build/benchmarks")
   exec "nim c -r -d:release --mm:arc --hints:off --path:src -o:build/benchmarks/bench_suite benchmarks/bench_suite.nim --validate-hashes"
 
+task bench_validation, "Benchmark Slice 67 numerical validation in f64 and f32 (-d:release --mm:arc)":
+  mkDir("build/benchmarks")
+  var extra = ""
+  var seen = false
+  for arg in commandLineParams():
+    if seen: extra.add " " & quoteShell(arg)
+    elif arg == "bench_validation": seen = true
+  for precision in ["f64", "f32"]:
+    var defs = ""
+    if precision == "f32": defs = " -d:f32"
+    let bin = "build/benchmarks/bench_numerical_validation_" & precision
+    exec "nim c -d:release --mm:arc --hints:off --path:src --path:." & defs & " -o:" & bin & " benchmarks/bench_numerical_validation.nim"
+    exec bin & extra
+
 task bench_allocs, "Run steady-state allocation audit (-d:release -d:nimAllocStats --mm:arc)":
   mkDir("build/benchmarks")
   exec "nim c -r -d:release -d:nimAllocStats --mm:arc --hints:off --path:src -o:build/benchmarks/bench_suite_allocs benchmarks/bench_suite.nim --alloc-audit --warmup=10 --frames=20 --validate-hashes"
@@ -86,6 +100,7 @@ requires "nim_physics"
 
   let consumerSrc = """
 import nim_physics
+import std/math
 
 var w = initWorld[float64]()
 let floorH = w.createStaticBox(vec3(20.0, 0.5, 20.0), vec3(0.0, -0.5, 0.0))
@@ -157,6 +172,18 @@ snapBad[0] = byte('X')
 doAssert restoreWorldBytes(w, snapBad) == seBadMagic, "bad magic not rejected"
 doAssert w.worldStateHash() == snapHash, "world mutated on rejected restore"
 
+# Slice 67: public numerical validation API
+var numW = initWorld[float64]()
+let numH = numW.createSphereBody(0.5, vec3(0.0, 2.0, 0.0), mass = 1.0)
+doAssert numW.numericalConfig().policy == npStrict
+var caughtNumerical = false
+try:
+  numW.applyForce(numH, vec3(NaN, 0.0, 0.0))
+except NumericalError as e:
+  caughtNumerical = e.diagnostic.phase == npApi and e.diagnostic.fault == nfNonFinite
+doAssert caughtNumerical, "NumericalError was not raised for a NaN force"
+doAssert numW.tryStep(1.0 / 60.0).isOk
+doAssert not numW.tryStep(Inf).isOk
 echo "VERIFY_PKG_CONSUMER_OK y=" & $y & " begins=" & $totalBegins & " hits=" & $totalHits & " morton=" & $m & " hash=" & $h1.finish() & " islands=" & $isl.islandCount & " snapshot_bytes=" & $snapDst.len
 """
 

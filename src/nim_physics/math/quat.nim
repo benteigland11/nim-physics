@@ -58,7 +58,7 @@ func norm*[T: SomeFloat](q: Quat[T]): T {.inline.} =
   cgQuat.norm(toCgQ(q))
 
 func isFinite*[T: SomeFloat](q: Quat[T]): bool {.inline.} =
-  isFinite(q.x) and isFinite(q.y) and isFinite(q.z) and isFinite(q.w)
+  scalar.isFinite(q.x) and scalar.isFinite(q.y) and scalar.isFinite(q.z) and scalar.isFinite(q.w)
 
 func normalize*[T: SomeFloat](q: Quat[T]): Quat[T] {.inline.} =
   ## Scaled normalization avoiding overflow/underflow; returns identity if zero or non-finite.

@@ -12,6 +12,9 @@ import ../rotation_dynamics
 import ../determinism
 import ../collision/[shapes, broadphase, manifold, gjk_epa, analytic, queries, static_bvh, heightfield, tri_narrowphase, compound, compound_narrowphase, rotational_ccd]
 import ../parallel/pool
+import ../numerical_validation
+import std/atomics
+export numerical_validation
 import ./arena
 import ./islands
 import ./graph_color
@@ -220,6 +223,7 @@ type
     lastActiveContacts*: seq[ContactEvent[T]]
     pairFrictionOverride*: proc(ia, ib: int32; muA, muB: T; userPtr: pointer): T {.nimcall, gcsafe.}
     pairFrictionUserPtr*: pointer
+    numerical: NumericalState[T]
 
 func defaultParallelWorldConfig*(): ParallelWorldConfig {.inline.} =
   ParallelWorldConfig(
@@ -421,12 +425,64 @@ func computeBodyAabb*[T: SomeFloat](w: PhysicsWorld[T]; denseIdx: int): Aabb[T] 
   of ckCompound:
     computeCompoundAabb(w.compounds[int(sim.staticColliderIdx)], xf)
 
-proc createBody*[T: SomeFloat](w: var PhysicsWorld[T]; def: BodyDef[T]): BodyHandle =
+include ./world_numerical
+
+proc requireApi[T: SomeFloat; X](w: var PhysicsWorld[T]; sub: NumericalSubsystem; idx: int;
+                                  field: static string; x: X; fault = nfNonFinite) {.inline.} =
+  if w.numerical.cfg.policy != npLegacyOff and hasNonFinite(x):
+    var d = numericalDiagnostic(fault, npApi, sub, idx, cstring(field))
+    if fault == nfNonFinite:
+      discard locateNonFinite(x, d)
+    else:
+      discard locateNonFinite(x, d)
+    if sub == nsBody and idx >= 0 and idx < w.arena.sims.len:
+      d.handle = packBodyHandle(w.arena.sims[idx].handle)
+    w.apiFault(d)
+
+func bodyDefDiagnostic[T: SomeFloat](def: BodyDef[T]): NumericalDiagnostic =
+  for k, v in fieldPairs(def):
+    if hasNonFinite(v):
+      result = numericalDiagnostic(nfNonFinite, npApi, nsBody, -1, cstring(k))
+      discard locateNonFinite(v, result)
+      return result
+  if def.kind == btDynamic and def.mass > T(0):
+    let inv = T(1) / def.mass
+    if not isFiniteBits(inv):
+      return numericalDiagnostic(nfOutOfRange, npApi, nsBody, -1, cstring("mass"))
+    let inertia = computeBodyInvInertia(def.shape, def.mass)
+    if hasNonFinite(inertia):
+      result = numericalDiagnostic(nfOutOfRange, npApi, nsBody, -1, cstring("shape"))
+      discard locateNonFinite(inertia, result)
+      return result
+
+proc requireBodyDef[T: SomeFloat](w: var PhysicsWorld[T]; def: BodyDef[T]) =
+  if w.numerical.cfg.policy != npLegacyOff:
+    let d = bodyDefDiagnostic(def)
+    if not d.isOk: w.apiFault(d)
+
+proc requireCompound[T: SomeFloat](w: var PhysicsWorld[T]; built: CompoundBuildResult[T]; idx: int) =
+  if w.numerical.cfg.policy != npLegacyOff:
+    for j in 0 ..< built.compound.children.len:
+      template ch: untyped = built.compound.children[j]
+      var d = numericalDiagnostic(nfNonFinite, npApi, nsCompound, idx, cstring("children"), j)
+      if hasNonFinite(ch.shape):
+        discard locateNonFinite(ch.shape, d)
+        w.apiFault(d)
+      elif hasNonFinite(ch.localXf):
+        discard locateNonFinite(ch.localXf, d)
+        w.apiFault(d)
+    w.requireApi(nsCompound, idx, "massProps", built.massProps)
+
+proc createBodyCore[T: SomeFloat](w: var PhysicsWorld[T]; def: BodyDef[T]): BodyHandle =
   result = w.arena.createBody(def)
   let dIdx = int(w.arena.denseIndex(result))
   let ab = w.computeBodyAabb(dIdx)
   w.arena.metas[dIdx].proxyId = w.bvh.insert(int32(dIdx), ab)
-  w.sleepTrackers.add(SleepTracker[T]())
+  w.sleepTrackers.add(SleepTracker[T]()) 
+
+proc createBody*[T: SomeFloat](w: var PhysicsWorld[T]; def: BodyDef[T]): BodyHandle =
+  w.requireBodyDef(def)
+  w.createBodyCore(def)
 
 proc createStaticTriMeshBody*[T: SomeFloat](
   w: var PhysicsWorld[T];
@@ -442,6 +498,13 @@ proc createStaticTriMeshBody*[T: SomeFloat](
   def.friction = friction
   def.restitution = restitution
   def.userData = userData
+  w.requireApi(nsStaticMesh, w.staticMeshes.len, "verts", mesh.verts)
+  w.requireApi(nsStaticMesh, w.staticMeshes.len, "pos", pos)
+  w.requireApi(nsStaticMesh, w.staticMeshes.len, "rot", rot)
+  w.requireApi(nsStaticMesh, w.staticMeshes.len, "friction", friction)
+  w.requireApi(nsStaticMesh, w.staticMeshes.len, "restitution", restitution)
+  w.requireBodyDef(def)
+  let wasClean = not geometryNeedsScan(w)
   result = w.arena.createBody(def)
   let meshIdx = int32(w.staticMeshes.len)
   w.staticMeshes.add(mesh)
@@ -451,6 +514,8 @@ proc createStaticTriMeshBody*[T: SomeFloat](
   let ab = w.computeBodyAabb(dIdx)
   w.arena.metas[dIdx].proxyId = w.bvh.insert(int32(dIdx), ab)
   w.sleepTrackers.add(SleepTracker[T]())
+  if wasClean and w.numerical.cfg.policy != npLegacyOff:
+    w.numerical.meshCount = w.staticMeshes.len
 
 proc createHeightFieldBody*[T: SomeFloat](
   w: var PhysicsWorld[T];
@@ -466,6 +531,16 @@ proc createHeightFieldBody*[T: SomeFloat](
   def.friction = friction
   def.restitution = restitution
   def.userData = userData
+  w.requireApi(nsHeightField, w.heightFields.len, "cellSizeX", hf.cellSizeX)
+  w.requireApi(nsHeightField, w.heightFields.len, "cellSizeZ", hf.cellSizeZ)
+  w.requireApi(nsHeightField, w.heightFields.len, "origin", hf.origin)
+  w.requireApi(nsHeightField, w.heightFields.len, "heights", hf.heights)
+  w.requireApi(nsHeightField, w.heightFields.len, "pos", pos)
+  w.requireApi(nsHeightField, w.heightFields.len, "rot", rot)
+  w.requireApi(nsHeightField, w.heightFields.len, "friction", friction)
+  w.requireApi(nsHeightField, w.heightFields.len, "restitution", restitution)
+  w.requireBodyDef(def)
+  let wasClean = not geometryNeedsScan(w)
   result = w.arena.createBody(def)
   let hfIdx = int32(w.heightFields.len)
   w.heightFields.add(hf)
@@ -475,6 +550,8 @@ proc createHeightFieldBody*[T: SomeFloat](
   let ab = w.computeBodyAabb(dIdx)
   w.arena.metas[dIdx].proxyId = w.bvh.insert(int32(dIdx), ab)
   w.sleepTrackers.add(SleepTracker[T]())
+  if wasClean and w.numerical.cfg.policy != npLegacyOff:
+    w.numerical.heightFieldCount = w.heightFields.len
 
 proc createCompoundBody*[T: SomeFloat](
   w: var PhysicsWorld[T];
@@ -497,6 +574,16 @@ proc createCompoundBody*[T: SomeFloat](
   ## compoundWorldTransform, installs exact diagonal invInertiaBody from
   ## built.massProps.principalInertia, stores built.compound in w.compounds,
   ## and inserts a tight computeBodyAabb proxy into w.bvh.
+  w.requireApi(nsCompound, w.compounds.len, "authoringPos", authoringPos)
+  w.requireApi(nsCompound, w.compounds.len, "authoringRot", authoringRot)
+  w.requireCompound(built, w.compounds.len)
+  w.requireApi(nsCompound, w.compounds.len, "linVel", linVel)
+  w.requireApi(nsCompound, w.compounds.len, "angVel", angVel)
+  w.requireApi(nsCompound, w.compounds.len, "friction", friction)
+  w.requireApi(nsCompound, w.compounds.len, "restitution", restitution)
+  w.requireApi(nsCompound, w.compounds.len, "linDamping", linDamping)
+  w.requireApi(nsCompound, w.compounds.len, "angDamping", angDamping)
+  w.requireApi(nsCompound, w.compounds.len, "gravityScale", gravityScale)
   let authXf = transform(normalize(authoringRot), authoringPos)
   let bodyXf =
     if built.recentered:
@@ -519,6 +606,8 @@ proc createCompoundBody*[T: SomeFloat](
   def.gravityScale = gravityScale
   def.userData = userData
   def.ccdEnabled = ccdEnabled
+  w.requireBodyDef(def)
+  let wasClean = not geometryNeedsScan(w)
   result = w.arena.createBody(def)
   let cmpIdx = int32(w.compounds.len)
   w.compounds.add(built.compound)
@@ -530,6 +619,8 @@ proc createCompoundBody*[T: SomeFloat](
   let ab = w.computeBodyAabb(dIdx)
   w.arena.metas[dIdx].proxyId = w.bvh.insert(int32(dIdx), ab)
   w.sleepTrackers.add(SleepTracker[T]())
+  if wasClean and w.numerical.cfg.policy != npLegacyOff:
+    w.numerical.compoundCount = w.compounds.len
 
 proc destroyBody*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle): bool =
   if not w.arena.isAlive(h):
@@ -579,8 +670,11 @@ proc wakeBody*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle) =
 proc applyForce*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; force: Vec3[T]) =
   let dIdx = int(w.arena.denseIndex(h))
   if dIdx >= 0 and w.arena.sims[dIdx].kind == btDynamic:
+    w.requireApi(nsBody, dIdx, "force", force)
+    let nextValue = w.arena.sims[dIdx].force + force
+    w.requireApi(nsBody, dIdx, "force", nextValue, nfOutOfRange)
     w.wakeIslandOf(dIdx)
-    w.arena.sims[dIdx].force = w.arena.sims[dIdx].force + force
+    w.arena.sims[dIdx].force = nextValue
 
 proc applyImpulse*[T: SomeFloat](
   w: var PhysicsWorld[T];
@@ -590,18 +684,27 @@ proc applyImpulse*[T: SomeFloat](
 ) =
   let dIdx = int(w.arena.denseIndex(h))
   if dIdx >= 0 and w.arena.sims[dIdx].kind == btDynamic:
-    w.wakeIslandOf(dIdx)
+    w.requireApi(nsBody, dIdx, "impulse", impulse)
+    w.requireApi(nsBody, dIdx, "worldPoint", worldPoint)
     let im = w.arena.states[dIdx].invMass
     let iI = w.arena.sims[dIdx].invInertiaWorld
     let r = worldPoint - w.arena.sims[dIdx].pos
-    w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + impulse * im
-    w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + (iI * cross(r, impulse))
+    let nextLin = w.arena.states[dIdx].linVel + impulse * im
+    let nextAng = w.arena.states[dIdx].angVel + (iI * cross(r, impulse))
+    w.requireApi(nsBody, dIdx, "linVel", nextLin, nfOutOfRange)
+    w.requireApi(nsBody, dIdx, "angVel", nextAng, nfOutOfRange)
+    w.wakeIslandOf(dIdx)
+    w.arena.states[dIdx].linVel = nextLin
+    w.arena.states[dIdx].angVel = nextAng
 
 proc applyImpulse*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; impulse: Vec3[T]) =
   let dIdx = int(w.arena.denseIndex(h))
   if dIdx >= 0 and w.arena.sims[dIdx].kind == btDynamic:
+    w.requireApi(nsBody, dIdx, "impulse", impulse)
+    let nextLin = w.arena.states[dIdx].linVel + impulse * w.arena.states[dIdx].invMass
+    w.requireApi(nsBody, dIdx, "linVel", nextLin, nfOutOfRange)
     w.wakeIslandOf(dIdx)
-    w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + impulse * w.arena.states[dIdx].invMass
+    w.arena.states[dIdx].linVel = nextLin
 
 func defaultQueryFilter*(): QueryFilter {.inline.} =
   QueryFilter(
@@ -788,6 +891,7 @@ proc syncBodyProxyAfterTransform[T: SomeFloat](w: var PhysicsWorld[T]; dIdx: int
 proc setBodyPos*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; pos: Vec3[T]): bool =
   let d = int(w.arena.denseIndex(h))
   if d < 0: return false
+  w.requireApi(nsBody, d, "pos", pos)
   let disp = pos - w.arena.sims[d].pos
   w.arena.sims[d].pos = pos
   w.syncBodyProxyAfterTransform(d, disp)
@@ -798,6 +902,7 @@ proc setBodyPos*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; pos: Vec3[
 proc setBodyRot*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; rot: Quat[T]): bool =
   let d = int(w.arena.denseIndex(h))
   if d < 0: return false
+  w.requireApi(nsBody, d, "rot", rot)
   w.arena.sims[d].rot = normalize(rot)
   w.arena.sims[d].updateWorldInertia()
   w.syncBodyProxyAfterTransform(d, zeroVec3[T]())
@@ -808,6 +913,8 @@ proc setBodyRot*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; rot: Quat[
 proc setBodyTransform*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; pos: Vec3[T]; rot: Quat[T]): bool =
   let d = int(w.arena.denseIndex(h))
   if d < 0: return false
+  w.requireApi(nsBody, d, "pos", pos)
+  w.requireApi(nsBody, d, "rot", rot)
   let disp = pos - w.arena.sims[d].pos
   w.arena.sims[d].pos = pos
   w.arena.sims[d].rot = normalize(rot)
@@ -820,6 +927,7 @@ proc setBodyTransform*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; pos:
 proc setBodyLinVel*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; vel: Vec3[T]): bool =
   let d = int(w.arena.denseIndex(h))
   if d < 0: return false
+  w.requireApi(nsBody, d, "linVel", vel)
   w.arena.states[d].linVel = vel
   if w.arena.sims[d].kind == btDynamic and lengthSq(vel) > T(0):
     w.wakeIslandOf(d)
@@ -828,6 +936,7 @@ proc setBodyLinVel*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; vel: Ve
 proc setBodyAngVel*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; vel: Vec3[T]): bool =
   let d = int(w.arena.denseIndex(h))
   if d < 0: return false
+  w.requireApi(nsBody, d, "angVel", vel)
   w.arena.states[d].angVel = vel
   if w.arena.sims[d].kind == btDynamic and lengthSq(vel) > T(0):
     w.wakeIslandOf(d)
@@ -851,18 +960,24 @@ proc setBodyCollisionFilter*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle
 proc applyTorque*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; torque: Vec3[T]) =
   let dIdx = int(w.arena.denseIndex(h))
   if dIdx >= 0 and w.arena.sims[dIdx].kind == btDynamic:
+    w.requireApi(nsBody, dIdx, "torque", torque)
+    let nextValue = w.arena.sims[dIdx].torque + torque
+    w.requireApi(nsBody, dIdx, "torque", nextValue, nfOutOfRange)
     w.wakeIslandOf(dIdx)
-    w.arena.sims[dIdx].torque = w.arena.sims[dIdx].torque + torque
+    w.arena.sims[dIdx].torque = nextValue
 
 proc applyAngularImpulse*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; angImpulse: Vec3[T]) =
   let dIdx = int(w.arena.denseIndex(h))
   if dIdx >= 0 and w.arena.sims[dIdx].kind == btDynamic:
+    w.requireApi(nsBody, dIdx, "angImpulse", angImpulse)
+    let nextValue = w.arena.states[dIdx].angVel + (w.arena.sims[dIdx].invInertiaWorld * angImpulse)
+    w.requireApi(nsBody, dIdx, "angImpulse", nextValue, nfOutOfRange)
     w.wakeIslandOf(dIdx)
-    let iI = w.arena.sims[dIdx].invInertiaWorld
-    w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + (iI * angImpulse)
+    w.arena.states[dIdx].angVel = nextValue
 
 
 proc addJoint*[T: SomeFloat](w: var PhysicsWorld[T]; def: JointDef[T]): JointHandle =
+  w.requireApi(nsJoint, -1, "def", def)
   var resolvedDef = def
   if resolvedDef.autoRefRot:
     let ia = w.arena.denseIndex(resolvedDef.bodyA)
@@ -926,6 +1041,8 @@ proc setJointMotor*[T: SomeFloat](
   let idx = int(h.index)
   if idx < 0 or idx >= w.joints.len or not w.joints[idx].alive or w.joints[idx].gen != h.gen:
     return false
+  w.requireApi(nsJoint, idx, "speed", speed)
+  w.requireApi(nsJoint, idx, "maxEffort", maxEffort)
   w.joints[idx].def.enableMotor = enable
   w.joints[idx].def.motorMode = jmmVelocity
   w.joints[idx].def.motorSpeed = speed
@@ -947,6 +1064,10 @@ proc setJointServo*[T: SomeFloat](
   let idx = int(h.index)
   if idx < 0 or idx >= w.joints.len or not w.joints[idx].alive or w.joints[idx].gen != h.gen:
     return false
+  w.requireApi(nsJoint, idx, "target", target)
+  w.requireApi(nsJoint, idx, "maxEffort", maxEffort)
+  w.requireApi(nsJoint, idx, "hertz", hertz)
+  w.requireApi(nsJoint, idx, "dampingRatio", dampingRatio)
   w.joints[idx].def.enableMotor = enable
   w.joints[idx].def.motorMode = jmmServo
   w.joints[idx].def.motorTarget = target
@@ -967,6 +1088,8 @@ proc setJointLimits*[T: SomeFloat](
   let idx = int(h.index)
   if idx < 0 or idx >= w.joints.len or not w.joints[idx].alive or w.joints[idx].gen != h.gen:
     return false
+  w.requireApi(nsJoint, idx, "lower", lower)
+  w.requireApi(nsJoint, idx, "upper", upper)
   case w.joints[idx].def.kind
   of jkPrismatic:
     w.joints[idx].def.enableLimit = enable
@@ -994,6 +1117,8 @@ proc setJointBreakThresholds*[T: SomeFloat](
   let idx = int(h.index)
   if idx < 0 or idx >= w.joints.len or not w.joints[idx].alive or w.joints[idx].gen != h.gen:
     return false
+  w.requireApi(nsJoint, idx, "breakForce", breakForce)
+  w.requireApi(nsJoint, idx, "breakTorque", breakTorque)
   w.joints[idx].def.breakForce = breakForce
   w.joints[idx].def.breakTorque = breakTorque
   w.wakeBody(w.joints[idx].def.bodyA)
@@ -2995,7 +3120,16 @@ proc stepBrittleFracture[T: SomeFloat](w: var PhysicsWorld[T]) =
         collisionLayer: pLayer,
         collisionMask: pMask,
       )
-      let ch = w.createBody(bDef)
+      var fragmentFault = default(NumericalDiagnostic)
+      if w.numerical.cfg.policy != npLegacyOff:
+        fragmentFault = bodyDefDiagnostic(bDef)
+      let ch = w.createBodyCore(bDef)
+      if not fragmentFault.isOk and w.numerical.fragment.isOk:
+        let fragmentIdx = int(w.arena.denseIndex(ch))
+        fragmentFault.phase = npPostStep
+        fragmentFault.subsystem = nsFragment
+        fragmentFault.index = int32(fragmentIdx)
+        w.numerical.fragment = fragmentFault
       # Set exact principal inertia directly so it matches frag.principalInertia to machine precision
       if childKind == btDynamic:
         let cIdx = int(w.arena.denseIndex(ch))
@@ -4605,6 +4739,31 @@ proc evalEmFieldAndJacobian*[T: SomeFloat](
   (B: fromEmVec3(bTot), J: fromEmMat3(jTot))
 
 
+proc evalWorldWind[T: SomeFloat](w: var PhysicsWorld[T]; ai: int; p: Vec3[T]): Vec3[T] {.inline.} =
+  result = evalAeroWind(w.aeroSystem, p)
+  if w.numerical.cfg.policy != npLegacyOff and not allFinite3(result.x, result.y, result.z):
+    let component = if not isFiniteBits(result.x): 1'u64 elif not isFiniteBits(result.y): 2'u64 else: 3'u64
+    recordMinKey(w.numerical.callbackKey, callbackEventKey(1, ai, 0, component))
+    result = zeroVec3[T]()
+
+proc evalWorldFriction[T: SomeFloat](w: var PhysicsWorld[T]; ia, ib: int32): T {.inline.} =
+  result = w.pairFrictionOverride(ia, ib, w.arena.sims[ia].friction, w.arena.sims[ib].friction, w.pairFrictionUserPtr)
+  if w.numerical.cfg.policy != npLegacyOff and not isFiniteBits(result):
+    recordMinKey(w.numerical.callbackKey, callbackEventKey(2, int(ia), int(ib), 0))
+    result = T(-1)
+
+template withWorkerCollisionSink(w: untyped; worldPtr: untyped; body: untyped) =
+  block:
+    var numericalPrevious: ptr Atomic[uint64]
+    if worldPtr[].numerical.cfg.policy != npLegacyOff:
+      numericalPrevious = swapCollisionSink(addr worldPtr[].numerical.collisionKey)
+    else:
+      numericalPrevious = swapCollisionSink(nil)
+    try:
+      body
+    finally:
+      discard swapCollisionSink(numericalPrevious)
+
 proc stepAeroSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
   ## Advances 3D aerodynamics (lifting surfaces, BEMT rotors, spheres/Magnus) by one substep h.
   ## Applies velocity impulses directly (never via force accumulator, avoiding substep scaling).
@@ -4667,7 +4826,7 @@ proc stepAeroSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
           ezStrip = ez
         let pWorld = pos + rWorld
         let vPoint = vel + cross(omg, rWorld)
-        let wv = evalAeroWind(w.aeroSystem, pWorld) - vPoint
+        let wv = evalWorldWind(w, ai, pWorld) - vPoint
         let v2 = dot(wv, wv)
         if v2 < T(1e-10):
           continue
@@ -4709,7 +4868,7 @@ proc stepAeroSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
         let rTail = ex * (-a[].tailArm)
         let pTail = pos + rTail
         let vPoint = vel + cross(omg, rTail)
-        let wv = evalAeroWind(w.aeroSystem, pTail) - vPoint
+        let wv = evalWorldWind(w, ai, pTail) - vPoint
         let v2 = dot(wv, wv)
         if v2 > T(1e-10):
           let alphaT = arctan2(dot(wv, ey), -dot(wv, ex)) + a[].tailIncidence
@@ -4733,7 +4892,7 @@ proc stepAeroSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       let rHubWorld = rotate(rot, a[].hubOffset)
       let hub = pos + rHubWorld
       let vHub = vel + cross(omg, rHubWorld)
-      let vRel = vHub - evalAeroWind(w.aeroSystem, hub)
+      let vRel = vHub - evalWorldWind(w, ai, hub)
       let vBody = rotate(qinv, vRel)
       let eShaft = a[].shaftAxis
       let vzAxial = dot(vBody, eShaft)
@@ -4764,7 +4923,7 @@ proc stepAeroSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
 
     of akSphere:
       let a = addr w.aeroSystem.attachments[ai]
-      let wv = vel - evalAeroWind(w.aeroSystem, pos)
+      let wv = vel - evalWorldWind(w, ai, pos)
       let sp = length(wv)
       if sp >= T(1e-9):
         let props = evalAeroFluidProps(w.aeroSystem, pos.y)
@@ -6447,9 +6606,29 @@ proc stepGranularSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
         g.bodyImpLin[ib] = zeroVec3[T](); g.bodyImpAng[ib] = zeroVec3[T](); g.bodyTouched[ib] = 0'u8
     let grav = if g.cfg.useWorldGravity: w.cfg.gravity else: g.cfg.gravity
     let dtd = g.granularTimestep()
-    let nSub = max(1, int(ceil(h / dtd)))
+    let guardedGranular = w.numerical.cfg.policy != npLegacyOff
+    var nSub = 1
+    var unconvertible = false
+    if guardedGranular:
+      let ratio = ceil(h / dtd)
+      const intLimit = if sizeof(int) == 8: 9223372036854775808.0 else: 2147483648.0
+      if ratio <= T(1):
+        nSub = 1
+      elif float64(ratio) >= intLimit or ratio != ratio:
+        unconvertible = true
+      else:
+        nSub = int(ratio)
+    else:
+      nSub = max(1, int(ceil(h / dtd)))
+    if unconvertible:
+      if w.numerical.granularFault.isOk:
+        w.numerical.granularFault = numericalDiagnostic(nfOutOfRange, npPostStep, nsGranular, si, cstring("radius"))
+      continue
     let hd = h / T(nSub)
-    for _ in 0 ..< nSub:
+    let watchGranular = guardedGranular and nSub > 4096
+    let gSkin = if g.cfg.skin > T(0): g.cfg.skin else: T(0.3) * g.rMax
+    let gCell = T(2) * g.rMax + gSkin
+    for sub in 0 ..< nSub:
       g.demStepBegin()
       g.demPairForces(hd)
       g.demPlaneContacts(hd)
@@ -6503,6 +6682,29 @@ proc stepGranularSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
               g.bodyImpAng[ib] = g.bodyImpAng[ib] + cross(cp - bp, fWall) * hd
               g.bodyTouched[ib] = 1'u8
       g.demStepEnd(hd, grav)
+      # Very long DEM loops: stop once a grain has left the domain that the
+      # post-step scan requires. Ordinary worlds never take this branch.
+      if watchGranular and (sub and 255) == 255 and sub >= 4095:
+        var abortGranular = false
+        for j in 0 ..< g.pos.len:
+          let pos = g.pos[j]
+          let xs = [pos.x, pos.y, pos.z]
+          for axis in 0 .. 2:
+            let x = xs[axis]
+            if not isFiniteBits(x) or not (abs(x / gCell) < T(1e9)):
+              if w.numerical.granularFault.isOk:
+                let kind = if not isFiniteBits(x): nfNonFinite else: nfOutOfRange
+                w.numerical.granularFault = numericalDiagnostic(kind, npPostStep, nsGranular, si,
+                  cstring("pos"), j, ["x".cstring, "y".cstring, "z".cstring][axis])
+              abortGranular = true
+              break
+          if abortGranular: break
+        if not abortGranular and (hasNonFinite(g.vel) or hasNonFinite(g.omega)):
+          if w.numerical.granularFault.isOk:
+            let name = if hasNonFinite(g.vel): cstring("vel") else: cstring("omega")
+            w.numerical.granularFault = numericalDiagnostic(nfNonFinite, npPostStep, nsGranular, si, name)
+          abortGranular = true
+        if abortGranular: break
     if couple:
       for ib in 0 ..< nB:
         if g.bodyTouched[ib] == 0'u8: continue
@@ -6661,7 +6863,7 @@ proc runSerialNarrowphase[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
 
       let muOv =
         if w.pairFrictionOverride != nil:
-          w.pairFrictionOverride(ia, ib, w.arena.sims[ia].friction, w.arena.sims[ib].friction, w.pairFrictionUserPtr)
+          evalWorldFriction(w, ia, ib)
         else:
           T(-1)
       w.scratch.contacts.add(buildSolverContact(w.arena, ia, ib, ms[c], cIdx, w.cfg, muOv))
@@ -6817,7 +7019,7 @@ proc runSerialSubsteps[T: SomeFloat](
   if mode == scmColoredSimd:
     unpackColorBucketsWide4(w.scratch.contacts, w.scratch.simdScratch)
 
-proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
+proc stepUnchecked[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   ## Advances the rigid-body world by dt seconds using TGS_Soft (zero steady-state allocs).
   if dt <= T(0):
     return
@@ -6874,9 +7076,10 @@ type
 proc broadphaseTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimcall, gcsafe.} =
   let c = cast[ptr BroadphaseTeamCtx[T]](ctx)
   let w = c.world
-  let lo = int32((tid * c.poolLen) div numThreads)
-  let hi = int32(((tid + 1) * c.poolLen) div numThreads)
-  w[].bvh.queryLeafRange(lo, hi, w[].scratch.bpThreadPairs[tid], w[].scratch.bpThreadStacks[tid])
+  withWorkerCollisionSink(w, w):
+      let lo = int32((tid * c.poolLen) div numThreads)
+      let hi = int32(((tid + 1) * c.poolLen) div numThreads)
+      w[].bvh.queryLeafRange(lo, hi, w[].scratch.bpThreadPairs[tid], w[].scratch.bpThreadStacks[tid])
 
 proc refreshBroadphaseParallel[T: SomeFloat](
   w: var PhysicsWorld[T];
@@ -6926,34 +7129,35 @@ proc refreshBroadphaseParallel[T: SomeFloat](
 proc narrowTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcall, gcsafe.} =
   let c = cast[ptr NarrowTaskCtx[T]](ctx)
   let w = c.world
-  let dt = c.dt
-  let warm = w[].cfg.enableWarmStarting
-  for k in startIdx ..< endIdx:
-    var ms: array[MaxTerrainManifolds, ContactManifold[T]]
-    let nM = evalNarrowPairMulti(w, k, dt, ms)
-    w[].scratch.narrowCounts[k] = uint8(nM)
-    if nM > 0:
-      let ia = w[].scratch.pairs[k].a
-      let ib = w[].scratch.pairs[k].b
-      let baseSlot = k * MaxTerrainManifolds
-      if w[].arena.sims[ia].isSensor or w[].arena.sims[ib].isSensor:
-        for ci in 0 ..< nM:
-          w[].scratch.narrowManifolds[baseSlot + ci] = ms[ci]
-      else:
-        for ci in 0 ..< nM:
-          if warm:
-            let prevIdx = w[].cache.lookupPrevIndex(makePairKey(ia, ib, uint8(ci)))
-            if prevIdx >= 0:
-              applyWarmStartFromEntry(w[].cache.prev[prevIdx], ms[ci])
-          w[].scratch.narrowManifolds[baseSlot + ci] = ms[ci]
-          let muOv =
-            if w[].pairFrictionOverride != nil:
-              w[].pairFrictionOverride(ia, ib, w[].arena.sims[ia].friction, w[].arena.sims[ib].friction, w[].pairFrictionUserPtr)
-            else:
-              T(-1)
-          w[].scratch.narrowContacts[baseSlot + ci] = buildSolverContact(
-            w[].arena, ia, ib, ms[ci], 0, w[].cfg, muOv
-          )
+  withWorkerCollisionSink(w, w):
+      let dt = c.dt
+      let warm = w[].cfg.enableWarmStarting
+      for k in startIdx ..< endIdx:
+        var ms: array[MaxTerrainManifolds, ContactManifold[T]]
+        let nM = evalNarrowPairMulti(w, k, dt, ms)
+        w[].scratch.narrowCounts[k] = uint8(nM)
+        if nM > 0:
+          let ia = w[].scratch.pairs[k].a
+          let ib = w[].scratch.pairs[k].b
+          let baseSlot = k * MaxTerrainManifolds
+          if w[].arena.sims[ia].isSensor or w[].arena.sims[ib].isSensor:
+            for ci in 0 ..< nM:
+              w[].scratch.narrowManifolds[baseSlot + ci] = ms[ci]
+          else:
+            for ci in 0 ..< nM:
+              if warm:
+                let prevIdx = w[].cache.lookupPrevIndex(makePairKey(ia, ib, uint8(ci)))
+                if prevIdx >= 0:
+                  applyWarmStartFromEntry(w[].cache.prev[prevIdx], ms[ci])
+              w[].scratch.narrowManifolds[baseSlot + ci] = ms[ci]
+              let muOv =
+                if w[].pairFrictionOverride != nil:
+                  evalWorldFriction(w[], ia, ib)
+                else:
+                  T(-1)
+              w[].scratch.narrowContacts[baseSlot + ci] = buildSolverContact(
+                w[].arena, ia, ib, ms[ci], 0, w[].cfg, muOv
+              )
 
 proc runSubstepColorPhase[T: SomeFloat](
   w: ptr PhysicsWorld[T];
@@ -7037,148 +7241,151 @@ proc runSubstepColorPhase[T: SomeFloat](
 proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimcall, gcsafe.} =
   let c = cast[ptr SubstepTeamCtx[T]](ctx)
   let w = c.world
-  let bar = c.barrier
-  let soft = c.soft
-  let h = c.h
-  let maxPen = w[].cfg.maxPenetrationBias
-  let useWide4 = c.useWide4
-  let nBodies = w[].arena.len
-  let ov = w[].lastColors.overflowColor
-  let ovLen = w[].lastColors.buckets[ov].len
-  let hasSerialTail = ovLen > 0 or w[].joints.len > 0
-  var sense = false
+  withWorkerCollisionSink(w, w):
+      let bar = c.barrier
+      let soft = c.soft
+      let h = c.h
+      let maxPen = w[].cfg.maxPenetrationBias
+      let useWide4 = c.useWide4
+      let nBodies = w[].arena.len
+      let ov = w[].lastColors.overflowColor
+      let ovLen = w[].lastColors.buckets[ov].len
+      let hasSerialTail = ovLen > 0 or w[].joints.len > 0
+      var sense = false
 
-  let bLo = (tid * nBodies) div numThreads
-  let bHi = ((tid + 1) * nBodies) div numThreads
+      let bLo = (tid * nBodies) div numThreads
+      let bHi = ((tid + 1) * nBodies) div numThreads
 
-  for i in bLo ..< bHi:
-    integrateBodyForces(w[], i, h)
-  bar[].wait(sense)
-
-  if w[].hasActivePreSolveFields():
-    if tid == 0:
-      w[].stepPreSolveFieldsSubstep(h)
-    bar[].wait(sense)
-
-  if w[].cfg.enableWarmStarting:
-    runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpWarmStart, useWide4, bar, sense)
-    if hasSerialTail:
-      if tid == 0:
-        for k in 0 ..< ovLen:
-          warmStartOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])])
-        warmStartJoints(w[].arena, w[].joints)
-      bar[].wait(sense)
-  else:
-    runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpResetImpulses, useWide4, bar, sense)
-    if hasSerialTail:
-      if tid == 0:
-        for k in 0 ..< ovLen:
-          resetContactImpulsesOne(w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])])
-        resetJointImpulses(w[].joints)
+      for i in bLo ..< bHi:
+        integrateBodyForces(w[], i, h)
       bar[].wait(sense)
 
-  for iter in 0 ..< c.velIters:
-    runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpSolveBias, useWide4, bar, sense)
-    if hasSerialTail:
-      if tid == 0:
-        for k in 0 ..< ovLen:
-          solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])], soft, h, maxPen, true)
-        solveJoints(w[].arena, w[].joints, h, true)
+      if w[].hasActivePreSolveFields():
+        if tid == 0:
+          w[].stepPreSolveFieldsSubstep(h)
+        bar[].wait(sense)
+
+      if w[].cfg.enableWarmStarting:
+        runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpWarmStart, useWide4, bar, sense)
+        if hasSerialTail:
+          if tid == 0:
+            for k in 0 ..< ovLen:
+              warmStartOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])])
+            warmStartJoints(w[].arena, w[].joints)
+          bar[].wait(sense)
+      else:
+        runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpResetImpulses, useWide4, bar, sense)
+        if hasSerialTail:
+          if tid == 0:
+            for k in 0 ..< ovLen:
+              resetContactImpulsesOne(w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])])
+            resetJointImpulses(w[].joints)
+          bar[].wait(sense)
+
+      for iter in 0 ..< c.velIters:
+        runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpSolveBias, useWide4, bar, sense)
+        if hasSerialTail:
+          if tid == 0:
+            for k in 0 ..< ovLen:
+              solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])], soft, h, maxPen, true)
+            solveJoints(w[].arena, w[].joints, h, true)
+          bar[].wait(sense)
+
+      for i in bLo ..< bHi:
+        integrateBodyPosition(w[], i, h)
       bar[].wait(sense)
 
-  for i in bLo ..< bHi:
-    integrateBodyPosition(w[], i, h)
-  bar[].wait(sense)
+      if w[].cfg.enableRelaxation:
+        runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpSolveRelax, useWide4, bar, sense)
+        if hasSerialTail:
+          if tid == 0:
+            for k in 0 ..< ovLen:
+              solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])], soft, h, maxPen, false)
+            solveJoints(w[].arena, w[].joints, h, false)
+          bar[].wait(sense)
 
-  if w[].cfg.enableRelaxation:
-    runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpSolveRelax, useWide4, bar, sense)
-    if hasSerialTail:
       if tid == 0:
-        for k in 0 ..< ovLen:
-          solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])], soft, h, maxPen, false)
-        solveJoints(w[].arena, w[].joints, h, false)
-      bar[].wait(sense)
-
-  if tid == 0:
-    accumulateJointSubstepImpulses(w[].arena, w[].joints)
+        accumulateJointSubstepImpulses(w[].arena, w[].joints)
 
 proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcall, gcsafe.} =
   let c = cast[ptr IslandTaskCtx[T]](ctx)
   let w = c.world
-  let substeps = c.substeps
-  let velIters = c.velIters
-  let h = c.h
-  let soft = c.soft
-  let maxPenBias = w[].cfg.maxPenetrationBias
-  let warmStart = w[].cfg.enableWarmStarting
-  let relax = w[].cfg.enableRelaxation
+  withWorkerCollisionSink(w, w):
+      let substeps = c.substeps
+      let velIters = c.velIters
+      let h = c.h
+      let soft = c.soft
+      let maxPenBias = w[].cfg.maxPenetrationBias
+      let warmStart = w[].cfg.enableWarmStarting
+      let relax = w[].cfg.enableRelaxation
 
-  for taskIdx in startIdx ..< endIdx:
-    let isl = int(w[].scratch.activeIslands[taskIdx])
-    let nMem = w[].lastIslands.members[isl].len
-    let nCon = w[].scratch.islandContacts[isl].len
-    let nJnt = w[].scratch.islandJoints[isl].len
+      for taskIdx in startIdx ..< endIdx:
+        let isl = int(w[].scratch.activeIslands[taskIdx])
+        let nMem = w[].lastIslands.members[isl].len
+        let nCon = w[].scratch.islandContacts[isl].len
+        let nJnt = w[].scratch.islandJoints[isl].len
 
-    for s in 0 ..< substeps:
-      for m in 0 ..< nMem:
-        integrateBodyForces(w[], int(w[].lastIslands.members[isl][m]), h)
+        for s in 0 ..< substeps:
+          for m in 0 ..< nMem:
+            integrateBodyForces(w[], int(w[].lastIslands.members[isl][m]), h)
 
-      if warmStart:
+          if warmStart:
+            for k in 0 ..< nCon:
+              let ci = int(w[].scratch.islandContacts[isl][k])
+              warmStartOneContact(w[].arena, w[].scratch.contacts[ci])
+            for k in 0 ..< nJnt:
+              let ji = int(w[].scratch.islandJoints[isl][k])
+              warmStartOneJoint(w[].arena, w[].joints[ji])
+          else:
+            for k in 0 ..< nCon:
+              let ci = int(w[].scratch.islandContacts[isl][k])
+              resetContactImpulsesOne(w[].scratch.contacts[ci])
+            for k in 0 ..< nJnt:
+              let ji = int(w[].scratch.islandJoints[isl][k])
+              resetOneJointImpulses(w[].joints[ji])
+
+          for iter in 0 ..< velIters:
+            for k in 0 ..< nCon:
+              let ci = int(w[].scratch.islandContacts[isl][k])
+              solveOneContact(w[].arena, w[].scratch.contacts[ci], soft, h, maxPenBias, true)
+            for k in 0 ..< nJnt:
+              let ji = int(w[].scratch.islandJoints[isl][k])
+              solveOneJoint(w[].arena, w[].joints[ji], h, true)
+
+          for m in 0 ..< nMem:
+            integrateBodyPosition(w[], int(w[].lastIslands.members[isl][m]), h)
+
+          if relax:
+            for k in 0 ..< nCon:
+              let ci = int(w[].scratch.islandContacts[isl][k])
+              solveOneContact(w[].arena, w[].scratch.contacts[ci], soft, h, maxPenBias, false)
+            for k in 0 ..< nJnt:
+              let ji = int(w[].scratch.islandJoints[isl][k])
+              solveOneJoint(w[].arena, w[].joints[ji], h, false)
+
+          for k in 0 ..< nJnt:
+            let ji = int(w[].scratch.islandJoints[isl][k])
+            accumulateOneJointSubstepImpulse(w[].arena, w[].joints[ji])
+
         for k in 0 ..< nCon:
           let ci = int(w[].scratch.islandContacts[isl][k])
-          warmStartOneContact(w[].arena, w[].scratch.contacts[ci])
-        for k in 0 ..< nJnt:
-          let ji = int(w[].scratch.islandJoints[isl][k])
-          warmStartOneJoint(w[].arena, w[].joints[ji])
-      else:
-        for k in 0 ..< nCon:
-          let ci = int(w[].scratch.islandContacts[isl][k])
-          resetContactImpulsesOne(w[].scratch.contacts[ci])
-        for k in 0 ..< nJnt:
-          let ji = int(w[].scratch.islandJoints[isl][k])
-          resetOneJointImpulses(w[].joints[ji])
-
-      for iter in 0 ..< velIters:
-        for k in 0 ..< nCon:
-          let ci = int(w[].scratch.islandContacts[isl][k])
-          solveOneContact(w[].arena, w[].scratch.contacts[ci], soft, h, maxPenBias, true)
-        for k in 0 ..< nJnt:
-          let ji = int(w[].scratch.islandJoints[isl][k])
-          solveOneJoint(w[].arena, w[].joints[ji], h, true)
-
-      for m in 0 ..< nMem:
-        integrateBodyPosition(w[], int(w[].lastIslands.members[isl][m]), h)
-
-      if relax:
-        for k in 0 ..< nCon:
-          let ci = int(w[].scratch.islandContacts[isl][k])
-          solveOneContact(w[].arena, w[].scratch.contacts[ci], soft, h, maxPenBias, false)
-        for k in 0 ..< nJnt:
-          let ji = int(w[].scratch.islandJoints[isl][k])
-          solveOneJoint(w[].arena, w[].joints[ji], h, false)
-
-      for k in 0 ..< nJnt:
-        let ji = int(w[].scratch.islandJoints[isl][k])
-        accumulateOneJointSubstepImpulse(w[].arena, w[].joints[ji])
-
-    for k in 0 ..< nCon:
-      let ci = int(w[].scratch.islandContacts[isl][k])
-      applyRestitutionOneContact(w[].arena, w[].scratch.contacts[ci])
+          applyRestitutionOneContact(w[].arena, w[].scratch.contacts[ci])
 
 proc restitutionTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimcall, gcsafe.} =
   ## Kernel 2b: single-wakeup parallel restitution over colored buckets
   ## (overflow color applied serially by tid 0), bitwise-identical to serial.
   let c = cast[ptr SubstepTeamCtx[T]](ctx)
   let w = c.world
-  let bar = c.barrier
-  var sense = false
-  runSubstepColorPhase(w, tid, numThreads, c.soft, c.h, w[].cfg.maxPenetrationBias,
-    cpRestitution, c.useWide4, bar, sense)
-  let ov = w[].lastColors.overflowColor
-  let ovLen = w[].lastColors.buckets[ov].len
-  if ovLen > 0 and tid == 0:
-    for k in 0 ..< ovLen:
-      applyRestitutionOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])])
+  withWorkerCollisionSink(w, w):
+      let bar = c.barrier
+      var sense = false
+      runSubstepColorPhase(w, tid, numThreads, c.soft, c.h, w[].cfg.maxPenetrationBias,
+        cpRestitution, c.useWide4, bar, sense)
+      let ov = w[].lastColors.overflowColor
+      let ovLen = w[].lastColors.buckets[ov].len
+      if ovLen > 0 and tid == 0:
+        for k in 0 ..< ovLen:
+          applyRestitutionOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])])
 
 proc sortActiveIslandsLpt(active: var seq[int32]; work: seq[int32]) =
   ## In-place insertion sort descending by island work (LPT scheduling, 0 allocs).
@@ -7196,7 +7403,7 @@ proc sortActiveIslandsLpt(active: var seq[int32]; work: seq[int32]) =
         break
     active[j + 1] = key
 
-proc stepParallel*[T: SomeFloat](
+proc stepParallelUnchecked[T: SomeFloat](
   w: var PhysicsWorld[T];
   dt: T;
   pool: var ForkJoinPool;
@@ -7325,6 +7532,114 @@ proc stepParallel*[T: SomeFloat](
 
 
   w.finishStepPostSolve(dt)
+
+proc numericalPreflight[T: SomeFloat](w: var PhysicsWorld[T]; dt: T): NumericalDiagnostic =
+  ## Shared dt, latch and pre-step checks. Does not mark geometry clean.
+  if not isFiniteBits(dt):
+    result = numericalDiagnostic(nfNonFinite, npPreStep, nsTime, -1, cstring("dt"))
+  elif dt <= T(0):
+    result = default(NumericalDiagnostic)
+    return
+  elif w.numerical.latched:
+    return w.numerical.last
+  elif w.numerical.cfg.maxDt > T(0) and dt > w.numerical.cfg.maxDt:
+    result = numericalDiagnostic(nfOutOfRange, npPreStep, nsTime, -1, cstring("dt"))
+  else:
+    result = scanWorld(w, dt, npPreStep)
+  if not result.isOk:
+    w.numerical.last = result
+
+proc decodeCallbackFault[T: SomeFloat](w: PhysicsWorld[T]; key: uint64): NumericalDiagnostic =
+  let kind = key shr 60
+  let first = int((key shr 32) and 0x0FFFFFFF'u64)
+  let second = int((key shr 4) and 0x0FFFFFFF'u64)
+  let comp = key and 0xF'u64
+  if kind == 1:
+    result = numericalDiagnostic(nfNonFinite, npCallback, nsCallback, first, cstring("wind"), -1)
+    result.component = case comp
+      of 1: cstring("x")
+      of 2: cstring("y")
+      of 3: cstring("z")
+      else: nil
+  else:
+    result = numericalDiagnostic(nfNonFinite, npCallback, nsCallback, first, cstring("pairFrictionOverride"), second)
+    if first >= 0 and first < w.arena.sims.len:
+      result.handle = packBodyHandle(w.arena.sims[first].handle)
+
+proc collectStepFault[T: SomeFloat](w: var PhysicsWorld[T]; dt: T): NumericalDiagnostic =
+  let cbKey = w.numerical.callbackKey.load()
+  if cbKey != 0:
+    result = decodeCallbackFault(w, cbKey)
+  elif not w.numerical.fragment.isOk:
+    result = w.numerical.fragment
+  else:
+    result = scanWorld(w, dt, npPostStep)
+    if result.isOk and not w.numerical.granularFault.isOk:
+      result = w.numerical.granularFault
+    if result.isOk and w.numerical.collisionKey.load() != 0:
+      result = numericalDiagnostic(nfDegenerateCollision, npPostStep, nsCollision, -1, cstring("collideBoxBox"))
+  if result.isOk:
+    w.numerical.last = default(NumericalDiagnostic)
+  else:
+    w.numerical.last = result
+    w.numerical.latched = true
+
+template guardedWorldStep(w: var untyped; dt: untyped; call: untyped): NumericalDiagnostic =
+  block:
+    var guardedResult = default(NumericalDiagnostic)
+    if w.numerical.cfg.policy == npLegacyOff and not w.numerical.latched:
+      call
+    else:
+      guardedResult = numericalPreflight(w, dt)
+      if guardedResult.isOk and dt > T(0):
+        if geometryNeedsScan(w):
+          w.markGeometryClean()
+        w.numerical.callbackKey.store(0'u64)
+        w.numerical.collisionKey.store(0'u64)
+        w.numerical.fragment = default(NumericalDiagnostic)
+        w.numerical.granularFault = default(NumericalDiagnostic)
+        let previousSink = swapCollisionSink(addr w.numerical.collisionKey)
+        try:
+          call
+        finally:
+          discard swapCollisionSink(previousSink)
+        guardedResult = collectStepFault(w, dt)
+    guardedResult
+
+proc deliverStep[T: SomeFloat](w: PhysicsWorld[T]; d: NumericalDiagnostic) {.inline.} =
+  if not d.isOk and w.numerical.cfg.policy == npStrict:
+    raiseNumerical(d)
+
+proc tryStep*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T): NumericalDiagnostic =
+  ## Advances the world and returns a numerical diagnostic instead of raising NumericalError.
+  guardedWorldStep(w, dt, w.stepUnchecked(dt))
+
+proc tryStepParallel*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T; pool: var ForkJoinPool;
+                                    pCfg: ParallelWorldConfig = defaultParallelWorldConfig()): NumericalDiagnostic =
+  guardedWorldStep(w, dt, w.stepParallelUnchecked(dt, pool, pCfg))
+
+proc step*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
+  ## Advances the world. In the default strict mode, numerical faults raise NumericalError.
+  let d = guardedWorldStep(w, dt, w.stepUnchecked(dt))
+  deliverStep(w, d)
+
+proc stepParallel*[T: SomeFloat](
+  w: var PhysicsWorld[T];
+  dt: T;
+  pool: var ForkJoinPool;
+  pCfg: ParallelWorldConfig = defaultParallelWorldConfig();
+) =
+  ## Deterministic multi-threaded step with the same numerical checks as step().
+  let d = guardedWorldStep(w, dt, w.stepParallelUnchecked(dt, pool, pCfg))
+  deliverStep(w, d)
+
+proc numericalRollbackPreflight*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T): NumericalDiagnostic =
+  if w.numerical.cfg.policy == npLegacyOff and not w.numerical.latched:
+    if not isFiniteBits(dt):
+      result = numericalDiagnostic(nfNonFinite, npPreStep, nsTime, -1, cstring("dt"))
+      w.numerical.last = result
+    return
+  numericalPreflight(w, dt)
 
 func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
   ## Canonical 64-bit FNV-1a hash of all body poses and velocities for

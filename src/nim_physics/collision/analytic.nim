@@ -15,6 +15,7 @@ import ../math/[scalar, vec3, mat3, quat, transform]
 import ./shapes
 import ./manifold
 import ./gjk_epa
+import ../numerical_validation
 
 func closestPointsSegments*[T: SomeFloat](
   p1, q1, p2, q2: Vec3[T];
@@ -312,6 +313,10 @@ func collideBoxBox*[T: SomeFloat](
       bestFacePen = pen
       bestFaceAxis = 3 + j
       bestFaceNormal = if dist >= T(0): axB[j] else: -axB[j]
+
+  if bestFaceAxis < 0:
+    recordBoxBoxFallback()
+    return ContactManifold[T](normal: vec3(T(1), T(0), T(0)), count: 0)
 
   # 3. 9 Edge-edge cross axes Ai x Bj
   var bestEdgePen = T(1e30)

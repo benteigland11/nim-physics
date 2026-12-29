@@ -7710,6 +7710,8 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
   dt: T;
   pool: ptr ForkJoinPool;
 ) =
+  if not w.numericalCouplerPreflight(gravity, dt):
+    return
   if dt <= T(0):
     c.lastSubsteps = 0
     f.lastSubsteps = 0
@@ -7834,347 +7836,739 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
     c.dbSlab.reserveSlab(nf, ms)
 
   let wSavedGrav = w.cfg.gravity
-  w.cfg.gravity = gravity
+  try:
+    w.cfg.gravity = gravity
 
-  for sub in 0 ..< nSub:
-    # 1. Advance Rigid, Soft, and Articulation by subDt (Arch B lockstep)
-    let useThermFric = c.hasAnyThermalFriction()
-    if useThermFric:
-      let nDense = w.arena.len
-      if c.denseToRigidBind.len < nDense: c.denseToRigidBind.setLen(nDense)
-      for d in 0 ..< nDense: c.denseToRigidBind[d] = -1'i32
-      for r in 0 ..< nr:
-        let d = w.arena.denseIndex(c.rigidBinds[r].handle)
-        if d >= 0 and d < nDense: c.denseToRigidBind[d] = int32(r)
-    let savedPairFric = w.pairFrictionOverride
-    let savedPairPtr = w.pairFrictionUserPtr
-    if useThermFric:
-      w.pairFrictionOverride = mpRigidPairFrictionCb[T]
-      w.pairFrictionUserPtr = addr c
-    try:
-      w.step(subDt)
-    finally:
-      w.pairFrictionOverride = savedPairFric
-      w.pairFrictionUserPtr = savedPairPtr
-    c.lastSubDt = subDt
-    let hasFricHeat = c.cfg.enableSolidThermalCoupling and c.cfg.frictionHeating.kind != fhpNone
-    let hasWear = c.hasAnyArchardWear()
-    let drainSr = (c.cfg.enableSolidThermalCoupling and (c.cfg.enableSolidContactConduction or hasFricHeat)) or hasWear
-    if drainSr: c.srContacts.setLen(0)
-    for s in 0 ..< ns:
-      var invPhi = T(1)
-      var invTh = T(1)
-      if s < c.softThermal.len and c.softThermal[s].enabled:
-        if c.softThermal[s].softeningModel.kind != tsmNone:
-          let phiS = evalStiffnessScale(c.softThermal[s].softeningModel, c.softThermal[s].temp)
-          invPhi = T(1) / max(phiS, T(1e-6))
-        if c.softThermal[s].expansionModel.kind != texNone and c.softThermal[s].expansionModel.alphaL != T(0):
-          invTh = T(1) / evalThermalStretch(c.softThermal[s].expansionModel, c.softThermal[s].temp)
-      if c.cfg.enableRigidSoftContact:
-        if useThermFric:
-          var srCtx = SoftRigidFricCtx[T](coupler: addr c, softIdx: int32(s))
-          stepSoftWithWorldZeroAlloc(
-            softs[s], w, subDt, c.softRigidScratch, gravity,
-            invStiffScale = invPhi,
-            pairFrictionOverride = mpSoftRigidPairFrictionCb[T],
-            pairFrictionUserPtr = addr srCtx,
-            invThermalStretch = invTh,
-          )
+    for sub in 0 ..< nSub:
+      # 1. Advance Rigid, Soft, and Articulation by subDt (Arch B lockstep)
+      let useThermFric = c.hasAnyThermalFriction()
+      if useThermFric:
+        let nDense = w.arena.len
+        if c.denseToRigidBind.len < nDense: c.denseToRigidBind.setLen(nDense)
+        for d in 0 ..< nDense: c.denseToRigidBind[d] = -1'i32
+        for r in 0 ..< nr:
+          let d = w.arena.denseIndex(c.rigidBinds[r].handle)
+          if d >= 0 and d < nDense: c.denseToRigidBind[d] = int32(r)
+      let savedPairFric = w.pairFrictionOverride
+      let savedPairPtr = w.pairFrictionUserPtr
+      if useThermFric:
+        w.pairFrictionOverride = mpRigidPairFrictionCb[T]
+        w.pairFrictionUserPtr = addr c
+      try:
+        w.step(subDt)
+      finally:
+        w.pairFrictionOverride = savedPairFric
+        w.pairFrictionUserPtr = savedPairPtr
+      if w.isNumericallyFaulted():
+        break
+      c.lastSubDt = subDt
+      let hasFricHeat = c.cfg.enableSolidThermalCoupling and c.cfg.frictionHeating.kind != fhpNone
+      let hasWear = c.hasAnyArchardWear()
+      let drainSr = (c.cfg.enableSolidThermalCoupling and (c.cfg.enableSolidContactConduction or hasFricHeat)) or hasWear
+      if drainSr: c.srContacts.setLen(0)
+      for s in 0 ..< ns:
+        var invPhi = T(1)
+        var invTh = T(1)
+        if s < c.softThermal.len and c.softThermal[s].enabled:
+          if c.softThermal[s].softeningModel.kind != tsmNone:
+            let phiS = evalStiffnessScale(c.softThermal[s].softeningModel, c.softThermal[s].temp)
+            invPhi = T(1) / max(phiS, T(1e-6))
+          if c.softThermal[s].expansionModel.kind != texNone and c.softThermal[s].expansionModel.alphaL != T(0):
+            invTh = T(1) / evalThermalStretch(c.softThermal[s].expansionModel, c.softThermal[s].temp)
+        if c.cfg.enableRigidSoftContact:
+          if useThermFric:
+            var srCtx = SoftRigidFricCtx[T](coupler: addr c, softIdx: int32(s))
+            stepSoftWithWorldZeroAlloc(
+              softs[s], w, subDt, c.softRigidScratch, gravity,
+              invStiffScale = invPhi,
+              pairFrictionOverride = mpSoftRigidPairFrictionCb[T],
+              pairFrictionUserPtr = addr srCtx,
+              invThermalStretch = invTh,
+            )
+          else:
+            stepSoftWithWorldZeroAlloc(
+              softs[s], w, subDt, c.softRigidScratch, gravity,
+              invStiffScale = invPhi,
+              invThermalStretch = invTh,
+            )
+          if drainSr and c.softRigidScratch.normalImpulse.len >= softs[s].invMass.len:
+            # Drain this soft body's per-vertex impulses & frictional heat before shared scratch is overwritten
+            let hasFricBuf = c.softRigidScratch.frictionEnergyJ.len >= softs[s].invMass.len
+            let hasMuBuf = c.softRigidScratch.penMu.len >= softs[s].invMass.len
+            for vi in 0 ..< softs[s].invMass.len:
+              let imp = c.softRigidScratch.normalImpulse[vi]
+              let fE = if hasFricBuf: c.softRigidScratch.frictionEnergyJ[vi] else: T(0)
+              let ri = int(c.softRigidScratch.normalImpulseRigid[vi])
+              if (imp > T(0) or fE != T(0)) and ri >= 0 and ri < c.softRigidScratch.rigids.len:
+                let rSnap = c.softRigidScratch.rigids[ri]
+                let spdA = if hasFricBuf: c.softRigidScratch.frictionSweepSpeed[vi] else: T(0)
+                let pw = softs[s].origin + softs[s].localPos[vi]
+                let vRigAtP = rSnap.linVel + cross(rSnap.angVel, pw - rSnap.pos)
+                let spdB = length(vRigAtP)
+                let muV = if hasMuBuf: c.softRigidScratch.penMu[vi] else: T(0)
+                c.srContacts.add(SoftRigidThermalContact[T](
+                  softIdx: int32(s), rigidDense: int32(rSnap.denseIdx),
+                  impulse: imp, frictionEnergyJ: fE,
+                  sweepSpeedA: spdA, sweepSpeedB: spdB, muEff: muV))
         else:
-          stepSoftWithWorldZeroAlloc(
-            softs[s], w, subDt, c.softRigidScratch, gravity,
-            invStiffScale = invPhi,
-            invThermalStretch = invTh,
-          )
-        if drainSr and c.softRigidScratch.normalImpulse.len >= softs[s].invMass.len:
-          # Drain this soft body's per-vertex impulses & frictional heat before shared scratch is overwritten
-          let hasFricBuf = c.softRigidScratch.frictionEnergyJ.len >= softs[s].invMass.len
-          let hasMuBuf = c.softRigidScratch.penMu.len >= softs[s].invMass.len
-          for vi in 0 ..< softs[s].invMass.len:
-            let imp = c.softRigidScratch.normalImpulse[vi]
-            let fE = if hasFricBuf: c.softRigidScratch.frictionEnergyJ[vi] else: T(0)
-            let ri = int(c.softRigidScratch.normalImpulseRigid[vi])
-            if (imp > T(0) or fE != T(0)) and ri >= 0 and ri < c.softRigidScratch.rigids.len:
-              let rSnap = c.softRigidScratch.rigids[ri]
-              let spdA = if hasFricBuf: c.softRigidScratch.frictionSweepSpeed[vi] else: T(0)
-              let pw = softs[s].origin + softs[s].localPos[vi]
-              let vRigAtP = rSnap.linVel + cross(rSnap.angVel, pw - rSnap.pos)
-              let spdB = length(vRigAtP)
-              let muV = if hasMuBuf: c.softRigidScratch.penMu[vi] else: T(0)
-              c.srContacts.add(SoftRigidThermalContact[T](
-                softIdx: int32(s), rigidDense: int32(rSnap.denseIdx),
-                impulse: imp, frictionEnergyJ: fE,
-                sweepSpeedA: spdA, sweepSpeedB: spdB, muEff: muV))
-      else:
-        stepSoftBody(softs[s], subDt, gravity, invStiffScale = invPhi, invThermalStretch = invTh)
-    for a in 0 ..< na:
-      if c.cfg.useArtRk4:
-        stepArticulationRk4ZeroAlloc(arts[a], gravity, subDt, c.artRk4Scratch[a])
-      else:
-        stepArticulationSE(arts[a], gravity, subDt)
+          stepSoftBody(softs[s], subDt, gravity, invStiffScale = invPhi, invThermalStretch = invTh)
+      for a in 0 ..< na:
+        if c.cfg.useArtRk4:
+          stepArticulationRk4ZeroAlloc(arts[a], gravity, subDt, c.artRk4Scratch[a])
+        else:
+          stepArticulationSE(arts[a], gravity, subDt)
 
-    # 2. Direct Solid-Articulation 2-way contacts (Rigid-Art warm-start + Soft-Art, sharing fresh K_L)
-    for a in 0 ..< na: c.artKFresh[a] = false
-    if c.cfg.enableRigidArtContact and nr > 0 and na > 0:
-      resolveRigidArtContacts(c, w, arts, subDt, reuseArtK = true)
-    if c.cfg.enableSoftArtContact and ns > 0 and na > 0:
-      resolveSoftArtContacts(c, softs, arts, subDt, reuseArtK = true)
+      # 2. Direct Solid-Articulation 2-way contacts (Rigid-Art warm-start + Soft-Art, sharing fresh K_L)
+      for a in 0 ..< na: c.artKFresh[a] = false
+      if c.cfg.enableRigidArtContact and nr > 0 and na > 0:
+        resolveRigidArtContacts(c, w, arts, subDt, reuseArtK = true)
+      if c.cfg.enableSoftArtContact and ns > 0 and na > 0:
+        resolveSoftArtContacts(c, softs, arts, subDt, reuseArtK = true)
 
-    # 3. Refresh solid views & K_L / K_{b,a}, pack unified tagged dynamic-boundary SoA
-    var dbCount = 0
-    for r in 0 ..< nr:
-      let dIdx = w.arena.denseIndex(c.rigidBinds[r].handle)
-      c.rDenseIdx[r] = int32(dIdx)
-      if dIdx < 0:
-        c.rViews[r] = MpRigidView[T](isDyn: false)
-        continue
-      template sim(): untyped = w.arena.sims[dIdx]
-      let st = w.arena.states[dIdx]
-      c.rViews[r] = MpRigidView[T](
-        isDyn: sim.kind == btDynamic and sim.invMass > T(0),
-        pos: sim.pos, invMass: sim.invMass, invInertiaWorld: sim.invInertiaWorld,
-      )
-      c.rVel[r] = st.linVel; c.rOmega[r] = st.angVel
-      for k in 0 ..< c.rigidBinds[r].localPts.len:
-        let rOff = rotate(sim.rot, c.rigidBinds[r].localPts[k])
-        let xb = sim.pos + rOff
-        c.dbPos[dbCount] = xb
-        c.dbPosX[dbCount] = xb.x; c.dbPosY[dbCount] = xb.y; c.dbPosZ[dbCount] = xb.z
-        c.dbVel[dbCount] = st.linVel + cross(st.angVel, rOff)
-        c.dbPsi[dbCount] = c.rigidBinds[r].psi[k]
-        c.dbKind[dbCount] = MpKindRigid
-        c.dbOwnerIdx[dbCount] = int32(r)
-        c.dbSubIdx[dbCount] = int32(k)
-        if c.hasDynHetThermal:
-          c.dbHet[dbCount] = false
-          if r < c.rigidDynTherm.len and k < c.rigidDynTherm[r].len and c.rigidDynTherm[r][k].active:
-            let smp = c.rigidDynTherm[r][k]
-            c.dbHet[dbCount] = true
-            c.dbCond[dbCount] = smp.conductivity
-            c.dbRobinH[dbCount] = smp.robinH
-            c.dbFlux[dbCount] = smp.imposedFlux
-            c.dbNormal[dbCount] = if smp.hasNormal: rotate(sim.rot, smp.localNormal) else: zeroVec3[T]()
-        inc dbCount
-
-    for s in 0 ..< ns:
-      c.sViews[s] = MpSoftView[T](
-        invMass: if softs[s].invMass.len > 0: cast[ptr UncheckedArray[T]](addr softs[s].invMass[0]) else: nil,
-        triVerts: if c.softBinds[s].triVerts.len > 0: cast[ptr UncheckedArray[array[3, int32]]](addr c.softBinds[s].triVerts[0]) else: nil,
-        baryWeights: if c.softBinds[s].baryWeights.len > 0: cast[ptr UncheckedArray[array[3, T]]](addr c.softBinds[s].baryWeights[0]) else: nil,
-      )
-      let insetDist = c.softBinds[s].insetDistance
-      for k in 0 ..< c.softBinds[s].triVerts.len:
-        let tv = c.softBinds[s].triVerts[k]
-        let bw = c.softBinds[s].baryWeights[k]
-        let p0 = softs[s].origin + softs[s].localPos[tv[0]]
-        let p1 = softs[s].origin + softs[s].localPos[tv[1]]
-        let p2 = softs[s].origin + softs[s].localPos[tv[2]]
-        var xb = p0 * bw[0] + p1 * bw[1] + p2 * bw[2]
-        if insetDist > T(0):
-          let n = cross(p1 - p0, p2 - p0)
-          let nl = length(n)
-          if nl > T(1e-12): xb = xb - n * (insetDist / nl)
-        let vb = softs[s].vel[tv[0]] * bw[0] + softs[s].vel[tv[1]] * bw[1] + softs[s].vel[tv[2]] * bw[2]
-        c.dbPos[dbCount] = xb
-        c.dbPosX[dbCount] = xb.x; c.dbPosY[dbCount] = xb.y; c.dbPosZ[dbCount] = xb.z
-        c.dbVel[dbCount] = vb; c.dbPsi[dbCount] = c.softBinds[s].restPsi[k]
-        c.dbKind[dbCount] = MpKindSoft; c.dbOwnerIdx[dbCount] = int32(s); c.dbSubIdx[dbCount] = int32(k)
-        if c.hasDynHetThermal:
-          c.dbHet[dbCount] = false
-          if s < c.softDynTherm.len and k < c.softDynTherm[s].len and c.softDynTherm[s][k].active:
-            let smp = c.softDynTherm[s][k]
-            c.dbHet[dbCount] = true
-            c.dbCond[dbCount] = smp.conductivity
-            c.dbRobinH[dbCount] = smp.robinH
-            c.dbFlux[dbCount] = smp.imposedFlux
-            let nTri = cross(p1 - p0, p2 - p0)
-            let nlT = length(nTri)
-            c.dbNormal[dbCount] = if nlT > T(1e-12): nTri * (T(1) / nlT) else: zeroVec3[T]()
-        inc dbCount
-
-    for a in 0 ..< na:
-      arts[a].forwardKinematics()
-      let nL = arts[a].links.len
-      arts[a].precomputeSpatialInvInertia(c.artKDiag[a], c.artKFull[a], c.artDvBuf[a], computeCrossLinks = (c.artBinds[a].useCrossLinks and nL <= 16))
-      c.aViews[a] = MpArtView[T](
-        nLinks: nL, useCrossLinks: c.artBinds[a].useCrossLinks and nL <= 16,
-        xWorld: if nL > 0: cast[ptr UncheckedArray[SpatialTransform[T]]](addr arts[a].xWorld[0]) else: nil,
-        kDiag: if nL > 0: cast[ptr UncheckedArray[Mat6[T]]](addr c.artKDiag[a][0]) else: nil,
-        kFull: if nL > 0: cast[ptr UncheckedArray[Mat6[T]]](addr c.artKFull[a][0]) else: nil,
-      )
-      for lIdx in 0 ..< c.artBinds[a].links.len:
-        let xW = arts[a].xWorld[lIdx]
-        let eT = transpose(xW.E)
-        for k in 0 ..< c.artBinds[a].links[lIdx].localPts.len:
-          let xb = xW.r + eT * c.artBinds[a].links[lIdx].localPts[k]
-          let vb = linkPointVelocityWorld(xW, arts[a].v[lIdx], xb)
+      # 3. Refresh solid views & K_L / K_{b,a}, pack unified tagged dynamic-boundary SoA
+      var dbCount = 0
+      for r in 0 ..< nr:
+        let dIdx = w.arena.denseIndex(c.rigidBinds[r].handle)
+        c.rDenseIdx[r] = int32(dIdx)
+        if dIdx < 0:
+          c.rViews[r] = MpRigidView[T](isDyn: false)
+          continue
+        template sim(): untyped = w.arena.sims[dIdx]
+        let st = w.arena.states[dIdx]
+        c.rViews[r] = MpRigidView[T](
+          isDyn: sim.kind == btDynamic and sim.invMass > T(0),
+          pos: sim.pos, invMass: sim.invMass, invInertiaWorld: sim.invInertiaWorld,
+        )
+        c.rVel[r] = st.linVel; c.rOmega[r] = st.angVel
+        for k in 0 ..< c.rigidBinds[r].localPts.len:
+          let rOff = rotate(sim.rot, c.rigidBinds[r].localPts[k])
+          let xb = sim.pos + rOff
           c.dbPos[dbCount] = xb
           c.dbPosX[dbCount] = xb.x; c.dbPosY[dbCount] = xb.y; c.dbPosZ[dbCount] = xb.z
-          c.dbVel[dbCount] = vb; c.dbPsi[dbCount] = c.artBinds[a].links[lIdx].psi[k]
-          c.dbKind[dbCount] = MpKindArt; c.dbOwnerIdx[dbCount] = int32(a); c.dbSubIdx[dbCount] = int32(lIdx)
+          c.dbVel[dbCount] = st.linVel + cross(st.angVel, rOff)
+          c.dbPsi[dbCount] = c.rigidBinds[r].psi[k]
+          c.dbKind[dbCount] = MpKindRigid
+          c.dbOwnerIdx[dbCount] = int32(r)
+          c.dbSubIdx[dbCount] = int32(k)
           if c.hasDynHetThermal:
             c.dbHet[dbCount] = false
-            if a < c.artDynTherm.len and lIdx < c.artDynTherm[a].len and k < c.artDynTherm[a][lIdx].len and
-               c.artDynTherm[a][lIdx][k].active:
-              let smp = c.artDynTherm[a][lIdx][k]
+            if r < c.rigidDynTherm.len and k < c.rigidDynTherm[r].len and c.rigidDynTherm[r][k].active:
+              let smp = c.rigidDynTherm[r][k]
               c.dbHet[dbCount] = true
               c.dbCond[dbCount] = smp.conductivity
               c.dbRobinH[dbCount] = smp.robinH
               c.dbFlux[dbCount] = smp.imposedFlux
-              c.dbNormal[dbCount] = if smp.hasNormal: eT * smp.localNormal else: zeroVec3[T]()
+              c.dbNormal[dbCount] = if smp.hasNormal: rotate(sim.rot, smp.localNormal) else: zeroVec3[T]()
           inc dbCount
 
-    # Zero solid reaction accumulators
-    for r in 0 ..< nr:
-      c.rLinImp[r] = zeroVec3[T](); c.rAngImp[r] = zeroVec3[T](); c.rTouched[r] = false
-    for a in 0 ..< na:
-      for l in 0 ..< arts[a].links.len: c.artLinkImp[a][l] = zeroSpatialVec[T]()
+      for s in 0 ..< ns:
+        c.sViews[s] = MpSoftView[T](
+          invMass: if softs[s].invMass.len > 0: cast[ptr UncheckedArray[T]](addr softs[s].invMass[0]) else: nil,
+          triVerts: if c.softBinds[s].triVerts.len > 0: cast[ptr UncheckedArray[array[3, int32]]](addr c.softBinds[s].triVerts[0]) else: nil,
+          baryWeights: if c.softBinds[s].baryWeights.len > 0: cast[ptr UncheckedArray[array[3, T]]](addr c.softBinds[s].baryWeights[0]) else: nil,
+        )
+        let insetDist = c.softBinds[s].insetDistance
+        for k in 0 ..< c.softBinds[s].triVerts.len:
+          let tv = c.softBinds[s].triVerts[k]
+          let bw = c.softBinds[s].baryWeights[k]
+          let p0 = softs[s].origin + softs[s].localPos[tv[0]]
+          let p1 = softs[s].origin + softs[s].localPos[tv[1]]
+          let p2 = softs[s].origin + softs[s].localPos[tv[2]]
+          var xb = p0 * bw[0] + p1 * bw[1] + p2 * bw[2]
+          if insetDist > T(0):
+            let n = cross(p1 - p0, p2 - p0)
+            let nl = length(n)
+            if nl > T(1e-12): xb = xb - n * (insetDist / nl)
+          let vb = softs[s].vel[tv[0]] * bw[0] + softs[s].vel[tv[1]] * bw[1] + softs[s].vel[tv[2]] * bw[2]
+          c.dbPos[dbCount] = xb
+          c.dbPosX[dbCount] = xb.x; c.dbPosY[dbCount] = xb.y; c.dbPosZ[dbCount] = xb.z
+          c.dbVel[dbCount] = vb; c.dbPsi[dbCount] = c.softBinds[s].restPsi[k]
+          c.dbKind[dbCount] = MpKindSoft; c.dbOwnerIdx[dbCount] = int32(s); c.dbSubIdx[dbCount] = int32(k)
+          if c.hasDynHetThermal:
+            c.dbHet[dbCount] = false
+            if s < c.softDynTherm.len and k < c.softDynTherm[s].len and c.softDynTherm[s][k].active:
+              let smp = c.softDynTherm[s][k]
+              c.dbHet[dbCount] = true
+              c.dbCond[dbCount] = smp.conductivity
+              c.dbRobinH[dbCount] = smp.robinH
+              c.dbFlux[dbCount] = smp.imposedFlux
+              let nTri = cross(p1 - p0, p2 - p0)
+              let nlT = length(nTri)
+              c.dbNormal[dbCount] = if nlT > T(1e-12): nTri * (T(1) / nlT) else: zeroVec3[T]()
+          inc dbCount
 
-    let alphaTilde = f.cfg.compliance / (subDt * subDt)
-    let invRho0 = T(1) / f.cfg.restDensity
-    let invM = T(1) / f.particleMass
-    let sp = f.cfg.particleSpacing
-    let vol0 = sp * sp * sp
-    let omega = f.cfg.jacobiOmega
-    let hasStatic = f.staticBoundaryPos.len > 0
-    let useBouss = f.hasActiveBoussinesq()
-    let useThermExp = f.hasActiveThermalExpansion()
-    let useMar = f.hasActiveMarangoni()
-    let useInt = f.hasActiveInterfacialTension()
-    let useSurfBc = f.hasActiveThermalSurfaceBc()
-    let useWet = f.hasActiveWetting()
-    if nf > 0 and (useBouss or useThermExp or useMar or useInt or f.hasActiveThermal()) and f.temp.len != nf:
-      let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
-      f.initThermalState(tDef)
-    if nf > 0 and useThermExp:
-      f.populateThermVol0()
+      for a in 0 ..< na:
+        arts[a].forwardKinematics()
+        let nL = arts[a].links.len
+        arts[a].precomputeSpatialInvInertia(c.artKDiag[a], c.artKFull[a], c.artDvBuf[a], computeCrossLinks = (c.artBinds[a].useCrossLinks and nL <= 16))
+        c.aViews[a] = MpArtView[T](
+          nLinks: nL, useCrossLinks: c.artBinds[a].useCrossLinks and nL <= 16,
+          xWorld: if nL > 0: cast[ptr UncheckedArray[SpatialTransform[T]]](addr arts[a].xWorld[0]) else: nil,
+          kDiag: if nL > 0: cast[ptr UncheckedArray[Mat6[T]]](addr c.artKDiag[a][0]) else: nil,
+          kFull: if nL > 0: cast[ptr UncheckedArray[Mat6[T]]](addr c.artKFull[a][0]) else: nil,
+        )
+        for lIdx in 0 ..< c.artBinds[a].links.len:
+          let xW = arts[a].xWorld[lIdx]
+          let eT = transpose(xW.E)
+          for k in 0 ..< c.artBinds[a].links[lIdx].localPts.len:
+            let xb = xW.r + eT * c.artBinds[a].links[lIdx].localPts[k]
+            let vb = linkPointVelocityWorld(xW, arts[a].v[lIdx], xb)
+            c.dbPos[dbCount] = xb
+            c.dbPosX[dbCount] = xb.x; c.dbPosY[dbCount] = xb.y; c.dbPosZ[dbCount] = xb.z
+            c.dbVel[dbCount] = vb; c.dbPsi[dbCount] = c.artBinds[a].links[lIdx].psi[k]
+            c.dbKind[dbCount] = MpKindArt; c.dbOwnerIdx[dbCount] = int32(a); c.dbSubIdx[dbCount] = int32(lIdx)
+            if c.hasDynHetThermal:
+              c.dbHet[dbCount] = false
+              if a < c.artDynTherm.len and lIdx < c.artDynTherm[a].len and k < c.artDynTherm[a][lIdx].len and
+                 c.artDynTherm[a][lIdx][k].active:
+                let smp = c.artDynTherm[a][lIdx][k]
+                c.dbHet[dbCount] = true
+                c.dbCond[dbCount] = smp.conductivity
+                c.dbRobinH[dbCount] = smp.robinH
+                c.dbFlux[dbCount] = smp.imposedFlux
+                c.dbNormal[dbCount] = if smp.hasNormal: eT * smp.localNormal else: zeroVec3[T]()
+            inc dbCount
 
-    if useSlab:
-      # 4a. Predict fluid SoA positions & ContigSlab neighbor search (+ opt-in Boussinesq)
-      for i in 0 ..< nf:
-        var acc = gravity
-        if useBouss:
-          let bDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].buoyancy else: f.cfg.buoyancy
-          acc = acc + evalBoussinesqAccel(bDef, f.temp[i], gravity)
-        f.vel[i] = f.vel[i] + acc * subDt
-        let pr = f.pos[i] + f.vel[i] * subDt
-        f.scratch.predX[i] = pr.x; f.scratch.predY[i] = pr.y; f.scratch.predZ[i] = pr.z
-        f.scratch.lam[i] = T(0)
+      # Zero solid reaction accumulators
+      for r in 0 ..< nr:
+        c.rLinImp[r] = zeroVec3[T](); c.rAngImp[r] = zeroVec3[T](); c.rTouched[r] = false
+      for a in 0 ..< na:
+        for l in 0 ..< arts[a].links.len: c.artLinkImp[a][l] = zeroSpatialVec[T]()
 
-      f.fluidGrid.rebuildFluidGridSoa(
-        f.scratch.predX.toOpenArray(0, nf - 1),
-        f.scratch.predY.toOpenArray(0, nf - 1),
-        f.scratch.predZ.toOpenArray(0, nf - 1),
-      )
-      if dbCount > 0:
-        c.dynGrid.rebuildFluidGridSoa(
-          c.dbPosX.toOpenArray(0, dbCount - 1),
-          c.dbPosY.toOpenArray(0, dbCount - 1),
-          c.dbPosZ.toOpenArray(0, dbCount - 1),
+      let alphaTilde = f.cfg.compliance / (subDt * subDt)
+      let invRho0 = T(1) / f.cfg.restDensity
+      let invM = T(1) / f.particleMass
+      let sp = f.cfg.particleSpacing
+      let vol0 = sp * sp * sp
+      let omega = f.cfg.jacobiOmega
+      let hasStatic = f.staticBoundaryPos.len > 0
+      let useBouss = f.hasActiveBoussinesq()
+      let useThermExp = f.hasActiveThermalExpansion()
+      let useMar = f.hasActiveMarangoni()
+      let useInt = f.hasActiveInterfacialTension()
+      let useSurfBc = f.hasActiveThermalSurfaceBc()
+      let useWet = f.hasActiveWetting()
+      if nf > 0 and (useBouss or useThermExp or useMar or useInt or f.hasActiveThermal()) and f.temp.len != nf:
+        let tDef = if f.isMultiphase and f.phases.len > 0: f.phases[0].thermal.tRef else: f.cfg.thermal.tRef
+        f.initThermalState(tDef)
+      if nf > 0 and useThermExp:
+        f.populateThermVol0()
+
+      if useSlab:
+        # 4a. Predict fluid SoA positions & ContigSlab neighbor search (+ opt-in Boussinesq)
+        for i in 0 ..< nf:
+          var acc = gravity
+          if useBouss:
+            let bDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].buoyancy else: f.cfg.buoyancy
+            acc = acc + evalBoussinesqAccel(bDef, f.temp[i], gravity)
+          f.vel[i] = f.vel[i] + acc * subDt
+          let pr = f.pos[i] + f.vel[i] * subDt
+          f.scratch.predX[i] = pr.x; f.scratch.predY[i] = pr.y; f.scratch.predZ[i] = pr.z
+          f.scratch.lam[i] = T(0)
+
+        f.fluidGrid.rebuildFluidGridSoa(
+          f.scratch.predX.toOpenArray(0, nf - 1),
+          f.scratch.predY.toOpenArray(0, nf - 1),
+          f.scratch.predZ.toOpenArray(0, nf - 1),
+        )
+        if dbCount > 0:
+          c.dynGrid.rebuildFluidGridSoa(
+            c.dbPosX.toOpenArray(0, dbCount - 1),
+            c.dbPosY.toOpenArray(0, dbCount - 1),
+            c.dbPosZ.toOpenArray(0, dbCount - 1),
+          )
+
+        if pool != nil:
+          queryFluidNeighborsSlabParallel(f.fluidGrid, f.scratch.predX.toOpenArray(0, nf - 1), f.scratch.predY.toOpenArray(0, nf - 1), f.scratch.predZ.toOpenArray(0, nf - 1), f.kernel.h, true, f.scratch.ffSlab, pool[])
+          if hasStatic:
+            queryFluidNeighborsSlabParallel(f.staticGrid, f.scratch.predX.toOpenArray(0, nf - 1), f.scratch.predY.toOpenArray(0, nf - 1), f.scratch.predZ.toOpenArray(0, nf - 1), f.kernel.h, false, f.scratch.sbSlab, pool[])
+          else:
+            f.scratch.sbSlab.active = false; f.scratch.sbSlab.hasOverflow = false
+          if dbCount > 0:
+            queryFluidNeighborsSlabParallel(c.dynGrid, f.scratch.predX.toOpenArray(0, nf - 1), f.scratch.predY.toOpenArray(0, nf - 1), f.scratch.predZ.toOpenArray(0, nf - 1), f.kernel.h, false, c.dbSlab, pool[])
+          else:
+            c.dbSlab.active = false; c.dbSlab.hasOverflow = false
+        else:
+          queryFluidNeighborsSlab(f.fluidGrid, f.scratch.predX.toOpenArray(0, nf - 1), f.scratch.predY.toOpenArray(0, nf - 1), f.scratch.predZ.toOpenArray(0, nf - 1), f.kernel.h, true, f.scratch.ffSlab)
+          if hasStatic:
+            queryFluidNeighborsSlab(f.staticGrid, f.scratch.predX.toOpenArray(0, nf - 1), f.scratch.predY.toOpenArray(0, nf - 1), f.scratch.predZ.toOpenArray(0, nf - 1), f.kernel.h, false, f.scratch.sbSlab)
+          else:
+            f.scratch.sbSlab.active = false; f.scratch.sbSlab.hasOverflow = false
+          if dbCount > 0:
+            queryFluidNeighborsSlab(c.dynGrid, f.scratch.predX.toOpenArray(0, nf - 1), f.scratch.predY.toOpenArray(0, nf - 1), f.scratch.predZ.toOpenArray(0, nf - 1), f.kernel.h, false, c.dbSlab)
+          else:
+            c.dbSlab.active = false; c.dbSlab.hasOverflow = false
+
+        # 5a. Unified 4-Paradigm ContigSlab + Simd4 XPBD-PBF pressure iterations
+        var sCtx = UnifiedSlabCtx[T](
+          n: nf, invM: invM, rho0: f.cfg.restDensity, invRho0: invRho0, vol0: vol0,
+          wSelf: f.kernel.wZero, omega: omega, alphaTilde: alphaTilde, relaxEps: f.cfg.relaxationEps,
+          invH: f.kernel.invH, h2: f.kernel.h2, cW: f.kernel.cW, cGradW: f.kernel.cGradW,
+          isMultiphase: f.isMultiphase,
+          useThermExp: useThermExp,
+          thermVol0: if useThermExp: cast[ptr UncheckedArray[T]](addr f.scratch.thermVol0[0]) else: nil,
+          px: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]),
+          py: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]),
+          pz: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]),
+          dpx: cast[ptr UncheckedArray[T]](addr f.scratch.dpX[0]),
+          dpy: cast[ptr UncheckedArray[T]](addr f.scratch.dpY[0]),
+          dpz: cast[ptr UncheckedArray[T]](addr f.scratch.dpZ[0]),
+          lam: cast[ptr UncheckedArray[T]](addr f.scratch.lam[0]),
+          dLam: cast[ptr UncheckedArray[T]](addr f.scratch.dLam[0]),
+          rho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]),
+          pInvMass: if f.isMultiphase: cast[ptr UncheckedArray[T]](addr f.pInvMass[0]) else: nil,
+          phaseId: if f.isMultiphase: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
+          phases: if f.isMultiphase: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
+          ffMax: f.scratch.ffSlab.maxSlab, sbMax: f.scratch.sbSlab.maxSlab, dbMax: c.dbSlab.maxSlab,
+          ffCnt: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0]),
+          ffSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0]),
+          ffOvOff: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0]),
+          ffOvIdx: if f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil,
+          sbCnt: if hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.counts[0]) else: nil,
+          sbSlab: if hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.slab[0]) else: nil,
+          sbOvOff: if hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovOff[0]) else: nil,
+          sbOvIdx: if hasStatic and f.scratch.sbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovIdx[0]) else: nil,
+          dbCnt: if dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.counts[0]) else: nil,
+          dbSlab: if dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.slab[0]) else: nil,
+          dbOvOff: if dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.ovOff[0]) else: nil,
+          dbOvIdx: if dbCount > 0 and c.dbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.ovIdx[0]) else: nil,
+          ffHasOv: f.scratch.ffSlab.hasOverflow,
+          sbHasOv: hasStatic and f.scratch.sbSlab.hasOverflow,
+          dbHasOv: dbCount > 0 and c.dbSlab.hasOverflow,
+          hasStatic: hasStatic,
+          hasDyn: dbCount > 0,
+          sbPx: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosX[0]) else: nil,
+          sbPy: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosY[0]) else: nil,
+          sbPz: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosZ[0]) else: nil,
+          sbPsi: if hasStatic: cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0]) else: nil,
+          dbPx: if dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosX[0]) else: nil,
+          dbPy: if dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosY[0]) else: nil,
+          dbPz: if dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosZ[0]) else: nil,
+          dbPsi: if dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPsi[0]) else: nil,
+          dbKind: if dbCount > 0: cast[ptr UncheckedArray[uint8]](addr c.dbKind[0]) else: nil,
+          dbOwnerIdx: if dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbOwnerIdx[0]) else: nil,
+          dbSubIdx: if dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSubIdx[0]) else: nil,
+          rViews: if nr > 0: cast[ptr UncheckedArray[MpRigidView[T]]](addr c.rViews[0]) else: nil,
+          sViews: if ns > 0: cast[ptr UncheckedArray[MpSoftView[T]]](addr c.sViews[0]) else: nil,
+          aViews: if na > 0: cast[ptr UncheckedArray[MpArtView[T]]](addr c.aViews[0]) else: nil,
         )
 
-      if pool != nil:
-        queryFluidNeighborsSlabParallel(f.fluidGrid, f.scratch.predX.toOpenArray(0, nf - 1), f.scratch.predY.toOpenArray(0, nf - 1), f.scratch.predZ.toOpenArray(0, nf - 1), f.kernel.h, true, f.scratch.ffSlab, pool[])
-        if hasStatic:
-          queryFluidNeighborsSlabParallel(f.staticGrid, f.scratch.predX.toOpenArray(0, nf - 1), f.scratch.predY.toOpenArray(0, nf - 1), f.scratch.predZ.toOpenArray(0, nf - 1), f.kernel.h, false, f.scratch.sbSlab, pool[])
-        else:
-          f.scratch.sbSlab.active = false; f.scratch.sbSlab.hasOverflow = false
-        if dbCount > 0:
-          queryFluidNeighborsSlabParallel(c.dynGrid, f.scratch.predX.toOpenArray(0, nf - 1), f.scratch.predY.toOpenArray(0, nf - 1), f.scratch.predZ.toOpenArray(0, nf - 1), f.kernel.h, false, c.dbSlab, pool[])
-        else:
-          c.dbSlab.active = false; c.dbSlab.hasOverflow = false
-      else:
-        queryFluidNeighborsSlab(f.fluidGrid, f.scratch.predX.toOpenArray(0, nf - 1), f.scratch.predY.toOpenArray(0, nf - 1), f.scratch.predZ.toOpenArray(0, nf - 1), f.kernel.h, true, f.scratch.ffSlab)
-        if hasStatic:
-          queryFluidNeighborsSlab(f.staticGrid, f.scratch.predX.toOpenArray(0, nf - 1), f.scratch.predY.toOpenArray(0, nf - 1), f.scratch.predZ.toOpenArray(0, nf - 1), f.kernel.h, false, f.scratch.sbSlab)
-        else:
-          f.scratch.sbSlab.active = false; f.scratch.sbSlab.hasOverflow = false
-        if dbCount > 0:
-          queryFluidNeighborsSlab(c.dynGrid, f.scratch.predX.toOpenArray(0, nf - 1), f.scratch.predY.toOpenArray(0, nf - 1), f.scratch.predZ.toOpenArray(0, nf - 1), f.kernel.h, false, c.dbSlab)
-        else:
-          c.dbSlab.active = false; c.dbSlab.hasOverflow = false
+        for iter in 0 ..< max(0, f.cfg.iterations):
+          if pool != nil:
+            pool[].parallelFor(nf, 32, unifiedSlabPassAWorker[T], addr sCtx)
+            pool[].parallelFor(nf, 32, unifiedSlabPassBWorker[T], addr sCtx)
+          else:
+            unifiedSlabPassAWorker[T](0, nf, addr sCtx)
+            unifiedSlabPassBWorker[T](0, nf, addr sCtx)
 
-      # 5a. Unified 4-Paradigm ContigSlab + Simd4 XPBD-PBF pressure iterations
-      var sCtx = UnifiedSlabCtx[T](
-        n: nf, invM: invM, rho0: f.cfg.restDensity, invRho0: invRho0, vol0: vol0,
-        wSelf: f.kernel.wZero, omega: omega, alphaTilde: alphaTilde, relaxEps: f.cfg.relaxationEps,
-        invH: f.kernel.invH, h2: f.kernel.h2, cW: f.kernel.cW, cGradW: f.kernel.cGradW,
-        isMultiphase: f.isMultiphase,
-        useThermExp: useThermExp,
-        thermVol0: if useThermExp: cast[ptr UncheckedArray[T]](addr f.scratch.thermVol0[0]) else: nil,
-        px: cast[ptr UncheckedArray[T]](addr f.scratch.predX[0]),
-        py: cast[ptr UncheckedArray[T]](addr f.scratch.predY[0]),
-        pz: cast[ptr UncheckedArray[T]](addr f.scratch.predZ[0]),
-        dpx: cast[ptr UncheckedArray[T]](addr f.scratch.dpX[0]),
-        dpy: cast[ptr UncheckedArray[T]](addr f.scratch.dpY[0]),
-        dpz: cast[ptr UncheckedArray[T]](addr f.scratch.dpZ[0]),
-        lam: cast[ptr UncheckedArray[T]](addr f.scratch.lam[0]),
-        dLam: cast[ptr UncheckedArray[T]](addr f.scratch.dLam[0]),
-        rho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]),
-        pInvMass: if f.isMultiphase: cast[ptr UncheckedArray[T]](addr f.pInvMass[0]) else: nil,
-        phaseId: if f.isMultiphase: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
-        phases: if f.isMultiphase: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
-        ffMax: f.scratch.ffSlab.maxSlab, sbMax: f.scratch.sbSlab.maxSlab, dbMax: c.dbSlab.maxSlab,
-        ffCnt: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0]),
-        ffSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0]),
-        ffOvOff: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0]),
-        ffOvIdx: if f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil,
-        sbCnt: if hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.counts[0]) else: nil,
-        sbSlab: if hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.slab[0]) else: nil,
-        sbOvOff: if hasStatic: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovOff[0]) else: nil,
-        sbOvIdx: if hasStatic and f.scratch.sbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbSlab.ovIdx[0]) else: nil,
-        dbCnt: if dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.counts[0]) else: nil,
-        dbSlab: if dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.slab[0]) else: nil,
-        dbOvOff: if dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.ovOff[0]) else: nil,
-        dbOvIdx: if dbCount > 0 and c.dbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.ovIdx[0]) else: nil,
-        ffHasOv: f.scratch.ffSlab.hasOverflow,
-        sbHasOv: hasStatic and f.scratch.sbSlab.hasOverflow,
-        dbHasOv: dbCount > 0 and c.dbSlab.hasOverflow,
-        hasStatic: hasStatic,
-        hasDyn: dbCount > 0,
-        sbPx: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosX[0]) else: nil,
-        sbPy: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosY[0]) else: nil,
-        sbPz: if hasStatic: cast[ptr UncheckedArray[T]](addr f.scratch.sbPosZ[0]) else: nil,
-        sbPsi: if hasStatic: cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0]) else: nil,
-        dbPx: if dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosX[0]) else: nil,
-        dbPy: if dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosY[0]) else: nil,
-        dbPz: if dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosZ[0]) else: nil,
-        dbPsi: if dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPsi[0]) else: nil,
-        dbKind: if dbCount > 0: cast[ptr UncheckedArray[uint8]](addr c.dbKind[0]) else: nil,
-        dbOwnerIdx: if dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbOwnerIdx[0]) else: nil,
-        dbSubIdx: if dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSubIdx[0]) else: nil,
-        rViews: if nr > 0: cast[ptr UncheckedArray[MpRigidView[T]]](addr c.rViews[0]) else: nil,
-        sViews: if ns > 0: cast[ptr UncheckedArray[MpSoftView[T]]](addr c.sViews[0]) else: nil,
-        aViews: if na > 0: cast[ptr UncheckedArray[MpArtView[T]]](addr c.aViews[0]) else: nil,
-      )
+          # Canonical ascending-i fluid update & solid pressure impulse reduction (Trap 2: reads dbSlab)
+          for i in 0 ..< nf:
+            let dli = f.scratch.dLam[i]
+            if dli != T(0) and dbCount > 0:
+              let xi = vec3(f.scratch.predX[i], f.scratch.predY[i], f.scratch.predZ[i])
+              let scale = -omega * dli * invSubDt * invRho0
+              template applyReaction(bIdx: int32) =
+                let xb = c.dbPos[bIdx]
+                let diff = xi - xb
+                let r2 = lengthSq(diff)
+                if r2 < f.kernel.h2:
+                  let imp = evalGradW(f.kernel, diff, sqrt(r2)) * (c.dbPsi[bIdx] * scale)
+                  let kind = c.dbKind[bIdx]
+                  let own = c.dbOwnerIdx[bIdx]
+                  let sub = c.dbSubIdx[bIdx]
+                  if kind == MpKindRigid:
+                    if c.rViews[own].isDyn:
+                      c.rLinImp[own] = c.rLinImp[own] + imp
+                      c.rAngImp[own] = c.rAngImp[own] + cross(xb - c.rViews[own].pos, imp)
+                      c.rTouched[own] = true
+                  elif kind == MpKindSoft:
+                    let tv = c.softBinds[own].triVerts[sub]
+                    let bw = c.softBinds[own].baryWeights[sub]
+                    for k in 0 ..< 3:
+                      let vIdx = tv[k]
+                      let wv = softs[own].invMass[vIdx]
+                      if wv > T(0) and bw[k] > T(0):
+                        softs[own].vel[vIdx] = softs[own].vel[vIdx] + imp * (bw[k] * wv)
+                  else:
+                    let xW = arts[own].xWorld[sub]
+                    c.artLinkImp[own][sub] = c.artLinkImp[own][sub] + worldPointWrenchInLink(xW, xb, imp)
+              let dCnt = int(c.dbSlab.counts[i])
+              let dBase = i * int(c.dbSlab.maxSlab)
+              for dk in 0 ..< dCnt: applyReaction(c.dbSlab.slab[dBase + dk])
+              if c.dbSlab.hasOverflow:
+                for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): applyReaction(c.dbSlab.ovIdx[e])
+            f.scratch.predX[i] = f.scratch.predX[i] + f.scratch.dpX[i]
+            f.scratch.predY[i] = f.scratch.predY[i] + f.scratch.dpY[i]
+            f.scratch.predZ[i] = f.scratch.predZ[i] + f.scratch.dpZ[i]
 
-      for iter in 0 ..< max(0, f.cfg.iterations):
-        if pool != nil:
-          pool[].parallelFor(nf, 32, unifiedSlabPassAWorker[T], addr sCtx)
-          pool[].parallelFor(nf, 32, unifiedSlabPassBWorker[T], addr sCtx)
-        else:
-          unifiedSlabPassAWorker[T](0, nf, addr sCtx)
-          unifiedSlabPassBWorker[T](0, nf, addr sCtx)
+        if f.cfg.granular.enabled:
+          applyMacklinGranularFriction(f, true, pool)
+          if c.cfg.enableDynamicBoundaryGranular and dbCount > 0:
+            applyDynamicBoundaryGranularFriction(c, f, softs, arts, subDt, dbCount, true)
 
-        # Canonical ascending-i fluid update & solid pressure impulse reduction (Trap 2: reads dbSlab)
+        # 6a. Commit fluid positions & velocities from SoA
         for i in 0 ..< nf:
-          let dli = f.scratch.dLam[i]
-          if dli != T(0) and dbCount > 0:
-            let xi = vec3(f.scratch.predX[i], f.scratch.predY[i], f.scratch.predZ[i])
-            let scale = -omega * dli * invSubDt * invRho0
-            template applyReaction(bIdx: int32) =
-              let xb = c.dbPos[bIdx]
-              let diff = xi - xb
-              let r2 = lengthSq(diff)
-              if r2 < f.kernel.h2:
-                let imp = evalGradW(f.kernel, diff, sqrt(r2)) * (c.dbPsi[bIdx] * scale)
-                let kind = c.dbKind[bIdx]
-                let own = c.dbOwnerIdx[bIdx]
-                let sub = c.dbSubIdx[bIdx]
+          let np = vec3(f.scratch.predX[i], f.scratch.predY[i], f.scratch.predZ[i])
+          f.vel[i] = (np - f.pos[i]) * invSubDt
+          f.pos[i] = np
+      else:
+        # 4b. Legacy CSR path: predict fluid positions & unified CSR neighbor search (+ opt-in Boussinesq)
+        for i in 0 ..< nf:
+          var acc = gravity
+          if useBouss:
+            let bDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].buoyancy else: f.cfg.buoyancy
+            acc = acc + evalBoussinesqAccel(bDef, f.temp[i], gravity)
+          f.vel[i] = f.vel[i] + acc * subDt
+          f.scratch.pred[i] = f.pos[i] + f.vel[i] * subDt
+          f.scratch.lam[i] = T(0)
+
+        f.fluidGrid.rebuildFluidGrid(f.scratch.pred.toOpenArray(0, nf - 1))
+        if dbCount > 0:
+          c.dynGrid.rebuildFluidGrid(c.dbPos.toOpenArray(0, dbCount - 1))
+
+        if pool != nil:
+          queryFluidNeighborsParallel(f.fluidGrid, f.scratch.pred.toOpenArray(0, nf - 1), f.scratch.pred.toOpenArray(0, nf - 1), f.kernel.h, true, f.scratch.ffCounts, f.scratch.ffOff, f.scratch.ffIdx, pool[])
+          if hasStatic:
+            queryFluidNeighborsParallel(f.staticGrid, f.scratch.pred.toOpenArray(0, nf - 1), f.staticBoundaryPos, f.kernel.h, false, f.scratch.sbCounts, f.scratch.sbOff, f.scratch.sbIdx, pool[])
+          else:
+            for i in 0 .. nf: f.scratch.sbOff[i] = 0
+          if dbCount > 0:
+            queryFluidNeighborsParallel(c.dynGrid, f.scratch.pred.toOpenArray(0, nf - 1), c.dbPos.toOpenArray(0, dbCount - 1), f.kernel.h, false, f.scratch.dbCounts, f.scratch.dbOff, f.scratch.dbIdx, pool[])
+          else:
+            for i in 0 .. nf: f.scratch.dbOff[i] = 0
+        else:
+          queryFluidNeighbors(f.fluidGrid, f.scratch.pred.toOpenArray(0, nf - 1), f.scratch.pred.toOpenArray(0, nf - 1), f.kernel.h, true, f.scratch.ffCounts, f.scratch.ffOff, f.scratch.ffIdx)
+          if hasStatic:
+            queryFluidNeighbors(f.staticGrid, f.scratch.pred.toOpenArray(0, nf - 1), f.staticBoundaryPos, f.kernel.h, false, f.scratch.sbCounts, f.scratch.sbOff, f.scratch.sbIdx)
+          else:
+            for i in 0 .. nf: f.scratch.sbOff[i] = 0
+          if dbCount > 0:
+            queryFluidNeighbors(c.dynGrid, f.scratch.pred.toOpenArray(0, nf - 1), c.dbPos.toOpenArray(0, dbCount - 1), f.kernel.h, false, f.scratch.dbCounts, f.scratch.dbOff, f.scratch.dbIdx)
+          else:
+            for i in 0 .. nf: f.scratch.dbOff[i] = 0
+
+        # 5b. Unified 4-Paradigm CSR XPBD-PBF pressure iterations
+        var ctxA = UnifiedPassACtx[T](
+          n: nf, m: f.particleMass, invM: invM, rho0: f.cfg.restDensity, invRho0: invRho0, vol0: vol0,
+          wSelf: f.kernel.wZero, alphaTilde: alphaTilde, relaxEps: f.cfg.relaxationEps,
+          isMultiphase: f.isMultiphase,
+          useThermExp: useThermExp,
+          thermVol0: if useThermExp and nf > 0: cast[ptr UncheckedArray[T]](addr f.scratch.thermVol0[0]) else: nil,
+          kernel: f.kernel,
+          pred: if nf > 0: cast[ptr UncheckedArray[Vec3[T]]](addr f.scratch.pred[0]) else: nil,
+          lam: if nf > 0: cast[ptr UncheckedArray[T]](addr f.scratch.lam[0]) else: nil,
+          dLam: if nf > 0: cast[ptr UncheckedArray[T]](addr f.scratch.dLam[0]) else: nil,
+          rho: if nf > 0: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]) else: nil,
+          pInvMass: if f.isMultiphase and nf > 0: cast[ptr UncheckedArray[T]](addr f.pInvMass[0]) else: nil,
+          phaseId: if f.isMultiphase and nf > 0: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
+          phases: if f.isMultiphase and f.phases.len > 0: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
+          ffOff: if f.scratch.ffOff.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffOff[0]) else: nil,
+          ffIdx: if f.scratch.ffIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffIdx[0]) else: nil,
+          sbOff: if f.scratch.sbOff.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbOff[0]) else: nil,
+          sbIdx: if f.scratch.sbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbIdx[0]) else: nil,
+          dbOff: if f.scratch.dbOff.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.dbOff[0]) else: nil,
+          dbIdx: if f.scratch.dbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.dbIdx[0]) else: nil,
+          sbPos: if hasStatic: cast[ptr UncheckedArray[Vec3[T]]](addr f.staticBoundaryPos[0]) else: nil,
+          sbPsi: if hasStatic: cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0]) else: nil,
+          dbPos: if dbCount > 0: cast[ptr UncheckedArray[Vec3[T]]](addr c.dbPos[0]) else: nil,
+          dbPsi: if dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPsi[0]) else: nil,
+          dbKind: if dbCount > 0: cast[ptr UncheckedArray[uint8]](addr c.dbKind[0]) else: nil,
+          dbOwnerIdx: if dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbOwnerIdx[0]) else: nil,
+          dbSubIdx: if dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSubIdx[0]) else: nil,
+          rViews: if nr > 0: cast[ptr UncheckedArray[MpRigidView[T]]](addr c.rViews[0]) else: nil,
+          sViews: if ns > 0: cast[ptr UncheckedArray[MpSoftView[T]]](addr c.sViews[0]) else: nil,
+          aViews: if na > 0: cast[ptr UncheckedArray[MpArtView[T]]](addr c.aViews[0]) else: nil,
+        )
+        var ctxB = UnifiedPassBCtx[T](
+          n: nf, m: f.particleMass, invM: invM, invRho0: invRho0, vol0: vol0, omega: omega,
+          isMultiphase: f.isMultiphase,
+          useThermExp: useThermExp,
+          thermVol0: ctxA.thermVol0,
+          kernel: f.kernel,
+          pred: ctxA.pred, dx: if nf > 0: cast[ptr UncheckedArray[Vec3[T]]](addr f.scratch.dp[0]) else: nil,
+          dLam: ctxA.dLam, pInvMass: ctxA.pInvMass,
+          ffOff: ctxA.ffOff, ffIdx: ctxA.ffIdx, sbOff: ctxA.sbOff, sbIdx: ctxA.sbIdx,
+          dbOff: ctxA.dbOff, dbIdx: ctxA.dbIdx, sbPos: ctxA.sbPos, sbPsi: ctxA.sbPsi,
+          dbPos: ctxA.dbPos, dbPsi: ctxA.dbPsi,
+        )
+
+        for iter in 0 ..< max(0, f.cfg.iterations):
+          if pool != nil:
+            pool[].parallelFor(nf, 32, unifiedPassAWorker[T], addr ctxA)
+            pool[].parallelFor(nf, 32, unifiedPassBWorker[T], addr ctxB)
+          else:
+            unifiedPassAWorker[T](0, nf, addr ctxA)
+            unifiedPassBWorker[T](0, nf, addr ctxB)
+
+          # Canonical ascending-i fluid update & solid pressure impulse reduction
+          for i in 0 ..< nf:
+            let dli = f.scratch.dLam[i]
+            if dli != T(0) and dbCount > 0:
+              let xi = f.scratch.pred[i]
+              let ds = f.scratch.dbOff[i]; let de = f.scratch.dbOff[i + 1]
+              let scale = -omega * dli * invSubDt * invRho0
+              for e in ds ..< de:
+                let b = f.scratch.dbIdx[e]
+                let xb = c.dbPos[b]
+                let diff = xi - xb
+                let r2 = lengthSq(diff)
+                if r2 < f.kernel.h2:
+                  let imp = evalGradW(f.kernel, diff, sqrt(r2)) * (c.dbPsi[b] * scale)
+                  let kind = c.dbKind[b]
+                  let own = c.dbOwnerIdx[b]
+                  let sub = c.dbSubIdx[b]
+                  if kind == MpKindRigid:
+                    if c.rViews[own].isDyn:
+                      c.rLinImp[own] = c.rLinImp[own] + imp
+                      c.rAngImp[own] = c.rAngImp[own] + cross(xb - c.rViews[own].pos, imp)
+                      c.rTouched[own] = true
+                  elif kind == MpKindSoft:
+                    let tv = c.softBinds[own].triVerts[sub]
+                    let bw = c.softBinds[own].baryWeights[sub]
+                    for k in 0 ..< 3:
+                      let vIdx = tv[k]
+                      let wv = softs[own].invMass[vIdx]
+                      if wv > T(0) and bw[k] > T(0):
+                        softs[own].vel[vIdx] = softs[own].vel[vIdx] + imp * (bw[k] * wv)
+                  else:
+                    let xW = arts[own].xWorld[sub]
+                    c.artLinkImp[own][sub] = c.artLinkImp[own][sub] + worldPointWrenchInLink(xW, xb, imp)
+            f.scratch.pred[i] = f.scratch.pred[i] + f.scratch.dp[i]
+
+        if f.cfg.granular.enabled:
+          applyMacklinGranularFriction(f, false, pool)
+          if c.cfg.enableDynamicBoundaryGranular and dbCount > 0:
+            applyDynamicBoundaryGranularFriction(c, f, softs, arts, subDt, dbCount, false)
+
+        # 6b. Commit fluid positions & velocities
+        for i in 0 ..< nf:
+          f.vel[i] = (f.scratch.pred[i] - f.pos[i]) * invSubDt
+          f.pos[i] = f.scratch.pred[i]
+
+      # 6c. Shared boundary-masked surface unity gradient, Thermal/Surface-BC PCG, Darcy & Conservative CSS
+      if nf > 0 and (useMar or useInt or useSurfBc or useWet):
+        computeSurfaceUnityGrad(
+          f, useSlab, pool,
+          hasDyn = dbCount > 0,
+          dbPos = if dbCount > 0: cast[ptr UncheckedArray[Vec3[T]]](addr c.dbPos[0]) else: nil,
+          dbx = if useSlab and dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosX[0]) else: nil,
+          dby = if useSlab and dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosY[0]) else: nil,
+          dbz = if useSlab and dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosZ[0]) else: nil,
+          dbPsi = if dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPsi[0]) else: nil,
+          dbMax = c.dbSlab.maxSlab,
+          dbHasOv = useSlab and dbCount > 0 and c.dbSlab.hasOverflow,
+          dbCnt = if useSlab and dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.counts[0]) else: nil,
+          dbSlab = if useSlab and dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.slab[0]) else: nil,
+          dbOvOff = if useSlab and dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.ovOff[0]) else: nil,
+          dbOvIdx = if useSlab and dbCount > 0 and c.dbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.ovIdx[0]) else: nil,
+          dbOff = if (not useSlab) and dbCount > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.dbOff[0]) else: nil,
+          dbIdx = if (not useSlab) and dbCount > 0 and f.scratch.dbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.dbIdx[0]) else: nil,
+          computeWallGrad = useWet,
+          dbVel = if dbCount > 0 and c.dbVel.len >= dbCount: cast[ptr UncheckedArray[Vec3[T]]](addr c.dbVel[0]) else: nil,
+          computeWallVel = useWet and dbCount > 0 and f.hasActiveDynamicWetting(),
+        )
+      let hasSolidRad = c.cfg.enableSolidThermalCoupling and c.hasAnySolidRadiation()
+      let hasSoftSoften = c.cfg.enableSolidThermalCoupling and c.hasAnySoftThermoelastic()
+      let contactTherm = c.cfg.enableSolidThermalCoupling and (c.cfg.enableSolidContactConduction or hasFricHeat)
+      if contactTherm or hasWear:
+        c.gatherSolidThermalEdges(w, subDt)
+      if hasSoftSoften:
+        c.updateSoftThermoSummaries(softs)
+      if nf > 0 and f.hasActiveSoot():
+        discard applySootKineticsAndDiffusionSubstep(f, subDt, useSlab, pool)
+      if nf > 0 and f.hasActiveThermal():
+        if c.cfg.enableSolidThermalCoupling and (dbCount > 0 or contactTherm or hasSolidRad or hasSoftSoften):
+          c.lastCoupledThermalIters = applyCoupledThermalImplicitPcg(c, f, subDt, dbCount, useSlab, pool)
+          f.lastThermalIters = c.lastCoupledThermalIters
+        else:
+          f.lastThermalIters = applyThermalImplicitPcg(f, subDt, useSlab, pool)
+          c.lastCoupledThermalIters = 0
+      elif c.cfg.enableSolidThermalCoupling and (contactTherm or hasSolidRad or hasSoftSoften or c.hasAnyEnabledSolidThermal()) and c.hasAnyEnabledSolidThermal():
+        # Slice 24 dry-mode solid thermal solve (nf == 0 or fluid thermal inactive)
+        c.lastCoupledThermalIters = applyCoupledThermalImplicitPcg(c, f, subDt, dbCount, useSlab, pool)
+        f.lastThermalIters = 0
+      else:
+        f.lastThermalIters = 0
+        c.lastCoupledThermalIters = 0
+      # Slice 31: multi-species NCG diffusion & pressure-driven cavitation (no-op when disabled)
+      if nf > 0 and f.hasActiveNcg():
+        f.lastSpeciesIters = applySpeciesDiffusionImplicitPcg(f, subDt, useSlab, pool)
+      if nf > 0 and f.hasActiveBjerknes():
+        applySecondaryBjerknesSubstep(f, subDt, useSlab, pool)
+      if nf > 0 and f.hasActiveCavitation():
+        applyCavitationSubstep(f, subDt, zeroVec3[T](), pool)
+      else:
+        f.lastThermalIters = 0
+        c.lastCoupledThermalIters = 0
+      if nf > 0 and f.hasActiveDarcy():
+        f.updateDarcyAlpha()
+      if nf > 0 and (useMar or useInt):
+        applyMarangoniCss(f, subDt, useSlab, pool)
+        if dbCount > 0:
+          applyCoupledMarangoniSolidReaction(c, f, softs, arts, subDt, dbCount, useSlab)
+      if nf > 0 and useWet:
+        applyTripleLineWetting(f, subDt, pool, useSlabOverride = (if useSlab: 1 else: 0))
+        if dbCount > 0:
+          applyCoupledTripleLineWallReaction(c, f, softs, arts, subDt, dbCount, useSlab)
+
+      let useMonolithicVisc = nf > 0 and c.cfg.enableMonolithicViscosity and dbCount > 0 and f.hasActiveImplicitVelocitySolve()
+      if useMonolithicVisc:
+        # Flush PBF/granular solid impulses before monolithic velocity solve
+        for r in 0 ..< nr:
+          if c.rTouched[r]:
+            let dIdx = int(c.rDenseIdx[r])
+            template sim(): untyped = w.arena.sims[dIdx]
+            w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + c.rLinImp[r] * sim.invMass
+            w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + sim.invInertiaWorld * c.rAngImp[r]
+            w.wakeBody(c.rigidBinds[r].handle)
+            c.rLinImp[r] = zeroVec3[T]()
+            c.rAngImp[r] = zeroVec3[T]()
+            c.rTouched[r] = false
+        for a in 0 ..< na:
+          for l in 0 ..< arts[a].links.len:
+            let impL = c.artLinkImp[a][l]
+            if lengthSq(impL.ang) > T(0) or lengthSq(impL.lin) > T(0):
+              arts[a].applyImpulseFullTree(l, impL)
+              c.artLinkImp[a][l] = zeroSpatialVec[T]()
+        c.lastMonolithicViscIters = applyMonolithicViscousPcg(c, f, w, softs, arts, subDt, dbCount, useSlab, pool)
+        f.lastRheologyIters = c.lastMonolithicViscIters
+      elif nf > 0 and f.hasActiveImplicitVelocitySolve():
+        f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, useSlab, pool)
+        c.lastMonolithicViscIters = 0
+      else:
+        f.lastRheologyIters = 0
+        c.lastMonolithicViscIters = 0
+      if nf > 0 and dbCount > 0 and c.hasActivePorousRigid():
+        applyPorousRigidDarcyDrag(c, f, w, subDt, dbCount, useSlab, c.cfg.porousUseJacobi)
+      if nf > 0 and dbCount > 0 and c.hasActivePorousSoft():
+        applyPorousSoftDarcyDrag(c, f, softs, subDt, dbCount, useSlab, c.cfg.porousUseJacobi)
+      if nf > 0 and dbCount > 0 and c.hasActivePorousArt():
+        applyPorousArtDarcyDrag(c, f, arts, subDt, dbCount, useSlab, c.cfg.porousUseJacobi)
+      if nf > 0 and c.cfg.enableFluidXsphCohesion:
+        applyUnifiedFluidXsphCohesion(f, subDt, useSlab, pool)
+
+      # 7. Opt-in Akinci (2013) Surface Tension (Cohesion + Curvature, Slab & CSR aware)
+      if c.cfg.surfaceTensionGamma > T(0) and nf > 0:
+        let pMassPtr = if f.isMultiphase: cast[ptr UncheckedArray[T]](addr f.pMass[0]) else: nil
+        let phaseIdPtr = if f.isMultiphase: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil
+        let phasesPtr = if f.isMultiphase and f.phases.len > 0: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil
+        let ffOffPtr = if not useSlab and f.scratch.ffOff.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffOff[0]) else: nil
+        let ffIdxPtr = if not useSlab and f.scratch.ffIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffIdx[0]) else: nil
+        let ffCntPtr = if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0]) else: nil
+        let ffSlabPtr = if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0]) else: nil
+        let ffOvOffPtr = if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0]) else: nil
+        let ffOvIdxPtr = if useSlab and f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil
+
+        if c.cfg.useSurfaceCurvature:
+          var snCtx = SurfNormCtx[T](
+            m: f.particleMass, invRho0: invRho0,
+            isMultiphase: f.isMultiphase, useSlab: useSlab, ffHasOv: useSlab and f.scratch.ffSlab.hasOverflow,
+            ffMax: f.scratch.ffSlab.maxSlab, kernel: f.kernel,
+            pos: cast[ptr UncheckedArray[Vec3[T]]](addr f.pos[0]),
+            rho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]),
+            pMass: pMassPtr, phaseId: phaseIdPtr, phases: phasesPtr,
+            ffOff: ffOffPtr, ffIdx: ffIdxPtr,
+            ffCnt: ffCntPtr, ffSlab: ffSlabPtr, ffOvOff: ffOvOffPtr, ffOvIdx: ffOvIdxPtr,
+            normals: cast[ptr UncheckedArray[Vec3[T]]](addr c.surfNormals[0]),
+          )
+          if pool != nil: pool[].parallelFor(nf, 32, surfNormWorker[T], addr snCtx)
+          else: surfNormWorker[T](0, nf, addr snCtx)
+        var stCtx = SurfTensionCtx[T](
+          m: f.particleMass, rho0: f.cfg.restDensity, gamma: c.cfg.surfaceTensionGamma, dt: subDt,
+          useCurv: c.cfg.useSurfaceCurvature, isMultiphase: f.isMultiphase,
+          useSlab: useSlab, ffHasOv: useSlab and f.scratch.ffSlab.hasOverflow,
+          ffMax: f.scratch.ffSlab.maxSlab, kernel: f.kernel,
+          pos: cast[ptr UncheckedArray[Vec3[T]]](addr f.pos[0]),
+          rho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]),
+          pMass: pMassPtr, phaseId: phaseIdPtr, phases: phasesPtr,
+          normals: cast[ptr UncheckedArray[Vec3[T]]](addr c.surfNormals[0]),
+          ffOff: ffOffPtr, ffIdx: ffIdxPtr,
+          ffCnt: ffCntPtr, ffSlab: ffSlabPtr, ffOvOff: ffOvOffPtr, ffOvIdx: ffOvIdxPtr,
+          dvOut: cast[ptr UncheckedArray[Vec3[T]]](addr c.hydroDv[0]),
+        )
+        if pool != nil: pool[].parallelFor(nf, 32, surfTensionWorker[T], addr stCtx)
+        else: surfTensionWorker[T](0, nf, addr stCtx)
+        for i in 0 ..< nf:
+          f.vel[i] = f.vel[i] + c.hydroDv[i]
+
+      # 8. Opt-in Central Monaghan-Cleary Boundary Viscosity & Akinci (2013) Fluid-Solid Adhesion
+      # Canonical ascending-i loop guarantees exact P & L conservation and T=1..8 bitwise determinism
+      let doVisc = (not useMonolithicVisc) and c.cfg.boundaryViscosity > T(0) and dbCount > 0
+      let doAdh = c.cfg.adhesionBeta > T(0) and dbCount > 0
+      if doVisc or doAdh:
+        let h = f.kernel.h; let h2 = f.kernel.h2
+        let eps2 = T(0.01) * h2
+        for i in 0 ..< nf:
+          let xi = f.pos[i]
+          let vi = f.vel[i]
+          # Trap 4: per-particle mass/invMass/restDensity in multiphase mode
+          let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
+          let invMi = if f.isMultiphase: f.pInvMass[i] else: invM
+          let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
+          let rhoi = max(f.scratch.rho[i], T(0.5) * rho0i)
+          var dvi = zeroVec3[T]()
+          let nB =
+            if useSlab:
+              max(1, int(c.dbSlab.counts[i]) + (if c.dbSlab.hasOverflow: int(c.dbSlab.ovOff[i + 1] - c.dbSlab.ovOff[i]) else: 0))
+            else:
+              max(1, int(f.scratch.dbOff[i + 1] - f.scratch.dbOff[i]))
+
+          template processDbBoundary(bIdx: int32) =
+            let xb = c.dbPos[bIdx]
+            let xib = xi - xb
+            let r2 = lengthSq(xib)
+            if r2 < h2 and r2 > T(1e-24):
+              let r = sqrt(r2)
+              let psiB = c.dbPsi[bIdx]
+              let kind = c.dbKind[bIdx]
+              let own = c.dbOwnerIdx[bIdx]
+              let sub = c.dbSubIdx[bIdx]
+              var impFluid = zeroVec3[T]()
+
+              if doVisc:
+                var vb = c.dbVel[bIdx]
+                if kind == MpKindRigid and c.rViews[own].isDyn:
+                  let vCur = c.rVel[own] + c.rLinImp[own] * c.rViews[own].invMass
+                  let wCur = c.rOmega[own] + c.rViews[own].invInertiaWorld * c.rAngImp[own]
+                  vb = vCur + cross(wCur, xb - c.rViews[own].pos)
+                let vib = (vi + dvi) - vb
+                let gradW = evalGradW(f.kernel, xib, r)
+                let vDotX = dot(vib, xib)
+                let coeff = subDt * c.cfg.boundaryViscosity * mi * psiB * (T(2) * h / (rhoi + rho0i)) / (r2 + eps2)
+                var jVisc = gradW * (coeff * vDotX)
+                var wSolid = T(0)
+                let eHat = xib * (T(1) / r)
+                if kind == MpKindRigid and c.rViews[own].isDyn:
+                  let rn = cross(xb - c.rViews[own].pos, eHat)
+                  wSolid = c.rViews[own].invMass + dot(rn, c.rViews[own].invInertiaWorld * rn)
+                elif kind == MpKindSoft:
+                  let tv = c.softBinds[own].triVerts[sub]
+                  let bw = c.softBinds[own].baryWeights[sub]
+                  for k in 0 ..< 3: wSolid += softs[own].invMass[tv[k]] * bw[k] * bw[k]
+                elif kind == MpKindArt:
+                  let wE = worldPointWrenchInLink(arts[own].xWorld[sub], xb, eHat)
+                  wSolid = quadFormMat6(c.artKDiag[own][sub], wE)
+                let wPair = invMi + wSolid
+                if wPair > T(0):
+                  let maxJ = abs(dot(vib, eHat)) / (wPair * T(nB))
+                  let jLen = length(jVisc)
+                  if jLen > maxJ and jLen > T(1e-24):
+                    jVisc = jVisc * (maxJ / jLen)
+                impFluid = impFluid + jVisc
+
+              if doAdh:
+                let aVal = evalAdhesionA(r, h)
+                if aVal > T(0):
+                  let jAdh = xib * (-subDt * c.cfg.adhesionBeta * mi * psiB * aVal / r)
+                  impFluid = impFluid + jAdh
+
+              if lengthSq(impFluid) > T(0):
+                dvi = dvi + impFluid * invMi
+                let impSolid = -impFluid
                 if kind == MpKindRigid:
                   if c.rViews[own].isDyn:
-                    c.rLinImp[own] = c.rLinImp[own] + imp
-                    c.rAngImp[own] = c.rAngImp[own] + cross(xb - c.rViews[own].pos, imp)
+                    c.rLinImp[own] = c.rLinImp[own] + impSolid
+                    c.rAngImp[own] = c.rAngImp[own] + cross(xb - c.rViews[own].pos, impSolid)
                     c.rTouched[own] = true
                 elif kind == MpKindSoft:
                   let tv = c.softBinds[own].triVerts[sub]
@@ -8183,232 +8577,45 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
                     let vIdx = tv[k]
                     let wv = softs[own].invMass[vIdx]
                     if wv > T(0) and bw[k] > T(0):
-                      softs[own].vel[vIdx] = softs[own].vel[vIdx] + imp * (bw[k] * wv)
+                      softs[own].vel[vIdx] = softs[own].vel[vIdx] + impSolid * (bw[k] * wv)
                 else:
                   let xW = arts[own].xWorld[sub]
-                  c.artLinkImp[own][sub] = c.artLinkImp[own][sub] + worldPointWrenchInLink(xW, xb, imp)
+                  c.artLinkImp[own][sub] = c.artLinkImp[own][sub] + worldPointWrenchInLink(xW, xb, impSolid)
+
+          if useSlab:
             let dCnt = int(c.dbSlab.counts[i])
             let dBase = i * int(c.dbSlab.maxSlab)
-            for dk in 0 ..< dCnt: applyReaction(c.dbSlab.slab[dBase + dk])
+            for dk in 0 ..< dCnt: processDbBoundary(c.dbSlab.slab[dBase + dk])
             if c.dbSlab.hasOverflow:
-              for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): applyReaction(c.dbSlab.ovIdx[e])
-          f.scratch.predX[i] = f.scratch.predX[i] + f.scratch.dpX[i]
-          f.scratch.predY[i] = f.scratch.predY[i] + f.scratch.dpY[i]
-          f.scratch.predZ[i] = f.scratch.predZ[i] + f.scratch.dpZ[i]
-
-      if f.cfg.granular.enabled:
-        applyMacklinGranularFriction(f, true, pool)
-        if c.cfg.enableDynamicBoundaryGranular and dbCount > 0:
-          applyDynamicBoundaryGranularFriction(c, f, softs, arts, subDt, dbCount, true)
-
-      # 6a. Commit fluid positions & velocities from SoA
-      for i in 0 ..< nf:
-        let np = vec3(f.scratch.predX[i], f.scratch.predY[i], f.scratch.predZ[i])
-        f.vel[i] = (np - f.pos[i]) * invSubDt
-        f.pos[i] = np
-    else:
-      # 4b. Legacy CSR path: predict fluid positions & unified CSR neighbor search (+ opt-in Boussinesq)
-      for i in 0 ..< nf:
-        var acc = gravity
-        if useBouss:
-          let bDef = if f.isMultiphase: f.phases[int(f.phaseId[i])].buoyancy else: f.cfg.buoyancy
-          acc = acc + evalBoussinesqAccel(bDef, f.temp[i], gravity)
-        f.vel[i] = f.vel[i] + acc * subDt
-        f.scratch.pred[i] = f.pos[i] + f.vel[i] * subDt
-        f.scratch.lam[i] = T(0)
-
-      f.fluidGrid.rebuildFluidGrid(f.scratch.pred.toOpenArray(0, nf - 1))
-      if dbCount > 0:
-        c.dynGrid.rebuildFluidGrid(c.dbPos.toOpenArray(0, dbCount - 1))
-
-      if pool != nil:
-        queryFluidNeighborsParallel(f.fluidGrid, f.scratch.pred.toOpenArray(0, nf - 1), f.scratch.pred.toOpenArray(0, nf - 1), f.kernel.h, true, f.scratch.ffCounts, f.scratch.ffOff, f.scratch.ffIdx, pool[])
-        if hasStatic:
-          queryFluidNeighborsParallel(f.staticGrid, f.scratch.pred.toOpenArray(0, nf - 1), f.staticBoundaryPos, f.kernel.h, false, f.scratch.sbCounts, f.scratch.sbOff, f.scratch.sbIdx, pool[])
-        else:
-          for i in 0 .. nf: f.scratch.sbOff[i] = 0
-        if dbCount > 0:
-          queryFluidNeighborsParallel(c.dynGrid, f.scratch.pred.toOpenArray(0, nf - 1), c.dbPos.toOpenArray(0, dbCount - 1), f.kernel.h, false, f.scratch.dbCounts, f.scratch.dbOff, f.scratch.dbIdx, pool[])
-        else:
-          for i in 0 .. nf: f.scratch.dbOff[i] = 0
-      else:
-        queryFluidNeighbors(f.fluidGrid, f.scratch.pred.toOpenArray(0, nf - 1), f.scratch.pred.toOpenArray(0, nf - 1), f.kernel.h, true, f.scratch.ffCounts, f.scratch.ffOff, f.scratch.ffIdx)
-        if hasStatic:
-          queryFluidNeighbors(f.staticGrid, f.scratch.pred.toOpenArray(0, nf - 1), f.staticBoundaryPos, f.kernel.h, false, f.scratch.sbCounts, f.scratch.sbOff, f.scratch.sbIdx)
-        else:
-          for i in 0 .. nf: f.scratch.sbOff[i] = 0
-        if dbCount > 0:
-          queryFluidNeighbors(c.dynGrid, f.scratch.pred.toOpenArray(0, nf - 1), c.dbPos.toOpenArray(0, dbCount - 1), f.kernel.h, false, f.scratch.dbCounts, f.scratch.dbOff, f.scratch.dbIdx)
-        else:
-          for i in 0 .. nf: f.scratch.dbOff[i] = 0
-
-      # 5b. Unified 4-Paradigm CSR XPBD-PBF pressure iterations
-      var ctxA = UnifiedPassACtx[T](
-        n: nf, m: f.particleMass, invM: invM, rho0: f.cfg.restDensity, invRho0: invRho0, vol0: vol0,
-        wSelf: f.kernel.wZero, alphaTilde: alphaTilde, relaxEps: f.cfg.relaxationEps,
-        isMultiphase: f.isMultiphase,
-        useThermExp: useThermExp,
-        thermVol0: if useThermExp and nf > 0: cast[ptr UncheckedArray[T]](addr f.scratch.thermVol0[0]) else: nil,
-        kernel: f.kernel,
-        pred: if nf > 0: cast[ptr UncheckedArray[Vec3[T]]](addr f.scratch.pred[0]) else: nil,
-        lam: if nf > 0: cast[ptr UncheckedArray[T]](addr f.scratch.lam[0]) else: nil,
-        dLam: if nf > 0: cast[ptr UncheckedArray[T]](addr f.scratch.dLam[0]) else: nil,
-        rho: if nf > 0: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]) else: nil,
-        pInvMass: if f.isMultiphase and nf > 0: cast[ptr UncheckedArray[T]](addr f.pInvMass[0]) else: nil,
-        phaseId: if f.isMultiphase and nf > 0: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil,
-        phases: if f.isMultiphase and f.phases.len > 0: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil,
-        ffOff: if f.scratch.ffOff.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffOff[0]) else: nil,
-        ffIdx: if f.scratch.ffIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffIdx[0]) else: nil,
-        sbOff: if f.scratch.sbOff.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbOff[0]) else: nil,
-        sbIdx: if f.scratch.sbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.sbIdx[0]) else: nil,
-        dbOff: if f.scratch.dbOff.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.dbOff[0]) else: nil,
-        dbIdx: if f.scratch.dbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.dbIdx[0]) else: nil,
-        sbPos: if hasStatic: cast[ptr UncheckedArray[Vec3[T]]](addr f.staticBoundaryPos[0]) else: nil,
-        sbPsi: if hasStatic: cast[ptr UncheckedArray[T]](addr f.staticBoundaryPsi[0]) else: nil,
-        dbPos: if dbCount > 0: cast[ptr UncheckedArray[Vec3[T]]](addr c.dbPos[0]) else: nil,
-        dbPsi: if dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPsi[0]) else: nil,
-        dbKind: if dbCount > 0: cast[ptr UncheckedArray[uint8]](addr c.dbKind[0]) else: nil,
-        dbOwnerIdx: if dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbOwnerIdx[0]) else: nil,
-        dbSubIdx: if dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSubIdx[0]) else: nil,
-        rViews: if nr > 0: cast[ptr UncheckedArray[MpRigidView[T]]](addr c.rViews[0]) else: nil,
-        sViews: if ns > 0: cast[ptr UncheckedArray[MpSoftView[T]]](addr c.sViews[0]) else: nil,
-        aViews: if na > 0: cast[ptr UncheckedArray[MpArtView[T]]](addr c.aViews[0]) else: nil,
-      )
-      var ctxB = UnifiedPassBCtx[T](
-        n: nf, m: f.particleMass, invM: invM, invRho0: invRho0, vol0: vol0, omega: omega,
-        isMultiphase: f.isMultiphase,
-        useThermExp: useThermExp,
-        thermVol0: ctxA.thermVol0,
-        kernel: f.kernel,
-        pred: ctxA.pred, dx: if nf > 0: cast[ptr UncheckedArray[Vec3[T]]](addr f.scratch.dp[0]) else: nil,
-        dLam: ctxA.dLam, pInvMass: ctxA.pInvMass,
-        ffOff: ctxA.ffOff, ffIdx: ctxA.ffIdx, sbOff: ctxA.sbOff, sbIdx: ctxA.sbIdx,
-        dbOff: ctxA.dbOff, dbIdx: ctxA.dbIdx, sbPos: ctxA.sbPos, sbPsi: ctxA.sbPsi,
-        dbPos: ctxA.dbPos, dbPsi: ctxA.dbPsi,
-      )
-
-      for iter in 0 ..< max(0, f.cfg.iterations):
-        if pool != nil:
-          pool[].parallelFor(nf, 32, unifiedPassAWorker[T], addr ctxA)
-          pool[].parallelFor(nf, 32, unifiedPassBWorker[T], addr ctxB)
-        else:
-          unifiedPassAWorker[T](0, nf, addr ctxA)
-          unifiedPassBWorker[T](0, nf, addr ctxB)
-
-        # Canonical ascending-i fluid update & solid pressure impulse reduction
-        for i in 0 ..< nf:
-          let dli = f.scratch.dLam[i]
-          if dli != T(0) and dbCount > 0:
-            let xi = f.scratch.pred[i]
+              for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): processDbBoundary(c.dbSlab.ovIdx[e])
+          else:
             let ds = f.scratch.dbOff[i]; let de = f.scratch.dbOff[i + 1]
-            let scale = -omega * dli * invSubDt * invRho0
-            for e in ds ..< de:
-              let b = f.scratch.dbIdx[e]
-              let xb = c.dbPos[b]
-              let diff = xi - xb
-              let r2 = lengthSq(diff)
-              if r2 < f.kernel.h2:
-                let imp = evalGradW(f.kernel, diff, sqrt(r2)) * (c.dbPsi[b] * scale)
-                let kind = c.dbKind[b]
-                let own = c.dbOwnerIdx[b]
-                let sub = c.dbSubIdx[b]
-                if kind == MpKindRigid:
-                  if c.rViews[own].isDyn:
-                    c.rLinImp[own] = c.rLinImp[own] + imp
-                    c.rAngImp[own] = c.rAngImp[own] + cross(xb - c.rViews[own].pos, imp)
-                    c.rTouched[own] = true
-                elif kind == MpKindSoft:
-                  let tv = c.softBinds[own].triVerts[sub]
-                  let bw = c.softBinds[own].baryWeights[sub]
-                  for k in 0 ..< 3:
-                    let vIdx = tv[k]
-                    let wv = softs[own].invMass[vIdx]
-                    if wv > T(0) and bw[k] > T(0):
-                      softs[own].vel[vIdx] = softs[own].vel[vIdx] + imp * (bw[k] * wv)
-                else:
-                  let xW = arts[own].xWorld[sub]
-                  c.artLinkImp[own][sub] = c.artLinkImp[own][sub] + worldPointWrenchInLink(xW, xb, imp)
-          f.scratch.pred[i] = f.scratch.pred[i] + f.scratch.dp[i]
+            for e in ds ..< de: processDbBoundary(f.scratch.dbIdx[e])
+          f.vel[i] = f.vel[i] + dvi
 
-      if f.cfg.granular.enabled:
-        applyMacklinGranularFriction(f, false, pool)
-        if c.cfg.enableDynamicBoundaryGranular and dbCount > 0:
-          applyDynamicBoundaryGranularFriction(c, f, softs, arts, subDt, dbCount, false)
+      # 8b. Slice 33: far-field monopole acoustic probes & Schenke-conservative erosion (Traps 2 & 3)
+      if nf > 0 and f.hasActiveCavitation():
+        if c.acousticProbes.len > 0:
+          depositCavitationAcousticProbes(c, f)
+        if dbCount > 0:
+          applyCavitationErosion(c, f, softs, dbCount, useSlab)
+          applyCoupledCavitationImpulse(c, f, w, softs, arts, dbCount, useSlab)
+        # Slice 38 (Trap 4): project cavitation monopole loads onto elastic walls BEFORE zeroing
+        if c.elasticWalls.len > 0:
+          stepCouplerElasticWalls(c, f, subDt, projectCavitation = true)
+        if f.cavAcImpulseSigned.len == nf:
+          for i in 0 ..< nf:
+            f.cavAcImpulse[i] = T(0)
+            f.cavEAvail[i] = T(0)
+            f.cavAcImpulseSigned[i] = T(0)
+            f.cavEAcoustic[i] = T(0)
+            f.cavSPeak[i] = T(0)
+            f.cavTPeakRel[i] = T(0)
+      elif c.elasticWalls.len > 0:
+        # Slice 38 (Trap 4): unconditional free ring-down / diffuse feedback / external radiation
+        stepCouplerElasticWalls(c, f, subDt, projectCavitation = false)
 
-      # 6b. Commit fluid positions & velocities
-      for i in 0 ..< nf:
-        f.vel[i] = (f.scratch.pred[i] - f.pos[i]) * invSubDt
-        f.pos[i] = f.scratch.pred[i]
-
-    # 6c. Shared boundary-masked surface unity gradient, Thermal/Surface-BC PCG, Darcy & Conservative CSS
-    if nf > 0 and (useMar or useInt or useSurfBc or useWet):
-      computeSurfaceUnityGrad(
-        f, useSlab, pool,
-        hasDyn = dbCount > 0,
-        dbPos = if dbCount > 0: cast[ptr UncheckedArray[Vec3[T]]](addr c.dbPos[0]) else: nil,
-        dbx = if useSlab and dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosX[0]) else: nil,
-        dby = if useSlab and dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosY[0]) else: nil,
-        dbz = if useSlab and dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPosZ[0]) else: nil,
-        dbPsi = if dbCount > 0: cast[ptr UncheckedArray[T]](addr c.dbPsi[0]) else: nil,
-        dbMax = c.dbSlab.maxSlab,
-        dbHasOv = useSlab and dbCount > 0 and c.dbSlab.hasOverflow,
-        dbCnt = if useSlab and dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.counts[0]) else: nil,
-        dbSlab = if useSlab and dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.slab[0]) else: nil,
-        dbOvOff = if useSlab and dbCount > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.ovOff[0]) else: nil,
-        dbOvIdx = if useSlab and dbCount > 0 and c.dbSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr c.dbSlab.ovIdx[0]) else: nil,
-        dbOff = if (not useSlab) and dbCount > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.dbOff[0]) else: nil,
-        dbIdx = if (not useSlab) and dbCount > 0 and f.scratch.dbIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.dbIdx[0]) else: nil,
-        computeWallGrad = useWet,
-        dbVel = if dbCount > 0 and c.dbVel.len >= dbCount: cast[ptr UncheckedArray[Vec3[T]]](addr c.dbVel[0]) else: nil,
-        computeWallVel = useWet and dbCount > 0 and f.hasActiveDynamicWetting(),
-      )
-    let hasSolidRad = c.cfg.enableSolidThermalCoupling and c.hasAnySolidRadiation()
-    let hasSoftSoften = c.cfg.enableSolidThermalCoupling and c.hasAnySoftThermoelastic()
-    let contactTherm = c.cfg.enableSolidThermalCoupling and (c.cfg.enableSolidContactConduction or hasFricHeat)
-    if contactTherm or hasWear:
-      c.gatherSolidThermalEdges(w, subDt)
-    if hasSoftSoften:
-      c.updateSoftThermoSummaries(softs)
-    if nf > 0 and f.hasActiveSoot():
-      discard applySootKineticsAndDiffusionSubstep(f, subDt, useSlab, pool)
-    if nf > 0 and f.hasActiveThermal():
-      if c.cfg.enableSolidThermalCoupling and (dbCount > 0 or contactTherm or hasSolidRad or hasSoftSoften):
-        c.lastCoupledThermalIters = applyCoupledThermalImplicitPcg(c, f, subDt, dbCount, useSlab, pool)
-        f.lastThermalIters = c.lastCoupledThermalIters
-      else:
-        f.lastThermalIters = applyThermalImplicitPcg(f, subDt, useSlab, pool)
-        c.lastCoupledThermalIters = 0
-    elif c.cfg.enableSolidThermalCoupling and (contactTherm or hasSolidRad or hasSoftSoften or c.hasAnyEnabledSolidThermal()) and c.hasAnyEnabledSolidThermal():
-      # Slice 24 dry-mode solid thermal solve (nf == 0 or fluid thermal inactive)
-      c.lastCoupledThermalIters = applyCoupledThermalImplicitPcg(c, f, subDt, dbCount, useSlab, pool)
-      f.lastThermalIters = 0
-    else:
-      f.lastThermalIters = 0
-      c.lastCoupledThermalIters = 0
-    # Slice 31: multi-species NCG diffusion & pressure-driven cavitation (no-op when disabled)
-    if nf > 0 and f.hasActiveNcg():
-      f.lastSpeciesIters = applySpeciesDiffusionImplicitPcg(f, subDt, useSlab, pool)
-    if nf > 0 and f.hasActiveBjerknes():
-      applySecondaryBjerknesSubstep(f, subDt, useSlab, pool)
-    if nf > 0 and f.hasActiveCavitation():
-      applyCavitationSubstep(f, subDt, zeroVec3[T](), pool)
-    else:
-      f.lastThermalIters = 0
-      c.lastCoupledThermalIters = 0
-    if nf > 0 and f.hasActiveDarcy():
-      f.updateDarcyAlpha()
-    if nf > 0 and (useMar or useInt):
-      applyMarangoniCss(f, subDt, useSlab, pool)
-      if dbCount > 0:
-        applyCoupledMarangoniSolidReaction(c, f, softs, arts, subDt, dbCount, useSlab)
-    if nf > 0 and useWet:
-      applyTripleLineWetting(f, subDt, pool, useSlabOverride = (if useSlab: 1 else: 0))
-      if dbCount > 0:
-        applyCoupledTripleLineWallReaction(c, f, softs, arts, subDt, dbCount, useSlab)
-
-    let useMonolithicVisc = nf > 0 and c.cfg.enableMonolithicViscosity and dbCount > 0 and f.hasActiveImplicitVelocitySolve()
-    if useMonolithicVisc:
-      # Flush PBF/granular solid impulses before monolithic velocity solve
+      # 9. Apply accumulated rigid & articulation impulses
       for r in 0 ..< nr:
         if c.rTouched[r]:
           let dIdx = int(c.rDenseIdx[r])
@@ -8424,213 +8631,12 @@ proc stepMultiPhysicsImpl[T: SomeFloat](
           let impL = c.artLinkImp[a][l]
           if lengthSq(impL.ang) > T(0) or lengthSq(impL.lin) > T(0):
             arts[a].applyImpulseFullTree(l, impL)
-            c.artLinkImp[a][l] = zeroSpatialVec[T]()
-      c.lastMonolithicViscIters = applyMonolithicViscousPcg(c, f, w, softs, arts, subDt, dbCount, useSlab, pool)
-      f.lastRheologyIters = c.lastMonolithicViscIters
-    elif nf > 0 and f.hasActiveImplicitVelocitySolve():
-      f.lastRheologyIters = applyRheologyImplicitPcg(f, subDt, useSlab, pool)
-      c.lastMonolithicViscIters = 0
-    else:
-      f.lastRheologyIters = 0
-      c.lastMonolithicViscIters = 0
-    if nf > 0 and dbCount > 0 and c.hasActivePorousRigid():
-      applyPorousRigidDarcyDrag(c, f, w, subDt, dbCount, useSlab, c.cfg.porousUseJacobi)
-    if nf > 0 and dbCount > 0 and c.hasActivePorousSoft():
-      applyPorousSoftDarcyDrag(c, f, softs, subDt, dbCount, useSlab, c.cfg.porousUseJacobi)
-    if nf > 0 and dbCount > 0 and c.hasActivePorousArt():
-      applyPorousArtDarcyDrag(c, f, arts, subDt, dbCount, useSlab, c.cfg.porousUseJacobi)
-    if nf > 0 and c.cfg.enableFluidXsphCohesion:
-      applyUnifiedFluidXsphCohesion(f, subDt, useSlab, pool)
+        arts[a].forwardKinematics()
 
-    # 7. Opt-in Akinci (2013) Surface Tension (Cohesion + Curvature, Slab & CSR aware)
-    if c.cfg.surfaceTensionGamma > T(0) and nf > 0:
-      let pMassPtr = if f.isMultiphase: cast[ptr UncheckedArray[T]](addr f.pMass[0]) else: nil
-      let phaseIdPtr = if f.isMultiphase: cast[ptr UncheckedArray[uint16]](addr f.phaseId[0]) else: nil
-      let phasesPtr = if f.isMultiphase and f.phases.len > 0: cast[ptr UncheckedArray[FluidPhaseDef[T]]](addr f.phases[0]) else: nil
-      let ffOffPtr = if not useSlab and f.scratch.ffOff.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffOff[0]) else: nil
-      let ffIdxPtr = if not useSlab and f.scratch.ffIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffIdx[0]) else: nil
-      let ffCntPtr = if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.counts[0]) else: nil
-      let ffSlabPtr = if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.slab[0]) else: nil
-      let ffOvOffPtr = if useSlab: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovOff[0]) else: nil
-      let ffOvIdxPtr = if useSlab and f.scratch.ffSlab.ovIdx.len > 0: cast[ptr UncheckedArray[int32]](addr f.scratch.ffSlab.ovIdx[0]) else: nil
+      c.simTime += float64(subDt)
 
-      if c.cfg.useSurfaceCurvature:
-        var snCtx = SurfNormCtx[T](
-          m: f.particleMass, invRho0: invRho0,
-          isMultiphase: f.isMultiphase, useSlab: useSlab, ffHasOv: useSlab and f.scratch.ffSlab.hasOverflow,
-          ffMax: f.scratch.ffSlab.maxSlab, kernel: f.kernel,
-          pos: cast[ptr UncheckedArray[Vec3[T]]](addr f.pos[0]),
-          rho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]),
-          pMass: pMassPtr, phaseId: phaseIdPtr, phases: phasesPtr,
-          ffOff: ffOffPtr, ffIdx: ffIdxPtr,
-          ffCnt: ffCntPtr, ffSlab: ffSlabPtr, ffOvOff: ffOvOffPtr, ffOvIdx: ffOvIdxPtr,
-          normals: cast[ptr UncheckedArray[Vec3[T]]](addr c.surfNormals[0]),
-        )
-        if pool != nil: pool[].parallelFor(nf, 32, surfNormWorker[T], addr snCtx)
-        else: surfNormWorker[T](0, nf, addr snCtx)
-      var stCtx = SurfTensionCtx[T](
-        m: f.particleMass, rho0: f.cfg.restDensity, gamma: c.cfg.surfaceTensionGamma, dt: subDt,
-        useCurv: c.cfg.useSurfaceCurvature, isMultiphase: f.isMultiphase,
-        useSlab: useSlab, ffHasOv: useSlab and f.scratch.ffSlab.hasOverflow,
-        ffMax: f.scratch.ffSlab.maxSlab, kernel: f.kernel,
-        pos: cast[ptr UncheckedArray[Vec3[T]]](addr f.pos[0]),
-        rho: cast[ptr UncheckedArray[T]](addr f.scratch.rho[0]),
-        pMass: pMassPtr, phaseId: phaseIdPtr, phases: phasesPtr,
-        normals: cast[ptr UncheckedArray[Vec3[T]]](addr c.surfNormals[0]),
-        ffOff: ffOffPtr, ffIdx: ffIdxPtr,
-        ffCnt: ffCntPtr, ffSlab: ffSlabPtr, ffOvOff: ffOvOffPtr, ffOvIdx: ffOvIdxPtr,
-        dvOut: cast[ptr UncheckedArray[Vec3[T]]](addr c.hydroDv[0]),
-      )
-      if pool != nil: pool[].parallelFor(nf, 32, surfTensionWorker[T], addr stCtx)
-      else: surfTensionWorker[T](0, nf, addr stCtx)
-      for i in 0 ..< nf:
-        f.vel[i] = f.vel[i] + c.hydroDv[i]
-
-    # 8. Opt-in Central Monaghan-Cleary Boundary Viscosity & Akinci (2013) Fluid-Solid Adhesion
-    # Canonical ascending-i loop guarantees exact P & L conservation and T=1..8 bitwise determinism
-    let doVisc = (not useMonolithicVisc) and c.cfg.boundaryViscosity > T(0) and dbCount > 0
-    let doAdh = c.cfg.adhesionBeta > T(0) and dbCount > 0
-    if doVisc or doAdh:
-      let h = f.kernel.h; let h2 = f.kernel.h2
-      let eps2 = T(0.01) * h2
-      for i in 0 ..< nf:
-        let xi = f.pos[i]
-        let vi = f.vel[i]
-        # Trap 4: per-particle mass/invMass/restDensity in multiphase mode
-        let mi = if f.isMultiphase: f.pMass[i] else: f.particleMass
-        let invMi = if f.isMultiphase: f.pInvMass[i] else: invM
-        let rho0i = if f.isMultiphase: f.phases[int(f.phaseId[i])].restDensity else: f.cfg.restDensity
-        let rhoi = max(f.scratch.rho[i], T(0.5) * rho0i)
-        var dvi = zeroVec3[T]()
-        let nB =
-          if useSlab:
-            max(1, int(c.dbSlab.counts[i]) + (if c.dbSlab.hasOverflow: int(c.dbSlab.ovOff[i + 1] - c.dbSlab.ovOff[i]) else: 0))
-          else:
-            max(1, int(f.scratch.dbOff[i + 1] - f.scratch.dbOff[i]))
-
-        template processDbBoundary(bIdx: int32) =
-          let xb = c.dbPos[bIdx]
-          let xib = xi - xb
-          let r2 = lengthSq(xib)
-          if r2 < h2 and r2 > T(1e-24):
-            let r = sqrt(r2)
-            let psiB = c.dbPsi[bIdx]
-            let kind = c.dbKind[bIdx]
-            let own = c.dbOwnerIdx[bIdx]
-            let sub = c.dbSubIdx[bIdx]
-            var impFluid = zeroVec3[T]()
-
-            if doVisc:
-              var vb = c.dbVel[bIdx]
-              if kind == MpKindRigid and c.rViews[own].isDyn:
-                let vCur = c.rVel[own] + c.rLinImp[own] * c.rViews[own].invMass
-                let wCur = c.rOmega[own] + c.rViews[own].invInertiaWorld * c.rAngImp[own]
-                vb = vCur + cross(wCur, xb - c.rViews[own].pos)
-              let vib = (vi + dvi) - vb
-              let gradW = evalGradW(f.kernel, xib, r)
-              let vDotX = dot(vib, xib)
-              let coeff = subDt * c.cfg.boundaryViscosity * mi * psiB * (T(2) * h / (rhoi + rho0i)) / (r2 + eps2)
-              var jVisc = gradW * (coeff * vDotX)
-              var wSolid = T(0)
-              let eHat = xib * (T(1) / r)
-              if kind == MpKindRigid and c.rViews[own].isDyn:
-                let rn = cross(xb - c.rViews[own].pos, eHat)
-                wSolid = c.rViews[own].invMass + dot(rn, c.rViews[own].invInertiaWorld * rn)
-              elif kind == MpKindSoft:
-                let tv = c.softBinds[own].triVerts[sub]
-                let bw = c.softBinds[own].baryWeights[sub]
-                for k in 0 ..< 3: wSolid += softs[own].invMass[tv[k]] * bw[k] * bw[k]
-              elif kind == MpKindArt:
-                let wE = worldPointWrenchInLink(arts[own].xWorld[sub], xb, eHat)
-                wSolid = quadFormMat6(c.artKDiag[own][sub], wE)
-              let wPair = invMi + wSolid
-              if wPair > T(0):
-                let maxJ = abs(dot(vib, eHat)) / (wPair * T(nB))
-                let jLen = length(jVisc)
-                if jLen > maxJ and jLen > T(1e-24):
-                  jVisc = jVisc * (maxJ / jLen)
-              impFluid = impFluid + jVisc
-
-            if doAdh:
-              let aVal = evalAdhesionA(r, h)
-              if aVal > T(0):
-                let jAdh = xib * (-subDt * c.cfg.adhesionBeta * mi * psiB * aVal / r)
-                impFluid = impFluid + jAdh
-
-            if lengthSq(impFluid) > T(0):
-              dvi = dvi + impFluid * invMi
-              let impSolid = -impFluid
-              if kind == MpKindRigid:
-                if c.rViews[own].isDyn:
-                  c.rLinImp[own] = c.rLinImp[own] + impSolid
-                  c.rAngImp[own] = c.rAngImp[own] + cross(xb - c.rViews[own].pos, impSolid)
-                  c.rTouched[own] = true
-              elif kind == MpKindSoft:
-                let tv = c.softBinds[own].triVerts[sub]
-                let bw = c.softBinds[own].baryWeights[sub]
-                for k in 0 ..< 3:
-                  let vIdx = tv[k]
-                  let wv = softs[own].invMass[vIdx]
-                  if wv > T(0) and bw[k] > T(0):
-                    softs[own].vel[vIdx] = softs[own].vel[vIdx] + impSolid * (bw[k] * wv)
-              else:
-                let xW = arts[own].xWorld[sub]
-                c.artLinkImp[own][sub] = c.artLinkImp[own][sub] + worldPointWrenchInLink(xW, xb, impSolid)
-
-        if useSlab:
-          let dCnt = int(c.dbSlab.counts[i])
-          let dBase = i * int(c.dbSlab.maxSlab)
-          for dk in 0 ..< dCnt: processDbBoundary(c.dbSlab.slab[dBase + dk])
-          if c.dbSlab.hasOverflow:
-            for e in int(c.dbSlab.ovOff[i]) ..< int(c.dbSlab.ovOff[i + 1]): processDbBoundary(c.dbSlab.ovIdx[e])
-        else:
-          let ds = f.scratch.dbOff[i]; let de = f.scratch.dbOff[i + 1]
-          for e in ds ..< de: processDbBoundary(f.scratch.dbIdx[e])
-        f.vel[i] = f.vel[i] + dvi
-
-    # 8b. Slice 33: far-field monopole acoustic probes & Schenke-conservative erosion (Traps 2 & 3)
-    if nf > 0 and f.hasActiveCavitation():
-      if c.acousticProbes.len > 0:
-        depositCavitationAcousticProbes(c, f)
-      if dbCount > 0:
-        applyCavitationErosion(c, f, softs, dbCount, useSlab)
-        applyCoupledCavitationImpulse(c, f, w, softs, arts, dbCount, useSlab)
-      # Slice 38 (Trap 4): project cavitation monopole loads onto elastic walls BEFORE zeroing
-      if c.elasticWalls.len > 0:
-        stepCouplerElasticWalls(c, f, subDt, projectCavitation = true)
-      if f.cavAcImpulseSigned.len == nf:
-        for i in 0 ..< nf:
-          f.cavAcImpulse[i] = T(0)
-          f.cavEAvail[i] = T(0)
-          f.cavAcImpulseSigned[i] = T(0)
-          f.cavEAcoustic[i] = T(0)
-          f.cavSPeak[i] = T(0)
-          f.cavTPeakRel[i] = T(0)
-    elif c.elasticWalls.len > 0:
-      # Slice 38 (Trap 4): unconditional free ring-down / diffuse feedback / external radiation
-      stepCouplerElasticWalls(c, f, subDt, projectCavitation = false)
-
-    # 9. Apply accumulated rigid & articulation impulses
-    for r in 0 ..< nr:
-      if c.rTouched[r]:
-        let dIdx = int(c.rDenseIdx[r])
-        template sim(): untyped = w.arena.sims[dIdx]
-        w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + c.rLinImp[r] * sim.invMass
-        w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + sim.invInertiaWorld * c.rAngImp[r]
-        w.wakeBody(c.rigidBinds[r].handle)
-        c.rLinImp[r] = zeroVec3[T]()
-        c.rAngImp[r] = zeroVec3[T]()
-        c.rTouched[r] = false
-    for a in 0 ..< na:
-      for l in 0 ..< arts[a].links.len:
-        let impL = c.artLinkImp[a][l]
-        if lengthSq(impL.ang) > T(0) or lengthSq(impL.lin) > T(0):
-          arts[a].applyImpulseFullTree(l, impL)
-      arts[a].forwardKinematics()
-
-    c.simTime += float64(subDt)
-
-  w.cfg.gravity = wSavedGrav
+  finally:
+    w.cfg.gravity = wSavedGrav
 
 proc stepMultiPhysics*[T: SomeFloat](
   c: var MultiPhysicsCoupler[T]; f: var PbfFluidSystem[T]; w: var PhysicsWorld[T];

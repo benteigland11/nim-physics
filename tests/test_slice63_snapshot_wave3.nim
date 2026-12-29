@@ -457,10 +457,10 @@ proc runGates[T: SomeFloat](label: string) =
       for n in [1, 4, 16, 64]:
         for dts in [Dt64, 1.0 / 240.0]:
           var w = buildArt[T]()
-          # Pre-existing engine defect (not snapshot): chains of >= 32 links whose
-          # links carry box colliders raise IndexDefect in collideBoxBox during
-          # step() (n=32, 48, 64 crash; n=16 does not). The 64-link sweep case
-          # therefore uses collider-free links; recorded as OQ-S63-5.
+          # Collider-free chains preserve the original snapshot fixture. Chains of
+          # >= 32 links whose links carry box colliders now report a numerical fault
+          # during step() (Slice 67; formerly an IndexDefect in collideBoxBox,
+          # recorded as OQ-S63-5).
           var ch = buildChain[T](true, vec3(T(6), T(8), T(2)), n)
           if n >= 32:
             for l in ch.links.mitems: l.hasCollider = false

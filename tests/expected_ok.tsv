@@ -61,6 +61,10 @@ test_slice62_stream_function_waves	13
 test_slice63_snapshot_wave3	18
 test_slice64_granular_dem	20
 test_slice65_snapshot_wave4	20
+test_slice67_nonfinite_sweep32	3
+test_slice67_nonfinite_sweep64	3
+test_slice67_nonfinite_validation	9
+test_slice67_nonfinite_validation32	9
 test_slice8_parallel_and_stack_epa	12
 test_slice9_terrain_and_narrowphase	14
 test_smoke	12

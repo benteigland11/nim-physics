@@ -770,7 +770,11 @@ proc stepEulerianSolidsSet*[T: SomeFloat](f: var EulerianFluid[T]; dt: T; gravit
   var dtLim = f.cfg.cflMax * f.cfg.h / vmax
   if f.cfg.viscosity == evExplicit and f.cfg.nu > T(0):
     dtLim = min(dtLim, T(0.9) * f.cfg.h * f.cfg.h / (T(6) * f.cfg.nu))
-  let nSub = clamp(int(ceil(dt / dtLim)), 1, f.cfg.maxSubsteps)
+  let ratio = ceil(dt / dtLim)
+  let nSub =
+    if ratio <= T(1): 1
+    elif ratio >= T(f.cfg.maxSubsteps) or ratio != ratio: f.cfg.maxSubsteps
+    else: clamp(int(ratio), 1, f.cfg.maxSubsteps)
   let hs = dt / T(nSub)
   for _ in 0 ..< nSub:
     f.substepEulerian(hs, gravity)

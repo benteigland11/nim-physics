@@ -49,7 +49,7 @@ func length*[T: SomeFloat](v: Vec3[T]): T {.inline.} =
   sqrt(lengthSq(v))
 
 func isFinite*[T: SomeFloat](v: Vec3[T]): bool {.inline.} =
-  isFinite(v.x) and isFinite(v.y) and isFinite(v.z)
+  scalar.isFinite(v.x) and scalar.isFinite(v.y) and scalar.isFinite(v.z)
 
 func tryNormalize*[T: SomeFloat](v: Vec3[T]; fallback: Vec3[T] = zeroVec3[T]()): tuple[v: Vec3[T], ok: bool] {.inline.} =
   ## Scaled normalization that avoids overflow/underflow at extreme magnitudes.

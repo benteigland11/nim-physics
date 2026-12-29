@@ -413,6 +413,7 @@ proc runGates[T: SomeFloat](label: string) =
             check dst.worldStateHash() == h0
           else:
             inc truncOk
+        var numericalReports = 0
         var flipErr = 0
         var flipOk = 0
         var stepped = 0
@@ -436,7 +437,25 @@ proc runGates[T: SomeFloat](label: string) =
               inc flipOk
               if flipOk mod stepStride == 1 or stepStride == 1:
                 inc stepped
+                # Deliberately corrupted snapshots: default validation must report
+                # any non-finite diagnostic consistently. Preserve the original
+                # ten legacy steps on a separate copy.
+                var checkedWorld = dst
+                for _ in 0 ..< 10:
+                  try:
+                    checkedWorld.step(dt)
+                  except NumericalError as err:
+                    let diag = err.diagnostic
+                    inc numericalReports
+                    check not diag.isOk
+                    check diag.subsystem != nsNone
+                    check diag == checkedWorld.lastNumericalDiagnostic()
+                    if checkedWorld.isNumericallyFaulted():
+                      check checkedWorld.tryStep(dt) == diag
+                    break
+                dst.setNumericalPolicy(npLegacyOff)
                 for _ in 0 ..< 10: dst.step(dt)
+        echo &"  [S57-4 {label}] {tag}: default numerical reports={numericalReports}"
         echo &"  [S57-4 {label}] {tag}: chunk bytes={8 + c.len} truncations={truncErr + truncOk} (errors {truncErr}, accepted {truncOk}); bitflips={flipErr + flipOk} (errors {flipErr}, accepted {flipOk}, stepped 10x {stepped}) error kinds={errKinds}"
 
     test "S57-5: handle validation (stale generations)":

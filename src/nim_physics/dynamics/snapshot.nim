@@ -1,4 +1,5 @@
 ## Build Slice 53: Deterministic binary world snapshot, checkpoint & rollback.
+import ../parallel/pool
 ##
 ## Two-tier API:
 ## * Tier 1: in-memory `WorldCheckpoint[T]` (`saveCheckpoint` / `restoreCheckpoint`).
@@ -26,7 +27,7 @@
 
 import std/math
 
-import cg/universal_binary_codec_nim/src/binary_codec_lib as cgCodec
+import cg/universal_binary_codec_nim/src/binary_codec_lib as cgCodec except putFloat
 import cg/universal_gen_arena_nim/src/gen_arena_lib as cgArena
 import cg/universal_pair_events_nim/src/pair_events_lib as cgPairs
 import ../math/[vec3, mat3, quat, transform, aabb]
@@ -451,6 +452,14 @@ func rdNonNegI32(sr: var SnapReader; d: openArray[byte]): int {.inline.} =
 # Writer helpers
 # ---------------------------------------------------------------------------
 
+var snapshotNonFinite {.threadvar.}: bool
+
+proc putFloat[T: SomeFloat](w: var cgCodec.BinWriter; v: T) {.inline, noSideEffect.} =
+  if not isFiniteBits(v):
+    {.cast(noSideEffect).}:
+      snapshotNonFinite = true
+  cgCodec.putFloat(w, v)
+
 func wrVec3[T: SomeFloat](w: var cgCodec.BinWriter; v: Vec3[T]) {.inline.} =
   w.putFloat(v.x); w.putFloat(v.y); w.putFloat(v.z)
 
@@ -717,6 +726,8 @@ proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
     let m = wld.arena.metas[i]
     w.putU64(m.userData)
     w.putI32(m.islandId)
+    if not isFiniteBits(float64(m.sleepTime)):
+      snapshotNonFinite = true
     w.putF64(m.sleepTime)
     w.putBool(m.sleepSpheresInit)
     w.putBool(m.ccdEnabled)
@@ -1480,7 +1491,11 @@ proc encodeWorld[T: SomeFloat](wld: PhysicsWorld[T]; flags: SnapshotFlags;
     return seUnsupportedActiveSubsystem
   # Covered subsystems (rods, marine, mooring, ..., MPM, granular) are serialized
   # even when the uncovered anonymous wind forces sfPartial.
+  snapshotNonFinite = false
   encodeSnapshot(wld, gEncodeWriter, gEncodeSlotSnap, flags, active and allowPartial)
+  if wld.isNumericallyFaulted() or wld.numericalConfig().policy != npLegacyOff:
+    if snapshotNonFinite: return seNonFiniteValue
+    if wld.isNumericallyFaulted(): return seInconsistentState
   copyBytesInto(outBytes, gEncodeWriter.data)
   seOk
 
@@ -3732,6 +3747,7 @@ proc restoreFromBytes[T: SomeFloat](w: var PhysicsWorld[T]; d: openArray[byte];
     return seWindNotRegistered
   if not staticRefsSatisfied(st, w): return seStaticGeometryRequired
   applyStage(w, st)
+  w.numericalAfterRestore(st.hasStatic)
   seOk
 
 var gRestoreStageF64 {.global.}: SnapshotStage[float64]
@@ -3806,3 +3822,38 @@ proc validateWorldBytes*(data: openArray[byte];
     decodeSnapshot[float32](data, limits, gRestoreStageF32)
   else:
     decodeSnapshot[float64](data, limits, gRestoreStageF64)
+
+# ---------------------------------------------------------------------------
+# Slice 67: opt-in rollback steps
+# ---------------------------------------------------------------------------
+
+template rollbackStep(w: var untyped; dt: untyped; cp: var untyped; call: untyped): NumericalDiagnostic =
+  block:
+    var rollbackResult = default(NumericalDiagnostic)
+    if dt <= typeof(dt)(0) and isFiniteBits(dt):
+      rollbackResult = default(NumericalDiagnostic)
+    else:
+      rollbackResult = w.numericalRollbackPreflight(dt)
+      if rollbackResult.isOk:
+        let saved = saveCheckpoint(w, cp, allowPartial = false)
+        if saved != seOk:
+          rollbackResult = w.numericalRollbackUnavailable()
+        else:
+          rollbackResult = call
+          if w.isNumericallyFaulted():
+            let restored = restoreCheckpoint(w, cp)
+            if restored == seOk and not w.isNumericallyFaulted():
+              rollbackResult.rollback = nrRestored
+            else:
+              rollbackResult.rollback = nrRestoreFailed
+    rollbackResult
+
+proc tryStepRollback*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T;
+                                    cp: var WorldCheckpoint[T]): NumericalDiagnostic =
+  ## Saves a strict checkpoint, steps, and restores the checkpoint if the step latches a fault.
+  rollbackStep(w, dt, cp, w.tryStep(dt))
+
+proc tryStepParallelRollback*[T: SomeFloat](w: var PhysicsWorld[T]; dt: T;
+    pool: var ForkJoinPool; cp: var WorldCheckpoint[T];
+    pCfg: ParallelWorldConfig = defaultParallelWorldConfig()): NumericalDiagnostic =
+  rollbackStep(w, dt, cp, w.tryStepParallel(dt, pool, pCfg))

@@ -1,4 +1,4 @@
-import std/[unittest, algorithm]
+import std/[unittest, algorithm, math]
 import ../src/spatial_hash3d_lib
 
 proc runSuite[T: SomeFloat]() =
@@ -73,3 +73,74 @@ suite "SpatialHash3D v1.1.0 generic external Vec3":
     var pairs32: seq[SpatialHashPair] = @[]
     grid32.queryPairs(pts32, 0.4'f32, pairs32)
     check pairs32 == @[SpatialHashPair(a: 0, b: 1)]
+
+proc extremeSuite[T: SomeFloat]() =
+  test "non-finite and extreme coordinates return without defects":
+    let values = [T(NaN), T(Inf), T(NegInf), T(1e15), T(-1e15), T(1e20), T(-1e20), T(1e30), T(-1e30)]
+    for v in values:
+      for axis in 0 .. 2:
+        var pts = @[point3(T(0), T(0), T(0)), point3(T(0.1), T(0), T(0)),
+                    point3(T(0), T(0), T(0)), point3(T(5), T(5), T(5))]
+        case axis
+        of 0:
+          pts[0].x = v
+          pts[2].x = v
+        of 1:
+          pts[0].y = v
+          pts[2].y = v
+        else:
+          pts[0].z = v
+          pts[2].z = v
+        var grid = initSpatialHash3D[T](T(1))
+        grid.rebuild(pts)
+        var got: seq[SpatialHashPair]
+        grid.queryPairs(pts, T(1), got)
+        for p in got:
+          check p.a < p.b
+        if classify(v) in {fcNormal}:
+          check SpatialHashPair(a: 0, b: 2) in got
+
+  test "degenerate query spans enumerate all pairs":
+    let pts = @[point3(T(0), T(0), T(0)), point3(T(0.5), T(0), T(0)),
+                point3(T(1.5), T(0), T(0)), point3(T(50), T(0), T(0))]
+    for radius in [T(1.5), T(1000)]:
+      var grid = initSpatialHash3D[T](T(1))
+      grid.rebuild(pts)
+      grid.invCellSize = T(1000)
+      var got: seq[SpatialHashPair]
+      grid.queryPairs(pts, radius, got)
+      var want: seq[SpatialHashPair]
+      for i in 0 ..< pts.len:
+        for j in i + 1 ..< pts.len:
+          if distSq(pts[i], pts[j]) <= radius * radius:
+            want.add SpatialHashPair(a: int32(i), b: int32(j))
+      check got == want
+    var grid = initSpatialHash3D[T](T(1))
+    grid.rebuild(pts)
+    var got: seq[SpatialHashPair]
+    grid.queryPairs(pts, T(NaN), got)
+    check got.len == 0
+    grid.queryPairs(pts, T(Inf), got)
+    check got.len == 6
+    check got[0] == SpatialHashPair(a: 0, b: 1)
+    check got[^1] == SpatialHashPair(a: 2, b: 3)
+    grid.rebuild(pts, T(1))
+    grid.queryPairs(pts[0 .. 0], T(1), got)
+    check got.len == 0
+    grid.queryPairs(pts, T(-1), got)
+    check got.len == 0
+
+  test "integer conversion boundaries and wrapped hashes":
+    let boundary = when sizeof(int) == 8: T(9223372036854775808.0) else: T(2147483648.0)
+    for v in [boundary, -boundary, T(1073741824.0), T(-1073741824.0), T(-0.5), T(0.5)]:
+      let pts = @[point3(v, v, v), point3(v, v, v)]
+      var grid = initSpatialHash3D[T](T(1))
+      grid.rebuild(pts)
+      var got: seq[SpatialHashPair]
+      grid.queryPairs(pts, T(1), got)
+      check got == @[SpatialHashPair(a: 0, b: 1)]
+
+suite "SpatialHash3D extreme values float32":
+  extremeSuite[float32]()
+suite "SpatialHash3D extreme values float64":
+  extremeSuite[float64]()
