@@ -299,6 +299,17 @@ func scanWorld[T: SomeFloat](w: PhysicsWorld[T]; dt: T; phase: NumericalPhase;
       if pre:
         chk(nsEulerian, i, f, cfg)
         chk(nsEulerian, i, f, userSolidVel)
+      if f.freeSurface.enabled:
+        var liq = f.fsStateIssue(not pre)
+        if pre and phase == npPreStep:
+          let issue = f.freeSurfaceSupportIssue(w.cfg.gravity)
+          if issue != nil: liq = (fault: nfOutOfRange, field: issue)
+        if liq.fault != nfNone:
+          d.fault = liq.fault
+          d.subsystem = nsEulerian
+          d.index = int32(i)
+          d.field = liq.field
+          return d
 
   # 9. Rods
   if w.cosseratRods.len > 0:

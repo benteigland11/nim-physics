@@ -265,6 +265,21 @@ suite "Slice 69 test-suite wall-time budget":
         inc alloc
         check n notin ["test_slice56_mooring_cables", "test_slice57_snapshot_subsystems"]
     check alloc == 16
+    const slice70Optimized = ["test_slice70_free_surface", "test_slice70_free_surface32",
+                              "test_slice70_free_surface_world", "test_slice70_free_surface_sweep"]
+    check slice70Optimized.len == 4
+    var slice70Alloc = 0
+    for n in slice70Optimized:
+      let path = repoRoot / "tests" / (n & ".nims")
+      checkpoint(path)
+      require fileExists(path)
+      let c = readFile(path)
+      check "switch(\"opt\", \"speed\")" in c
+      if "switch(\"define\", \"nimAllocStats\")" in c:
+        inc slice70Alloc
+        check n == "test_slice70_free_surface_world"
+    check slice70Alloc == 1
+    check alloc + slice70Alloc == 17
     for n in @debugFiles & @["test_slice69_test_budget"]:
       checkpoint(n)
       check "speed" notin readOr(repoRoot / "tests" / (n & ".nims"))
@@ -286,7 +301,7 @@ suite "Slice 69 test-suite wall-time budget":
           tracked.add extractFilename(line)
       tracked.sort()
       check configs == tracked
-      check tracked.len == 45
+      check tracked.len == 49
 
   test "T69-1: manifest inventory":
     let m = parseShardManifest(readFile(repoRoot / "tests" / "shards.json"))
@@ -295,7 +310,9 @@ suite "Slice 69 test-suite wall-time budget":
       ("test_slice65_snapshot_wave4", 2, 20),
       ("test_slice15_multiphysics_morton", 2, 11),
       ("test_slice14_pbf_fluid", 2, 10),
-      ("test_slice28", 2, 20)]
+      ("test_slice28", 2, 20),
+      ("test_slice70_free_surface", 2, 7),
+      ("test_slice70_free_surface32", 2, 7)]
     check m.files.len == expected.len
     var total = 0
     for (n, shardCount, testCount) in expected:
@@ -316,7 +333,7 @@ suite "Slice 69 test-suite wall-time budget":
       check union == all
       check lptPartition(weights, shardCount) == plan.shards
       total += plan.inventory.len
-    check total == 75
+    check total == 89
     let weights = @[2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
     check lptPartition(weights, 3) == @[@[0, 3, 6], @[1, 4], @[2, 5]]
     for _ in 0 ..< 5:

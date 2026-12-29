@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-vof-transport3d-nim",
+    "name": "Conservative VOF Transport 3D",
+    "version": "1.0.1",
+    "domain": "universal",
+    "tags": [
+      "fluid",
+      "volume-of-fluid",
+      "mac-grid",
+      "advection",
+      "conservation"
+    ]
+  },
+  "description": "Generic T: SomeFloat conservative unsplit volume-of-fluid transport on a 3-D staggered MAC grid, with donor-cell and compressive interface fluxes, periodic or closed boundaries, static and movable solids, swept-volume ledger exchange and breadth-first redistribution. Uses preallocated scratch.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T15:57:25.870940+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

@@ -10,8 +10,9 @@
 ##   (+ later slices, e.g. granular_pour — Slice 64 Hertz-Mindlin DEM pour with rigid coupling,
 ##    eulerian_smoke_32 — Slice 66 32^3 MAC-grid smoke around a kinematic box)
 ##    eulerian_two_way_32 — Slice 68 32^3 water tank with 3 two-way coupled spheres
+##    eulerian_free_surface_32 — Slice 70 32^3 free-surface tank with 3 two-way coupled spheres
 
-import std/[math, monotimes, strutils, strformat, times]
+import std/[math, monotimes, os, strutils, strformat, times]
 import ../src/nim_physics
 import cg/universal_marine_propulsion3d_nim/src/marine_propulsion3d_lib as mpProp
 import ../src/nim_physics/fields/propulsion
@@ -2893,6 +2894,7 @@ proc runEulerianTwoWay32Bench[T: SomeFloat](
       echo "HASH MISMATCH eulerian_two_way_32 (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
       hashOk = false
 
+  stderr.writeLine &"eulerian_two_way_32 ({precName}): warmup={warmup} frames={frames} last-step fluidSubsteps={w.eulerianFluids[0].stats.substeps} last-step cgIters={w.eulerianFluids[0].stats.cgIters}"
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
   emitRecord(records, BenchRecord(
     name: "eulerian_two_way_32",
@@ -2902,6 +2904,83 @@ proc runEulerianTwoWay32Bench[T: SomeFloat](
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
   ))
+proc runEulerianFreeSurface32Bench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Slice 70: 32^3 closed free-surface tank with three two-way coupled spheres.
+  proc buildScene(): (PhysicsWorld[T], EulerianHandle) =
+    var wCfg = defaultSolverConfig[T]()
+    wCfg.enableSleeping = false
+    wCfg.gravity = vec3(T(0), T(0), T(-9.81))
+    wCfg.substeps = 1
+    var w = initWorld[T](cfg = wCfg, initialBodyCap = 8)
+    let h = T(1) / T(32)
+    var cfg = defaultEulerianConfig[T](32, 32, 32, h)
+    cfg.fluidDensity = T(1000)
+    let fh = w.addEulerianFluid(initEulerianFluid(cfg))
+    w.setEulerianFreeSurface(fh, defaultFreeSurfaceConfig[T]())
+    let r = T(0.1)
+    let vol = T(4.0 / 3.0 * PI) * r * r * r
+    for (ratio, x, z) in [(T(0.5), T(0.25), T(0.5)), (T(1), T(0.5), T(0.5)), (T(2), T(0.75), T(0.7))]:
+      let b = w.createBody(defaultBodyDef[T](sphereShape(r), btDynamic, vec3(x, T(0.5), z),
+                                             mass = ratio * T(1000) * vol))
+      w.setEulerianTwoWay(fh, b)
+    for i in 0 ..< 32:
+      let x = (float64(i) + 0.5) / 32.0
+      let surface = 0.5 + 0.03 * cos(PI * x)
+      w.fillEulerianLiquid(fh, vec3(T(i) * h, T(0), T(0)), vec3(T(i + 1) * h, T(1), T(surface)))
+    (w, fh)
+
+  let dt = T(1.0 / 60.0)
+  var warmup = 3
+  var frames = 10
+  for i in 1 .. paramCount():
+    if paramStr(i).startsWith("--warmup="): warmup = opt.warmup
+    if paramStr(i).startsWith("--frames="): frames = opt.frames
+  var (w, fh) = buildScene()
+  for _ in 0 ..< warmup:
+    w.step(dt)
+  var samples = newSeq[float64](frames)
+  var substeps = newSeq[int](frames)
+  var cg = newSeq[int](frames)
+  var retries = newSeq[int](frames)
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+      substeps[fr] = w.eulerian(fh).stats.substeps
+      cg[fr] = w.eulerian(fh).stats.cgIters
+      retries[fr] = w.eulerian(fh).freeSurface.stats.pressureRetries
+  let refHash = worldStateHash(w)
+
+  if opt.validateHashes:
+    var (w2, _) = buildScene()
+    for _ in 0 ..< (warmup + frames):
+      w2.step(dt)
+    let h2 = worldStateHash(w2)
+    if h2 != refHash:
+      echo "HASH MISMATCH eulerian_free_surface_32 (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  var sumSub, sumCg, sumRetry = 0
+  for fr in 0 ..< frames:
+    sumSub += substeps[fr]; sumCg += cg[fr]; sumRetry += retries[fr]
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "eulerian_free_surface_32",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
+  stderr.writeLine &"eulerian_free_surface_32 ({precName}): warmup={warmup} frames={frames} fluidSubsteps/step={float64(sumSub)/float64(max(1,frames)):.2f} cgIters/step={float64(sumCg)/float64(max(1,frames)):.2f} retries={sumRetry}"
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -2989,6 +3068,8 @@ proc runAllForPrec[T: SomeFloat](
     runEulerianSmoke32Bench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "eulerian_two_way_32"):
     runEulerianTwoWay32Bench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "eulerian_free_surface_32"):
+    runEulerianFreeSurface32Bench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

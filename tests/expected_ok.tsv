@@ -65,6 +65,10 @@ test_slice67_nonfinite_sweep32	3
 test_slice67_nonfinite_sweep64	3
 test_slice67_nonfinite_validation	9
 test_slice67_nonfinite_validation32	9
+test_slice70_free_surface	7
+test_slice70_free_surface32	7
+test_slice70_free_surface_sweep	4
+test_slice70_free_surface_world	3
 test_slice8_parallel_and_stack_epa	12
 test_slice9_terrain_and_narrowphase	14
 test_smoke	12

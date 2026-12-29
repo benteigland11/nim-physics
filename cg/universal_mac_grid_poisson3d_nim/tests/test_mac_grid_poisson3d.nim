@@ -293,3 +293,139 @@ suite "cgSolveOp operator hook (v1.1.0)":
     else:
       checkpoint "cgSolveOp allocation check needs -d:nimAllocStats (tests/config.nims)"
       check false
+
+proc ghostCheck[T: SomeFloat](variant: int) =
+  var g = GridDims(nx: 5, ny: 4, nz: 4)
+  if variant == 1: g.periodic = [true, true, false]
+  if variant == 2: g.openSide[5] = true
+  var mask = newSeq[uint8](g.cellCount)
+  for k in 0 ..< g.nz:
+    for j in 0 ..< g.ny:
+      for i in 0 ..< g.nx:
+        let c = g.cellIndex(i, j, k)
+        if k >= 2 and variant != 2: mask[c] = cellOpen
+        if i == 2 and j == 1: mask[c] = cellSolid
+  var p = newSeq[T](g.cellCount)
+  for c in 0 ..< p.len:
+    if mask[c] == cellFluid:
+      let k = c div (g.nx * g.ny)
+      p[c] = T(4 - k) * T(0.5)
+  var gx = newSeq[T](g.uCount)
+  var gy = newSeq[T](g.vCount)
+  var gz = newSeq[T](g.wCount)
+  let h = T(0.25)
+  let dt = T(0.125)
+  var u = newSeq[T](g.uCount)
+  var v = newSeq[T](g.vCount)
+  var w = newSeq[T](g.wCount)
+  var u0, v0, w0: seq[T]
+  u[0] = T(-0.0)
+  u0 = u; v0 = v; w0 = w
+  subtractGradientMac(g, mask, h, dt, p, u0, v0, w0)
+  subtractGradientMacGhost(g, mask, h, dt, p, gx, gy, gz, u, v, w)
+  check u == u0 and v == v0 and w == w0
+
+  for x in gx.mitems: x = T(0.75)
+  for x in gy.mitems: x = T(-0.5)
+  for x in gz.mitems: x = T(1.25)
+  for x in u.mitems: x = T(0)
+  for x in v.mitems: x = T(0)
+  for x in w.mitems: x = T(0)
+  subtractGradientMacGhost(g, mask, h, dt, p, gx, gy, gz, u, v, w)
+  var ap = newSeq[T](g.cellCount)
+  applyPoisson(g, mask, p, ap)
+  var rhs = ap
+  addGhostPressureRhs(g, mask, gx, gy, gz, rhs)
+  # With zero initial velocity, div(new) = -(dt/h^2) * (A p - ghost).
+  var err = 0.0
+  for c in 0 ..< p.len:
+    if mask[c] != cellFluid:
+      check rhs[c] == ap[c]
+      continue
+    let i = c mod g.nx
+    let j = (c div g.nx) mod g.ny
+    let k = c div (g.nx * g.ny)
+    let d = float64(u[g.uIndex(i+1,j,k)] - u[g.uIndex(i,j,k)] +
+                    v[g.vIndex(i,j+1,k)] - v[g.vIndex(i,j,k)] +
+                    w[g.wIndex(i,j,k+1)] - w[g.wIndex(i,j,k)])
+    let want = float64(dt) / float64(h) * float64(ap[c] - (rhs[c] - ap[c]))
+    err = max(err, abs(d - want))
+  check err < (when T is float32: 1e-5 else: 1e-12)
+  if g.periodic[0]:
+    for k in 0 ..< g.nz:
+      for j in 0 ..< g.ny: check u[g.uIndex(g.nx,j,k)] == u[g.uIndex(0,j,k)]
+
+  # Solve the projected system from the ghost-generated velocity field.
+  var divs = newSeq[T](g.cellCount)
+  divergenceMac(g, h, u, v, w, divs)
+  var b = newSeq[T](g.cellCount)
+  for c in 0 ..< b.len:
+    if mask[c] == cellFluid: b[c] = -h*h/dt * divs[c]
+  addGhostPressureRhs(g, mask, gx, gy, gz, b)
+  var x = newSeq[T](g.cellCount)
+  var s = initCgScratch[T](g)
+  var op = NoExtraOp()
+  discard cgSolveOp(g, mask, b, x, (when T is float32: T(1e-5) else: T(1e-11)), 2000, s, op)
+  for q in 0 ..< u.len: u[q] = T(0)
+  for q in 0 ..< v.len: v[q] = T(0)
+  for q in 0 ..< w.len: w[q] = T(0)
+  subtractGradientMacGhost(g, mask, h, dt, p, gx, gy, gz, u, v, w)
+  subtractGradientMacGhost(g, mask, h, dt, x, gx, gy, gz, u, v, w)
+  let dv = maxAbsDivergenceChecked(g, mask, h, u, v, w)
+  check dv < (when T is float32: 1e-3 else: 1e-8)
+  var scratch = newSeq[T](g.cellCount)
+  let tr = trueResidualOp(g, mask, b, x, scratch, op)
+  check tr < (when T is float32: 1e-3 else: 1e-8)
+
+  # A non-finite velocity on a fluid face is reported as infinity.
+  w[g.wIndex(0, 0, 0)] = T(NaN)
+  check maxAbsDivergenceChecked(g, mask, h, u, v, w) == Inf
+
+suite "ghost pressure and checked diagnostics (v1.2.0)":
+  test "ghost rhs and gradient agree, f64 and f32":
+    for variant in 0 .. 2:
+      ghostCheck[float64](variant)
+      ghostCheck[float32](variant)
+  test "true residual respects the null space":
+    let g = GridDims(nx: 3, ny: 2, nz: 2)
+    let mask = newSeq[uint8](g.cellCount)
+    var x = newSeq[float](g.cellCount)
+    for c in 0 ..< x.len: x[c] = sin(float(c))
+    var rhs = newSeq[float](g.cellCount)
+    applyPoisson(g, mask, x, rhs)
+    for c in 0 ..< rhs.len: rhs[c] += 2.0
+    var scratch = newSeq[float](g.cellCount)
+    var op = NoExtraOp()
+    check trueResidualOp(g, mask, rhs, x, scratch, op) < 1e-12
+    var pinned = RankOneOp(u: newSeq[float](g.cellCount), sigma: 0.0, constNull: false)
+    check trueResidualOp(g, mask, rhs, x, scratch, pinned) > 0.1
+    let zero = newSeq[float](g.cellCount)
+    check trueResidualOp(g, mask, zero, zero, scratch, op) == 0.0
+    check trueResidualOp(g, mask, zero, x, scratch, op) > 0.0
+    x[0] = Inf
+    check trueResidualOp(g, mask, rhs, x, scratch, op) == Inf
+  test "ghost helpers allocate nothing":
+    when defined(nimAllocStats):
+      let g = GridDims(nx: 4, ny: 4, nz: 4)
+      var mask = newSeq[uint8](g.cellCount)
+      mask[^1] = cellOpen
+      var u = newSeq[float](g.uCount)
+      var v = newSeq[float](g.vCount)
+      var w = newSeq[float](g.wCount)
+      var p = newSeq[float](g.cellCount)
+      var scratch = newSeq[float](g.cellCount)
+      var op = NoExtraOp()
+      var gx = newSeq[float](g.uCount)
+      var gy = newSeq[float](g.vCount)
+      var gz = newSeq[float](g.wCount)
+      var acc = 0.0
+      let before = getAllocStats()
+      addGhostPressureRhs(g, mask, gx, gy, gz, p)
+      subtractGradientMacGhost(g, mask, 0.25, 0.1, p, gx, gy, gz, u, v, w)
+      acc += maxAbsDivergenceChecked(g, mask, 0.25, u, v, w)
+      acc += trueResidualOp(g, mask, p, p, scratch, op)
+      let after = getAllocStats()
+      check ($ (after - before)).startsWith("(allocCount: 0,")
+      checkpoint $acc
+    else:
+      check false

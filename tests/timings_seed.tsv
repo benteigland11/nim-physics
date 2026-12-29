@@ -54,6 +54,10 @@ test_slice56_mooring_cables	335.4
 test_slice57_snapshot_subsystems	457.6
 test_slice58_marine_propulsion	50.4
 test_slice59_test_runner	60.0
+test_slice70_free_surface	125.4
+test_slice70_free_surface32	94.8
+test_slice70_free_surface_sweep	36.0
+test_slice70_free_surface_world	77.1
 test_slice8_parallel_and_stack_epa	48.1
 test_slice9_terrain_and_narrowphase	29.1
 test_smoke	4.1

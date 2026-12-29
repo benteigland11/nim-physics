@@ -184,6 +184,22 @@ except NumericalError as e:
 doAssert caughtNumerical, "NumericalError was not raised for a NaN force"
 doAssert numW.tryStep(1.0 / 60.0).isOk
 doAssert not numW.tryStep(Inf).isOk
+# Slice 70: external consumer enables free-surface liquid and steps the world
+proc consumerFreeSurface[T: SomeFloat](): float64 =
+  var lc = defaultSolverConfig[T]()
+  lc.gravity = vec3(T(0), T(0), T(-9.81))
+  var lw = initWorld[T](lc)
+  let fh = lw.addEulerianFluid(initEulerianFluid(defaultEulerianConfig[T](8, 8, 8, T(0.125))))
+  lw.setEulerianFreeSurface(fh, defaultFreeSurfaceConfig[T]())
+  lw.fillEulerianLiquid(fh, vec3(T(0), T(0), T(0)), vec3(T(0.5), T(1), T(0.5)))
+  for _ in 0 ..< 3:
+    lw.step(T(1.0 / 60.0))
+  doAssert lw.eulerian(fh).eulerianFreeSurfaceEnabled()
+  let volume = float64(lw.eulerian(fh).eulerianLiquidVolume())
+  doAssert abs(volume - 0.25) <= (when T is float32: 1e-5 else: 1e-12)
+  volume
+doAssert consumerFreeSurface[float64]() > 0.0
+doAssert consumerFreeSurface[float32]() > 0.0
 echo "VERIFY_PKG_CONSUMER_OK y=" & $y & " begins=" & $totalBegins & " hits=" & $totalHits & " morton=" & $m & " hash=" & $h1.finish() & " islands=" & $isl.islandCount & " snapshot_bytes=" & $snapDst.len
 """
 

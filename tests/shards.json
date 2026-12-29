@@ -93,5 +93,29 @@
   {"suite": "Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f32)", "test": "PMR-5 / PMR-6 / DMR-5: steady-state allocations & bitwise determinism (S == T1 == T4 == T8)", "seconds": 6.253},
   {"suite": "Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f32)", "test": "REG-1: vacuum path (pmkNone, no rpkTriangle) bit-identical to Slice 27", "seconds": 0.008}
  ],
- "shards": [[8, 17], [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19]]}
+ "shards": [[8, 17], [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19]]},
+"test_slice70_free_surface": {"source_sha256": "794dde7e266d2baffe7b5628266b1e91cbe2a5d746b031240478eca8461a0bf6",
+ "inventory": [
+  {"suite":"Slice 70 free surface float64","test":"S70-1 transport and conservation","seconds":1.201},
+  {"suite":"Slice 70 free surface float64","test":"S70-2 hydrostatics","seconds":1.711},
+  {"suite":"Slice 70 free surface float64","test":"S70-3 standing waves","seconds":6.044},
+  {"suite":"Slice 70 free surface float64","test":"S70-4 dam break","seconds":7.898},
+  {"suite":"Slice 70 free surface float64","test":"S70-5 floating and sinking","seconds":71.403},
+  {"suite":"Slice 70 free surface float64","test":"S70-6 entry, displacement and wave push","seconds":37.049},
+  {"suite":"Slice 70 free surface float64","test":"S70-7 coupled exchange","seconds":0.011}
+ ],
+ "shards": [[4],[0,1,2,3,5,6]]
+},
+"test_slice70_free_surface32": {"source_sha256": "cee8f00039c5cec73188f741d83dc9d40ad9c6dc3fab657b2e43aacea898ad58",
+ "inventory": [
+  {"suite":"Slice 70 free surface float32","test":"S70-1 transport and conservation","seconds":1.248},
+  {"suite":"Slice 70 free surface float32","test":"S70-2 hydrostatics","seconds":1.95},
+  {"suite":"Slice 70 free surface float32","test":"S70-3 standing waves","seconds":4.353},
+  {"suite":"Slice 70 free surface float32","test":"S70-4 dam break","seconds":6.779},
+  {"suite":"Slice 70 free surface float32","test":"S70-5 floating and sinking","seconds":54.058},
+  {"suite":"Slice 70 free surface float32","test":"S70-6 entry, displacement and wave push","seconds":26.354},
+  {"suite":"Slice 70 free surface float32","test":"S70-7 coupled exchange","seconds":0.009}
+ ],
+ "shards": [[4],[0,1,2,3,5,6]]
+}
 }}

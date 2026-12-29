@@ -56,6 +56,7 @@ type
     callbackKey*, collisionKey*: Atomic[uint64]
     fragment*: NumericalDiagnostic
     granularFault*: NumericalDiagnostic
+    freeSurfaceFault*: NumericalDiagnostic
 
 func isFiniteBits*[T: SomeFloat](x: T): bool {.inline.} = cgFinite.isFiniteBits(x)
 func allFinite3*[T: SomeFloat](x, y, z: T): bool {.inline.} = cgFinite.allFinite3(x, y, z)

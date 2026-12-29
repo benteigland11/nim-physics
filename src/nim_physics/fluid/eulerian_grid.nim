@@ -12,9 +12,13 @@
 import std/math
 import ../math/vec3
 import ../determinism
+import ../numerical_validation
+import ./eulerian_free_surface_types
+import cg/universal_vof_transport3d_nim/src/vof_transport3d_lib
+import cg/universal_marine_hydro3d_nim/src/marine_hydro3d_lib
 import cg/universal_mac_grid_poisson3d_nim/src/mac_grid_poisson3d_lib as mg
 import cg/universal_rigid_face_coupling_nim/src/rigid_face_coupling_lib as rfc
-export mg, rfc
+export mg, rfc, eulerian_free_surface_types
 
 type
   EulerianBoundary* = enum
@@ -96,6 +100,8 @@ type
     prevKind: seq[uint8]                  # cellKind / solidOwner of the previous two-way step
     prevOwner: seq[int32]
     prevValid*: bool
+    freeSurface*: EulerianFreeSurface[T]  ## Slice 70: opt-in free-surface liquid (disabled by default)
+    freeSurfaceBodies*: seq[EulerianTwoWayBody[T]] # transaction backup of two-way records
 
   EulerianHandle* = distinct int32
 
@@ -346,11 +352,16 @@ proc syncAliases[T](f: var EulerianFluid[T]) =
       for i in 0 ..< d.nx: f.w[d.wIndex(i, j, d.nz)] = f.w[d.wIndex(i, j, 0)]
 
 proc projectVelocity*[T: SomeFloat](f: var EulerianFluid[T])
+proc fsClassify*[T: SomeFloat](f: var EulerianFluid[T])
+proc fsProjectPublic[T](f: var EulerianFluid[T])
+proc fsDispatch*[T: SomeFloat](f: var EulerianFluid[T]; total: T; gravity: Vec3[T]; kind: int)
+proc fsHash[T](h: var StateHasher; f: EulerianFluid[T])
 
 proc setVelocity*[T: SomeFloat](f: var EulerianFluid[T]; field: proc (x: Vec3[T]): Vec3[T]; project = true) =
   ## Samples a world-space velocity field at every face centre (normal component only), then
   ## (default) projects once onto the divergence-free space of the current cells (projectVelocity).
   ## project = false keeps the raw sampled field (used by the S66-1 projection gate).
+  if f.freeSurface.enabled: f.fsClassify()
   for c in 0 .. 2:
     let cd = f.compDims(c)
     for k in 0 ..< cd[2]:
@@ -363,6 +374,8 @@ proc setVelocity*[T: SomeFloat](f: var EulerianFluid[T]; field: proc (x: Vec3[T]
 
 proc addSmokeSphere*[T: SomeFloat](f: var EulerianFluid[T]; center: Vec3[T]; radius, density, temperature: T) =
   ## Adds smoke density and sets temperature in every cell whose centre lies in the sphere.
+  if f.freeSurface.enabled:
+    raise newException(ValueError, "addSmokeSphere: smoke is not supported in free-surface mode")
   let d = f.dims
   for k in 0 ..< d.nz:
     for j in 0 ..< d.ny:
@@ -460,6 +473,9 @@ proc projectVelocity*[T: SomeFloat](f: var EulerianFluid[T]) =
   ## Applies the wall / solid face conditions for the current cells and removes the divergent part
   ## of the face velocity (one CG projection). The pressure warm start is reset afterwards, since a
   ## unit-dt pressure is not a useful guess for the next physical step.
+  if f.freeSurface.enabled:
+    f.fsProjectPublic()
+    return
   f.buildFaceMasks()
   f.applyFixedFaces()
   discard projectMac(f.dims, f.cellKind, f.cfg.h, T(1), f.u, f.v, f.w, f.p, f.rhs, f.cfg.cgTol, f.cfg.cgMaxIter, f.cg)
@@ -784,6 +800,8 @@ proc hashEulerianFluid*[T: SomeFloat](h: var StateHasher; f: EulerianFluid[T]) =
     h.updateUint64(uint64(ord(f.prevValid)))
     for x in f.solidOwner: h.updateUint64(uint64(cast[uint32](x)))
 
+  if f.freeSurface.enabled: fsHash(h, f)
+
 # ---------------------------------------------------------------- step
 
 proc substepEulerian[T](f: var EulerianFluid[T]; dt: T; gravity: Vec3[T]) =
@@ -806,6 +824,9 @@ proc substepEulerian[T](f: var EulerianFluid[T]; dt: T; gravity: Vec3[T]) =
 
 proc stepEulerianSolidsSet*[T: SomeFloat](f: var EulerianFluid[T]; dt: T; gravity: Vec3[T]) =
   ## Advances by dt assuming cellKind / solidVel already hold this step's solids.
+  if f.freeSurface.enabled:
+    f.fsDispatch(dt, gravity, 1)
+    return
   f.stats.substeps = 0; f.stats.cgIters = 0; f.stats.viscIters = 0
   f.buildFaceMasks()
   f.applyFixedFaces()
@@ -827,6 +848,9 @@ proc stepEulerianSolidsSet*[T: SomeFloat](f: var EulerianFluid[T]; dt: T; gravit
 
 proc stepEulerian*[T: SomeFloat](f: var EulerianFluid[T]; dt: T; gravity: Vec3[T]) =
   ## Standalone step: solids are the user-set cells only.
+  if f.freeSurface.enabled:
+    f.fsDispatch(dt, gravity, 0)
+    return
   f.resetCellsFromUser()
   f.stepEulerianSolidsSet(dt, gravity)
 
@@ -1064,6 +1088,9 @@ proc stepEulerianTwoWaySolidsSet*[T: SomeFloat](f: var EulerianFluid[T]; dt: T; 
   ## mean pressure wrench sum_s rho_f J p / nSub. Fluid gravity is skipped (hydrostatic splitting, D2).
   ## faceVel[b] (set by the caller; defaults to vel when unsized) is the velocity prescribed on the
   ## coupled faces during the first substep's advection, forces and viscosity.
+  if f.freeSurface.enabled:
+    f.fsDispatch(dt, gravity, 2)
+    return
   f.ensureTwoWayStorage()
   f.stats.substeps = 0; f.stats.cgIters = 0; f.stats.viscIters = 0; f.stats.cgMaxHits = 0
   let nb = f.twoWay.len
@@ -1095,3 +1122,5 @@ proc stepEulerianTwoWaySolidsSet*[T: SomeFloat](f: var EulerianFluid[T]; dt: T; 
   f.stats.substeps = nSub
   f.stats.maxSpeed = f.maxFaceSpeed()
   f.stats.maxDivergenceH = f.maxDivergenceH()
+
+include ./eulerian_free_surface

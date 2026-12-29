@@ -336,3 +336,128 @@ proc projectMac*[T: SomeFloat](g: GridDims; mask: openArray[uint8]; h, dt: T; u,
     rhsScratch[c] = (if mask[c] == cellFluid: f * rhsScratch[c] else: T(0))
   result = cgSolve(g, mask, rhsScratch, p, tol, maxIter, s)
   subtractGradientMac(g, mask, h, dt, p, u, v, w)
+
+# ---------------------------------------------------------------- v1.2.0: inhomogeneous Dirichlet values
+
+iterator ghostFaces(g: GridDims; mask: openArray[uint8]): tuple[axis, face, liquid: int; lowerIsLiquid: bool] =
+  ## Every unique face whose two sides are fluid and open, in increasing cell index and axis order.
+  ## The face index uses the same canonical side as subtractGradientMac.
+  for k in 0 ..< g.nz:
+    for j in 0 ..< g.ny:
+      for i in 0 ..< g.nx:
+        let c = g.cellIndex(i, j, k)
+        for axis in 0 .. 2:
+          var lower = -1
+          let kl = g.neighborKind(mask, i, j, k, axis, -1, lower)
+          let ku = mask[c]
+          var fi = 0
+          case axis
+          of 0: fi = g.uIndex(i, j, k)
+          of 1: fi = g.vIndex(i, j, k)
+          else: fi = g.wIndex(i, j, k)
+          if kl == cellFluid and ku == cellOpen:
+            yield (axis, fi, lower, true)
+          elif kl == cellOpen and ku == cellFluid:
+            yield (axis, fi, c, false)
+          if ku == cellFluid and not g.periodic[axis] and g.openSide[2 * axis + 1]:
+            let q = [i, j, k]
+            if q[axis] == g.dims3[axis] - 1:
+              var hi = 0
+              case axis
+              of 0: hi = g.uIndex(i + 1, j, k)
+              of 1: hi = g.vIndex(i, j + 1, k)
+              else: hi = g.wIndex(i, j, k + 1)
+              yield (axis, hi, c, true)
+
+proc addGhostPressureRhs*[T: SomeFloat](g: GridDims; mask: openArray[uint8];
+    gx, gy, gz: openArray[T]; rhs: var openArray[T]) =
+  ## Adds the prescribed Dirichlet pressure on every fluid-open face to that fluid cell's right-hand
+  ## side. gx, gy, gz use the staggered layout of u, v, w. Allocates nothing.
+  for (axis, fi, liquid, _) in ghostFaces(g, mask):
+    let pg = (case axis
+      of 0: gx[fi]
+      of 1: gy[fi]
+      else: gz[fi])
+    if pg != T(0): rhs[liquid] += pg
+
+proc subtractGradientMacGhost*[T: SomeFloat](g: GridDims; mask: openArray[uint8];
+    h, scale: T; p: openArray[T]; gx, gy, gz: openArray[T];
+    u, v, w: var openArray[T]) =
+  ## subtractGradientMac followed by the inhomogeneous Dirichlet correction. A zero ghost field
+  ## reproduces subtractGradientMac exactly. Allocates nothing.
+  subtractGradientMac(g, mask, h, scale, p, u, v, w)
+  let f = scale / h
+  for (axis, fi, _, lowerIsLiquid) in ghostFaces(g, mask):
+    var pg = T(0)
+    case axis
+    of 0: pg = gx[fi]
+    of 1: pg = gy[fi]
+    else: pg = gz[fi]
+    if pg == T(0): continue
+    case axis
+    of 0:
+      if lowerIsLiquid: u[fi] -= f * pg else: u[fi] += f * pg
+    of 1:
+      if lowerIsLiquid: v[fi] -= f * pg else: v[fi] += f * pg
+    else:
+      if lowerIsLiquid: w[fi] -= f * pg else: w[fi] += f * pg
+  if g.periodic[0]:
+    for k in 0 ..< g.nz:
+      for j in 0 ..< g.ny: u[g.uIndex(g.nx, j, k)] = u[g.uIndex(0, j, k)]
+  if g.periodic[1]:
+    for k in 0 ..< g.nz:
+      for i in 0 ..< g.nx: v[g.vIndex(i, g.ny, k)] = v[g.vIndex(i, 0, k)]
+  if g.periodic[2]:
+    for j in 0 ..< g.ny:
+      for i in 0 ..< g.nx: w[g.wIndex(i, j, g.nz)] = w[g.wIndex(i, j, 0)]
+
+func finite64(x: float64): bool {.inline.} = x == x and x != Inf and x != NegInf
+
+proc maxAbsDivergenceChecked*[T: SomeFloat](g: GridDims; mask: openArray[uint8];
+    h: T; u, v, w: openArray[T]): float64 =
+  ## Maximum absolute divergence over fluid cells, accumulated in float64. Returns infinity when
+  ## any velocity on a fluid cell is not finite. Allocates nothing.
+  for k in 0 ..< g.nz:
+    for j in 0 ..< g.ny:
+      for i in 0 ..< g.nx:
+        if mask[g.cellIndex(i, j, k)] != cellFluid: continue
+        let vals = [float64(u[g.uIndex(i + 1, j, k)]), float64(u[g.uIndex(i, j, k)]),
+                    float64(v[g.vIndex(i, j + 1, k)]), float64(v[g.vIndex(i, j, k)]),
+                    float64(w[g.wIndex(i, j, k + 1)]), float64(w[g.wIndex(i, j, k)])]
+        for x in vals:
+          if not finite64(x): return Inf
+        let d = ((vals[0] - vals[1]) + (vals[2] - vals[3]) + (vals[4] - vals[5])) / float64(h)
+        if not finite64(d): return Inf
+        result = max(result, abs(d))
+
+proc trueResidualOp*[T: SomeFloat; Op](g: GridDims; mask: openArray[uint8];
+    rhs, x: openArray[T]; scratch: var openArray[T]; op: var Op): float64 =
+  ## Recomputed ||rhs - (A + E) x|| / ||rhs|| in float64 accumulation. For a pure Neumann system the
+  ## fluid mean of rhs is removed as in cgSolveOp. Returns the absolute numerator when rhs is zero
+  ## and infinity for non-finite values. Allocates nothing.
+  mixin applyExtra, constantNullSpace
+  let n = g.cellCount
+  var singular = not g.hasDirichlet(mask)
+  when compiles(constantNullSpace(op)):
+    if singular and not constantNullSpace(op): singular = false
+  applyPoisson(g, mask, x, scratch)
+  applyExtra(op, x, scratch)
+  var bMean = 0.0
+  if singular:
+    var cnt = 0
+    for c in 0 ..< n:
+      if mask[c] == cellFluid:
+        bMean += float64(rhs[c])
+        inc cnt
+    if cnt > 0: bMean /= float64(cnt)
+  var rr = 0.0
+  var bb = 0.0
+  for c in 0 ..< n:
+    if mask[c] != cellFluid: continue
+    let b = float64(rhs[c]) - bMean
+    let r = b - float64(scratch[c])
+    if not finite64(r) or not finite64(b) or not finite64(float64(x[c])): return Inf
+    rr += r * r
+    bb += b * b
+  if not finite64(rr) or not finite64(bb): return Inf
+  if bb == 0.0: sqrt(rr) else: sqrt(rr) / sqrt(bb)

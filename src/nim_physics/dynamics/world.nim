@@ -30,6 +30,7 @@ import ../soft/cosserat_rod
 import ../soft/mls_mpm
 import ../granular/dem
 import ../fluid/eulerian_grid
+import cg/universal_marine_hydro3d_nim/src/marine_hydro3d_lib as fsMarine
 # Slice 68: cgSolveOp resolves these via mixin at the outermost instantiation scope, so modules that
 # import world (but not eulerian_grid) must still see the coupled operator hooks.
 export eulerian_grid.applyExtra, eulerian_grid.constantNullSpace
@@ -6737,6 +6738,9 @@ func hasActivePreSolveFields[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} 
     w.orbitalSystem.isActive() or w.marineSystem.isActive()
 
 proc applyEulerianBuoyancy[T: SomeFloat](w: var PhysicsWorld[T]; h: T)
+proc fsPrepareGeometry[T](w: var PhysicsWorld[T]; fi: int)
+proc fsPredict[T](w: var PhysicsWorld[T]; fi: int; h: T)
+proc stepFreeSurfaceWorld[T](w: var PhysicsWorld[T]; fi: int; h: T)
 
 proc stepPreSolveFieldsSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T) {.inline.} =
   if w.emSystem.isActive(): w.stepEmSubstep(h)
@@ -6841,6 +6845,9 @@ proc setEulerianTwoWay*[T: SomeFloat](w: var PhysicsWorld[T]; fh: EulerianHandle
       f.ensureTwoWayStorage()
       f.prevValid = false
       for c in 0 ..< f.solidOwner.len: f.solidOwner[c] = -1
+      if f.freeSurface.enabled:
+        f.fsSyncBodies()
+        w.fsPrepareGeometry(fi)
     return
   if w.arena.sims[dIdx].kind != btDynamic:
     raise newException(ValueError, "setEulerianTwoWay: body must be dynamic")
@@ -6859,6 +6866,9 @@ proc setEulerianTwoWay*[T: SomeFloat](w: var PhysicsWorld[T]; fh: EulerianHandle
   f.twoWay.add rec
   f.ensureTwoWayStorage()
   f.prevValid = false
+  if f.freeSurface.enabled:
+    f.fsSyncBodies()
+    w.fsPrepareGeometry(fi)
 
 proc eulerianTwoWayBodies*[T: SomeFloat](w: PhysicsWorld[T]; fh: EulerianHandle): seq[BodyHandle] =
   ## Registered two-way bodies of fluid fh, in registration order.
@@ -6888,6 +6898,9 @@ proc applyEulerianBuoyancy[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
   ## q = 1 gives a = 0 exactly, so a neutral body stays exactly at rest (S68-1).
   for fi in 0 ..< w.eulerianFluids.len:
     if w.eulerianFluids[fi].twoWay.len == 0 or not w.eulerianFluids[fi].cfg.couplesRigidBodies: continue
+    if w.eulerianFluids[fi].freeSurface.enabled:
+      w.fsPredict(fi, h)
+      continue
     let rho = w.eulerianFluids[fi].cfg.fluidDensity
     for b in 0 ..< w.eulerianFluids[fi].twoWay.len:
       let dIdx = int(w.arena.denseIndex(twoWayHandle(w.eulerianFluids[fi].twoWay[b].key)))
@@ -6995,6 +7008,10 @@ proc stepEulerianSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
   let nB = w.arena.len
   for fi in 0 ..< w.eulerianFluids.len:
     template f: untyped = w.eulerianFluids[fi]
+    if not w.numerical.freeSurfaceFault.isOk: break
+    if f.freeSurface.enabled:
+      w.stepFreeSurfaceWorld(fi, h)
+      continue
     if f.twoWay.len > 0 and f.cfg.couplesRigidBodies:
       w.stepEulerianTwoWaySubstep(fi, h)
       continue
@@ -7020,6 +7037,8 @@ proc stepEulerianSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
               f.markEulerianSolid(ch.shape, cPos, bp, cRot, linV, angV)
         else: discard
     f.stepEulerianSolidsSet(h, w.cfg.gravity)
+
+include ./world_free_surface
 
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0 or
@@ -7193,6 +7212,7 @@ proc runSerialSubsteps[T: SomeFloat](
     packColorBucketsWide4(w.arena, w.scratch.contacts, w.lastColors, w.scratch.simdScratch)
 
   for s in 0 ..< substeps:
+    if not w.numerical.freeSurfaceFault.isOk: break
     for i in 0 ..< nBodies:
       integrateBodyForces(w, i, h)
     w.stepPreSolveFieldsSubstep(h)
@@ -7544,6 +7564,7 @@ proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
         let nJnt = w[].scratch.islandJoints[isl].len
 
         for s in 0 ..< substeps:
+          if not w.numerical.freeSurfaceFault.isOk: break
           for m in 0 ..< nMem:
             integrateBodyForces(w[], int(w[].lastIslands.members[isl][m]), h)
 
@@ -7738,6 +7759,7 @@ proc stepParallelUnchecked[T: SomeFloat](
       useWide4: useWide4,
     )
     for s in 0 ..< substeps:
+      if not w.numerical.freeSurfaceFault.isOk: break
       barPtr[].reset()
       pool.parallelTeam(substepTeamWorker[T], addr sCtx)
       w.stepPostSolveSubsystemsSubstep(h, velIters)
@@ -7792,6 +7814,8 @@ proc collectStepFault[T: SomeFloat](w: var PhysicsWorld[T]; dt: T): NumericalDia
     result = w.numerical.fragment
   else:
     result = scanWorld(w, dt, npPostStep)
+    if not w.numerical.freeSurfaceFault.isOk:
+      result = w.numerical.freeSurfaceFault
     if result.isOk and not w.numerical.granularFault.isOk:
       result = w.numerical.granularFault
     if result.isOk and w.numerical.collisionKey.load() != 0:
@@ -7806,7 +7830,10 @@ template guardedWorldStep(w: var untyped; dt: untyped; call: untyped): Numerical
   block:
     var guardedResult = default(NumericalDiagnostic)
     if w.numerical.cfg.policy == npLegacyOff and not w.numerical.latched:
+      w.numerical.freeSurfaceFault = default(NumericalDiagnostic)
       call
+      if not w.numerical.freeSurfaceFault.isOk:
+        guardedResult = w.numerical.freeSurfaceFault
     else:
       guardedResult = numericalPreflight(w, dt)
       if guardedResult.isOk and dt > T(0):
@@ -7816,6 +7843,7 @@ template guardedWorldStep(w: var untyped; dt: untyped; call: untyped): Numerical
         w.numerical.collisionKey.store(0'u64)
         w.numerical.fragment = default(NumericalDiagnostic)
         w.numerical.granularFault = default(NumericalDiagnostic)
+        w.numerical.freeSurfaceFault = default(NumericalDiagnostic)
         let previousSink = swapCollisionSink(addr w.numerical.collisionKey)
         try:
           call
