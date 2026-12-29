@@ -1,3 +1,13 @@
+## Next: Build Slice 72 (Cycles 284–287 — Even Creative Physics Exploration Track: Variable-Mass Rigid Bodies — Rockets, Tanks, TVC and Slosh)
+- **Question:** smallest correct, deterministic variable-mass rigid-body model inside the real world `step()`, covering propellant tanks (CoM and inertia migration), gimbaled engines, jet damping, exhaust momentum ledger and an equivalent-mechanical slosh mode, with the fixed-mass path left bit-identical.
+- *Cycle 284 (Slot 0, Note 285) Done:* chose variable-mass bodies over another fluid slice. Verified Eke NASA CR-208246 (1998) and the Irvine (2013) cylindrical slosh formula; reproduced 0.8626 Hz independently. Draft gates S72-1..10. Reuse: `tsiolkovskySubstep` and `combineMassProperties`.
+- *Cycle 285 (Slot 1) Next:* Dodge 2000 / SP-106 pendulum parameters; jet-damping closed form from Eke 1998; live CoM-shift and ledger prototype.
+- **OQ-S72-1:** exact sign and form of the jet-damping and inertia-variation moments for a body-fixed nozzle; closed-form planar decay for gate S72-4.
+- **OQ-S72-2:** Dodge 2000 cylindrical pendulum mass fraction, hinge height and damping ratio (not yet read; do not guess).
+- **OQ-S72-3:** apply the CoM shift as a body-frame re-reference (position plus ω×Δc velocity correction) without disturbing contact caches or warm starts.
+- **OQ-S72-4:** slosh mode behaviour in low or zero effective gravity (coast); v1 freezes the pendulum and documents the limitation.
+- *After Slice 72: Build Slice 73 (odd — Hardening), Cycles 288–291; candidates OQ-S70-8/9 (backlog #10), OQ-S71-6/7.*
+
 ## Next: Build Slice 71 (Cycles 280–283 — Odd Hardening, Usability, Performance & External Validation Track: Restore Full Test-Suite Time Budget)
 - **Question (Backlog #8 regression, OQ-S70-10):** restore the full parallel default `nimble test` to ≤ 600 s (strict limit 660 s), with margin for future slices, while running every existing test unchanged.
 - *Cycle 280 (Slot 0, Note 281) Done:* selected OQ-S70-10 over the free-surface solver issues and older coupling issues. Of +1251.7 s recorded work since Slice 69, 418.9 s (33.5 %) came from the four new Slice 70 files and 832.7 s (66.5 %) from the 83 pre-existing files. Both Slice 70 gate files are already sharded; removing all new Slice 70 work hypothetically would still leave 602.5 s ideal wall time. Draft gates S71-1..10.
