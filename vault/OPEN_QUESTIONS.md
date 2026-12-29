@@ -1,3 +1,10 @@
+## Active: Build Slice 67 (Cycles 264–267 — Odd Hardening Track: World-Wide Non-Finite Input Validation & Graceful Step Failure)
+- **Question (Backlog #7, generalizes OQ-S63-3):** validate time step, configuration and primary world state before `step()` and `stepParallel()`, reject bad input with a catchable, field-specific diagnostic and no state change, and detect non-finite state produced during a step.
+- *Cycle 264 (Slot 0, Note 265) Done:* audited live entry points, creation, force APIs, articulations and subsystems; probe `vault/prototypes/cycle264_nonfinite_probe.nim` (f64 + f32). Release sweep: 180 injected cases per precision → f64: 86 non-finite, 24 crashes, 3 constructor rejections, 67 monitored-finite; f32: 94 / 24 / 3 / 59. OQ-S63-3 root cause: `collideBoxBox` leaves `bestFaceAxis = -1`. OQ-S65-3 confirmed already fixed. Surveyed MuJoCo, Rapier, Box2D v3, Jolt and Bullet. Cartograph: no generic finite-check widget → plan `universal-finite-check-nim`. Draft gates S67-1..9.
+- *Cycle 265 (Slot 1) Next:* inventory remaining subsystems, sentinel values and user callbacks; probe worker-dispatching parallel scenes; measure pre/post scan and rollback costs on contact-heavy scenes.
+- *Cycle 266 (Slot 2) Next:* freeze API, field list, error semantics, bounds, widget scope and gates.
+- *Cycle 267 (Slot 3) Next:* build Slice 67 and run the full parallel `nimble test`.
+
 ## Done: Build Slice 65 (Cycles 256–259 — Odd Hardening Track: NPHY v2 Snapshot Wave 4 — MPMS + GRAN, closes backlog #6)
 - **Question (Backlog #6, wave 4):** serialize MLS-MPM (bit 11 → MPMS, rank 20) and granular DEM (bit 12 → GRAN, rank 21), so MPM and DEM scenes support save/load/rollback without `allowPartial`. Afterwards only an anonymous aero wind forces `sfPartial`.
 - *Cycle 256 (Slot 0, Note 257) Done:* audited the state; probe `vault/prototypes/slice65_wave4_probe.nim` (f64 + f32). **particleTau must be serialized:** recomputing it re-projects F and is not bit-exact for snow/sand/von Mises (892–1584 particle mismatches per case; elastic 0). **Grid-stamp trap confirmed:** a divergent in-place rollback with stale `nodeStamp` diverges (elastic f64: 6 nodes at S+1; sand f64: 5), zero-fill fixes 8/8, and identical replay cannot detect it. GRAN: the sorted Verlet list rebuilt from `refPos` is bit-equal to the saved list, and replay is bit-exact both fresh and in place. Hash gap: `hashMpmSystem` omits tau/tauDirty/stepStamp. Draft gates S65-1..9. Cartograph: reuse codec, state-hash, gen-arena and spatial-hash3d; widget patch candidate `universal-mls-mpm3d-nim` v1.1.0 `resetGridStamps`.
@@ -29,7 +36,7 @@
 - **OQ-S66-13:** time eulerian_smoke_32 in release; CG iterations vs warm start → OQ-S66-6.
 - *Next: Build Slice 67 (odd — Hardening), Cycles 264–267, from the Hardening & Usability Backlog.*
 - **OQ-S65-5:** flip the `addParticleBox` snapCount default to true after a full-suite measurement of how test_slice42 tolerances move.
-- **OQ-S65-3:** granular wall keys (planes.len + dense index) go stale when a body is destroyed or a plane is added mid-simulation, so springs attach to the wrong wall.
+- **OQ-S65-3:** granular wall keys (planes.len + dense index) go stale when a body is destroyed or a plane is added mid-simulation, so springs attach to the wrong wall. **Closed by Slice 65 (Note 260, S65-10); confirmed in live src in Cycle 264.**
 - **OQ-S65-4:** MPM encode at ≈ 0.52 GB/s is ~12 % of a small step; consider a bulk LE array path or a codec `putFloatArray`.
 - **OQ-S65-1 (root cause, Note 258):** `addParticleBox` uses floor(side/spacing); 0.29999…/0.025 floors to 11, so f64 gives 1331 and f32 gives 1584, where 1728 is correct. Fix in widget v1.1.0 with an eps-tolerant count, and check fleet test literals first.
 - **OQ-S65-2:** move the test_slice63 unknown-mask-bit probe from literal bit 12 to the computed first-free bit (otherwise S63 breaks when GRAN takes bit 12).
@@ -140,6 +147,9 @@ Alternates with Creative Physics Exploration on even build slices (40, 42, 44, .
    - *Next: Build Slice 62 (even — Creative Physics), Cycles 244–247.*
    - *Deferred to wave 3+:* articulations (1,290 LOC, needs its own audit), MPM, EM, and the aero `wind` callback registry.
    - *Cycle 248 (Slot 0, Note 249) Done — WAVE 3 PROPOSED for Build Slice 63 (Cycles 248–251):* ARTI/EMAG/AERO (bits 8–10, ranks 17–19), with a named wind registry. MPM is wave 4 (bit 11, rank 20), which closes item 6.
+
+7. **[SELECTED — Build Slice 67, Cycles 264–267, Note 265] World-wide non-finite input validation & graceful step failure (generalizes OQ-S63-3):** A NaN articulation `fExt` crashes `step()` with `IndexDefect`, and non-finite rigid-body inputs silently corrupt the world and can be saved into unloadable snapshots. Add shared pre-step and post-step checks to `step()` and `stepParallel()`, atomic checks on body creation and force/impulse APIs, a safe fallback in `collideBoxBox` and the granular spatial hash, and adversarial NaN/Inf/huge-value sweeps through `step()` in f32 and f64. Valid simulations must remain bit-identical with zero steady-state allocations.
+   - *Cycle 264 (Slot 0, Note 265) Done:* selected after verifying all candidates; live audit, f64/f32 probe, reference-engine survey and Cartograph search recorded. Draft gates S67-1..9.
 
 ## Completed: Build Slice 58 (Cycles 228–231 — Even Creative Physics Track: 3D Ship Propulsion & Maneuvering)
 - Shipped per Note 231 (build record Note 232); all S58-1..10 + S58-A gates pass in f64/f32; widget `universal-marine-propulsion3d-nim` v1.0.0 checked in and live-imported; full suite 59 files / 880 OK / 0 failed. Follow-ups: island-parallel with propulsion active; S58-4 -1.5% AD/L offset vs 3-DOF reference.

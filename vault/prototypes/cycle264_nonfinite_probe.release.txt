@@ -1,0 +1,376 @@
+# Cycle 264 release sweep, baseline 4bf7663
+f64|rigid.control|control|FINITE|-|control bad=
+f64|rigid.force|NaN|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.force|+Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.force|-Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.force|1e20|FINITE|-|bad= step1_changed=true p1=52326150109621310.0,7565346759172928.0 save=seOk load=seOk
+f64|rigid.force|1e30|FINITE|-|bad= step1_changed=true p1=5.529526640532118e+33,3.7812927975044138e+34 save=seOk load=seOk
+f64|rigid.force|max|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.torque|NaN|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.torque|+Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.torque|-Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.torque|1e20|FINITE|-|bad= step1_changed=true p1=-62447513661549260.0,47163259297127070.0 save=seOk load=seOk
+f64|rigid.torque|1e30|NONFINITE|-|bad=body2 step1_changed=true p1=2.4730334166543552e+35,5.825565299645312e+36 save=seOk load=seNonFiniteValue
+f64|rigid.torque|max|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.impulse|NaN|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.impulse|+Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.impulse|-Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.impulse|1e20|FINITE|-|bad= step1_changed=true p1=3.7674942029733043e+18,9.941182423555426e+18 save=seOk load=seOk
+f64|rigid.impulse|1e30|NONFINITE|-|bad=body1,body2 step1_changed=true p1=7.06726519337707e+36,2.1020147204073144e+37 save=seOk load=seNonFiniteValue
+f64|rigid.impulse|max|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.pos|NaN|NONFINITE|-|bad=body1 step1_changed=true p1=nan,0.26225523807861084 save=seOk load=seNonFiniteValue
+f64|rigid.pos|+Inf|NONFINITE|-|bad=body1 step1_changed=true p1=inf,0.26225523807861084 save=seOk load=seNonFiniteValue
+f64|rigid.pos|-Inf|NONFINITE|-|bad=body1 step1_changed=true p1=-inf,0.26225523807861084 save=seOk load=seNonFiniteValue
+f64|rigid.pos|1e20|FINITE|-|bad= step1_changed=true p1=1e+20,0.26225523807861084 save=seOk load=seOk
+f64|rigid.pos|1e30|FINITE|-|bad= step1_changed=true p1=1e+30,0.26225523807861084 save=seOk load=seOk
+f64|rigid.pos|max|FINITE|-|bad= step1_changed=true p1=1.7976931348623157e+308,0.26225523807861084 save=seOk load=seOk
+f64|rigid.linVel|NaN|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.linVel|+Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.linVel|-Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.linVel|1e20|FINITE|-|bad= step1_changed=true p1=6.519022830946143e+18,1.073340690745602e+18 save=seOk load=seOk
+f64|rigid.linVel|1e30|NONFINITE|-|bad=body2 step1_changed=true p1=8.917676805997115e+38,2.2936370120475657e+39 save=seOk load=seNonFiniteValue
+f64|rigid.linVel|max|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.angVel|NaN|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.angVel|+Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.angVel|-Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.angVel|1e20|FINITE|-|bad= step1_changed=true p1=1.477645550813342e+18,4.3077925332832466e+18 save=seOk load=seOk
+f64|rigid.angVel|1e30|NONFINITE|-|bad=body1 step1_changed=true p1=-7.830651637754798e+47,1.4099673203473689e+48 save=seOk load=seNonFiniteValue
+f64|rigid.angVel|max|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.rot|NaN|NONFINITE|-|bad=body1 step1_changed=true p1=-0.00003557775510266875,0.26225523807861084 save=seOk load=seNonFiniteValue
+f64|rigid.rot|+Inf|NONFINITE|-|bad=body1 step1_changed=true p1=-0.00003557775510266875,0.26225523807861084 save=seOk load=seNonFiniteValue
+f64|rigid.rot|-Inf|NONFINITE|-|bad=body1 step1_changed=true p1=-0.00003557775510266875,0.26225523807861084 save=seOk load=seNonFiniteValue
+f64|rigid.rot|1e20|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.rot|1e30|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.rot|max|NONFINITE|-|bad=body1 step1_changed=true p1=-0.00003557775510266875,0.26225523807861084 save=seOk load=seNonFiniteValue
+f64|rigid.friction|NaN|FINITE|-|bad= step1_changed=true p1=-0.00005071575651824472,0.2997237983582294 save=seOk load=seNonFiniteValue
+f64|rigid.friction|+Inf|FINITE|-|bad= step1_changed=true p1=-0.000035668728181670084,0.29972389561712054 save=seOk load=seNonFiniteValue
+f64|rigid.friction|-Inf|FINITE|-|bad= step1_changed=true p1=-0.00005071575651824472,0.2997237983582294 save=seOk load=seNonFiniteValue
+f64|rigid.friction|1e20|FINITE|-|bad= step1_changed=true p1=-0.000035668728181670084,0.29972389561712054 save=seOk load=seOk
+f64|rigid.friction|1e30|FINITE|-|bad= step1_changed=true p1=-0.000035668728181670084,0.29972389561712054 save=seOk load=seOk
+f64|rigid.friction|max|FINITE|-|bad= step1_changed=true p1=-0.000035668728181670084,0.29972389561712054 save=seOk load=seOk
+f64|rigid.gravity|NaN|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.gravity|+Inf|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.gravity|-Inf|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.gravity|1e20|FINITE|-|bad= step1_changed=true p1=-0.000035577822642198206,3.819444444444444e+17 save=seOk load=seOk
+f64|rigid.gravity|1e30|FINITE|-|bad= step1_changed=true p1=-0.000035577822642198206,3.819444444444444e+27 save=seOk load=seOk
+f64|rigid.gravity|max|FINITE|-|bad= step1_changed=true p1=-0.000035577822642198206,6.866189056765789e+305 save=seOk load=seOk
+f64|rigid.contactHertz|NaN|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|rigid.contactHertz|+Inf|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|rigid.contactHertz|-Inf|FINITE|-|bad= step1_changed=true p1=-0.000035664302833242115,0.29972351040107426 save=seOk load=seNonFiniteValue
+f64|rigid.contactHertz|1e20|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.contactHertz|1e30|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.contactHertz|max|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.speculativeMargin|NaN|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|rigid.speculativeMargin|+Inf|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|rigid.speculativeMargin|-Inf|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|rigid.speculativeMargin|1e20|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.speculativeMargin|1e30|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.speculativeMargin|max|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.dt|NaN|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.dt|+Inf|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.dt|-Inf|FINITE|-|bad= step1_changed=false p1=-0.000035666413731361705,0.29972389016330425 save=seOk load=seOk
+f64|rigid.dt|1e20|FINITE|-|bad= step1_changed=true p1=-7.014262630999451e+38,-7.227104657552662e+39 save=seOk load=seOk
+f64|rigid.dt|1e30|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=7.159469960701192e+98,4.1435094950767714e+98 save=seOk load=seNonFiniteValue
+f64|rigid.dt|max|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.create_mass|NaN|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.create_mass|+Inf|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.create_mass|-Inf|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.create_mass|1e20|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.create_mass|1e30|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.create_mass|max|NONFINITE|-|bad=body4 step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|rigid.create_pos|NaN|NONFINITE|-|bad=body4 step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|rigid.create_pos|+Inf|NONFINITE|-|bad=body4 step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|rigid.create_pos|-Inf|NONFINITE|-|bad=body4 step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|rigid.create_pos|1e20|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.create_pos|1e30|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.create_pos|max|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|rigid.create_radius|NaN|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|rigid.create_radius|+Inf|NONFINITE|-|bad=body1,body2,body3,body4 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.create_radius|-Inf|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|rigid.create_radius|1e20|FINITE|-|bad= step1_changed=true p1=437228.7693978917,-1086.8034966709843 save=seOk load=seOk
+f64|rigid.create_radius|1e30|NONFINITE|-|bad=body2,body3,body4 step1_changed=true p1=1.2033987744168638e+69,2.8692691029877927e+68 save=seOk load=seNonFiniteValue
+f64|rigid.create_radius|max|NONFINITE|-|bad=body1,body2,body4 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|rigid.sleeping_pos|NaN|NONFINITE|-|bad=body1 step1_changed=false p1=nan,0.2997238997740893 save=seOk load=seNonFiniteValue
+f64|rigid.sleeping_pos|+Inf|NONFINITE|-|bad=body1 step1_changed=false p1=inf,0.2997238997740893 save=seOk load=seNonFiniteValue
+f64|rigid.sleeping_pos|-Inf|NONFINITE|-|bad=body1 step1_changed=false p1=-inf,0.2997238997740893 save=seOk load=seNonFiniteValue
+f64|rigid.sleeping_pos|1e20|FINITE|-|bad= step1_changed=false p1=1e+20,0.2997238997740893 save=seOk load=seOk
+f64|rigid.sleeping_pos|1e30|FINITE|-|bad= step1_changed=false p1=1e+30,0.2997238997740893 save=seOk load=seOk
+f64|rigid.sleeping_pos|max|FINITE|-|bad= step1_changed=false p1=1.7976931348623157e+308,0.2997238997740893 save=seOk load=seOk
+f64|par.control|control|FINITE|-|control bad=
+f64|par.force|NaN|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|par.force|+Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|par.force|-Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|par.force|1e20|FINITE|-|bad= step1_changed=true p1=52326150109621310.0,7565346759172928.0 save=seOk load=seOk
+f64|par.force|1e30|FINITE|-|bad= step1_changed=true p1=5.529526640532118e+33,3.7812927975044138e+34 save=seOk load=seOk
+f64|par.force|max|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|par.pos|NaN|NONFINITE|-|bad=body1 step1_changed=true p1=nan,0.26225523807861084 save=seOk load=seNonFiniteValue
+f64|par.pos|+Inf|NONFINITE|-|bad=body1 step1_changed=true p1=inf,0.26225523807861084 save=seOk load=seNonFiniteValue
+f64|par.pos|-Inf|NONFINITE|-|bad=body1 step1_changed=true p1=-inf,0.26225523807861084 save=seOk load=seNonFiniteValue
+f64|par.pos|1e20|FINITE|-|bad= step1_changed=true p1=1e+20,0.26225523807861084 save=seOk load=seOk
+f64|par.pos|1e30|FINITE|-|bad= step1_changed=true p1=1e+30,0.26225523807861084 save=seOk load=seOk
+f64|par.pos|max|FINITE|-|bad= step1_changed=true p1=1.7976931348623157e+308,0.26225523807861084 save=seOk load=seOk
+f64|par.dt|NaN|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|par.dt|+Inf|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|par.dt|-Inf|FINITE|-|bad= step1_changed=false p1=-0.000035666413731361705,0.29972389016330425 save=seOk load=seOk
+f64|par.dt|1e20|FINITE|-|bad= step1_changed=true p1=-7.014262630999451e+38,-7.227104657552662e+39 save=seOk load=seOk
+f64|par.dt|1e30|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=7.159469960701192e+98,4.1435094950767714e+98 save=seOk load=seNonFiniteValue
+f64|par.dt|max|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|joint.control|control|FINITE|-|control bad=
+f64|joint.restLength|NaN|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|joint.restLength|+Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|joint.restLength|-Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|joint.restLength|1e20|FINITE|-|bad= step1_changed=true p1=-4.953302846709591e+19,0.2732456320516052 save=seOk load=seOk
+f64|joint.restLength|1e30|FINITE|-|bad= step1_changed=true p1=-4.953302846709591e+29,0.2732823254856335 save=seOk load=seOk
+f64|joint.restLength|max|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|joint.anchor|NaN|FINITE|-|bad= step1_changed=true p1=-0.000035666195590484496,0.2997238959103249 save=seOk load=seNonFiniteValue
+f64|joint.anchor|+Inf|FINITE|-|bad= step1_changed=true p1=-0.000035666195590484496,0.2997238959103249 save=seOk load=seNonFiniteValue
+f64|joint.anchor|-Inf|FINITE|-|bad= step1_changed=true p1=-0.000035666195590484496,0.2997238959103249 save=seOk load=seNonFiniteValue
+f64|joint.anchor|1e20|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|joint.anchor|1e30|FINITE|-|bad= step1_changed=true p1=1.547476433660615e+194,4.376745830378888e+194 save=seOk load=seNonFiniteValue
+f64|joint.anchor|max|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f64|art.control|control|FINITE|-|control bad=
+f64|art.fExt|NaN|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f64|art.fExt|+Inf|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f64|art.fExt|-Inf|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f64|art.fExt|1e20|EXC|IndexDefect|step3: index -1 not in 0 .. 2 @ 
+f64|art.fExt|1e30|EXC|IndexDefect|step3: index -1 not in 0 .. 2 @ 
+f64|art.fExt|max|EXC|IndexDefect|step2: index -1 not in 0 .. 2 @ 
+f64|art.tau|NaN|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f64|art.tau|+Inf|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f64|art.tau|-Inf|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f64|art.tau|1e20|EXC|IndexDefect|step3: index -1 not in 0 .. 2 @ 
+f64|art.tau|1e30|EXC|IndexDefect|step3: index -1 not in 0 .. 2 @ 
+f64|art.tau|max|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f64|art.q|NaN|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f64|art.q|+Inf|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f64|art.q|-Inf|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f64|art.q|1e20|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|art.q|1e30|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|art.q|max|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|gran.control|control|FINITE|-|control bad=
+f64|gran.vel|NaN|EXC|OverflowDefect|step1: over- or underflow @ 
+f64|gran.vel|+Inf|EXC|OverflowDefect|step1: over- or underflow @ 
+f64|gran.vel|-Inf|EXC|OverflowDefect|step1: over- or underflow @ 
+f64|gran.vel|1e20|EXC|OverflowDefect|step1: over- or underflow @ 
+f64|gran.vel|1e30|EXC|OverflowDefect|step1: over- or underflow @ 
+f64|gran.vel|max|EXC|OverflowDefect|step1: over- or underflow @ 
+f64|gran.constructor|NaN|EXC|ValueError|inject: grain state must be finite @ 
+f64|gran.constructor|+Inf|EXC|ValueError|inject: grain state must be finite @ 
+f64|gran.constructor|-Inf|EXC|ValueError|inject: grain state must be finite @ 
+f64|gran.constructor|1e20|EXC|OverflowDefect|step1: over- or underflow @ 
+f64|gran.constructor|1e30|EXC|OverflowDefect|step1: over- or underflow @ 
+f64|gran.constructor|max|EXC|OverflowDefect|step1: over- or underflow @ 
+f64|mpm.control|control|FINITE|-|control bad=
+f64|mpm.vel|NaN|NONFINITE|-|bad=mpm step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|mpm.vel|+Inf|NONFINITE|-|bad=mpm step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|mpm.vel|-Inf|NONFINITE|-|bad=mpm step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|mpm.vel|1e20|NONFINITE|-|bad=mpm step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|mpm.vel|1e30|NONFINITE|-|bad=mpm step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|mpm.vel|max|NONFINITE|-|bad=mpm step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|mpm.pos|NaN|NONFINITE|-|bad=mpm step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|mpm.pos|+Inf|NONFINITE|-|bad=mpm step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|mpm.pos|-Inf|NONFINITE|-|bad=mpm step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|mpm.pos|1e20|NONFINITE|-|bad=mpm step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|mpm.pos|1e30|NONFINITE|-|bad=mpm step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|mpm.pos|max|NONFINITE|-|bad=mpm step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seNonFiniteValue
+f64|euler.control|control|FINITE|-|control bad=
+f64|euler.u|NaN|NONFINITE|-|bad=euler step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|euler.u|+Inf|NONFINITE|-|bad=euler step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|euler.u|-Inf|NONFINITE|-|bad=euler step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|euler.u|1e20|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|euler.u|1e30|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|euler.u|max|NONFINITE|-|bad=euler step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|euler.density|NaN|NONFINITE|-|bad=euler step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|euler.density|+Inf|NONFINITE|-|bad=euler step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|euler.density|-Inf|NONFINITE|-|bad=euler step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|euler.density|1e20|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|euler.density|1e30|FINITE|-|bad= step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+f64|euler.density|max|NONFINITE|-|bad=euler step1_changed=true p1=-0.00003566650637636733,0.2997238959114417 save=seOk load=seOk
+
+f32|rigid.control|control|FINITE|-|control bad=
+f32|rigid.force|NaN|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.force|+Inf|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.force|-Inf|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.force|1e20|FINITE|-|bad= step1_changed=true p1=6.5972227e+16,0.27520356 save=seOk load=seOk
+f32|rigid.force|1e30|FINITE|-|bad= step1_changed=true p1=6.5972235e+26,0.2752064 save=seOk load=seOk
+f32|rigid.force|max|FINITE|-|bad= step1_changed=true p1=2.2449185e+35,0.2752064 save=seOk load=seOk
+f32|rigid.torque|NaN|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.torque|+Inf|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.torque|-Inf|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.torque|1e20|NONFINITE|-|bad=body1 step1_changed=true p1=-9289.046,37596.4 save=seOk load=seNonFiniteValue
+f32|rigid.torque|1e30|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.torque|max|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.impulse|NaN|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.impulse|+Inf|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.impulse|-Inf|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.impulse|1e20|NONFINITE|-|bad=body1 step1_changed=true p1=1.4237791e+25,4.8034325e+25 save=seOk load=seNonFiniteValue
+f32|rigid.impulse|1e30|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.impulse|max|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.pos|NaN|NONFINITE|-|bad=body1 step1_changed=true p1=nan,0.26225513 save=seOk load=seNonFiniteValue
+f32|rigid.pos|+Inf|NONFINITE|-|bad=body1 step1_changed=true p1=inf,0.26225513 save=seOk load=seNonFiniteValue
+f32|rigid.pos|-Inf|NONFINITE|-|bad=body1 step1_changed=true p1=-inf,0.26225513 save=seOk load=seNonFiniteValue
+f32|rigid.pos|1e20|FINITE|-|bad= step1_changed=true p1=1e+20,0.26225513 save=seOk load=seOk
+f32|rigid.pos|1e30|FINITE|-|bad= step1_changed=true p1=1e+30,0.26225513 save=seOk load=seOk
+f32|rigid.pos|max|FINITE|-|bad= step1_changed=true p1=3.4028235e+38,0.26225513 save=seOk load=seOk
+f32|rigid.linVel|NaN|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.linVel|+Inf|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.linVel|-Inf|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.linVel|1e20|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.linVel|1e30|FINITE|-|bad= step1_changed=true p1=8.333334e+28,0.2752064 save=seOk load=seOk
+f32|rigid.linVel|max|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.angVel|NaN|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.angVel|+Inf|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.angVel|-Inf|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.angVel|1e20|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.angVel|1e30|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.angVel|max|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.rot|NaN|NONFINITE|-|bad=body1 step1_changed=true p1=-0.000010542864,0.26225513 save=seOk load=seNonFiniteValue
+f32|rigid.rot|+Inf|NONFINITE|-|bad=body1 step1_changed=true p1=-0.000010542864,0.26225513 save=seOk load=seNonFiniteValue
+f32|rigid.rot|-Inf|NONFINITE|-|bad=body1 step1_changed=true p1=-0.000010542864,0.26225513 save=seOk load=seNonFiniteValue
+f32|rigid.rot|1e20|NONFINITE|-|bad=body1 step1_changed=true p1=-0.000010542864,0.26225513 save=seOk load=seNonFiniteValue
+f32|rigid.rot|1e30|NONFINITE|-|bad=body1 step1_changed=true p1=-0.000010542864,0.26225513 save=seOk load=seNonFiniteValue
+f32|rigid.rot|max|NONFINITE|-|bad=body1 step1_changed=true p1=-0.000010542864,0.26225513 save=seOk load=seNonFiniteValue
+f32|rigid.friction|NaN|FINITE|-|bad= step1_changed=true p1=-0.000012560312,0.29972404 save=seOk load=seNonFiniteValue
+f32|rigid.friction|+Inf|FINITE|-|bad= step1_changed=true p1=-0.000010535641,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.friction|-Inf|FINITE|-|bad= step1_changed=true p1=-0.000012560312,0.29972404 save=seOk load=seNonFiniteValue
+f32|rigid.friction|1e20|FINITE|-|bad= step1_changed=true p1=-0.000010535641,0.29972392 save=seOk load=seOk
+f32|rigid.friction|1e30|FINITE|-|bad= step1_changed=true p1=-0.000010535641,0.29972392 save=seOk load=seOk
+f32|rigid.friction|max|FINITE|-|bad= step1_changed=true p1=-0.000010535641,0.29972392 save=seOk load=seOk
+f32|rigid.gravity|NaN|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.gravity|+Inf|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.gravity|-Inf|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.gravity|1e20|FINITE|-|bad= step1_changed=true p1=-0.0000105428235,3.819445e+17 save=seOk load=seOk
+f32|rigid.gravity|1e30|FINITE|-|bad= step1_changed=true p1=-0.0000105428235,3.8194447e+27 save=seOk load=seOk
+f32|rigid.gravity|max|FINITE|-|bad= step1_changed=true p1=-0.0000105428235,1.2996896e+36 save=seOk load=seOk
+f32|rigid.contactHertz|NaN|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.contactHertz|+Inf|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.contactHertz|-Inf|FINITE|-|bad= step1_changed=true p1=-0.000010538559,0.29972395 save=seOk load=seNonFiniteValue
+f32|rigid.contactHertz|1e20|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.contactHertz|1e30|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.contactHertz|max|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.speculativeMargin|NaN|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.speculativeMargin|+Inf|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.speculativeMargin|-Inf|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.speculativeMargin|1e20|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.speculativeMargin|1e30|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.speculativeMargin|max|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.dt|NaN|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.dt|+Inf|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.dt|-Inf|FINITE|-|bad= step1_changed=false p1=-0.0000105357585,0.29972392 save=seOk load=seOk
+f32|rigid.dt|1e20|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.dt|1e30|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.dt|max|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.create_mass|NaN|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.create_mass|+Inf|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.create_mass|-Inf|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.create_mass|1e20|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.create_mass|1e30|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.create_mass|max|NONFINITE|-|bad=body4 step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.create_pos|NaN|NONFINITE|-|bad=body4 step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.create_pos|+Inf|NONFINITE|-|bad=body4 step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.create_pos|-Inf|NONFINITE|-|bad=body4 step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.create_pos|1e20|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.create_pos|1e30|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.create_pos|max|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|rigid.create_radius|NaN|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.create_radius|+Inf|NONFINITE|-|bad=body1,body2,body3,body4 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.create_radius|-Inf|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.create_radius|1e20|NONFINITE|-|bad=body1,body3,body4 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|rigid.create_radius|1e30|NONFINITE|-|bad=body2,body3,body4 step1_changed=true p1=-106791950.0,758535550.0 save=seOk load=seNonFiniteValue
+f32|rigid.create_radius|max|NONFINITE|-|bad=body2,body4 step1_changed=true p1=-0.00068556477,0.29972428 save=seOk load=seNonFiniteValue
+f32|rigid.sleeping_pos|NaN|NONFINITE|-|bad=body1 step1_changed=false p1=nan,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.sleeping_pos|+Inf|NONFINITE|-|bad=body1 step1_changed=false p1=inf,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.sleeping_pos|-Inf|NONFINITE|-|bad=body1 step1_changed=false p1=-inf,0.29972392 save=seOk load=seNonFiniteValue
+f32|rigid.sleeping_pos|1e20|FINITE|-|bad= step1_changed=false p1=1e+20,0.29972392 save=seOk load=seOk
+f32|rigid.sleeping_pos|1e30|FINITE|-|bad= step1_changed=false p1=1e+30,0.29972392 save=seOk load=seOk
+f32|rigid.sleeping_pos|max|FINITE|-|bad= step1_changed=false p1=3.4028235e+38,0.29972392 save=seOk load=seOk
+f32|par.control|control|FINITE|-|control bad=
+f32|par.force|NaN|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|par.force|+Inf|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|par.force|-Inf|NONFINITE|-|bad=body1 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|par.force|1e20|FINITE|-|bad= step1_changed=true p1=6.5972227e+16,0.27520356 save=seOk load=seOk
+f32|par.force|1e30|FINITE|-|bad= step1_changed=true p1=6.5972235e+26,0.2752064 save=seOk load=seOk
+f32|par.force|max|FINITE|-|bad= step1_changed=true p1=2.2449185e+35,0.2752064 save=seOk load=seOk
+f32|par.pos|NaN|NONFINITE|-|bad=body1 step1_changed=true p1=nan,0.26225513 save=seOk load=seNonFiniteValue
+f32|par.pos|+Inf|NONFINITE|-|bad=body1 step1_changed=true p1=inf,0.26225513 save=seOk load=seNonFiniteValue
+f32|par.pos|-Inf|NONFINITE|-|bad=body1 step1_changed=true p1=-inf,0.26225513 save=seOk load=seNonFiniteValue
+f32|par.pos|1e20|FINITE|-|bad= step1_changed=true p1=1e+20,0.26225513 save=seOk load=seOk
+f32|par.pos|1e30|FINITE|-|bad= step1_changed=true p1=1e+30,0.26225513 save=seOk load=seOk
+f32|par.pos|max|FINITE|-|bad= step1_changed=true p1=3.4028235e+38,0.26225513 save=seOk load=seOk
+f32|par.dt|NaN|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|par.dt|+Inf|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|par.dt|-Inf|FINITE|-|bad= step1_changed=false p1=-0.0000105357585,0.29972392 save=seOk load=seOk
+f32|par.dt|1e20|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|par.dt|1e30|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|par.dt|max|NONFINITE|-|bad=body1,body2,body3 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|joint.control|control|FINITE|-|control bad=
+f32|joint.restLength|NaN|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|joint.restLength|+Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|joint.restLength|-Inf|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|joint.restLength|1e20|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|joint.restLength|1e30|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|joint.restLength|max|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|joint.anchor|NaN|FINITE|-|bad= step1_changed=true p1=-0.0000105326835,0.29972392 save=seOk load=seNonFiniteValue
+f32|joint.anchor|+Inf|FINITE|-|bad= step1_changed=true p1=-0.0000105326835,0.29972392 save=seOk load=seNonFiniteValue
+f32|joint.anchor|-Inf|FINITE|-|bad= step1_changed=true p1=-0.0000105326835,0.29972392 save=seOk load=seNonFiniteValue
+f32|joint.anchor|1e20|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|joint.anchor|1e30|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|joint.anchor|max|NONFINITE|-|bad=body1,body2 step1_changed=true p1=nan,nan save=seOk load=seNonFiniteValue
+f32|art.control|control|FINITE|-|control bad=
+f32|art.fExt|NaN|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f32|art.fExt|+Inf|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f32|art.fExt|-Inf|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f32|art.fExt|1e20|EXC|IndexDefect|step2: index -1 not in 0 .. 2 @ 
+f32|art.fExt|1e30|EXC|IndexDefect|step2: index -1 not in 0 .. 2 @ 
+f32|art.fExt|max|EXC|IndexDefect|step2: index -1 not in 0 .. 2 @ 
+f32|art.tau|NaN|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f32|art.tau|+Inf|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f32|art.tau|-Inf|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f32|art.tau|1e20|EXC|IndexDefect|step2: index -1 not in 0 .. 2 @ 
+f32|art.tau|1e30|EXC|IndexDefect|step2: index -1 not in 0 .. 2 @ 
+f32|art.tau|max|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f32|art.q|NaN|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f32|art.q|+Inf|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f32|art.q|-Inf|EXC|IndexDefect|step1: index -1 not in 0 .. 2 @ 
+f32|art.q|1e20|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|art.q|1e30|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|art.q|max|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|gran.control|control|FINITE|-|control bad=
+f32|gran.vel|NaN|EXC|OverflowDefect|step1: over- or underflow @ 
+f32|gran.vel|+Inf|EXC|OverflowDefect|step1: over- or underflow @ 
+f32|gran.vel|-Inf|EXC|OverflowDefect|step1: over- or underflow @ 
+f32|gran.vel|1e20|EXC|OverflowDefect|step1: over- or underflow @ 
+f32|gran.vel|1e30|EXC|OverflowDefect|step1: over- or underflow @ 
+f32|gran.vel|max|EXC|OverflowDefect|step1: over- or underflow @ 
+f32|gran.constructor|NaN|EXC|ValueError|inject: grain state must be finite @ 
+f32|gran.constructor|+Inf|EXC|ValueError|inject: grain state must be finite @ 
+f32|gran.constructor|-Inf|EXC|ValueError|inject: grain state must be finite @ 
+f32|gran.constructor|1e20|EXC|OverflowDefect|step1: over- or underflow @ 
+f32|gran.constructor|1e30|EXC|OverflowDefect|step1: over- or underflow @ 
+f32|gran.constructor|max|EXC|OverflowDefect|step1: over- or underflow @ 
+f32|mpm.control|control|FINITE|-|control bad=
+f32|mpm.vel|NaN|NONFINITE|-|bad=mpm step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|mpm.vel|+Inf|NONFINITE|-|bad=mpm step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|mpm.vel|-Inf|NONFINITE|-|bad=mpm step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|mpm.vel|1e20|NONFINITE|-|bad=mpm step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|mpm.vel|1e30|NONFINITE|-|bad=mpm step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|mpm.vel|max|NONFINITE|-|bad=mpm step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|mpm.pos|NaN|NONFINITE|-|bad=mpm step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|mpm.pos|+Inf|NONFINITE|-|bad=mpm step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|mpm.pos|-Inf|NONFINITE|-|bad=mpm step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|mpm.pos|1e20|NONFINITE|-|bad=mpm step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|mpm.pos|1e30|NONFINITE|-|bad=mpm step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|mpm.pos|max|NONFINITE|-|bad=mpm step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seNonFiniteValue
+f32|euler.control|control|FINITE|-|control bad=
+f32|euler.u|NaN|NONFINITE|-|bad=euler step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|euler.u|+Inf|NONFINITE|-|bad=euler step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|euler.u|-Inf|NONFINITE|-|bad=euler step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|euler.u|1e20|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|euler.u|1e30|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|euler.u|max|NONFINITE|-|bad=euler step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|euler.density|NaN|NONFINITE|-|bad=euler step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|euler.density|+Inf|NONFINITE|-|bad=euler step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|euler.density|-Inf|NONFINITE|-|bad=euler step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|euler.density|1e20|NONFINITE|-|bad=euler step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|euler.density|1e30|FINITE|-|bad= step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
+f32|euler.density|max|NONFINITE|-|bad=euler step1_changed=true p1=-0.000010535724,0.29972392 save=seOk load=seOk
