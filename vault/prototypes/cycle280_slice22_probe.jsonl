@@ -1,0 +1,25 @@
+{"version": "old", "phase": "cold", "seconds": 66.366, "user": 61.343, "sys": 4.951, "maxrss_kb": 773684, "code": 0, "load": [1.82275390625, 1.18408203125, 2.35302734375]}
+{"version": "new", "phase": "cold", "seconds": 70.594, "user": 65.353, "sys": 5.18, "maxrss_kb": 804916, "code": 0, "load": [1.7568359375, 1.1806640625, 2.345703125]}
+{"version": "old", "phase": "size", "c_files": 117, "c_bytes": 39520576, "binary_bytes": 13683600, "load": [1.7568359375, 1.1806640625, 2.345703125]}
+{"version": "new", "phase": "size", "c_files": 119, "c_bytes": 41523848, "binary_bytes": 14343344, "load": [1.7568359375, 1.1806640625, 2.345703125]}
+{"version": "old", "phase": "warm0", "seconds": 20.524, "user": 19.839, "sys": 0.673, "maxrss_kb": 773684, "code": 0, "load": [2.02880859375, 1.2822265625, 2.35498046875]}
+{"version": "old", "phase": "warm0_changes", "c_changed": 0, "o_changed": 0, "load": [2.02880859375, 1.2822265625, 2.35498046875]}
+{"version": "old", "phase": "run0", "seconds": 4.852, "user": 5.984, "sys": 0.342, "maxrss_kb": 21692, "code": 0, "load": [2.0263671875, 1.29443359375, 2.35302734375]}
+{"version": "new", "phase": "warm0", "seconds": 21.381, "user": 20.719, "sys": 0.653, "maxrss_kb": 804916, "code": 0, "load": [1.80810546875, 1.291015625, 2.3291015625]}
+{"version": "new", "phase": "warm0_changes", "c_changed": 0, "o_changed": 0, "load": [1.80810546875, 1.291015625, 2.3291015625]}
+{"version": "new", "phase": "run0", "seconds": 4.859, "user": 5.793, "sys": 0.509, "maxrss_kb": 20016, "code": 0, "load": [1.98388671875, 1.33642578125, 2.33837890625]}
+{"version": "new", "phase": "warm1", "seconds": 22.151, "user": 21.407, "sys": 0.739, "maxrss_kb": 804916, "code": 0, "load": [1.70361328125, 1.3134765625, 2.30908203125]}
+{"version": "new", "phase": "warm1_changes", "c_changed": 0, "o_changed": 0, "load": [1.70361328125, 1.3134765625, 2.30908203125]}
+{"version": "new", "phase": "run1", "seconds": 5.225, "user": 6.311, "sys": 0.366, "maxrss_kb": 21744, "code": 0, "load": [1.64697265625, 1.30810546875, 2.3017578125]}
+{"version": "old", "phase": "warm1", "seconds": 17.745, "user": 17.118, "sys": 0.622, "maxrss_kb": 773684, "code": 0, "load": [1.46240234375, 1.287109375, 2.2724609375]}
+{"version": "old", "phase": "warm1_changes", "c_changed": 0, "o_changed": 0, "load": [1.46240234375, 1.287109375, 2.2724609375]}
+{"version": "old", "phase": "run1", "seconds": 4.605, "user": 5.548, "sys": 0.349, "maxrss_kb": 21788, "code": 0, "load": [1.42529296875, 1.2822265625, 2.265625]}
+{"version": "old", "phase": "edit_world", "seconds": 22.197, "user": 21.422, "sys": 0.764, "maxrss_kb": 773684, "code": 0, "load": [1.4521484375, 1.296875, 2.2490234375]}
+{"version": "old", "phase": "edit_world_changes", "c_changed": 0, "o_changed": 0, "load": [1.4521484375, 1.296875, 2.2490234375]}
+{"version": "old", "phase": "edit_test", "seconds": 20.24, "user": 19.561, "sys": 0.67, "maxrss_kb": 773684, "code": 0, "load": [1.5517578125, 1.32666015625, 2.23828125]}
+{"version": "old", "phase": "edit_test_changes", "c_changed": 0, "o_changed": 0, "load": [1.5517578125, 1.32666015625, 2.23828125]}
+{"version": "new", "phase": "edit_world", "seconds": 23.801, "user": 23.089, "sys": 0.691, "maxrss_kb": 804916, "code": 0, "load": [1.42041015625, 1.31494140625, 2.20947265625]}
+{"version": "new", "phase": "edit_world_changes", "c_changed": 0, "o_changed": 0, "load": [1.42041015625, 1.31494140625, 2.20947265625]}
+{"version": "new", "phase": "edit_test", "seconds": 21.794, "user": 21.143, "sys": 0.638, "maxrss_kb": 804916, "code": 0, "load": [1.30029296875, 1.29345703125, 2.18212890625]}
+{"version": "new", "phase": "edit_test_changes", "c_changed": 0, "o_changed": 0, "load": [1.30029296875, 1.29345703125, 2.18212890625]}
+{"phase": "done", "load": [1.30029296875, 1.29345703125, 2.18212890625]}
