@@ -15,7 +15,11 @@
 - **OQ-S66-2:** MIC(0) vs multigrid-PCG iteration counts at 32^3/64^3/128^3; pick the default.
 - **OQ-S66-3:** spot-check the Ghia Table I/II values against the original PDF before freezing tolerances; retrieve Albensoeder & Kuhlmann 2005 3D cavity data.
 - **OQ-S66-4:** snapshot EGRD chunk now or explicit refusal (with a test, per OQ-S65-7).
-- *Next — Cycle 261 (Slot 1):* BFECC/splitting probe, preconditioner probe, Ghia Re=100 quasi-2D probe.
+- *Cycle 261 (Slot 1, Note 262) Done:* BFECC ~= MacCormack; TG error proportional to dt (first-order splitting) -> MacCormack + CFL-aware gate. MIC(0) 1.65x fewer iterations but slower in wall time -> CG + warm start. Quasi-2D Ghia Re=100: MacCormack 32^2 u max err 0.0070 / v 0.0036; 64^2 u 0.0038 / v 0.0064. OQ-S66-1 answered, OQ-S66-2 decided, OQ-S66-3 partially (PDF spot-check still open).
+- **OQ-S66-5:** second-order-in-time splitting (Crank–Nicolson/BDF2 viscosity, pressure-increment projection); out of scope for Slice 66.
+- **OQ-S66-6:** geometric multigrid V-cycle preconditioner (McAdams 2010) for >= 128^3.
+- **OQ-S66-7:** v-centreline error does not drop from 32^2 to 64^2 (0.0022 -> 0.0037 RMS); check lid-corner backtrace and staggered v-line sampling.
+- *Next — Cycle 262 (Slot 2):* freeze the API (EulerianFluid[T], world hook, kinematic rigid boundary, implicit viscosity), widget scope, tolerances, gates S66-1..N, snapshot decision (OQ-S66-4).
 - **OQ-S65-5:** flip the `addParticleBox` snapCount default to true after a full-suite measurement of how test_slice42 tolerances move.
 - **OQ-S65-3:** granular wall keys (planes.len + dense index) go stale when a body is destroyed or a plane is added mid-simulation, so springs attach to the wrong wall.
 - **OQ-S65-4:** MPM encode at ≈ 0.52 GB/s is ~12 % of a small step; consider a bulk LE array path or a codec `putFloatArray`.

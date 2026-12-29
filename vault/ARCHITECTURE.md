@@ -653,4 +653,5 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - New layer `fluid/eulerian_grid.nim`: staggered MAC grid (faces u,v,w; centre p, smoke density, temperature), generic T, flat SoA with a ghost layer, zero allocs/step.
 - Step: advect (RK2 semi-Lagrangian + MacCormack/BFECC) -> buoyancy + vorticity confinement -> viscosity -> matrix-free PCG pressure projection.
 - Boundaries: periodic, solid wall, open; rigid bodies as kinematic face-fraction boundaries first, two-way later.
-- Planned widget: universal-mac-grid-poisson3d-nim (7-point Laplacian, MIC(0)-PCG, div/grad).
+- Planned widget: universal-mac-grid-poisson3d-nim (matrix-free 7-point Laplacian, CG with order-fixed reductions + warm start, div/grad). MIC(0) rejected in Note 262 (1.65x fewer iterations, slower wall time); multigrid later.
+- Viscosity: backward-Euler implicit CG step so dt follows the CFL limit only (Note 262).
