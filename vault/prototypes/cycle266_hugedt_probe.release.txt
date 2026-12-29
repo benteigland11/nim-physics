@@ -1,0 +1,14 @@
+# Cycle 266 release probes; cpu is process CPU time including worker threads
+f64|returned dt=0.016666666666666666 mode=parallel cpu=0.001289793 nonfiniteBodies=0 pairs=512
+f64|returned dt=1.0 mode=parallel cpu=0.004162565000000001 nonfiniteBodies=0 pairs=608
+f64|returned dt=1e+20 mode=parallel cpu=0.586251242 nonfiniteBodies=0 pairs=77088
+f64|returned dt=1e+30 mode=parallel cpu=0.526644362 nonfiniteBodies=0 pairs=77088
+f32|returned dt=0.016666666666666666 mode=parallel cpu=0.001380038 nonfiniteBodies=0 pairs=512
+f32|returned dt=1.0 mode=parallel cpu=0.0020787939999999993 nonfiniteBodies=0 pairs=512
+f32|returned dt=1e+20 mode=parallel cpu=0.487016819 nonfiniteBodies=512 pairs=117632
+f32|returned dt=1e+30 mode=parallel cpu=0.49856701 nonfiniteBodies=512 pairs=117632
+# f64 debug-symbol build, parallel dt=1e20; resolved main-thread samples
+0x16f0be world::stepParallel(var<PhysicsWorld<float> >, float, var<fork_join_pool_lib::ForkJoinPool>, world::ParallelWorldConfig) src/nim_physics/dynamics/world.nim:7290 
+0x175a98 cycle266_hugedt_probe::onAlarm(int32) vault/prototypes/cycle266_hugedt_probe.nim:17 
+0x176465 cycle266_hugedt_probe::main vault/prototypes/cycle266_hugedt_probe.nim:51 (discriminator 1) 
+0x176879 NimMainModule vault/prototypes/cycle266_hugedt_probe.nim:64 
