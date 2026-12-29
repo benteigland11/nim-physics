@@ -1,3 +1,11 @@
+## Active: Build Slice 68 (Cycles 268–271 — Even Creative Physics Track: Two-Way Rigid-Body ↔ Eulerian MAC-Grid Coupling)
+- *Cycle 268 (Slot 0, Note 269) Done:* selected OQ-S66-8. Design: matrix-free Batty/Klingner rank-6 body term in the existing CG (avoids Robinson-Mosher's O(n⁴) objection). Draft gates S68-1..8.
+- **OQ-S68-1:** binary faces vs face fractions — C_a error at D/h 6–16.
+- **OQ-S68-2:** finite-tank confinement correction for C_a.
+- **OQ-S68-3:** placement in world step vs contacts/sleeping (wake bodies in moving fluid).
+- **OQ-S68-4:** snapshot/hash coverage for coupled-body flags.
+- *Cycle 269 (Slot 1) Next:* probe `vault/prototypes/slice68_coupling_probe.nim` — a₀ density/resolution sweep, momentum drift, ρ_f & fluid gravity check; fetch Batty 2007 original.
+
 ## Completed: Build Slice 67 (Cycles 264–267 — Odd Hardening Track: World-Wide Non-Finite Input Validation & Graceful Step Failure)
 - **Question (Backlog #7, generalizes OQ-S63-3):** validate time step, configuration and primary world state before `step()` and `stepParallel()`, reject bad input with a catchable, field-specific diagnostic and no state change, and detect non-finite state produced during a step.
 - *Cycle 264 (Slot 0, Note 265) Done:* audited live entry points, creation, force APIs, articulations and subsystems; probe `vault/prototypes/cycle264_nonfinite_probe.nim` (f64 + f32). Release sweep: 180 injected cases per precision → f64: 86 non-finite, 24 crashes, 3 constructor rejections, 67 monitored-finite; f32: 94 / 24 / 3 / 59. OQ-S63-3 root cause: `collideBoxBox` leaves `bestFaceAxis = -1`. OQ-S65-3 confirmed already fixed. Surveyed MuJoCo, Rapier, Box2D v3, Jolt and Bullet. Cartograph: no generic finite-check widget → plan `universal-finite-check-nim`. Draft gates S67-1..9.
@@ -9,7 +17,7 @@
 - **OQ-S67-5:** granular checkpoint restore took over 7 ms even for 64 grains; profile it separately from this slice.
 - *Cycle 266 (Slot 2, Note 267) Done — SPEC FROZEN:* default strict `NumericalError`, opt-in `npSkipReported` and `npLegacyOff`, pre/post checks across 17 field groups, non-latched pre-step rejection and latched post-step/callback faults. Frozen box-box fallback, `universal-spatial-hash3d-nim` v1.2.0, new `universal-finite-check-nim` v1.0.0, snapshot/hash behavior and gates S67-1..12.
 - *Cycle 267 (Slot 3) DONE (Note 268):* built and verified; full parallel suite 74 files / 1033 OK / 0 failures. New: OQ-S67-6 (unused bench import), OQ-S67-7 (8c9f899 baseline comparison), OQ-S67-8 (SCALE-2 timing gate flakes under concurrent load).
-- *Next: Slice 68 (even — Creative Physics), Cycles 268–271: pick a creative question in Cycle 268 (Slot 0).*
+- *Next: Slice 68 (even — Creative Physics), Cycles 268–271.*
 
 ## Done: Build Slice 65 (Cycles 256–259 — Odd Hardening Track: NPHY v2 Snapshot Wave 4 — MPMS + GRAN, closes backlog #6)
 - **Question (Backlog #6, wave 4):** serialize MLS-MPM (bit 11 → MPMS, rank 20) and granular DEM (bit 12 → GRAN, rank 21), so MPM and DEM scenes support save/load/rollback without `allowPartial`. Afterwards only an anonymous aero wind forces `sfPartial`.
@@ -33,7 +41,7 @@
 - **OQ-S66-6:** geometric multigrid V-cycle preconditioner (McAdams 2010) for >= 128^3.
 - **OQ-S66-7:** v-centreline error does not drop from 32^2 to 64^2 (0.0022 -> 0.0037 RMS); check lid-corner backtrace and staggered v-line sampling.
 - *Cycle 262 (Slot 2, Note 263) Done — SPEC FROZEN:* API, step algorithm, world hook (serial path, one-way kinematic solids), snapshot refusal (OQ-S66-4 decided: no EGRD in Slice 66), widget universal-mac-grid-poisson3d-nim v1.0.0 scope, gates S66-1..10. OQ-S66-3 closed for Re=100 (Ghia PDF values match).
-- **OQ-S66-8:** two-way rigid coupling via face pressure impulses (Batty 2007).
+- **OQ-S66-8:** two-way rigid coupling via face pressure impulses (Batty 2007). → SELECTED for Slice 68 (Note 269).
 - **OQ-S66-9:** extract convex-shape SDF evaluation into a widget (shared by MPM / Eulerian / DEM).
 - **OQ-S66-10:** EGRD snapshot chunk; flip gate S66-9 when it lands.
 - *Cycle 263 (Slot 3, Note 264) Done — BUILT:* all gates S66-1..10 pass in f64/f32 (f32 Ghia behind -d:slowTests per spec). Full parallel suite 70 files / 1009 OK / 0 failures.
