@@ -1,5 +1,14 @@
-## Next: Build Slice 70 (Cycles 276–279 — Even Creative Physics Exploration Track)
-- *Cycle 276 (Slot 0) Next:* pick an ambitious creative physics question (candidates: OQ-S68-11 grid walls as colliders, OQ-S68-12 voxel buoyancy bias, or a new capability). Use the parallel `nimble test` (now ~500 s) for all builds.
+## Next: Build Slice 70 (Cycles 276–279 — Even Creative Physics Exploration Track: 3D Free-Surface Liquid with Two-Way Rigid Bodies)
+- **Question (new capability):** add an opt-in 3D free-surface liquid mode to the Eulerian MAC grid, with conservative volume-fraction transport and two-way coupling to floating and sinking rigid bodies through world `step()`.
+- *Cycle 276 (Slot 0, Note 277) Done:* selected free-surface liquid over the narrower OQ-S68-11/12 fixes; the mode includes wall containment for its own bodies (OQ-S68-11) and measures partial-submergence buoyancy (related to OQ-S68-12). One-projection probe: naive p = 0 on air cells preserves a flat lake's rest velocity but gives wrong hydrostatic pressure; inhomogeneous ghost pressure restores analytic pressure using the existing Poisson matrix. Draft gates S70-1..10. Use the parallel `nimble test` (now ~500 s) for all builds.
+- *Cycle 277 (Slot 1) Next:* probe conservative donor-cell vs compressive transport, flat-lake and standing-wave runs, dam break, total-pressure coupling for floating/sinking bodies, conservative displacement by moving bodies, sealed components and wall containment in f64/f32; verify Martin & Moyce normalization.
+- **OQ-S70-1:** which ghost pressure is best on lateral and overturning liquid–air faces?
+- **OQ-S70-2:** is total pressure on voxel faces accurate enough for partial buoyancy, or is an analytic correction needed?
+- **OQ-S70-3:** how to redistribute liquid when bodies cover/uncover cells without double displacement or artificial air pockets?
+- **OQ-S70-4:** sealed liquid components coexisting with free surfaces: reject or solve per component?
+- **OQ-S70-5:** wall containment by post-step correction or generated static colliders?
+- **OQ-S70-6:** confirm Martin & Moyce Part IV normalization and data before freezing S70-4 as a quantitative experimental gate.
+- *After Slice 70: Build Slice 71 (odd — Hardening, Usability, Performance & External Validation), Cycles 280–283.*
 
 ## Completed: Build Slice 69 (Cycles 272–275 — Odd Hardening, Usability, Performance & External Validation Track)
 - **Question (Backlog #8, OQ-S68-14): Test-suite wall-time budget.** Bring the full default suite back toward 8–10 minutes without skipping or weakening tests.
