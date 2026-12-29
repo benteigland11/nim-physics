@@ -13,7 +13,8 @@ import std/math
 import ../math/vec3
 import ../determinism
 import cg/universal_mac_grid_poisson3d_nim/src/mac_grid_poisson3d_lib as mg
-export mg
+import cg/universal_rigid_face_coupling_nim/src/rigid_face_coupling_lib as rfc
+export mg, rfc
 
 type
   EulerianBoundary* = enum
@@ -42,10 +43,24 @@ type
     maxSubsteps*: int
     applyGravity*: bool                     ## add gravity as a body force (else Boussinesq only)
     couplesRigidBodies*: bool               ## world hook: rigid bodies are kinematic solids
+    fluidDensity*: T                        ## Slice 68: rho_f (kg/m^3) used only by two-way rigid coupling
 
   EulerianStats*[T: SomeFloat] = object
     substeps*, cgIters*, viscIters*: int
+    cgMaxHits*: int                         ## Slice 68: coupled solves that hit cgMaxIter this step
     maxDivergenceH*, maxSpeed*: T
+
+  EulerianTwoWayBody*[T: SomeFloat] = object
+    ## Slice 68: one rigid body registered for two-way coupling (state lives on the fluid, D5).
+    key*: uint64                    ## opaque body id (world: handle index | gen shl 32)
+    vel*: array[6, T]               ## body [v; omega] seen by the last coupled solve (updated by it)
+    com*: Vec3[T]                   ## centre of mass used for the lever arms
+    cells*: int                     ## solid cells owned this substep
+    vVox*: T                        ## cells * h^3 (-1 until first rasterised)
+    closed*: bool                   ## every owned cell face borders fluid or the same body
+    force*, torque*: Vec3[T]        ## last substep: pressure wrench (+ buoyancy, added by the world)
+    preDv*: Vec3[T]                 ## velocity change applied in the pre-solve buoyancy phase this substep
+    preOn*: bool                    ## preDv was applied this substep (body awake and dynamic)
 
   EulerianFluid*[T: SomeFloat] = object
     cfg*: EulerianConfig[T]
@@ -70,6 +85,17 @@ type
     rhs: seq[T]
     cg: CgScratch[T]
     vr, vd, vq, vb: seq[T]
+    twoWay*: seq[EulerianTwoWayBody[T]]   ## Slice 68 registrations (empty: one-way behaviour, bit-identical)
+    couplings*: seq[BodyCoupling[T]]      ## per registered body face lists (scratch, rebuilt every substep)
+    solidOwner*: seq[int32]               ## registered-body index per solid cell, -1 otherwise
+    twoWayAcc: seq[array[6, T]]           # per-body sum of rho_f * J p over the CFL substeps
+    denseToTwoWay*: seq[int32]            ## world scratch: arena dense index -> twoWay index
+    velScratch: seq[array[6, T]]
+    preVel*: seq[array[6, T]]             ## world scratch: body velocities before the fluid step
+    faceVel*: seq[array[6, T]]            ## body velocity prescribed on coupled faces outside the projection
+    prevKind: seq[uint8]                  # cellKind / solidOwner of the previous two-way step
+    prevOwner: seq[int32]
+    prevValid*: bool
 
   EulerianHandle* = distinct int32
 
@@ -99,6 +125,7 @@ func defaultEulerianConfig*[T: SomeFloat](nx, ny, nz: int; h: T): EulerianConfig
   result.maxSubsteps = 16
   result.applyGravity = false
   result.couplesRigidBodies = true
+  result.fluidDensity = T(1000)
 
 func n3[T](f: EulerianFluid[T]): array[3, int] {.inline.} = [f.dims.nx, f.dims.ny, f.dims.nz]
 
@@ -531,8 +558,10 @@ proc vorticityAt[T](f: EulerianFluid[T]; i, j, k: int): array[3, T] {.inline.} =
    (zp[0] - zm[0] - (xp[2] - xm[2])) * ih2,
    (xp[1] - xm[1] - (yp[0] - ym[0])) * ih2]
 
-proc applyForces[T](f: var EulerianFluid[T]; dt: T; gravity: Vec3[T]) =
+proc applyForces[T](f: var EulerianFluid[T]; dt: T; gravity: Vec3[T]; skipGravity = false) =
+  ## skipGravity (Slice 68, D2): hydrostatic splitting with two-way bodies drops the fluid body force.
   let cfg = f.cfg
+  let useGravity = cfg.applyGravity and not skipGravity
   let d = f.dims
   let gl = length(gravity)
   let up = (if gl > T(0): [-gravity.x / gl, -gravity.y / gl, -gravity.z / gl] else: [T(0), T(1), T(0)])
@@ -563,7 +592,7 @@ proc applyForces[T](f: var EulerianFluid[T]; dt: T; gravity: Vec3[T]) =
             f.cv[2][c] = s * (gx * f.om[1][c] - gy * f.om[0][c])
           else:
             f.cv[0][c] = T(0); f.cv[1][c] = T(0); f.cv[2][c] = T(0)
-  if not buoy and not conf and not cfg.applyGravity: return
+  if not buoy and not conf and not useGravity: return
   for c in 0 .. 2:
     let cd = f.compDims(c)
     for k in 0 ..< cd[2]:
@@ -572,7 +601,7 @@ proc applyForces[T](f: var EulerianFluid[T]; dt: T; gravity: Vec3[T]) =
           let fi = f.compIdx(c, i, j, k)
           if f.fmask[c][fi] != fmUnknown: continue
           var acc = T(0)
-          if cfg.applyGravity: acc += vc(gravity, c)
+          if useGravity: acc += vc(gravity, c)
           var ca, cb: int
           let ka = f.cellKindAcross(c, i, j, k, 0, ca)
           let kb = f.cellKindAcross(c, i, j, k, 1, cb)
@@ -740,6 +769,20 @@ proc hashEulerianFluid*[T: SomeFloat](h: var StateHasher; f: EulerianFluid[T]) =
   for x in f.temperature: h.update(x)
   for x in f.userCellKind: h.updateUint64(uint64(x))
   h.update(f.time)
+  if f.twoWay.len > 0:
+    # Slice 68 (D5): registrations and telemetry; absent when nothing is registered (bit-identical).
+    h.updateUint64(uint64(f.twoWay.len))
+    for b in f.twoWay:
+      h.updateUint64(b.key)
+      for x in b.vel: h.update(x)
+      h.updateUint64(uint64(b.cells))
+      h.update(b.vVox)
+      h.update(b.force.x); h.update(b.force.y); h.update(b.force.z)
+      h.update(b.torque.x); h.update(b.torque.y); h.update(b.torque.z)
+      h.update(b.preDv.x); h.update(b.preDv.y); h.update(b.preDv.z)
+      h.updateUint64(uint64(ord(b.preOn)))
+    h.updateUint64(uint64(ord(f.prevValid)))
+    for x in f.solidOwner: h.updateUint64(uint64(cast[uint32](x)))
 
 # ---------------------------------------------------------------- step
 
@@ -786,3 +829,269 @@ proc stepEulerian*[T: SomeFloat](f: var EulerianFluid[T]; dt: T; gravity: Vec3[T
   ## Standalone step: solids are the user-set cells only.
   f.resetCellsFromUser()
   f.stepEulerianSolidsSet(dt, gravity)
+
+# ---------------------------------------------------------------- Slice 68: two-way rigid coupling
+
+type
+  CoupledOp*[T: SomeFloat] = object
+    ## cgSolveOp operator: sum over bodies of scale * J^T M^-1 J (exported for generic mixin lookup).
+    bodies: ptr UncheckedArray[BodyCoupling[T]]
+    n: int
+    scale: T
+    allClosed: bool
+
+proc applyExtra*[T: SomeFloat](op: var CoupledOp[T]; x: openArray[T]; y: var openArray[T]) {.inline.} =
+  for b in 0 ..< op.n: applyLowRank(op.bodies[b], x, op.scale, y)
+
+proc constantNullSpace*[T: SomeFloat](op: CoupledOp[T]): bool {.inline.} = op.allClosed
+
+proc faceIndexOf[T](f: EulerianFluid[T]; cf: CouplingFace[T]): int {.inline.} =
+  ## Index (into u, v or w by axis) of the face between cf.cell and its neighbour along sign*axis.
+  let d = f.dims
+  let c = int(cf.cell)
+  let i = c mod d.nx
+  let j = (c div d.nx) mod d.ny
+  let k = c div (d.nx * d.ny)
+  var q = [i, j, k]
+  let a = int(cf.axis)
+  if cf.sign > 0:
+    q[a] += 1
+    if f.dims.periodic[a] and q[a] == f.n3[a]: q[a] = 0
+  f.compIdx(a, q[0], q[1], q[2])
+
+proc setCoupledFaces[T](f: var EulerianFluid[T]; bodies: openArray[BodyCoupling[T]];
+                        vel: openArray[array[6, T]]) =
+  ## Prescribes the rigid normal velocity (v + omega x r) . e_axis on every coupled face.
+  for b in 0 ..< bodies.len:
+    for cf in bodies[b].faces:
+      let fi = f.faceIndexOf(cf)
+      compArr(f, int(cf.axis))[fi] = faceVelocity(cf, vel[b])
+  f.syncAliases()
+
+func faceSetLooksClosed*[T: SomeFloat](bc: BodyCoupling[T]): bool =
+  ## Heuristic closedness for the low-level API: signed face counts cancel on every axis and the
+  ## torque part of J 1 vanishes to rounding. (The world uses an exact topological test instead.)
+  var cnt = [0, 0, 0]
+  var tor: array[3, T]
+  var scale = T(0)
+  for cf in bc.faces:
+    cnt[int(cf.axis)] += int(cf.sign)
+    let row = faceRow(cf)
+    for q in 0 .. 2: tor[q] += row[3 + q]
+    scale += abs(cf.r[0]) + abs(cf.r[1]) + abs(cf.r[2])
+  if cnt != [0, 0, 0]: return false
+  let eps = (when T is float32: T(1.1920929e-7) else: T(2.220446049250313e-16))
+  let tol = T(64) * eps * max(scale, T(1))
+  abs(tor[0]) <= tol and abs(tor[1]) <= tol and abs(tor[2]) <= tol
+
+proc projectCoupledCore[T](f: var EulerianFluid[T]; dt: T; bodies: var openArray[BodyCoupling[T]];
+                           vel: var openArray[array[6, T]]; allClosed: bool; accumulate: bool) =
+  ## One coupled pressure projection (Note 271 §3.4): L p + (rho_f/h) sum_b J_b^T M_b^-1 J_b p = -h^2 div(u*)/dt.
+  let h = f.cfg.h
+  let rho = f.cfg.fluidDensity
+  f.setCoupledFaces(bodies, vel)
+  divergenceMac(f.dims, h, f.u, f.v, f.w, f.rhs)
+  let s = -h * h / dt
+  var nonZero = false
+  for c in 0 ..< f.dims.cellCount:
+    if f.cellKind[c] == mg.cellFluid:
+      f.rhs[c] = s * f.rhs[c]
+      if f.rhs[c] != T(0): nonZero = true
+    else:
+      f.rhs[c] = T(0)
+  if not nonZero:
+    # zero right-hand side: the solution is p = 0 exactly (no stale warm start, S68-1)
+    for c in 0 ..< f.p.len: f.p[c] = T(0)
+  else:
+    var op = CoupledOp[T](bodies: (if bodies.len > 0: cast[ptr UncheckedArray[BodyCoupling[T]]](addr bodies[0]) else: nil),
+                          n: bodies.len, scale: rho / h, allClosed: allClosed)
+    let res = cgSolveOp(f.dims, f.cellKind, f.rhs, f.p, f.cfg.cgTol, f.cfg.cgMaxIter, f.cg, op)
+    f.stats.cgIters += res.iterations
+    if res.iterations >= f.cfg.cgMaxIter: inc f.stats.cgMaxHits
+  subtractGradientMac(f.dims, f.cellKind, h, dt, f.p, f.u, f.v, f.w)
+  for b in 0 ..< bodies.len:
+    if bodies[b].faces.len == 0: continue
+    let jp = bodies[b].gatherWrench(f.p)
+    let du = bodies[b].applyInvMass(jp)
+    for q in 0 .. 5: vel[b][q] += dt * rho * du[q]
+    if accumulate:
+      for q in 0 .. 5: f.twoWayAcc[b][q] += rho * jp[q]
+  f.setCoupledFaces(bodies, vel)
+
+proc projectVelocityCoupled*[T: SomeFloat](f: var EulerianFluid[T]; dt: T; bodies: var openArray[BodyCoupling[T]];
+                                           vel: var openArray[array[6, T]]) =
+  ## Low-level, test-facing coupled projection on the current cellKind (Note 271 §2): prescribes the
+  ## rigid velocities vel[b] = [v; omega] on the faces of bodies[b], solves the coupled pressure
+  ## with cgSolveOp and updates both the fluid faces and vel. p is kinematic (P = rho_f p).
+  if vel.len != bodies.len:
+    raise newException(ValueError, "projectVelocityCoupled: vel and bodies must have the same length")
+  f.buildFaceMasks()
+  f.applyFixedFaces()
+  var allClosed = true
+  for b in 0 ..< bodies.len:
+    if not faceSetLooksClosed(bodies[b]): allClosed = false
+  f.projectCoupledCore(dt, bodies, vel, allClosed, false)
+  f.syncAliases()
+
+proc hasOpenCells*[T: SomeFloat](f: EulerianFluid[T]): bool =
+  ## True when any side is ebOpen or any user cell is eckOpen (two-way coupling needs closed / periodic grids, D3).
+  for s in 0 .. 5:
+    if f.cfg.boundary[s] == ebOpen: return true
+  for x in f.userCellKind:
+    if x == mg.cellOpen: return true
+  false
+
+proc ensureTwoWayStorage*[T: SomeFloat](f: var EulerianFluid[T]) =
+  ## Sizes the per-body and per-cell Slice 68 storage (allocates only when the registration count changes).
+  let nc = f.dims.cellCount
+  if f.solidOwner.len != nc:
+    f.solidOwner.setLen(nc)
+    for x in f.solidOwner.mitems: x = -1'i32
+  let nb = f.twoWay.len
+  if f.couplings.len != nb: f.couplings.setLen(nb)
+  if f.twoWayAcc.len != nb: f.twoWayAcc.setLen(nb)
+  if f.velScratch.len != nb: f.velScratch.setLen(nb)
+  if f.preVel.len != nb: f.preVel.setLen(nb)
+  if f.faceVel.len != nb: f.faceVel.setLen(nb)
+  if f.prevKind.len != nc:
+    f.prevKind.setLen(nc)
+    f.prevOwner.setLen(nc)
+    f.prevValid = false
+
+proc storeRasterState*[T: SomeFloat](f: var EulerianFluid[T]) =
+  ## Remembers this step's cells and owners for the next exchangeRasterMomentum.
+  for c in 0 ..< f.cellKind.len:
+    f.prevKind[c] = f.cellKind[c]
+    f.prevOwner[c] = f.solidOwner[c]
+  f.prevValid = true
+
+proc buildTwoWayCouplings*[T: SomeFloat](f: var EulerianFluid[T]) =
+  ## From cellKind / solidOwner and twoWay[b].com, rebuilds every registered body's face list, owned
+  ## cell count, V_vox and exact closedness. Faces are listed in cell order, then axis, then -/+.
+  ## invMass / invInertiaWorld are left to the caller. No allocation once the lists have grown.
+  f.ensureTwoWayStorage()
+  let d = f.dims
+  let h = f.cfg.h
+  let nbod = f.twoWay.len
+  for b in 0 ..< nbod:
+    f.couplings[b].clearFaces()
+    f.couplings[b].area = h * h
+    f.twoWay[b].cells = 0
+    f.twoWay[b].closed = true
+  let n = f.n3
+  let ext = [T(n[0]) * h, T(n[1]) * h, T(n[2]) * h]
+  for k in 0 ..< d.nz:
+    for j in 0 ..< d.ny:
+      for i in 0 ..< d.nx:
+        let c = d.cellIndex(i, j, k)
+        let kind = f.cellKind[c]
+        let own = f.solidOwner[c]
+        if kind == mg.cellSolid and own >= 0:
+          inc f.twoWay[own].cells
+          for axis in 0 .. 2:
+            for dir in [-1, 1]:
+              var q = [i, j, k]
+              q[axis] += dir
+              if q[axis] < 0 or q[axis] >= n[axis]:
+                if d.periodic[axis]: q[axis] = floorMod(q[axis], n[axis])
+                else:
+                  f.twoWay[own].closed = false
+                  continue
+              let nc = d.cellIndex(q[0], q[1], q[2])
+              if f.cellKind[nc] != mg.cellFluid and f.solidOwner[nc] != own:
+                f.twoWay[own].closed = false
+        elif kind == mg.cellFluid:
+          for axis in 0 .. 2:
+            for dir in [-1, 1]:
+              var q = [i, j, k]
+              q[axis] += dir
+              if q[axis] < 0 or q[axis] >= n[axis]:
+                if d.periodic[axis]: q[axis] = floorMod(q[axis], n[axis])
+                else: continue
+              let nc = d.cellIndex(q[0], q[1], q[2])
+              let o = f.solidOwner[nc]
+              if o < 0 or f.cellKind[nc] != mg.cellSolid: continue
+              let cc = f.cellCenter(i, j, k)
+              var fc = [cc.x, cc.y, cc.z]
+              fc[axis] += T(0.5) * T(dir) * h
+              let com = f.twoWay[o].com
+              var r = [fc[0] - com.x, fc[1] - com.y, fc[2] - com.z]
+              for a in 0 .. 2:
+                if d.periodic[a]: r[a] -= ext[a] * round(r[a] / ext[a])
+              f.couplings[o].addFace(c, axis, dir, r)
+  for b in 0 ..< nbod:
+    f.twoWay[b].vVox = T(f.twoWay[b].cells) * h * h * h
+
+proc applyFixedFacesTW[T](f: var EulerianFluid[T]) {.inline.} =
+  ## Fixed faces plus the coupled faces at faceVel (the body velocity without the not yet
+  ## pressure-corrected buoyancy impulse, so advection never sees the provisional U*).
+  f.applyFixedFaces()
+  for b in 0 ..< f.twoWay.len:
+    for cf in f.couplings[b].faces:
+      compArr(f, int(cf.axis))[f.faceIndexOf(cf)] = faceVelocity(cf, f.faceVel[b])
+  f.syncAliases()
+
+proc substepEulerianTwoWay[T](f: var EulerianFluid[T]; dt: T; gravity: Vec3[T]) =
+  f.applyFixedFacesTW()
+  f.advectVelocity(dt)
+  f.advectScalar(f.density, dt, true)
+  f.advectScalar(f.temperature, dt, false)
+  f.applyFixedFacesTW()
+  f.applyForces(dt, gravity, skipGravity = true)
+  if f.cfg.nu > T(0):
+    case f.cfg.viscosity
+    of evExplicit: f.viscosityExplicit(dt)
+    of evImplicit: f.stats.viscIters += f.viscosityImplicit(dt)
+    of evNone: discard
+  f.applyFixedFacesTW()
+  var allClosed = true
+  for b in 0 ..< f.twoWay.len:
+    if not f.twoWay[b].closed: allClosed = false
+  let nb = f.twoWay.len
+  if f.velScratch.len != nb: f.velScratch.setLen(nb)
+  for b in 0 ..< nb: f.velScratch[b] = f.twoWay[b].vel
+  f.projectCoupledCore(dt, f.couplings.toOpenArray(0, nb - 1), f.velScratch.toOpenArray(0, nb - 1), allClosed, true)
+  for b in 0 ..< nb:
+    f.twoWay[b].vel = f.velScratch[b]
+    f.faceVel[b] = f.velScratch[b]
+  f.syncAliases()
+  f.time += dt
+
+proc stepEulerianTwoWaySolidsSet*[T: SomeFloat](f: var EulerianFluid[T]; dt: T; gravity: Vec3[T]) =
+  ## Slice 68 step: cellKind / solidVel / solidOwner hold this step's solids and buildTwoWayCouplings
+  ## (plus the caller's mass properties) ran. Advances the fluid by dt in CFL substeps, each ending with
+  ## a coupled projection; twoWay[b].vel is updated in place and twoWay[b].force / torque receive the
+  ## mean pressure wrench sum_s rho_f J p / nSub. Fluid gravity is skipped (hydrostatic splitting, D2).
+  ## faceVel[b] (set by the caller; defaults to vel when unsized) is the velocity prescribed on the
+  ## coupled faces during the first substep's advection, forces and viscosity.
+  f.ensureTwoWayStorage()
+  f.stats.substeps = 0; f.stats.cgIters = 0; f.stats.viscIters = 0; f.stats.cgMaxHits = 0
+  let nb = f.twoWay.len
+  if f.twoWayAcc.len != nb: f.twoWayAcc.setLen(nb)
+  for b in 0 ..< nb:
+    for q in 0 .. 5: f.twoWayAcc[b][q] = T(0)
+  f.buildFaceMasks()
+  # CFL from the rasterised solid velocities (applyFixedFaces), before the provisional coupled-face
+  # velocities, which carry the not yet pressure-corrected buoyancy impulse of very light bodies.
+  f.applyFixedFaces()
+  let vmax = max(f.maxFaceSpeed(), T(1e-12))
+  f.applyFixedFacesTW()
+  var dtLim = f.cfg.cflMax * f.cfg.h / vmax
+  if f.cfg.viscosity == evExplicit and f.cfg.nu > T(0):
+    dtLim = min(dtLim, T(0.9) * f.cfg.h * f.cfg.h / (T(6) * f.cfg.nu))
+  let ratio = ceil(dt / dtLim)
+  let nSub =
+    if ratio <= T(1): 1
+    elif ratio >= T(f.cfg.maxSubsteps) or ratio != ratio: f.cfg.maxSubsteps
+    else: clamp(int(ratio), 1, f.cfg.maxSubsteps)
+  let hs = dt / T(nSub)
+  for _ in 0 ..< nSub:
+    f.substepEulerianTwoWay(hs, gravity)
+  let inv = T(1) / T(nSub)
+  for b in 0 ..< nb:
+    let a = f.twoWayAcc[b]
+    f.twoWay[b].force = vec3(a[0] * inv, a[1] * inv, a[2] * inv)
+    f.twoWay[b].torque = vec3(a[3] * inv, a[4] * inv, a[5] * inv)
+  f.stats.substeps = nSub
+  f.stats.maxSpeed = f.maxFaceSpeed()
+  f.stats.maxDivergenceH = f.maxDivergenceH()

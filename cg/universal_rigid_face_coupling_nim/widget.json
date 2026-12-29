@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "id": "universal-rigid-face-coupling-nim",
+    "name": "Rigid Face Coupling",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "rigid-body",
+      "fluid-structure",
+      "mac-grid",
+      "low-rank",
+      "jacobian",
+      "matrix-free"
+    ]
+  },
+  "description": "Generic T: SomeFloat low-rank Jacobian between one rigid body and a list of axis-aligned grid faces (cell index, normal axis, sign, lever arm r from the centre of mass, uniform face area): J p gathers the net force and torque of a cell-centred field (e.g. pressure), J^T u scatters a rigid velocity [v; omega] onto the face cells, applyLowRank adds the symmetric PSD term s * J^T M^-1 J p matrix-free (M^-1 = invMass, full world inverse inertia), faceVelocity gives the normal rigid velocity at a face, and closedSurfaceResidual measures |J 1| for closed-surface checks. Deterministic face-order sums, no allocations beyond the reusable face list. Building block for monolithic / matrix-free rigid-fluid coupling (Robinson-Mosher et al. 2008 style) with a conjugate-gradient pressure solve.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T09:44:55.951821+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

@@ -1,4 +1,4 @@
-import std/[unittest, math, random]
+import std/[unittest, math, random, strutils]
 import ../src/mac_grid_poisson3d_lib
 
 proc manufacturedError(n: int): float =
@@ -131,3 +131,165 @@ suite "mac grid poisson 3d":
     var s = initCgScratch[float32](g)
     discard projectMac(g, mask, 0.125'f32, 0.01'f32, u, v, w, p, rhs, 1e-6'f32, 2000, s)
     check maxAbsDivergence(g, mask, 0.125'f32, u, v, w) * 0.125'f32 <= 1e-4'f32
+
+type
+  RankOneOp = object
+    u: seq[float]
+    sigma: float
+    constNull: bool
+
+proc applyExtra(op: var RankOneOp; x: openArray[float]; y: var openArray[float]) =
+  var s = 0.0
+  for c in 0 ..< op.u.len: s += op.u[c] * x[c]
+  s *= op.sigma
+  for c in 0 ..< op.u.len:
+    if op.u[c] != 0.0: y[c] += s * op.u[c]
+
+proc constantNullSpace(op: RankOneOp): bool = op.constNull
+
+proc denseSolve(a: seq[seq[float]]; b: seq[float]): seq[float] =
+  ## Gaussian elimination with partial pivoting (reference only).
+  let n = b.len
+  var m = a
+  var r = b
+  for col in 0 ..< n:
+    var piv = col
+    for row in col + 1 ..< n:
+      if abs(m[row][col]) > abs(m[piv][col]): piv = row
+    swap(m[col], m[piv]); swap(r[col], r[piv])
+    for row in col + 1 ..< n:
+      let f = m[row][col] / m[col][col]
+      for k in col ..< n: m[row][k] -= f * m[col][k]
+      r[row] -= f * r[col]
+  result = newSeq[float](n)
+  for row in countdown(n - 1, 0):
+    var s = r[row]
+    for k in row + 1 ..< n: s -= m[row][k] * result[k]
+    result[row] = s / m[row][row]
+
+suite "cgSolveOp operator hook (v1.1.0)":
+  test "NoExtraOp reproduces cgSolve bitwise (closed, periodic, open, f32)":
+    for variant in 0 .. 2:
+      var g = GridDims(nx: 10, ny: 9, nz: 8)
+      if variant == 1: g.periodic = [true, true, true]
+      if variant == 2: g.openSide[5] = true
+      var mask = newSeq[uint8](g.cellCount)
+      for k in 3 .. 5:
+        for j in 3 .. 5:
+          for i in 3 .. 6: mask[g.cellIndex(i, j, k)] = cellSolid
+      var r = initRand(100 + variant)
+      var rhs = newSeq[float](g.cellCount)
+      for x in rhs.mitems: x = r.rand(2.0) - 1.0
+      var xa = newSeq[float](g.cellCount)
+      for x in xa.mitems: x = r.rand(0.1)
+      var xb = xa
+      var sa = initCgScratch[float](g)
+      var sb = initCgScratch[float](g)
+      var op = NoExtraOp()
+      let ra = cgSolve(g, mask, rhs, xa, 1e-11, 3000, sa)
+      let rb = cgSolveOp(g, mask, rhs, xb, 1e-11, 3000, sb, op)
+      check ra.iterations == rb.iterations
+      check cast[uint64](ra.relResidual) == cast[uint64](rb.relResidual)
+      var same = true
+      for c in 0 ..< xa.len:
+        if cast[uint64](xa[c]) != cast[uint64](xb[c]): same = false
+      check same
+    block:
+      let g = GridDims(nx: 8, ny: 8, nz: 8)
+      let mask = newSeq[uint8](g.cellCount)
+      var r = initRand(9)
+      var rhs = newSeq[float32](g.cellCount)
+      for x in rhs.mitems: x = float32(r.rand(2.0) - 1.0)
+      var xa = newSeq[float32](g.cellCount)
+      var xb = xa
+      var sa = initCgScratch[float32](g)
+      var sb = initCgScratch[float32](g)
+      var op = NoExtraOp()
+      let ra = cgSolve(g, mask, rhs, xa, 1e-5'f32, 2000, sa)
+      let rb = cgSolveOp(g, mask, rhs, xb, 1e-5'f32, 2000, sb, op)
+      check ra.iterations == rb.iterations
+      var same = true
+      for c in 0 ..< xa.len:
+        if cast[uint32](xa[c]) != cast[uint32](xb[c]): same = false
+      check same
+
+  test "SPD rank-1 extra term matches a dense reference (singular and non-singular)":
+    for constNull in [true, false]:
+      let g = GridDims(nx: 5, ny: 4, nz: 4)
+      var mask = newSeq[uint8](g.cellCount)
+      mask[g.cellIndex(2, 1, 1)] = cellSolid
+      mask[g.cellIndex(2, 2, 1)] = cellSolid
+      let n = g.cellCount
+      var r = initRand(if constNull: 5 else: 6)
+      var op = RankOneOp(u: newSeq[float](n), sigma: 2.5, constNull: constNull)
+      for c in 0 ..< n:
+        if mask[c] == cellFluid: op.u[c] = r.rand(2.0) - 1.0
+      if constNull:
+        # make u orthogonal to constants so the null space stays the constant vector
+        var s = 0.0
+        var cnt = 0
+        for c in 0 ..< n:
+          if mask[c] == cellFluid: s += op.u[c]; inc cnt
+        for c in 0 ..< n:
+          if mask[c] == cellFluid: op.u[c] -= s / cnt.float
+      var rhs = newSeq[float](n)
+      for c in 0 ..< n:
+        if mask[c] == cellFluid: rhs[c] = r.rand(2.0) - 1.0
+      if constNull: removeFluidMean(mask, rhs)
+      # dense operator over fluid cells (plus a constant-pinning row when singular)
+      var fl: seq[int]
+      for c in 0 ..< n:
+        if mask[c] == cellFluid: fl.add c
+      let m = fl.len
+      var a = newSeq[seq[float]](m)
+      var e = newSeq[float](n)
+      var y = newSeq[float](n)
+      for jj in 0 ..< m:
+        for c in 0 ..< n: e[c] = 0.0
+        e[fl[jj]] = 1.0
+        applyPoisson(g, mask, e, y)
+        applyExtra(op, e, y)
+        for ii in 0 ..< m:
+          if a[ii].len == 0: a[ii] = newSeq[float](m)
+          a[ii][jj] = y[fl[ii]]
+      var b = newSeq[float](m)
+      for ii in 0 ..< m: b[ii] = rhs[fl[ii]]
+      if constNull:
+        for jj in 0 ..< m: a[0][jj] += 1.0   # A + e0 1^T: unique solution with the same mean-free part
+      var xref = denseSolve(a, b)
+      if constNull:
+        var s = 0.0
+        for v in xref: s += v
+        for v in xref.mitems: v -= s / m.float
+      var x = newSeq[float](n)
+      var s = initCgScratch[float](g)
+      let res = cgSolveOp(g, mask, rhs, x, 1e-13, 1000, s, op)
+      check res.relResidual <= 1e-13
+      var err = 0.0
+      var scale = 0.0
+      for ii in 0 ..< m:
+        err = max(err, abs(x[fl[ii]] - xref[ii]))
+        scale = max(scale, abs(xref[ii]))
+      check err <= 1e-9 * max(scale, 1.0)
+
+  test "cgSolveOp allocates nothing":
+    when defined(nimAllocStats):
+      let g = GridDims(nx: 12, ny: 12, nz: 12)
+      let mask = newSeq[uint8](g.cellCount)
+      var op = RankOneOp(u: newSeq[float](g.cellCount), sigma: 1.0, constNull: true)
+      for c in 0 ..< g.cellCount: op.u[c] = (if c mod 2 == 0: 1.0 else: -1.0)
+      var rhs = newSeq[float](g.cellCount)
+      for c in 0 ..< g.cellCount: rhs[c] = sin(c.float)
+      var x = newSeq[float](g.cellCount)
+      var s = initCgScratch[float](g)
+      discard cgSolveOp(g, mask, rhs, x, 1e-10, 500, s, op)
+      for c in 0 ..< g.cellCount: x[c] = 0.0
+      let before = getAllocStats()
+      let res = cgSolveOp(g, mask, rhs, x, 1e-10, 500, s, op)
+      let after = getAllocStats()
+      check res.iterations > 0
+      let d = $(after - before)
+      check d.startsWith("(allocCount: 0,")
+    else:
+      checkpoint "cgSolveOp allocation check needs -d:nimAllocStats (tests/config.nims)"
+      check false

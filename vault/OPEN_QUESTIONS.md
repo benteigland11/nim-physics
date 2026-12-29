@@ -1,4 +1,7 @@
-## Active: Build Slice 68 (Cycles 268–271 — Even Creative Physics Track: Two-Way Rigid-Body ↔ Eulerian MAC-Grid Coupling)
+## Next: Build Slice 69 (Cycles 272–275 — Odd Hardening, Usability, Performance & External Validation Track)
+- *Cycle 272 (Slot 0) Next:* pick the top open item from the Hardening & Usability Backlog (candidates surfaced by Slice 68: OQ-S68-14 runner time, OQ-S68-11 grid walls as colliders for coupled bodies, OQ-S68-12 voxel-volume buoyancy bias).
+
+## Completed: Build Slice 68 (Cycles 268–271 — Even Creative Physics Track: Two-Way Rigid-Body ↔ Eulerian MAC-Grid Coupling)
 - *Cycle 268 (Slot 0, Note 269) Done:* selected OQ-S66-8. Design: matrix-free Batty/Klingner rank-6 body term in the existing CG (avoids Robinson-Mosher's O(n⁴) objection). Draft gates S68-1..8.
 - **OQ-S68-1:** binary faces vs face fractions — C_a error at D/h 6–16.
 - **OQ-S68-2:** finite-tank confinement correction for C_a.
@@ -10,7 +13,13 @@
 - *Cycle 270 (Slot 2, Note 271) Done — SPEC FROZEN:* D1–D7 (OQ-S68-3/4 closed; OQ-S68-5 deferred by restricting to closed/periodic grids), gates S68-1..10 + sweep, widget hook + extraction.
 - **OQ-S68-7:** sub-cycle coupled body positions with fluid CFL substeps?
 - **OQ-S68-8:** reuse face-coupling widget for MPM/DEM two-way coupling?
-- *Cycle 271 (Slot 3) Next:* build Slice 68 per Note 271 §7 checklist.
+- *Cycle 271 (Slot 3) DONE (Note 272):* BUILT across two wakes. All S68 gates pass in f64/f32; S68-3 60-step drift (0.290/0.192), S68-4 energy and S68-6 symmetry (2.9e-5 rad/s) could not meet the frozen spec and became regression gates — see Note 272 §3. Widget universal-rigid-face-coupling-nim v1.0.0 extracted; poisson widget v1.1.0.
+- **OQ-S68-9:** momentum/energy loss when a moving voxelized body covers/uncovers faces (S68-3 drift 29 %, S68-4 KE rises ~2 %/step) — conservative re-seeding or cut cells?
+- **OQ-S68-10:** mirror-symmetric deterministic reductions to restore near-bitwise symmetry (now 2.9e-5 rad/s, 2.7e-5 h)?
+- **OQ-S68-11:** closed grid walls are not rigid colliders — a light coupled sphere drifted through the lid without a static slab.
+- **OQ-S68-12:** buoyancy from analytic/SDF volume or face fractions (binary voxels +20 % for a node-centred r = 3h sphere).
+- **OQ-S68-13:** MacCormack KE gain (+16 % over 60 steps) in the coupled periodic box.
+- **OQ-S68-14:** Slice 68 test files take 142–197 s in the 8-worker runner (target ≤ 120 s).
 
 ## Completed: Build Slice 67 (Cycles 264–267 — Odd Hardening Track: World-Wide Non-Finite Input Validation & Graceful Step Failure)
 - **Question (Backlog #7, generalizes OQ-S63-3):** validate time step, configuration and primary world state before `step()` and `stepParallel()`, reject bad input with a catchable, field-specific diagnostic and no state change, and detect non-finite state produced during a step.

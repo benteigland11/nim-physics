@@ -294,6 +294,8 @@ func scanWorld[T: SomeFloat](w: PhysicsWorld[T]; dt: T; phase: NumericalPhase;
       chk(nsEulerian, i, f, w)
       chk(nsEulerian, i, f, density)
       chk(nsEulerian, i, f, temperature)
+      if f.twoWay.len > 0:
+        chk(nsEulerian, i, f, twoWay)   # Slice 68: coupled velocities and wrench telemetry
       if pre:
         chk(nsEulerian, i, f, cfg)
         chk(nsEulerian, i, f, userSolidVel)

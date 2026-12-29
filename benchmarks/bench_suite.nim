@@ -9,6 +9,7 @@
 ##   6. fields_yoshida4      — 1,000 particles under 4th-order symplectic Yoshida4 conservative field
 ##   (+ later slices, e.g. granular_pour — Slice 64 Hertz-Mindlin DEM pour with rigid coupling,
 ##    eulerian_smoke_32 — Slice 66 32^3 MAC-grid smoke around a kinematic box)
+##    eulerian_two_way_32 — Slice 68 32^3 water tank with 3 two-way coupled spheres
 
 import std/[math, monotimes, strutils, strformat, times]
 import ../src/nim_physics
@@ -2840,6 +2841,67 @@ proc runEulerianSmoke32Bench[T: SomeFloat](
     hashHex: toHex(refHash, 16),
   ))
 
+
+proc runEulerianTwoWay32Bench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Slice 68: 32^3 closed water tank with 3 two-way coupled spheres (rho_s/rho_f = 0.5, 1, 4),
+  ## matrix-free coupled CG pressure solve, driven through PhysicsWorld.step().
+  proc buildScene(): PhysicsWorld[T] =
+    var wCfg = defaultSolverConfig[T]()
+    wCfg.enableSleeping = false
+    wCfg.gravity = vec3(T(0), T(0), T(-9.81))
+    wCfg.substeps = 1
+    var w = initWorld[T](cfg = wCfg, initialBodyCap = 8)
+    let h = T(1) / T(32)
+    var cfg = defaultEulerianConfig[T](32, 32, 32, h)
+    cfg.fluidDensity = T(1000)
+    let fh = w.addEulerianFluid(initEulerianFluid(cfg))
+    discard w.createBody(defaultBodyDef[T](boxShape[T](vec3(T(0.6), T(0.6), h)), btStatic, vec3(T(0.5), T(0.5), h)))
+    let r = T(4) * h
+    let vol = T(4.0 / 3.0 * PI) * r * r * r
+    for (ratio, x) in [(T(0.5), T(0.25)), (T(1), T(0.5)), (T(4), T(0.75))]:
+      let b = w.createBody(defaultBodyDef[T](sphereShape(r), btDynamic, vec3(x, T(0.5), T(0.5)),
+                                             mass = ratio * T(1000) * vol))
+      w.setEulerianTwoWay(fh, b)
+    w
+
+  let dt = T(1.0 / 60.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+  var w = buildScene()
+  for s in 0 ..< warmup:
+    w.step(dt)
+  var samples = newSeq[float64](frames)
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  let refHash = worldStateHash(w)
+
+  if opt.validateHashes:
+    var w2 = buildScene()
+    for s in 0 ..< (warmup + frames):
+      w2.step(dt)
+    let h2 = worldStateHash(w2)
+    if h2 != refHash:
+      echo "HASH MISMATCH eulerian_two_way_32 (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "eulerian_two_way_32",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -2925,6 +2987,8 @@ proc runAllForPrec[T: SomeFloat](
     runGranularPourBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "eulerian_smoke_32"):
     runEulerianSmoke32Bench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "eulerian_two_way_32"):
+    runEulerianTwoWay32Bench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

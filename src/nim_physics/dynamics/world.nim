@@ -30,6 +30,9 @@ import ../soft/cosserat_rod
 import ../soft/mls_mpm
 import ../granular/dem
 import ../fluid/eulerian_grid
+# Slice 68: cgSolveOp resolves these via mixin at the outermost instantiation scope, so modules that
+# import world (but not eulerian_grid) must still see the coupled operator hooks.
+export eulerian_grid.applyExtra, eulerian_grid.constantNullSpace
 import ../fields/electromagnetics
 import ../fields/aerodynamics
 import ../fields/orbital
@@ -6733,12 +6736,15 @@ func hasActivePreSolveFields[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} 
   w.emSystem.isActive() or w.aeroSystem.isActive() or w.vehicleSystem.isActive() or
     w.orbitalSystem.isActive() or w.marineSystem.isActive()
 
+proc applyEulerianBuoyancy[T: SomeFloat](w: var PhysicsWorld[T]; h: T)
+
 proc stepPreSolveFieldsSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T) {.inline.} =
   if w.emSystem.isActive(): w.stepEmSubstep(h)
   if w.aeroSystem.isActive(): w.stepAeroSubstep(h)
   if w.vehicleSystem.isActive(): w.stepVehiclesSubstep(h)
   if w.orbitalSystem.isActive(): w.stepOrbitalSubstep(h)
   if w.marineSystem.isActive(): w.stepMarineSubstep(h)
+  if w.eulerianFluids.len > 0: w.applyEulerianBuoyancy(h)
 
 # --- Slice 66: Eulerian MAC-grid fluid (one-way rigid -> fluid coupling) ---
 
@@ -6753,9 +6759,11 @@ template eulerian*[T: SomeFloat](w: PhysicsWorld[T]; h: EulerianHandle): untyped
   w.eulerianFluids[int(h)]
 
 proc markEulerianSolid[T: SomeFloat](f: var EulerianFluid[T]; shape: ConvexShape[T]; bp, bodyPos: Vec3[T];
-                                     br: Quat[T]; linV, angV: Vec3[T]) =
+                                     br: Quat[T]; linV, angV: Vec3[T]; owner = -1'i32; countOnly = false): int {.discardable.} =
   ## Cells whose centre lies inside the convex shape (exact SDF < 0) become solid with the
-  ## rigid velocity v + omega x (x - bodyPos).
+  ## rigid velocity v + omega x (x - bodyPos). Slice 68: with owner >= 0 (a two-way body) only cells
+  ## that are not already solid are claimed and recorded in solidOwner (first registered wins);
+  ## countOnly just counts the cells that would be claimed. Returns the number of cells marked.
   let rad = granularShapeBound(shape) + f.cfg.h
   let ih = T(1) / f.cfg.h
   let lo = (bp - vec3(rad, rad, rad) - f.cfg.origin) * ih
@@ -6770,16 +6778,226 @@ proc markEulerianSolid[T: SomeFloat](f: var EulerianFluid[T]; shape: ConvexShape
         let res = convexShapeSdfWorld(shape, bp, br, x)
         if res.phi < T(0):
           let c = f.dims.cellIndex(i, j, k)
+          if owner >= 0:
+            if f.cellKind[c] == cellSolid: continue
+            inc result
+            if countOnly: continue
+            f.solidOwner[c] = owner
+          else:
+            inc result
           f.cellKind[c] = cellSolid
           f.solidVel[c] = linV + cross(angV, x - bodyPos)
           f.density[c] = T(0)
 
+
+# --- Slice 68: two-way rigid <-> Eulerian coupling (Note 271) ---
+
+func twoWayKey(h: BodyHandle): uint64 {.inline.} = uint64(h.index) or (uint64(h.gen) shl 32)
+func twoWayHandle(key: uint64): BodyHandle {.inline.} =
+  BodyHandle(index: uint32(key and 0xFFFF_FFFF'u64), gen: uint32(key shr 32))
+
+proc rasterizeEulerianBody[T: SomeFloat](w: PhysicsWorld[T]; f: var EulerianFluid[T]; ib: int;
+                                          owner: int32; countOnly: bool): int =
+  ## Rasterises one rigid body (convex or compound children) into f; see markEulerianSolid.
+  let sim = w.arena.sims[ib]
+  let (bp, br, _) = liveBodyPoseForRod(w, ib)
+  let moving = sim.kind == btDynamic or sim.kind == btKinematic
+  let linV = if moving: w.arena.states[ib].linVel else: zeroVec3[T]()
+  let angV = if moving: w.arena.states[ib].angVel else: zeroVec3[T]()
+  case sim.colliderKind
+  of ckConvex:
+    result = f.markEulerianSolid(sim.shape, bp, bp, br, linV, angV, owner, countOnly)
+  of ckCompound:
+    let cIdx = int(sim.staticColliderIdx)
+    if cIdx >= 0 and cIdx < w.compounds.len:
+      for ci in 0 ..< w.compounds[cIdx].children.len:
+        let ch = w.compounds[cIdx].children[ci]
+        let cPos = bp + rotate(br, ch.localXf.translation)
+        let cRot = normalize(br * ch.localXf.rotation)
+        result += f.markEulerianSolid(ch.shape, cPos, bp, cRot, linV, angV, owner, countOnly)
+  else: discard
+
+proc setEulerianTwoWay*[T: SomeFloat](w: var PhysicsWorld[T]; fh: EulerianHandle; body: BodyHandle; enabled = true) =
+  ## Registers (or with enabled = false unregisters) a dynamic rigid body for two-way coupling with
+  ## the Eulerian fluid fh: the fluid pressure acts back on the body and the body receives the
+  ## explicit buoyancy -rho_f * V_vox * g (hydrostatic splitting, Note 271 D2).
+  ## Raises ValueError for an invalid fluid or body handle, a non-dynamic or sensor body, a fluid with
+  ## couplesRigidBodies = false, a grid with any open side or open user cell (D3), or a fluidDensity
+  ## that is not finite and > 0.
+  let fi = int(fh)
+  if fi < 0 or fi >= w.eulerianFluids.len:
+    raise newException(ValueError, "setEulerianTwoWay: invalid Eulerian handle")
+  let dIdx = int(w.arena.denseIndex(body))
+  if dIdx < 0:
+    raise newException(ValueError, "setEulerianTwoWay: invalid body handle")
+  template f: untyped = w.eulerianFluids[fi]
+  let key = twoWayKey(body)
+  var at = -1
+  for b in 0 ..< f.twoWay.len:
+    if f.twoWay[b].key == key: at = b
+  if not enabled:
+    if at >= 0:
+      f.twoWay.delete(at)
+      f.ensureTwoWayStorage()
+      f.prevValid = false
+      for c in 0 ..< f.solidOwner.len: f.solidOwner[c] = -1
+    return
+  if w.arena.sims[dIdx].kind != btDynamic:
+    raise newException(ValueError, "setEulerianTwoWay: body must be dynamic")
+  if w.arena.sims[dIdx].isSensor:
+    raise newException(ValueError, "setEulerianTwoWay: sensor bodies cannot be coupled")
+  if not f.cfg.couplesRigidBodies:
+    raise newException(ValueError, "setEulerianTwoWay: fluid has couplesRigidBodies = false")
+  let rho = f.cfg.fluidDensity
+  if not (rho > T(0)) or rho.isNaN or rho == T(Inf):
+    raise newException(ValueError, "setEulerianTwoWay: fluidDensity must be finite and > 0")
+  if f.hasOpenCells():
+    raise newException(ValueError, "setEulerianTwoWay: two-way coupling needs a closed or periodic grid (no ebOpen side or eckOpen cell)")
+  if at >= 0: return
+  var rec = EulerianTwoWayBody[T](key: key, vVox: T(-1), closed: true)
+  rec.com = w.arena.sims[dIdx].pos
+  f.twoWay.add rec
+  f.ensureTwoWayStorage()
+  f.prevValid = false
+
+proc eulerianTwoWayBodies*[T: SomeFloat](w: PhysicsWorld[T]; fh: EulerianHandle): seq[BodyHandle] =
+  ## Registered two-way bodies of fluid fh, in registration order.
+  let fi = int(fh)
+  if fi < 0 or fi >= w.eulerianFluids.len: return @[]
+  for b in w.eulerianFluids[fi].twoWay: result.add twoWayHandle(b.key)
+
+proc eulerianFluidWrench*[T: SomeFloat](w: PhysicsWorld[T]; fh: EulerianHandle; body: BodyHandle): tuple[force, torque: Vec3[T]] =
+  ## Last substep's pressure force and torque plus buoyancy on body (N, N m); zero if not coupled.
+  let fi = int(fh)
+  if fi < 0 or fi >= w.eulerianFluids.len: return (zeroVec3[T](), zeroVec3[T]())
+  let key = twoWayKey(body)
+  for b in w.eulerianFluids[fi].twoWay:
+    if b.key == key: return (b.force, b.torque)
+  (zeroVec3[T](), zeroVec3[T]())
+
+const eulerianAddedMassEstimate = 0.5   ## C_a used only for the pre-solve position predictor (sphere value)
+
+proc applyEulerianBuoyancy[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
+  ## Pre-solve predictor (runs after gravity, before contacts and position integration). The fluid
+  ## solve runs post-solve (D6), so without a predictor the position update would see gravity alone:
+  ## a neutral body would sink by g h^2 per substep and a very light one would be launched by an
+  ## uncorrected buoyancy impulse. Every awake two-way body therefore gets the estimated net
+  ## acceleration a = g (gs - q) / (1 + C q), q = rho_f V_vox / m, C = 0.5, in place of g * gs; the
+  ## post-solve fluid hook removes this predictor again, applies the exact explicit buoyancy
+  ## -rho_f V_vox g (D2) and lets the coupled solve supply the real added mass (Note 272).
+  ## q = 1 gives a = 0 exactly, so a neutral body stays exactly at rest (S68-1).
+  for fi in 0 ..< w.eulerianFluids.len:
+    if w.eulerianFluids[fi].twoWay.len == 0 or not w.eulerianFluids[fi].cfg.couplesRigidBodies: continue
+    let rho = w.eulerianFluids[fi].cfg.fluidDensity
+    for b in 0 ..< w.eulerianFluids[fi].twoWay.len:
+      let dIdx = int(w.arena.denseIndex(twoWayHandle(w.eulerianFluids[fi].twoWay[b].key)))
+      w.eulerianFluids[fi].twoWay[b].preOn = false
+      w.eulerianFluids[fi].twoWay[b].preDv = zeroVec3[T]()
+      if dIdx < 0 or w.arena.sims[dIdx].kind != btDynamic or w.arena.isSleeping(dIdx): continue
+      if w.eulerianFluids[fi].twoWay[b].vVox < T(0):
+        w.eulerianFluids[fi].ensureTwoWayStorage()
+        let n = w.rasterizeEulerianBody(w.eulerianFluids[fi], dIdx, int32(b), true)
+        let hc = w.eulerianFluids[fi].cfg.h
+        w.eulerianFluids[fi].twoWay[b].vVox = T(n) * hc * hc * hc
+      let q = rho * w.eulerianFluids[fi].twoWay[b].vVox * w.arena.states[dIdx].invMass
+      let gs = w.arena.sims[dIdx].gravityScale
+      let aF = (gs - q) / (T(1) + T(eulerianAddedMassEstimate) * q)
+      let dv = (w.cfg.gravity * (aF - gs)) * h
+      w.arena.states[dIdx].linVel = w.arena.states[dIdx].linVel + dv
+      w.eulerianFluids[fi].twoWay[b].preDv = dv
+      w.eulerianFluids[fi].twoWay[b].preOn = true
+
+proc stepEulerianTwoWaySubstep[T: SomeFloat](w: var PhysicsWorld[T]; fi: int; h: T) =
+  ## Note 271 §3 for one fluid with two-way bodies.
+  let nB = w.arena.len
+  template f: untyped = w.eulerianFluids[fi]
+  if f.hasOpenCells():
+    raiseNumerical(numericalDiagnostic(nfOutOfRange, npApi, nsEulerian, fi, cstring("boundary")))
+  f.resetCellsFromUser()
+  f.ensureTwoWayStorage()
+  if f.denseToTwoWay.len != nB: f.denseToTwoWay.setLen(nB)
+  for i in 0 ..< nB: f.denseToTwoWay[i] = -1
+  let nTw = f.twoWay.len
+  for b in 0 ..< nTw:
+    let d = int(w.arena.denseIndex(twoWayHandle(f.twoWay[b].key)))
+    if d >= 0 and f.denseToTwoWay[d] < 0: f.denseToTwoWay[d] = int32(b)
+  for c in 0 ..< f.solidOwner.len: f.solidOwner[c] = -1
+  # one-way bodies first (arena order), then two-way bodies in registration order (first wins)
+  for ib in 0 ..< nB:
+    if w.arena.sims[ib].isSensor or f.denseToTwoWay[ib] >= 0: continue
+    discard w.rasterizeEulerianBody(f, ib, -1, false)
+  for b in 0 ..< nTw:
+    let d = int(w.arena.denseIndex(twoWayHandle(f.twoWay[b].key)))
+    if d < 0: continue
+    discard w.rasterizeEulerianBody(f, d, int32(b), false)
+  # replace the pre-solve predictor by the exact explicit buoyancy (D2): U* = v - preDv - h rho_f V g / m
+  let rhoF = f.cfg.fluidDensity
+  for b in 0 ..< nTw:
+    let d = int(w.arena.denseIndex(twoWayHandle(f.twoWay[b].key)))
+    if d < 0:
+      f.faceVel[b] = default(array[6, T])
+      continue
+    let lv0 = w.arena.states[d].linVel
+    let av0 = w.arena.states[d].angVel
+    f.faceVel[b] = [lv0.x, lv0.y, lv0.z, av0.x, av0.y, av0.z]
+    if not f.twoWay[b].preOn: continue
+    let q = rhoF * f.twoWay[b].vVox * w.arena.states[d].invMass
+    w.arena.states[d].linVel = (w.arena.states[d].linVel - f.twoWay[b].preDv) + (w.cfg.gravity * (-q)) * h
+  # mass properties, lever-arm origin and current velocities
+  for b in 0 ..< nTw:
+    let d = int(w.arena.denseIndex(twoWayHandle(f.twoWay[b].key)))
+    if d < 0:
+      f.couplings[b].invMass = T(0)
+      for q in 0 .. 8: f.couplings[b].invInertiaWorld[q] = T(0)
+      for q in 0 .. 5: f.twoWay[b].vel[q] = T(0)
+      continue
+    let (bp, _, _) = liveBodyPoseForRod(w, d)
+    f.twoWay[b].com = bp
+    f.couplings[b].invMass = w.arena.states[d].invMass
+    let m = w.arena.sims[d].invInertiaWorld
+    for r in 0 .. 2:
+      for c in 0 .. 2:
+        f.couplings[b].invInertiaWorld[3 * r + c] = (if r == 0: m.cols[c].x elif r == 1: m.cols[c].y else: m.cols[c].z)
+    let lv = w.arena.states[d].linVel
+    let av = w.arena.states[d].angVel
+    f.twoWay[b].vel = [lv.x, lv.y, lv.z, av.x, av.y, av.z]
+  f.buildTwoWayCouplings()
+  for b in 0 ..< nTw: f.preVel[b] = f.twoWay[b].vel
+  # preVel holds the pre-step velocities while the step updates twoWay[b].vel
+  f.stepEulerianTwoWaySolidsSet(h, w.cfg.gravity)
+  f.storeRasterState()
+  let rho = f.cfg.fluidDensity
+  let wakeThr = w.sleepCfg.maxMovement * h
+  for b in 0 ..< nTw:
+    let d = int(w.arena.denseIndex(twoWayHandle(f.twoWay[b].key)))
+    let buoy = w.cfg.gravity * (-rho * f.twoWay[b].vVox)
+    f.twoWay[b].force = f.twoWay[b].force + buoy
+    if d < 0: continue
+    let old = f.preVel[b]
+    let nv = f.twoWay[b].vel
+    let dv = vec3(nv[0] - old[0], nv[1] - old[1], nv[2] - old[2])
+    let dw = vec3(nv[3] - old[3], nv[4] - old[4], nv[5] - old[5])
+    if w.arena.isSleeping(d):
+      # D7: a sleeping body is woken (and takes the impulse) only when the fluid impulse is noticeable
+      let rad = granularShapeBound(w.arena.sims[d].shape)
+      if length(dv) + length(dw) * rad > wakeThr:
+        w.wakeIslandOf(d)
+      else:
+        f.twoWay[b].vel = old
+        continue
+    w.arena.states[d].linVel = vec3(nv[0], nv[1], nv[2])
+    w.arena.states[d].angVel = vec3(nv[3], nv[4], nv[5])
+
 proc stepEulerianSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
   ## Advances every Eulerian fluid by one world substep. Rigid bodies (convex and compound,
-  ## non-sensor) are rasterised as kinematic solid cells; the fluid exerts no force back.
+  ## non-sensor) are rasterised as kinematic solid cells; the fluid exerts no force back, except on
+  ## bodies registered with setEulerianTwoWay (Slice 68).
   let nB = w.arena.len
   for fi in 0 ..< w.eulerianFluids.len:
     template f: untyped = w.eulerianFluids[fi]
+    if f.twoWay.len > 0 and f.cfg.couplesRigidBodies:
+      w.stepEulerianTwoWaySubstep(fi, h)
+      continue
     f.resetCellsFromUser()
     if f.cfg.couplesRigidBodies:
       for ib in 0 ..< nB:

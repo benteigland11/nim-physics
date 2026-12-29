@@ -69,3 +69,15 @@ test_slice8_parallel_and_stack_epa	12
 test_slice9_terrain_and_narrowphase	14
 test_smoke	12
 test_soft_and_fields	20
+test_slice68_two_way_coupling	7
+test_slice68_two_way_coupling32	7
+test_slice68_two_way_stability	1
+test_slice68_two_way_stability32	1
+test_slice68_two_way_sweep	1
+test_slice68_two_way_sweep32	1
+test_slice68_two_way_world	1
+test_slice68_two_way_world32	1
+test_slice66_eulerian_flows	6
+test_slice66_eulerian_grid	16
+test_slice66_eulerian_sweep32	1
+test_slice66_eulerian_sweep64	1
