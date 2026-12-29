@@ -110,6 +110,15 @@ proc initGranularSystem*[T: SomeFloat](cfg: GranularConfig[T] = initGranularConf
 func isFiniteF[T: SomeFloat](x: T): bool {.inline.} = scalar.isFinite(x)
 func isFiniteV[T: SomeFloat](v: Vec3[T]): bool {.inline.} = vec3.isFinite(v)
 
+var granularAlphaCache {.threadvar.}: hm.AlphaCache
+
+func granularPairAlpha*[T](sys: GranularSystem[T]; i, j: int): T =
+  ## Read-only damping coefficient of material pair (i, j).
+  let nm = sys.materials.len
+  if i < 0 or j < 0 or i >= nm or j >= nm or sys.pairAlpha.len != nm * nm:
+    raise newException(IndexDefect, "granular material pair index out of range")
+  sys.pairAlpha[i * nm + j]
+
 proc addGranularMaterial*[T: SomeFloat](sys: var GranularSystem[T]; m: GranularMaterial[T]): int32 =
   ## Registers a material and returns its index. Raises ValueError on invalid input.
   if not (isFiniteF(m.youngs) and m.youngs > T(0)): raise newException(ValueError, "youngs must be finite and > 0")
@@ -125,7 +134,7 @@ proc addGranularMaterial*[T: SomeFloat](sys: var GranularSystem[T]; m: GranularM
   for i in 0 ..< nm:
     for j in 0 ..< nm:
       let e = sqrt(float(sys.materials[i].restitution) * float(sys.materials[j].restitution))
-      pa[i * nm + j] = T(alphaForRestitution(min(e, 1.0)))
+      pa[i * nm + j] = T(hm.cachedAlphaForRestitution(granularAlphaCache, min(e, 1.0)))
   sys.pairAlpha = pa
   sys.dtDirty = true
   int32(nm - 1)

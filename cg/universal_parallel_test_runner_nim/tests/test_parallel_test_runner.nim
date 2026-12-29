@@ -1,3 +1,4 @@
+import std/strutils
 import std/[unittest, tables, algorithm, math]
 import parallel_test_runner_lib
 
@@ -83,3 +84,80 @@ suite "parallel test runner logic":
     check decodeFloatTable(encodeTable(t)) == t
     let ti = {"x": 7}.toTable
     check decodeIntTable(encodeTable(ti)) == ti
+
+suite "test sharding, hashing and budgets":
+  let source = sha256Hex("source")
+  let plan = ShardPlan(sourceSha256: source,
+    inventory: @[
+      TestEntry(suite: "A", test: "one", seconds: 3),
+      TestEntry(suite: "A", test: "two", seconds: 2),
+      TestEntry(suite: "B", test: "one", seconds: 1)],
+    shards: @[@[0], @[1, 2]])
+  let log0 = "\n[Suite] A\n  first output\n  [OK] one\n\n[Suite] B\n"
+  let log1 = "\n[Suite] A\n  [OK] two\n\n[Suite] B\n  [OK] one\n"
+
+  test "sha256 and canonical encoding":
+    check sha256Hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    check sha256Hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    check canonicalEncode(["ab", "c"]) != canonicalEncode(["a", "bc"])
+    check canonicalKey("v:", "d", ["x"]).startsWith("v:")
+
+  test "manifest parsing and partitioning":
+    var m: ShardManifest
+    m.files["sample"] = plan
+    let decoded = parseShardManifest(encodeShardManifest(m))
+    check decoded.files["sample"] == plan
+    check lptPartition([3.0, 2.0, 1.0], 2) == @[@[0], @[1, 2]]
+    check lptPartition([1.0, 1.0, 1.0], 2) == @[@[0, 2], @[1]]
+    check selectorMatches("A", "abc", "A::a*")
+    check not selectorMatches("B", "abc", "A::a*")
+    check selectorMatches("B", "A::abc", "A::abc")
+    for bad in ["", "{}", "{\"schema\":1,\"schema\":1,\"files\":{}}",
+                "{\"schema\":2,\"files\":{}}"]:
+      expect ValueError:
+        discard parseShardManifest(bad)
+    var empty = plan
+    empty.shards[0] = @[]
+    expect ValueError:
+      discard shardSelectors(empty, 0)
+
+  test "shard verification and merging":
+    let good = @[ShardResult(index: 1, log: log1), ShardResult(index: 0, log: log0)]
+    let a = aggregateShards(plan, good)
+    check a.passed
+    check a.okCount == 3
+    check a.merged == "\n[Suite] A\n  first output\n  [OK] one\n  [OK] two\n\n[Suite] B\n  [OK] one\n"
+    check not aggregateShards(plan, good[0 .. 0]).passed
+    check not aggregateShards(plan, good & @[good[0]]).passed
+    check not aggregateShards(plan, @[good[0], ShardResult(index: 0, log: log0, exitCode: 7)]).passed
+    check not aggregateShards(plan, @[good[0], ShardResult(index: 0, log: log0, timedOut: true)]).passed
+    check verifyShardLog(plan, 0, log0 & "unexpected\n").len > 0
+
+  test "maintenance preserves assignments":
+    let full = "\n[Suite] A\n  [OK] one\n  [OK] two\n  [OK] three\n\n[Suite] B\n  [OK] one\n"
+    let updated = updateShardPlan(plan, full, sha256Hex("new"))
+    check updated.shards == @[@[0, 2], @[1, 3]]
+    check updated.inventory[2].seconds == 0
+    expect ValueError:
+      discard updateShardPlan(plan, "\n[Suite] A\n  [OK] one\n", source)
+
+  test "time budgets and normalized comparisons":
+    let b = parseTimeBudget("# schema=1\n@target_s\t10\n@limit_s\t20\n@baseline_wall_s\tnone\nsample\t4\n")
+    check parseTimeBudget(encodeTimeBudget(b)) == b
+    let rules = BudgetRules(fileFactor: 1.5, fileSlackS: 20, newFileS: 120, suiteFactor: 1.2)
+    var run = BudgetRun(wallS: 21, eligible: true, strict: true, selectedFiles: 1,
+                        budgetPresent: true)
+    check evaluateBudget(b, run, rules).strictFailed
+    run.coldFiles = 1
+    check not evaluateBudget(b, run, rules).strictFailed
+    run.eligible = false
+    check evaluateBudget(b, run, rules).status == "exempt"
+    expect ValueError:
+      discard parseTimeBudget("# schema=1\n")
+    let timing = @[timingRule("clock", [lit("value="), digits(), lit(" elapsed "), num()])]
+    let x = "  value=4 elapsed 1.20\r\nother 3.0\n"
+    let y = "  value=4 elapsed 2.30\r\nother 3.0\n"
+    check normalizeTimings(x, timing) == "  value=4 elapsed <TIME>\r\nother 3.0\n"
+    check compareTestLogs(x, x, timing).status == "identical"
+    check compareTestLogs(x, y, timing).status == "timing-only"
+    check compareTestLogs(x, y.replace("value=4", "value=5"), timing).status == "DIFF"

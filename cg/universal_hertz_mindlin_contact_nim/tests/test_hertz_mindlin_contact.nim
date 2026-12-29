@@ -96,3 +96,36 @@ suite "hertz mindlin contact":
     var m2 = hmVec3(0.0, 0.0, 0.0)
     r = rollingResistanceStep(m2, n, hmVec3(0.0, 5.0, 0.0), 1e-3, 10.0, 0.5)
     check norm(r) == 0.0
+
+  test "exact restitution cache":
+    var cache: AlphaCache
+    check alphaCacheLen(cache) == 0
+    for e in [0.01, 0.1, 0.3, 0.6, 0.9, 1.0, cast[float64](cast[uint64](0.6) + 1'u64), cast[float64](cast[uint64](0.6) - 1'u64)]:
+      let a = cachedAlphaForRestitution(cache, e, 3)
+      let b = cachedAlphaForRestitution(cache, e, 3)
+      check cast[uint64](a) == cast[uint64](alphaForRestitution(e, 3))
+      check cast[uint64](a) == cast[uint64](b)
+    check alphaCacheLen(cache) == 8
+    check alphaCacheHits(cache) == 8
+    check alphaCacheMisses(cache) == 8
+    discard cachedAlphaForRestitution(cache, 0.6, 2)
+    check alphaCacheLen(cache) == 9
+    for bad in [0.0, -0.0, -1.0, 1.1, NaN, Inf]:
+      var left, right = ""
+      try: discard alphaForRestitution(bad, 1)
+      except AssertionDefect as ex: left = ex.msg
+      try: discard cachedAlphaForRestitution(cache, bad, 1)
+      except AssertionDefect as ex: right = ex.msg
+      check left.len > 0
+      check left == right
+    check alphaCacheLen(cache) == 9
+
+    var ring: AlphaCache
+    for i in 1 .. 65:
+      discard cachedAlphaForRestitution(ring, float(i) / 100.0, 1)
+    check alphaCacheLen(ring) == 64
+    discard cachedAlphaForRestitution(ring, 0.02, 1)
+    check alphaCacheHits(ring) == 1
+    let again = cachedAlphaForRestitution(ring, 0.01, 1)
+    check alphaCacheMisses(ring) == 66
+    check cast[uint64](again) == cast[uint64](alphaForRestitution(0.01, 1))

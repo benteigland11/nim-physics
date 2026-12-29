@@ -12,6 +12,7 @@ build/
 # Compiled test binaries (if compiled in-place)
 tests/test_*
 !tests/test_*.nim
+!tests/test_*.nims
 
 # Editor & OS files
 .DS_Store

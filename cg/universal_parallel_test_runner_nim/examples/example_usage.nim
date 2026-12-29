@@ -12,3 +12,18 @@ let baseline = {"test_fast": 5, "test_mid": 4, "test_slow": 12}.toTable
 let v = verdict(["test_fast", "test_mid", "test_new", "test_slow"], results, baseline)
 for f in v.failures: echo &"FAILED {f.name}: {f.status} {f.detail}"
 echo &"passed={v.passed} totalOk={v.totalOk} makespan(2 workers)={simulateMakespan([40.0, 10.0, 2.0], 2)}"
+
+let plan = ShardPlan(sourceSha256: sha256Hex("example source"),
+  inventory: @[TestEntry(suite: "example", test: "first", seconds: 2),
+               TestEntry(suite: "example", test: "second", seconds: 1)],
+  shards: lptPartition([2.0, 1.0], 2))
+validateShardPlan(plan)
+let merged = aggregateShards(plan, [
+  ShardResult(index: 0, log: "\n[Suite] example\n  [OK] first\n"),
+  ShardResult(index: 1, log: "\n[Suite] example\n  [OK] second\n")])
+echo "merged shards passed: ", merged.passed, ", tests: ", merged.okCount
+let budget = parseTimeBudget("# schema=1\n@target_s\t10\n@limit_s\t20\n@baseline_wall_s\tnone\n")
+let budgetReport = evaluateBudget(budget,
+  BudgetRun(wallS: 12, eligible: true, selectedFiles: 1, budgetPresent: true),
+  BudgetRules(fileFactor: 1.5, fileSlackS: 20, newFileS: 120, suiteFactor: 1.2))
+echo "budget: ", budgetReport.status, " ", budgetReport.warnings

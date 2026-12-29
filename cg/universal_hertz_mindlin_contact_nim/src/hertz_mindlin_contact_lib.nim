@@ -107,6 +107,35 @@ func alphaForRestitution*(e: float; iterations = 60): float =
     if restitutionForAlpha(mid) > e: lo = mid else: hi = mid
   0.5 * (lo + hi)
 
+type
+  AlphaCacheEntry = object
+    bits: uint64
+    iterations: int
+    alpha: float
+  AlphaCache* = object
+    ## Bounded in-memory FIFO cache of exact damping coefficients. Zero value is empty.
+    entries: array[64, AlphaCacheEntry]
+    len, next, hits, misses: int
+
+func alphaCacheLen*(cache: AlphaCache): int = cache.len
+func alphaCacheHits*(cache: AlphaCache): int = cache.hits
+func alphaCacheMisses*(cache: AlphaCache): int = cache.misses
+
+proc cachedAlphaForRestitution*(cache: var AlphaCache; e: float;
+                                iterations = 60): float =
+  ## Bit-identical memoization of `alphaForRestitution`. Keys use the exact bits
+  ## of `e` and the iteration count. Failed computations are not stored.
+  let bits = cast[uint64](e)
+  for i in 0 ..< cache.len:
+    if cache.entries[i].bits == bits and cache.entries[i].iterations == iterations:
+      inc cache.hits
+      return cache.entries[i].alpha
+  inc cache.misses
+  result = alphaForRestitution(e, iterations)
+  cache.entries[cache.next] = AlphaCacheEntry(bits: bits, iterations: iterations, alpha: result)
+  cache.next = (cache.next + 1) mod 64
+  if cache.len < 64: inc cache.len
+
 func projectToPlane[T](v, n: HmVec3[T]): HmVec3[T] {.inline.} = v - n * dot(v, n)
 
 func mindlinTangentialStep*[T: SomeFloat](

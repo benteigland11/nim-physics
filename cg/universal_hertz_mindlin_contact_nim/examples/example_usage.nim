@@ -24,3 +24,9 @@ while true:
   t += h
   if d <= 0.0 and t > h: break
 echo &"closed-form contact time {tc:.4e} s, simulated {t:.4e} s, restitution {-v / speed:.4f} (target 0.9)"
+
+var cache: AlphaCache
+let first = cachedAlphaForRestitution(cache, 0.9)
+let second = cachedAlphaForRestitution(cache, 0.9)
+echo "cached alpha: ", first, ", ", second, "; hits=", alphaCacheHits(cache),
+  " misses=", alphaCacheMisses(cache)
