@@ -1,0 +1,173 @@
+# f64 baseline
+f64|policy|npStrict|raised NumericalError npPreStep nfNonFinite nsBody[1].force.x|unchangedInjected=true|changedFromBefore=true
+f64|policy|npSkipReported|returned npPreStep nfNonFinite nsBody[1].force.x|unchangedInjected=true|changedFromBefore=true
+f64|policy|npLegacyOff|returned ok|unchangedInjected=false|changedFromBefore=true
+f64|dt|0|ok|unchanged=true
+f64|dt|-1|ok|unchanged=true
+f64|dt|-Inf|npPreStep nfNonFinite nsTime[-1].dt|unchanged=true
+f64|dt|NaN|npPreStep nfNonFinite nsTime[-1].dt|unchanged=true
+f64|rollback|checkpoint|npPostStep nfNonFinite nsBody[0].pos.x|latched=true|restored=true|restoredSame=true|replaySame=true|handle=0
+f64|rollback|memory|npPostStep nfNonFinite nsBody[0].pos.x|latched=true|restored=true|restoredSame=true|replaySame=true|handle=0
+f64|quarantine|npPreStep nfNonFinite nsBody[1].pos.x|afterRepair=ok|afterStep=ok|y=0.2994253947295642
+f64|atomic|total=6|rejected=6|unchanged=6|validForce=ok|state=bsAwake
+f64|callback|wind|valid|calls=72|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f64|callback|wind|negative|calls=72|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f64|callback|wind|NaN|calls=72|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=false
+f64|callback|wind|+Inf|calls=72|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=false
+f64|callback|friction|valid|calls=4|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f64|callback|friction|negative|calls=4|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f64|callback|friction|NaN|calls=4|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=false
+f64|callback|friction|+Inf|calls=4|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=true
+f64|orbital-scale|radius=1e6|mu=100000000.0|ok|pos=(x: 999999.9985000001, y: 49.99999998, z: 0.0)|rejectedBy1e10=false
+f64|orbital-scale|radius=3.986e14|mu=398600441800000.0|ok|pos=(x: 6770869.586298578, y: 38362.796202416066, z: 0.0)|rejectedBy1e10=true
+f64|orbital-scale|radius=1.327e20|mu=1.32712440018e+20|ok|pos=(x: 149599999679.7846, y: 8935343.954064561, z: 0.0)|rejectedBy1e10=true
+f64|parallel-parity|validSame=true|diagnosticSame=12/12|afterRetrySame=true|pairs=256
+f64|direct-box|finitePairs=2000|contacts=1134|hash=212A7CDB6CF30682
+f64|direct-box|NaN|IndexDefect: index -1 not in 0 .. 2
+f64|direct-box|+Inf|count=0
+f64|direct-box|1e31|IndexDefect: index -1 not in 0 .. 2
+f64|direct-hash|finitePoints=501|pairs=66|hash=82517790A9179997
+f64|direct-hash|NaN|OverflowDefect: over- or underflow
+f64|direct-hash|+Inf|OverflowDefect: over- or underflow
+f64|direct-hash|-Inf|OverflowDefect: over- or underflow
+f64|direct-hash|1e20|OverflowDefect: over- or underflow
+f64|direct-hash|-1e20|OverflowDefect: over- or underflow
+f64|direct-hash|1e15|OverflowDefect: over- or underflow
+f64|helper|planted=57|failures=0
+f64|sentinel|empty granular dtDem=inf|validator=ok
+# f32 baseline
+f32|policy|npStrict|raised NumericalError npPreStep nfNonFinite nsBody[1].force.x|unchangedInjected=true|changedFromBefore=true
+f32|policy|npSkipReported|returned npPreStep nfNonFinite nsBody[1].force.x|unchangedInjected=true|changedFromBefore=true
+f32|policy|npLegacyOff|returned ok|unchangedInjected=false|changedFromBefore=true
+f32|dt|0|ok|unchanged=true
+f32|dt|-1|ok|unchanged=true
+f32|dt|-Inf|npPreStep nfNonFinite nsTime[-1].dt|unchanged=true
+f32|dt|NaN|npPreStep nfNonFinite nsTime[-1].dt|unchanged=true
+f32|rollback|checkpoint|npPostStep nfNonFinite nsBody[0].pos.x|latched=true|restored=true|restoredSame=true|replaySame=true|handle=0
+f32|rollback|memory|npPostStep nfNonFinite nsBody[0].pos.x|latched=true|restored=true|restoredSame=true|replaySame=true|handle=0
+f32|quarantine|npPreStep nfNonFinite nsBody[1].pos.x|afterRepair=ok|afterStep=ok|y=0.29974127
+f32|atomic|total=6|rejected=6|unchanged=6|validForce=ok|state=bsAwake
+f32|callback|wind|valid|calls=72|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f32|callback|wind|negative|calls=72|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f32|callback|wind|NaN|calls=72|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=false
+f32|callback|wind|+Inf|calls=72|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=false
+f32|callback|friction|valid|calls=4|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f32|callback|friction|negative|calls=4|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f32|callback|friction|NaN|calls=4|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=false
+f32|callback|friction|+Inf|calls=4|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=true
+f32|orbital-scale|radius=1e6|mu=100000000.0|ok|pos=(x: 1000000.0, y: 50.0, z: 0.0)|rejectedBy1e10=false
+f32|orbital-scale|radius=3.986e14|mu=398600441800000.0|ok|pos=(x: 6770869.5, y: 38362.797, z: 0.0)|rejectedBy1e10=true
+f32|orbital-scale|radius=1.327e20|mu=1.32712440018e+20|ok|pos=(x: 1.496e+11, y: 8935344.0, z: 0.0)|rejectedBy1e10=true
+f32|parallel-parity|validSame=true|diagnosticSame=12/12|afterRetrySame=true|pairs=256
+f32|direct-box|finitePairs=2000|contacts=1134|hash=783E003530ED6C10
+f32|direct-box|NaN|IndexDefect: index -1 not in 0 .. 2
+f32|direct-box|+Inf|count=0
+f32|direct-box|1e31|IndexDefect: index -1 not in 0 .. 2
+f32|direct-hash|finitePoints=501|pairs=66|hash=82517790A9179997
+f32|direct-hash|NaN|OverflowDefect: over- or underflow
+f32|direct-hash|+Inf|OverflowDefect: over- or underflow
+f32|direct-hash|-Inf|OverflowDefect: over- or underflow
+f32|direct-hash|1e20|OverflowDefect: over- or underflow
+f32|direct-hash|-1e20|OverflowDefect: over- or underflow
+f32|direct-hash|1e15|OverflowDefect: over- or underflow
+f32|helper|planted=57|failures=0
+f32|sentinel|empty granular dtDem=inf|validator=ok
+# f64 defensive fixes
+f64|policy|npStrict|raised NumericalError npPreStep nfNonFinite nsBody[1].force.x|unchangedInjected=true|changedFromBefore=true
+f64|policy|npSkipReported|returned npPreStep nfNonFinite nsBody[1].force.x|unchangedInjected=true|changedFromBefore=true
+f64|policy|npLegacyOff|returned ok|unchangedInjected=false|changedFromBefore=true
+f64|dt|0|ok|unchanged=true
+f64|dt|-1|ok|unchanged=true
+f64|dt|-Inf|npPreStep nfNonFinite nsTime[-1].dt|unchanged=true
+f64|dt|NaN|npPreStep nfNonFinite nsTime[-1].dt|unchanged=true
+f64|rollback|checkpoint|npPostStep nfNonFinite nsBody[0].pos.x|latched=true|restored=true|restoredSame=true|replaySame=true|handle=0
+f64|rollback|memory|npPostStep nfNonFinite nsBody[0].pos.x|latched=true|restored=true|restoredSame=true|replaySame=true|handle=0
+f64|quarantine|npPreStep nfNonFinite nsBody[1].pos.x|afterRepair=ok|afterStep=ok|y=0.2994253947295642
+f64|atomic|total=6|rejected=6|unchanged=6|validForce=ok|state=bsAwake
+f64|callback|wind|valid|calls=72|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f64|callback|wind|negative|calls=72|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f64|callback|wind|NaN|calls=72|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=false
+f64|callback|wind|+Inf|calls=72|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=false
+f64|callback|friction|valid|calls=4|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f64|callback|friction|negative|calls=4|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f64|callback|friction|NaN|calls=4|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=false
+f64|callback|friction|+Inf|calls=4|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=true
+f64|orbital-scale|radius=1e6|mu=100000000.0|ok|pos=(x: 999999.9985000001, y: 49.99999998, z: 0.0)|rejectedBy1e10=false
+f64|orbital-scale|radius=3.986e14|mu=398600441800000.0|ok|pos=(x: 6770869.586298578, y: 38362.796202416066, z: 0.0)|rejectedBy1e10=true
+f64|orbital-scale|radius=1.327e20|mu=1.32712440018e+20|ok|pos=(x: 149599999679.7846, y: 8935343.954064561, z: 0.0)|rejectedBy1e10=true
+f64|parallel-parity|validSame=true|diagnosticSame=12/12|afterRetrySame=true|pairs=256
+f64|direct-box|finitePairs=2000|contacts=1134|hash=212A7CDB6CF30682
+f64|direct-box|NaN|count=0
+f64|direct-box|+Inf|count=0
+f64|direct-box|1e31|count=0
+f64|direct-hash|finitePoints=501|pairs=66|hash=82517790A9179997
+f64|direct-hash|NaN|returned|pairs=66
+f64|direct-hash|+Inf|returned|pairs=66
+f64|direct-hash|-Inf|returned|pairs=66
+f64|direct-hash|1e20|returned|pairs=66
+f64|direct-hash|-1e20|returned|pairs=66
+f64|direct-hash|1e15|returned|pairs=66
+f64|helper|planted=57|failures=0
+f64|sentinel|empty granular dtDem=inf|validator=ok
+# f32 defensive fixes
+f32|policy|npStrict|raised NumericalError npPreStep nfNonFinite nsBody[1].force.x|unchangedInjected=true|changedFromBefore=true
+f32|policy|npSkipReported|returned npPreStep nfNonFinite nsBody[1].force.x|unchangedInjected=true|changedFromBefore=true
+f32|policy|npLegacyOff|returned ok|unchangedInjected=false|changedFromBefore=true
+f32|dt|0|ok|unchanged=true
+f32|dt|-1|ok|unchanged=true
+f32|dt|-Inf|npPreStep nfNonFinite nsTime[-1].dt|unchanged=true
+f32|dt|NaN|npPreStep nfNonFinite nsTime[-1].dt|unchanged=true
+f32|rollback|checkpoint|npPostStep nfNonFinite nsBody[0].pos.x|latched=true|restored=true|restoredSame=true|replaySame=true|handle=0
+f32|rollback|memory|npPostStep nfNonFinite nsBody[0].pos.x|latched=true|restored=true|restoredSame=true|replaySame=true|handle=0
+f32|quarantine|npPreStep nfNonFinite nsBody[1].pos.x|afterRepair=ok|afterStep=ok|y=0.29974127
+f32|atomic|total=6|rejected=6|unchanged=6|validForce=ok|state=bsAwake
+f32|callback|wind|valid|calls=72|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f32|callback|wind|negative|calls=72|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f32|callback|wind|NaN|calls=72|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=false
+f32|callback|wind|+Inf|calls=72|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=false
+f32|callback|friction|valid|calls=4|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f32|callback|friction|negative|calls=4|stateScan=ok|callbackBad=false|bodyBad=false|contactBad=false
+f32|callback|friction|NaN|calls=4|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=false
+f32|callback|friction|+Inf|calls=4|stateScan=ok|callbackBad=true|bodyBad=false|contactBad=true
+f32|orbital-scale|radius=1e6|mu=100000000.0|ok|pos=(x: 1000000.0, y: 50.0, z: 0.0)|rejectedBy1e10=false
+f32|orbital-scale|radius=3.986e14|mu=398600441800000.0|ok|pos=(x: 6770869.5, y: 38362.797, z: 0.0)|rejectedBy1e10=true
+f32|orbital-scale|radius=1.327e20|mu=1.32712440018e+20|ok|pos=(x: 1.496e+11, y: 8935344.0, z: 0.0)|rejectedBy1e10=true
+f32|parallel-parity|validSame=true|diagnosticSame=12/12|afterRetrySame=true|pairs=256
+f32|direct-box|finitePairs=2000|contacts=1134|hash=783E003530ED6C10
+f32|direct-box|NaN|count=0
+f32|direct-box|+Inf|count=0
+f32|direct-box|1e31|count=0
+f32|direct-hash|finitePoints=501|pairs=66|hash=82517790A9179997
+f32|direct-hash|NaN|returned|pairs=66
+f32|direct-hash|+Inf|returned|pairs=66
+f32|direct-hash|-Inf|returned|pairs=66
+f32|direct-hash|1e20|returned|pairs=66
+f32|direct-hash|-1e20|returned|pairs=66
+f32|direct-hash|1e15|returned|pairs=66
+f32|helper|planted=57|failures=0
+f32|sentinel|empty granular dtDem=inf|validator=ok
+# f64 chain baseline
+f64|chain|16|step=30|npPostStep nfNonFinite nsArticulation[0].basePos.x
+f64|chain|16|completed=29|qFinite=false
+f64|chain|32|step=21|npPostStep nfNonFinite nsArticulation[0].basePos.x
+f64|chain|32|completed=20|qFinite=false
+f64|chain|64|step=17|npPostStep nfNonFinite nsArticulation[0].basePos.x
+f64|chain|64|completed=16|qFinite=false
+# f32 chain baseline
+f32|chain|16|completed=37|IndexDefect: index -1 not in 0 .. 2
+f32|chain|32|completed=20|IndexDefect: index -1 not in 0 .. 2
+f32|chain|64|completed=16|IndexDefect: index -1 not in 0 .. 2
+# f64 chain defensive fixes
+f64|chain|16|step=30|npPostStep nfNonFinite nsArticulation[0].basePos.x
+f64|chain|16|completed=29|qFinite=false
+f64|chain|32|step=21|npPostStep nfNonFinite nsArticulation[0].basePos.x
+f64|chain|32|completed=20|qFinite=false
+f64|chain|64|step=17|npPostStep nfNonFinite nsArticulation[0].basePos.x
+f64|chain|64|completed=16|qFinite=false
+# f32 chain defensive fixes
+f32|chain|16|step=38|npPostStep nfNonFinite nsArticulation[0].basePos.x
+f32|chain|16|completed=37|qFinite=false
+f32|chain|32|step=21|npPostStep nfNonFinite nsArticulation[0].basePos.x
+f32|chain|32|completed=20|qFinite=false
+f32|chain|64|step=17|npPostStep nfNonFinite nsArticulation[0].basePos.x
+f32|chain|64|completed=16|qFinite=false
