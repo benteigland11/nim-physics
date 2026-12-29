@@ -1,0 +1,2 @@
+ritter T=float64 t=0.40 meanAbsDepthError/h0=0.0657 front.1=4.7935 front.05=4.8349 ritterTip=5.7718 volErr=1.388e-15
+ritter T=float32 t=0.40 meanAbsDepthError/h0=0.0657 front.1=4.7935 front.05=4.8349 ritterTip=5.7718 volErr=1.321e-07

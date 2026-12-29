@@ -1,0 +1,2 @@
+exchange T=float64 body=(-2.745875e-04,8.335269e-04) pressure=(-2.745875e-04,8.335269e-04) liquidReaction=(2.745875e-04,-8.335269e-04) relBody=0.000e+00 relSum=1.235e-16 totalLiquidChange=(1.872034e-04,8.004908e-04) div=4.263e-10
+exchange T=float32 body=(-2.745865e-04,8.335274e-04) pressure=(-2.745865e-04,8.335274e-04) liquidReaction=(2.745865e-04,-8.335274e-04) relBody=0.000e+00 relSum=3.201e-08 totalLiquidChange=(1.872024e-04,8.004899e-04) div=4.816e-05

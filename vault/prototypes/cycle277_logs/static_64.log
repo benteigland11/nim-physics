@@ -1,0 +1,16 @@
+buoyancy T=float64 n=16 ratio=0.25 frac=0.25 corr=0 rawForce/rho_gV=0.4950 faceForce/rho_gV=0.3700 analytic=0.2500 voxel=0.3700 freeAcc/g=0.2601 Ca=0.6921 div=8.318e-11
+buoyancy T=float64 n=16 ratio=0.50 frac=0.50 corr=0 rawForce/rho_gV=0.7450 faceForce/rho_gV=0.6200 analytic=0.5000 voxel=0.6200 freeAcc/g=0.1913 Ca=0.7810 div=4.157e-11
+buoyancy T=float64 n=16 ratio=0.75 frac=0.75 corr=0 rawForce/rho_gV=0.9950 faceForce/rho_gV=0.8700 analytic=0.7500 voxel=0.8700 freeAcc/g=0.1510 Ca=0.8726 div=7.755e-11
+buoyancy T=float64 n=16 ratio=2.00 frac=1.00 corr=0 rawForce/rho_gV=1.2500 faceForce/rho_gV=1.0000 analytic=1.0000 voxel=1.0000 freeAcc/g=-0.2406 Ca=1.1177 div=2.223e-11
+buoyancy T=float64 n=16 ratio=0.25 frac=0.25 corr=1 rawForce/rho_gV=0.4950 faceForce/rho_gV=0.3700 analytic=0.2500 voxel=0.3700 freeAcc/g=0.1274 Ca=0.6921 div=2.523e-11
+buoyancy T=float64 n=16 ratio=0.50 frac=0.50 corr=1 rawForce/rho_gV=0.7450 faceForce/rho_gV=0.6200 analytic=0.5000 voxel=0.6200 freeAcc/g=0.0937 Ca=0.7810 div=4.446e-11
+buoyancy T=float64 n=16 ratio=0.75 frac=0.75 corr=1 rawForce/rho_gV=0.9950 faceForce/rho_gV=0.8700 analytic=0.7500 voxel=0.8700 freeAcc/g=0.0740 Ca=0.8726 div=3.608e-11
+buoyancy T=float64 n=16 ratio=2.00 frac=1.00 corr=1 rawForce/rho_gV=1.2500 faceForce/rho_gV=1.0000 analytic=1.0000 voxel=1.0000 freeAcc/g=-0.3207 Ca=1.1177 div=1.916e-11
+buoyancy T=float64 n=32 ratio=0.25 frac=0.25 corr=0 rawForce/rho_gV=0.3075 faceForce/rho_gV=0.2450 analytic=0.2500 voxel=0.2450 freeAcc/g=0.0691 Ca=0.5824 div=8.350e-11
+buoyancy T=float64 n=32 ratio=0.50 frac=0.50 corr=0 rawForce/rho_gV=0.5575 faceForce/rho_gV=0.4950 analytic=0.5000 voxel=0.4950 freeAcc/g=0.0488 Ca=0.6776 div=1.225e-10
+buoyancy T=float64 n=32 ratio=0.75 frac=0.75 corr=0 rawForce/rho_gV=0.8075 faceForce/rho_gV=0.7450 analytic=0.7500 voxel=0.7450 freeAcc/g=0.0379 Ca=0.7686 div=1.180e-10
+buoyancy T=float64 n=32 ratio=2.00 frac=1.00 corr=0 rawForce/rho_gV=1.0575 faceForce/rho_gV=0.9950 analytic=1.0000 voxel=0.9950 freeAcc/g=-0.3292 Ca=0.8629 div=7.237e-11
+buoyancy T=float64 n=32 ratio=0.25 frac=0.25 corr=1 rawForce/rho_gV=0.3075 faceForce/rho_gV=0.2450 analytic=0.2500 voxel=0.2450 freeAcc/g=-0.0060 Ca=0.5824 div=1.076e-10
+buoyancy T=float64 n=32 ratio=0.50 frac=0.50 corr=1 rawForce/rho_gV=0.5575 faceForce/rho_gV=0.4950 analytic=0.5000 voxel=0.4950 freeAcc/g=-0.0042 Ca=0.6776 div=1.034e-10
+buoyancy T=float64 n=32 ratio=0.75 frac=0.75 corr=1 rawForce/rho_gV=0.8075 faceForce/rho_gV=0.7450 analytic=0.7500 voxel=0.7450 freeAcc/g=-0.0033 Ca=0.7686 div=8.873e-11
+buoyancy T=float64 n=32 ratio=2.00 frac=1.00 corr=1 rawForce/rho_gV=1.0575 faceForce/rho_gV=0.9950 analytic=1.0000 voxel=0.9950 freeAcc/g=-0.3510 Ca=0.8629 div=8.512e-11

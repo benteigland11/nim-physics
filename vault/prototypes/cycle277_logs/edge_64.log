@@ -1,0 +1,9 @@
+exchange T=float64 body=(-2.746e-04,8.335e-04) pressure=(-2.746e-04,8.335e-04) fullFaceLiquidOpposite=(2.059e-04,-4.168e-04) relBodyErr=0.000e+00 relFaceErr=1.526e+00 liquidTotal=(1.872e-04,8.005e-04) div=4.263e-10
+extreme T=float64 fill=0.0000 failed=false msg=- finite=true sealed=0 volErr=0.000e+00 bounds=[0.0000,0.0000] speed=0.000e+00 div=0.000e+00 cg=0
+extreme T=float64 fill=0.0001 failed=false msg=- finite=true sealed=0 volErr=0.000e+00 bounds=[0.0000,0.00080000] speed=1.388e-17 div=1.110e-16 cg=1
+extreme T=float64 fill=0.5000 failed=false msg=- finite=true sealed=0 volErr=0.000e+00 bounds=[0.0000,1.0000] speed=1.180e-14 div=1.877e-13 cg=4
+extreme T=float64 fill=0.9800 failed=false msg=- finite=true sealed=1 volErr=0.000e+00 bounds=[0.84000,1.0000] speed=1.249e-15 div=2.531e-14 cg=4
+extreme T=float64 fill=1.0000 failed=false msg=- finite=true sealed=1 volErr=0.000e+00 bounds=[1.0000,1.0000] speed=1.249e-15 div=2.531e-14 cg=4
+sealed T=float64 components=1 existing: iters=11 residual=2.181e-13 div=6.192e-13 | component penalty: iters=11 residual=6.094e-13 div=1.475e-12
+sealed-incompatible T=float64 existing iters=24 residual=7.812e+04 maxLinearResidual=2.224e+05
+wall T=float64 failed=false x=0.87500 z=0.39993 vx=0.0151 hits=81 penetration/h=0.000e+00 volErr=6.125e-16

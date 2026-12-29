@@ -1,0 +1,7 @@
+diag T=float64 threshold=0.0001000 cold=false steps=123 spikes=0 worstDiv=9.2007e-10 sealedSteps=0 volErr=1.443e-15
+spike T=float32 threshold=0.0001000 cold=false step=115 t=0.3212 projectedDiv=1.9454e+02 iters=182 residual=7.8748e-06 sealed=0 speed=3.3795
+diag T=float32 threshold=0.0001000 cold=false steps=125 spikes=1 worstDiv=1.9454e+02 sealedSteps=0 volErr=1.765e-07
+diag T=float32 threshold=0.0001000 cold=true steps=125 spikes=0 worstDiv=1.6189e-04 sealedSteps=0 volErr=1.746e-07
+spike T=float32 threshold=0.05000 cold=false step=114 t=0.3213 projectedDiv=4.4685e+01 iters=168 residual=9.2217e-06 sealed=0 speed=3.0655
+diag T=float32 threshold=0.05000 cold=false steps=124 spikes=1 worstDiv=4.4685e+01 sealedSteps=0 volErr=1.253e-07
+diag T=float64 threshold=0.05000 cold=false steps=121 spikes=0 worstDiv=3.3681e-10 sealedSteps=0 volErr=1.110e-16

@@ -1,0 +1,8 @@
+extreme T=float32 fill=0.0000 failed=false msg=- finite=true sealed=0 volErr=0.000e+00 bounds=[0.0000,0.0000] speed=0.000e+00 div=0.000e+00 cg=0
+extreme T=float32 fill=0.0001 failed=false msg=- finite=true sealed=0 volErr=0.000e+00 bounds=[0.0000,0.00080000] speed=0.000e+00 div=0.000e+00 cg=1
+extreme T=float32 fill=0.5000 failed=false msg=- finite=true sealed=0 volErr=9.291e-08 bounds=[0.0000,1.0000] speed=2.198e-07 div=5.560e-06 cg=18
+extreme T=float32 fill=0.9800 failed=false msg=- finite=true sealed=1 volErr=0.000e+00 bounds=[0.84000,1.0000] speed=1.825e-07 div=4.222e-06 cg=12
+extreme T=float32 fill=1.0000 failed=false msg=- finite=true sealed=1 volErr=0.000e+00 bounds=[1.0000,1.0000] speed=1.825e-07 div=4.222e-06 cg=12
+sealed T=float32 components=1 existing: iters=13 residual=2.330e-07 div=3.725e-06 | component penalty: iters=13 residual=2.318e-07 div=2.250e-06
+sealed-incompatible T=float32 existing iters=22 residual=1.516e+01 maxLinearResidual=4.740e+01
+wall T=float32 failed=false x=0.87500 z=0.39993 vx=0.0151 hits=81 penetration/h=0.000e+00 volErr=1.114e-07

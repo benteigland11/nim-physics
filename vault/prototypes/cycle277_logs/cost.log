@@ -1,0 +1,6 @@
+cost T=float64 grid=16^3 active=1968 ms/step=17.157 cg=64.2 occupiedDelta=0 totalMem=1576960 div=1.547e-10
+cost T=float64 grid=24^3 active=6576 ms/step=62.091 cg=92.9 occupiedDelta=0 totalMem=4603904 div=2.475e-10
+cost T=float64 grid=32^3 active=15296 ms/step=147.088 cg=122.2 occupiedDelta=0 totalMem=12759040 div=2.399e-10
+cost T=float32 grid=16^3 active=1968 ms/step=13.969 cg=22.1 occupiedDelta=0 totalMem=12759040 div=1.529e-05
+cost T=float32 grid=24^3 active=6576 ms/step=45.467 cg=29.6 occupiedDelta=0 totalMem=12759040 div=3.678e-05
+cost T=float32 grid=32^3 active=15296 ms/step=117.853 cg=49.2 occupiedDelta=0 totalMem=12759040 div=1.415e-04
