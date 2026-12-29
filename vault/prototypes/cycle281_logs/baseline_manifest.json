@@ -1,0 +1,110 @@
+{
+  "sources": {
+    "slice69_acceptance": "/workspace/nim-physics/build/s69_acceptance/current",
+    "slice69_confirmation": "/workspace/nim-physics/build/s69_final/current",
+    "slice70_first": "/tmp/s70/full1",
+    "slice70_warm": "/tmp/s70/full2warm"
+  },
+  "files": {
+    "slice69_acceptance/budget.json": {
+      "bytes": 5369,
+      "sha256": "01996644a5cebcebdcdc9d8440239f93630bbd6886b01760634259ca5a12573a"
+    },
+    "slice69_acceptance/manifest.txt": {
+      "bytes": 2306,
+      "sha256": "118498ad1222babcb1a2410f059d83ded0ad2a85da97ceaa5214229e078bb0b0"
+    },
+    "slice69_acceptance/per_test.tsv": {
+      "bytes": 197978,
+      "sha256": "eda0ba8b7d015cc5ad8a941d24d8b425727ac2f6c990980df95c86c09c865525"
+    },
+    "slice69_acceptance/phases.tsv": {
+      "bytes": 27152,
+      "sha256": "104cc424a4a4e1dabc450ead2fed162d51fe95c5f71efb16e58f350d836001bc"
+    },
+    "slice69_acceptance/results.tsv": {
+      "bytes": 3438,
+      "sha256": "f0913b4c3d6c0096aeaaeb8a551292891749e20a94d2b0fa20bae9a302fbf898"
+    },
+    "slice69_acceptance/summary.json": {
+      "bytes": 282,
+      "sha256": "ba22c9002768ccb6bddc32393b9f9c63640c8b815eb728ab66acab6d57471b73"
+    },
+    "slice69_confirmation/budget.json": {
+      "bytes": 5557,
+      "sha256": "9e8581b8f682a5148d51f0ecfb932aabe620115179732084c547c59799faeb85"
+    },
+    "slice69_confirmation/manifest.txt": {
+      "bytes": 2306,
+      "sha256": "118498ad1222babcb1a2410f059d83ded0ad2a85da97ceaa5214229e078bb0b0"
+    },
+    "slice69_confirmation/per_test.tsv": {
+      "bytes": 197979,
+      "sha256": "d38a25adf2acdf7eee739d1a58fc4847466e25d8bdc3cfdb70efd6928b1409b2"
+    },
+    "slice69_confirmation/phases.tsv": {
+      "bytes": 27161,
+      "sha256": "e2d388cc85a9fb795ba418ba260ba67002d0ea6de6c3d77eb2b8542f572a07f9"
+    },
+    "slice69_confirmation/results.tsv": {
+      "bytes": 3437,
+      "sha256": "113fbf19c21e106fae987d6529649cbc4cbeda3b88b035b96bf2968b9406bc83"
+    },
+    "slice69_confirmation/summary.json": {
+      "bytes": 287,
+      "sha256": "fc77487b2af303d5b0c162d72e00ef4e7bfc8767b1b108ba5cf980f7c605e160"
+    },
+    "slice70_first/budget.json": {
+      "bytes": 10575,
+      "sha256": "3318dc4f95cf8d618e268da12954c8dfb35e504cd8700a07932bc22c38d9ddd8"
+    },
+    "slice70_first/manifest.txt": {
+      "bytes": 2424,
+      "sha256": "4552e6ba941f9a121e9315e26eae7e9e1abf8ed3ce68e590773c444a9b81f776"
+    },
+    "slice70_first/per_test.tsv": {
+      "bytes": 200633,
+      "sha256": "4702d2b54c8eb6fa4a7462d30f2028fa3cebd79f0a9cee951b2c8fb8b8c51d83"
+    },
+    "slice70_first/phases.tsv": {
+      "bytes": 28977,
+      "sha256": "27c036f0739961a8a48f3c39743a02f9ecb3c1f040388d12372cbb8beb6cc001"
+    },
+    "slice70_first/results.tsv": {
+      "bytes": 3642,
+      "sha256": "857343e9e0d9df155ce68e813e28cdd654cd62f9f6f1043c57510473f9e95c30"
+    },
+    "slice70_first/summary.json": {
+      "bytes": 288,
+      "sha256": "8508b2800f3ec5adcb3c23948ed734efe6d54090200abe816c13f77cd1128016"
+    },
+    "slice70_warm/budget.json": {
+      "bytes": 5407,
+      "sha256": "057e3d28bc88cd7f16d2b7230b009900a98d1f44aa9ee508324f101568f0815a"
+    },
+    "slice70_warm/manifest.txt": {
+      "bytes": 2424,
+      "sha256": "4552e6ba941f9a121e9315e26eae7e9e1abf8ed3ce68e590773c444a9b81f776"
+    },
+    "slice70_warm/per_test.tsv": {
+      "bytes": 200627,
+      "sha256": "2f152fc552ae777de7eb07932c8f54753ed871a7fb4b9f6f53f36037b06dd9d7"
+    },
+    "slice70_warm/phases.tsv": {
+      "bytes": 28814,
+      "sha256": "136ac72da21c03c5711790c9b39b19d613274d5742ebed03f4c0b8c86dbf109e"
+    },
+    "slice70_warm/results.tsv": {
+      "bytes": 3615,
+      "sha256": "0c2f1b10706197f4ef2626b85e8917f24c3d6c4467dd7698b086d8bdbe659f06"
+    },
+    "slice70_warm/summary.json": {
+      "bytes": 287,
+      "sha256": "8a8f7cddf8d49f5596263a934882c719dc33bee35803e4de49714d64b4d789fb"
+    },
+    "history.jsonl": {
+      "bytes": 1427,
+      "sha256": "099ffec03f0ac8aa878b2307bed9fdfe6efaf1af545b54b7c5812049189df3f2"
+    }
+  }
+}

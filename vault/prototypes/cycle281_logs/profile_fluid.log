@@ -1,0 +1,6 @@
+
+[Suite] Slice 66 Eulerian MAC grid (float64)
+  [S66-6 float64] centroid y 0.3483 -> 0.3835 at step 10, min per-step rise after step 10 9.18e-03; enstrophy at step 60: eps=0 3.2717e+00, eps=0.3 3.6758e+00
+  [OK] S66-6 buoyant smoke plume through PhysicsWorld.step()
+
+[Suite] Slice 66 Eulerian MAC grid (float32)

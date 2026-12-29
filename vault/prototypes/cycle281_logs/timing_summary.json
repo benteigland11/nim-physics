@@ -1,0 +1,25 @@
+{
+  "total": 5239.146,
+  "compile": 1403.52,
+  "run": 3835.6259999999997,
+  "utilization": 0.9851965029155596,
+  "top10": [
+    "test_slice57_snapshot_subsystems",
+    "test_slice56_mooring_cables",
+    "test_slice66_eulerian_sweep64",
+    "test_slice66_eulerian_flows",
+    "test_slice66_eulerian_sweep32",
+    "test_slice15_multiphysics_morton",
+    "test_slice66_eulerian_grid",
+    "test_slice65_snapshot_wave4",
+    "test_slice70_free_surface",
+    "test_slice14_pbf_fluid"
+  ],
+  "top10_compile": 152.862,
+  "top10_run": 1940.237,
+  "ideal_all_binary_reuse": 479.45324999999997,
+  "utilization_all_binary_reuse": 486.6574826251627,
+  "ideal_runtime_only_to_600_pct": 11.449135030370526,
+  "ideal_runtime_only_to_550_pct": 21.877680462067985,
+  "utilization_runtime_only_to_600_pct": 13.301682333087586
+}

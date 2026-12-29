@@ -1,0 +1,7 @@
+
+[Suite] Slice 57 snapshot subsystems (float64)
+  [S57-2 float64] 10 rollback cycles final hash 63BA47B6EE1A976C == straight run 63BA47B6EE1A976C: true
+  [S57-2 float64] nimAllocStats not defined; allocation audit skipped in this build
+  [OK] S57-2: rollback loop and steady-state allocations
+
+[Suite] Slice 57 snapshot subsystems (float32)

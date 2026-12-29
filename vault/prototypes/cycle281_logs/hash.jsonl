@@ -1,0 +1,9 @@
+{"label":"sources","round":0,"files":686,"bytes":6239003,"seconds":0.036206474,"key":"probe:c04512674b2f77a40c043f32d3d1d3c7d4e7c40c66ceceb1c68cbe05691ae3ca"}
+{"label":"sources","round":1,"files":686,"bytes":6239003,"seconds":0.035019843,"key":"probe:c04512674b2f77a40c043f32d3d1d3c7d4e7c40c66ceceb1c68cbe05691ae3ca"}
+{"label":"sources","round":2,"files":686,"bytes":6239003,"seconds":0.035956473,"key":"probe:c04512674b2f77a40c043f32d3d1d3c7d4e7c40c66ceceb1c68cbe05691ae3ca"}
+{"label":"binaries","round":0,"files":87,"bytes":730113512,"seconds":5.194915587,"key":"probe:9674b755c0954b751223e91a9ce04c9659edb7c590a731341467a0f18f49df95"}
+{"label":"binaries","round":1,"files":87,"bytes":730113512,"seconds":3.76082913,"key":"probe:9674b755c0954b751223e91a9ce04c9659edb7c590a731341467a0f18f49df95"}
+{"label":"binaries","round":2,"files":87,"bytes":730113512,"seconds":3.533953198,"key":"probe:9674b755c0954b751223e91a9ce04c9659edb7c590a731341467a0f18f49df95"}
+{"label":"nim_compiler","round":0,"files":1,"bytes":13527352,"seconds":0.066353067,"key":"probe:11472d098bbf10db85b475cafc38fbf943e64aa5394dc4b976fcdee46f3864c4"}
+{"label":"nim_compiler","round":1,"files":1,"bytes":13527352,"seconds":0.065451184,"key":"probe:11472d098bbf10db85b475cafc38fbf943e64aa5394dc4b976fcdee46f3864c4"}
+{"label":"nim_compiler","round":2,"files":1,"bytes":13527352,"seconds":0.064968264,"key":"probe:11472d098bbf10db85b475cafc38fbf943e64aa5394dc4b976fcdee46f3864c4"}
