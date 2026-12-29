@@ -19,7 +19,11 @@
 - **OQ-S66-5:** second-order-in-time splitting (Crank–Nicolson/BDF2 viscosity, pressure-increment projection); out of scope for Slice 66.
 - **OQ-S66-6:** geometric multigrid V-cycle preconditioner (McAdams 2010) for >= 128^3.
 - **OQ-S66-7:** v-centreline error does not drop from 32^2 to 64^2 (0.0022 -> 0.0037 RMS); check lid-corner backtrace and staggered v-line sampling.
-- *Next — Cycle 262 (Slot 2):* freeze the API (EulerianFluid[T], world hook, kinematic rigid boundary, implicit viscosity), widget scope, tolerances, gates S66-1..N, snapshot decision (OQ-S66-4).
+- *Cycle 262 (Slot 2, Note 263) Done — SPEC FROZEN:* API, step algorithm, world hook (serial path, one-way kinematic solids), snapshot refusal (OQ-S66-4 decided: no EGRD in Slice 66), widget universal-mac-grid-poisson3d-nim v1.0.0 scope, gates S66-1..10. OQ-S66-3 closed for Re=100 (Ghia PDF values match).
+- **OQ-S66-8:** two-way rigid coupling via face pressure impulses (Batty 2007).
+- **OQ-S66-9:** extract convex-shape SDF evaluation into a widget (shared by MPM / Eulerian / DEM).
+- **OQ-S66-10:** EGRD snapshot chunk; flip gate S66-9 when it lands.
+- *Next — Cycle 263 (Slot 3): BUILD Slice 66* per Note 263 §7. Fallback: drop vorticity confinement (S66-6 control) and S66-3b only.
 - **OQ-S65-5:** flip the `addParticleBox` snapCount default to true after a full-suite measurement of how test_slice42 tolerances move.
 - **OQ-S65-3:** granular wall keys (planes.len + dense index) go stale when a body is destroyed or a plane is added mid-simulation, so springs attach to the wrong wall.
 - **OQ-S65-4:** MPM encode at ≈ 0.52 GB/s is ~12 % of a small step; consider a bulk LE array path or a codec `putFloatArray`.

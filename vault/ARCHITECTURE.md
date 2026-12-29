@@ -649,7 +649,8 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - Slot 1 (Note 258): world-level poison probe confirmed the MPMS/GRAN classification with rigid coupling. Wall-history keys rely on the dense order, which the slot table serializes. Widget v1.1.0 also fixes the addParticleBox floor-count defect.
 - Slot 2 (Note 259) SPEC FROZEN: NumChunkRanks 22; MPMS/GRAN decoded after AREN with staged commit; GRAN history keys validated against the restored dense body count; destroyBody/addGranularPlane remap granular wall keys; MPM widget v1.1.0 provides resetGridStamps.
 
-### Planned Slice 66 — 3D Eulerian MAC-Grid Incompressible Flow & Smoke (Cycles 260–263, Even Creative — Note 261)
+### Planned Slice 66 — 3D Eulerian MAC-Grid Incompressible Flow & Smoke (Cycles 260–263, Even Creative — Notes 261–263, spec frozen in 263)
+- World: `eulerianFluids` post-solve hook after granular (serial path); rigid bodies are one-way kinematic solids (cell-centre SDF < 0, solidVel = v + w x r); snapshot reports `eulerianFluids` as unsupported (no EGRD yet).
 - New layer `fluid/eulerian_grid.nim`: staggered MAC grid (faces u,v,w; centre p, smoke density, temperature), generic T, flat SoA with a ghost layer, zero allocs/step.
 - Step: advect (RK2 semi-Lagrangian + MacCormack/BFECC) -> buoyancy + vorticity confinement -> viscosity -> matrix-free PCG pressure projection.
 - Boundaries: periodic, solid wall, open; rigid bodies as kinematic face-fraction boundaries first, two-way later.
