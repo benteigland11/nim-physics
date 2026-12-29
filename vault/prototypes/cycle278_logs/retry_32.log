@@ -1,0 +1,3 @@
+dam T=float32 n=8 ny=1 worldDt=false mode=gmAdaptive strategy=retry failed=false T=2.: bulk=2.3508 tip=2.3749 T=3.: bulk=3.5134 tip=3.5762 Emax=1.00000 cz=0.2500->0.0877 volErr=9.368e-08 div=6.2943e-05 spikes=0 retries=0 cold=0 promoted=0 maxTrueAtFirstSolve=1.2281e-05 cg=2562 steps=58 maxSub=0 time=0.20s
+retry T=float32 step=68 initialDiv=7.4783e+01 reported=9.4794e-06 trueL2=1.6298e+01 warmRetryDiv=1.1158e-04
+dam T=float32 n=16 ny=1 worldDt=false mode=gmAdaptive strategy=retry failed=false T=2.: bulk=2.3184 tip=2.5268 T=3.: bulk=3.4674 tip=3.7905 Emax=1.00000 cz=0.2500->0.0851 volErr=1.396e-07 div=1.4710e-04 spikes=1 retries=1 cold=0 promoted=0 maxTrueAtFirstSolve=1.6298e+01 cg=10348 steps=119 maxSub=0 time=1.95s

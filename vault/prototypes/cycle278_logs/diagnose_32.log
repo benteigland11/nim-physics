@@ -1,0 +1,17 @@
+diagnostic T=float32 step=1 t=0.00000 dt=0.00564 sealed=0 warmTrueL2=1.0000e+00
+  original: iters=85 reported=9.4135e-06 trueL2=1.8144e-05 maxTrue=2.5034e-06 div=5.7697e-05 worstCell=291 pmax=1.7835e+00
+  worst cell index coords=[3, 0, 3] C=1.000000 rhs=-0.000000e+00 warmP=0.000000e+00 p=1.325865e+00 neighbors(-x,+x,-y,+y,-z,+z) 0:0 1:0 2:wall 3:wall 4:0 5:0
+  warm restart: iters=1 reported=7.7848e-06 trueL2=8.2938e-06 maxTrue=1.4901e-06 div=3.4511e-05 worstCell=577 pmax=1.7835e+00
+  f64 accumulation warm: iters=85 reported=9.3577e-06 trueL2=1.8362e-05 maxTrue=3.3379e-06 div=7.7128e-05 worstCell=291 pmax=1.7835e+00
+  cold restart: iters=85 reported=9.4135e-06 trueL2=1.8144e-05 maxTrue=2.5034e-06 div=5.7697e-05 worstCell=291 pmax=1.7835e+00
+  f64 accumulation cold: iters=85 reported=9.3577e-06 trueL2=1.8362e-05 maxTrue=3.3379e-06 div=7.7128e-05 worstCell=291 pmax=1.7835e+00
+  promoted f64 solve: iters=121 reported=7.5917e-11 trueL2=2.1410e-06 maxTrue=3.5763e-07 div=8.3447e-06 worstCell=100 pmax=1.7835e+00
+diagnostic T=float32 step=68 t=0.22576 dt=0.00229 sealed=0 warmTrueL2=7.5338e+07
+  original: iters=178 reported=8.0048e-06 trueL2=1.6298e+01 maxTrue=7.9742e+00 div=7.4783e+01 worstCell=128 pmax=5.0561e+00
+  worst cell index coords=[32, 0, 1] C=0.995188 rhs=-1.881993e-03 warmP=4.769678e+06 p=4.064076e+00 neighbors(-x,+x,-y,+y,-z,+z) 0:0 1:0 2:wall 3:wall 4:0 5:0
+  warm restart: iters=100 reported=9.4794e-06 trueL2=2.9540e-05 maxTrue=1.1843e-05 div=1.1158e-04 worstCell=98 pmax=3.9587e+00
+  f64 accumulation warm: iters=177 reported=7.3930e-06 trueL2=1.6726e+01 maxTrue=9.0735e+00 div=8.5093e+01 worstCell=121 pmax=4.6961e+00
+  cold restart: iters=92 reported=7.6255e-06 trueL2=2.1757e-05 maxTrue=6.6943e-06 div=6.2943e-05 worstCell=386 pmax=3.9587e+00
+  f64 accumulation cold: iters=92 reported=7.8358e-06 trueL2=2.2466e-05 maxTrue=6.8122e-06 div=6.4850e-05 worstCell=960 pmax=3.9587e+00
+  promoted f64 solve: iters=132 reported=8.8525e-11 trueL2=2.5631e-06 maxTrue=7.4320e-07 div=1.3828e-05 worstCell=28 pmax=3.9587e+00
+dam T=float32 n=16 ny=1 worldDt=false mode=gmAdaptive strategy=diagnose failed=false T=2.: bulk=2.3184 tip=2.5268 T=3.: bulk=3.4906 tip=3.7990 Emax=1.00000 cz=0.2500->0.0851 volErr=1.407e-07 div=7.4783e+01 spikes=1 retries=0 cold=0 promoted=0 maxTrueAtFirstSolve=1.6298e+01 cg=10283 steps=119 maxSub=0 time=1.97s

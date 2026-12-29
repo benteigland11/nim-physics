@@ -1,0 +1,3 @@
+wave T=float32 n=32 d=0.125 mode=gmAdaptive strategy=retry failed=false freqErr=2.08% amp2=0.980 div=1.129e-04 retries=0 cold=0 promoted=0 time=0.44s
+wave T=float32 n=32 d=0.250 mode=gmAdaptive strategy=retry failed=false freqErr=3.34% amp2=0.980 div=8.513e-05 retries=0 cold=0 promoted=0 time=0.50s
+wave T=float32 n=32 d=0.500 mode=gmAdaptive strategy=retry failed=false freqErr=4.45% amp2=0.977 div=1.932e-04 retries=0 cold=0 promoted=0 time=0.83s

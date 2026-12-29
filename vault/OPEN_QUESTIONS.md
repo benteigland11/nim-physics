@@ -4,13 +4,15 @@
 - *Cycle 277 (Slot 1) Next:* probe conservative donor-cell vs compressive transport, flat-lake and standing-wave runs, dam break, total-pressure coupling for floating/sinking bodies, conservative displacement by moving bodies, sealed components and wall containment in f64/f32; verify Martin & Moyce normalization.
 - *Cycle 277 (Slot 1, Note 278) Done:* ran f64/f32 transport, lake, wave, dam-break, buoyancy, displacement, sealed-domain, wall and cost probes. Adaptive ghost pressure preserves flat-lake hydrostatics and wave accuracy while allowing dam breaks; the Note 277 own-run rule freezes them. Buoyancy correction and swept-volume displacement improved body behavior. Original Martin & Moyce paper confirms T = n t √(g/a). Found an f32 CG divergence spike despite a small reported residual. Gates revised; pending spec freeze.
 - *Cycle 278 (Slot 2) Next:* freeze the Slice 70 spec: adaptive ghost pressure, compressive transport, corrected buoyancy, swept-volume displacement and ledger, sealed-component policy, wall containment, f32 divergence retry, revised gates S70-1..10, widget changes and the cycle 279 world-level test plan.
-- **OQ-S70-1:** which ghost pressure is best on lateral and overturning liquid–air faces? Note 278 recommends adaptive ghost pressure; freeze in cycle 278.
-- **OQ-S70-2:** is total pressure on voxel faces accurate enough for partial buoyancy, or is an analytic correction needed? Note 278: correction needed (face extrapolation plus analytic/voxel difference).
-- **OQ-S70-3:** how to redistribute liquid when bodies cover/uncover cells without double displacement or artificial air pockets? Note 278 recommends filling uncovered underwater cells and accounting for volume swept by moving body faces.
-- **OQ-S70-4:** sealed liquid components coexisting with free surfaces: reject or solve per component? Note 278: compatible case solved, incompatible case diverged; reject incompatible components.
-- **OQ-S70-5:** wall containment by post-step correction or generated static colliders? Note 278 recommends post-step correction.
+- *Cycle 278 (Slot 2, Note 279) Done:* **SPEC FROZEN.** Confirmed adaptive ghost pressure; diagnosed f32 spikes as bad warm starts whose recursive CG residual concealed large divergence. Froze API, coupling, ledger, sealed-component and wall rules, divergence retries, gates S70-1..10, test registration and widget extraction.
+- **OQ-S70-1 (closed, Note 279):** adaptive ghost pressure only; own-run pressure freezes dam breaks.
+- **OQ-S70-2 (closed, Note 279):** hydrostatic face extrapolation plus geometric-minus-voxel buoyancy correction, included in the coupled solve.
+- **OQ-S70-3 (closed for first build, Note 279):** displacement strategy 3 with a signed, hashed swept-volume ledger; residual small pockets deferred.
+- **OQ-S70-4 (closed, Note 279):** allow one compatible fully sealed domain; reject incompatible, multiple sealed, or mixed sealed/free-surface components.
+- **OQ-S70-5 (closed, Note 279):** post-integration wall containment by convex support.
 - **OQ-S70-6:** confirm Martin & Moyce Part IV normalization and data before freezing S70-4 as a quantitative experimental gate. Resolved in Note 278: T = n t √(g/a); Table 2 gives interpolated Z ≈ 2.351 at T = 2 and 3.717 at T = 3 for n² = 2.
-- **OQ-S70-7:** freeze the actual-divergence check and retry policy for warm-started f32 pressure solves.
+- **OQ-S70-7 (closed, Note 279):** even substeps, time-step-aware warm start, actual-divergence acceptance, recomputed-residual restart, then cold retry; otherwise fail and roll back.
+- *Cycle 279 (Slot 3) Next:* Build Slice 70 exactly to Note 279: Poisson widget 1.2.0 and new `universal-vof-transport3d-nim`, world-integrated free-surface liquid, f64/f32 gates S70-1..10 in four registered parallel test files, example, benchmark, full strict `nimble test`, and package verification; record the build in Note 280.
 - *After Slice 70: Build Slice 71 (odd — Hardening, Usability, Performance & External Validation), Cycles 280–283.*
 
 ## Completed: Build Slice 69 (Cycles 272–275 — Odd Hardening, Usability, Performance & External Validation Track)

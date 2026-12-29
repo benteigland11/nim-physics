@@ -1,0 +1,1 @@
+dam T=float32 n=16 ny=1 worldDt=false mode=gmAdaptive strategy=acc64 failed=false T=2.: bulk=2.3184 tip=2.5268 T=3.: bulk=3.4917 tip=3.7961 Emax=1.00000 cz=0.2500->0.0851 volErr=1.633e-07 div=5.4722e+01 spikes=1 retries=0 cold=0 promoted=0 maxTrueAtFirstSolve=1.5336e+01 cg=10278 steps=119 maxSub=0 time=2.30s

@@ -1,0 +1,9 @@
+diagnostic T=float64 step=1 t=0.00000 dt=0.00564 sealed=0 warmTrueL2=1.0000e+00
+  original: iters=121 reported=7.5917e-11 trueL2=7.5917e-11 maxTrue=7.0525e-12 div=1.6304e-10 worstCell=1253 pmax=1.7835e+00
+  worst cell index coords=[5, 0, 13] C=1.000000 rhs=-0.000000e+00 warmP=0.000000e+00 p=4.621379e-01 neighbors(-x,+x,-y,+y,-z,+z) 0:0 1:0 2:wall 3:wall 4:0 5:0
+  warm restart: iters=0 reported=7.5917e-11 trueL2=7.5917e-11 maxTrue=7.0525e-12 div=1.6304e-10 worstCell=1253 pmax=1.7835e+00
+  f64 accumulation warm: iters=121 reported=7.5917e-11 trueL2=7.5917e-11 maxTrue=7.0525e-12 div=1.6304e-10 worstCell=1253 pmax=1.7835e+00
+  cold restart: iters=121 reported=7.5917e-11 trueL2=7.5917e-11 maxTrue=7.0525e-12 div=1.6304e-10 worstCell=1253 pmax=1.7835e+00
+  f64 accumulation cold: iters=121 reported=7.5917e-11 trueL2=7.5917e-11 maxTrue=7.0525e-12 div=1.6304e-10 worstCell=1253 pmax=1.7835e+00
+  promoted f64 solve: iters=121 reported=7.5917e-11 trueL2=7.5917e-11 maxTrue=7.0525e-12 div=1.6304e-10 worstCell=1253 pmax=1.7835e+00
+dam T=float64 n=16 ny=1 worldDt=false mode=gmAdaptive strategy=diagnose failed=false T=2.: bulk=2.3184 tip=2.5268 T=3.: bulk=3.4680 tip=3.7911 Emax=1.00000 cz=0.2500->0.0851 volErr=2.220e-15 div=1.0802e-09 spikes=0 retries=0 cold=0 promoted=0 maxTrueAtFirstSolve=9.9990e-11 cg=15269 steps=118 maxSub=0 time=2.28s
