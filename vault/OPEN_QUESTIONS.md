@@ -4,7 +4,10 @@
 - **OQ-S68-2:** finite-tank confinement correction for C_a.
 - **OQ-S68-3:** placement in world step vs contacts/sleeping (wake bodies in moving fluid).
 - **OQ-S68-4:** snapshot/hash coverage for coupled-body flags.
-- *Cycle 269 (Slot 1) Next:* probe `vault/prototypes/slice68_coupling_probe.nim` — a₀ density/resolution sweep, momentum drift, ρ_f & fluid gravity check; fetch Batty 2007 original.
+- *Cycle 269 (Slot 1, Note 270) Done:* probe found an O(h) buoyancy bias with gravity in the solve (neutral sphere a₀ = +0.1188 g); hydrostatic splitting makes neutral exact and C_a density-independent (0.5629 at R=4; 0.5454 at D/h=8, N/D=8). Revised S68-1/2.
+- **OQ-S68-5:** hydrostatic splitting with `ebOpen` boundaries / Boussinesq smoke — consistent or restrict coupling to closed/periodic grids?
+- **OQ-S68-6:** face fractions → C_a within 3 % at D/h = 8?
+- *Cycle 270 (Slot 2) Next:* freeze API (`fluidCoupled`, `fluidDensity`, splitting), step ordering (OQ-S68-3), widget hook, and final gates S68-1..8 incl. periodic momentum test.
 
 ## Completed: Build Slice 67 (Cycles 264–267 — Odd Hardening Track: World-Wide Non-Finite Input Validation & Graceful Step Failure)
 - **Question (Backlog #7, generalizes OQ-S63-3):** validate time step, configuration and primary world state before `step()` and `stepParallel()`, reject bad input with a catchable, field-specific diagnostic and no state change, and detect non-finite state produced during a step.
