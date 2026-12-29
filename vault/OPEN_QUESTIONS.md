@@ -7,7 +7,10 @@
 - *Cycle 269 (Slot 1, Note 270) Done:* probe found an O(h) buoyancy bias with gravity in the solve (neutral sphere a₀ = +0.1188 g); hydrostatic splitting makes neutral exact and C_a density-independent (0.5629 at R=4; 0.5454 at D/h=8, N/D=8). Revised S68-1/2.
 - **OQ-S68-5:** hydrostatic splitting with `ebOpen` boundaries / Boussinesq smoke — consistent or restrict coupling to closed/periodic grids?
 - **OQ-S68-6:** face fractions → C_a within 3 % at D/h = 8?
-- *Cycle 270 (Slot 2) Next:* freeze API (`fluidCoupled`, `fluidDensity`, splitting), step ordering (OQ-S68-3), widget hook, and final gates S68-1..8 incl. periodic momentum test.
+- *Cycle 270 (Slot 2, Note 271) Done — SPEC FROZEN:* D1–D7 (OQ-S68-3/4 closed; OQ-S68-5 deferred by restricting to closed/periodic grids), gates S68-1..10 + sweep, widget hook + extraction.
+- **OQ-S68-7:** sub-cycle coupled body positions with fluid CFL substeps?
+- **OQ-S68-8:** reuse face-coupling widget for MPM/DEM two-way coupling?
+- *Cycle 271 (Slot 3) Next:* build Slice 68 per Note 271 §7 checklist.
 
 ## Completed: Build Slice 67 (Cycles 264–267 — Odd Hardening Track: World-Wide Non-Finite Input Validation & Graceful Step Failure)
 - **Question (Backlog #7, generalizes OQ-S63-3):** validate time step, configuration and primary world state before `step()` and `stepParallel()`, reject bad input with a catchable, field-specific diagnostic and no state change, and detect non-finite state produced during a step.
