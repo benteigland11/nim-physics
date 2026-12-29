@@ -502,11 +502,14 @@ func activeOptionalSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): seq[string] =
   ## anonymous wind stays uncovered.
   result = @[]
   if aeroWindAnonymous(w): result.add("aeroSystem(anonymous wind)")
+  # Slice 66: Eulerian grid fluids have no snapshot chunk yet (no EGRD); saves are refused.
+  if w.eulerianFluids.len > 0: result.add("eulerianFluids")
   # Slice 61: vehicleSystem, orbitalSystem and fractureSystem are covered (VEHI / ORBT / FRAC).
 
 func hasActiveOptionalSubsystem[T: SomeFloat](w: PhysicsWorld[T]): bool =
   ## Slice 65: only an anonymous aero wind is active-but-uncovered.
-  aeroWindAnonymous(w)
+  ## Slice 66: Eulerian grid fluids are active-but-uncovered too.
+  aeroWindAnonymous(w) or w.eulerianFluids.len > 0
 
 func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
   ## The covered optional subsystems that the next save of `w` will include.

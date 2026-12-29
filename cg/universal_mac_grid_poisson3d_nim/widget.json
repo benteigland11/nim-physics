@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "id": "universal-mac-grid-poisson3d-nim",
+    "name": "MAC Grid Poisson 3D",
+    "version": "1.0.1",
+    "domain": "universal",
+    "tags": [
+      "fluid",
+      "mac-grid",
+      "poisson",
+      "pressure-projection",
+      "conjugate-gradient",
+      "eulerian",
+      "cfd"
+    ]
+  },
+  "description": "Generic T: SomeFloat matrix-free pressure projection on a 3-D staggered (MAC) grid: grid dims with per-axis periodic flags and per-side open (Dirichlet) boundaries, a fluid/solid/open cell mask, 7-point -h^2 Laplacian with Neumann solids and Dirichlet opens, zero-allocation warm-started conjugate gradient with fixed-order sums and null-space mean removal, face-velocity divergence, gradient subtraction that preserves prescribed solid faces and periodic twins, and a one-call projectMac.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T03:02:02.248238+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

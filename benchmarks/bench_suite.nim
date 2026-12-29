@@ -7,7 +7,8 @@
 ##   4. soft_snh_cube        — Coupled 2x2 SNH tet cube (n=3, n=5 serial; n=12 parallel T=1,2,4,8)
 ##   5. cloth_self_collision — 16x16 & 24x24 cloth with dihedral bend + SpatialHash3D self-collision
 ##   6. fields_yoshida4      — 1,000 particles under 4th-order symplectic Yoshida4 conservative field
-##   (+ later slices, e.g. granular_pour — Slice 64 Hertz-Mindlin DEM pour with rigid coupling)
+##   (+ later slices, e.g. granular_pour — Slice 64 Hertz-Mindlin DEM pour with rigid coupling,
+##    eulerian_smoke_32 — Slice 66 32^3 MAC-grid smoke around a kinematic box)
 
 import std/[math, monotimes, strutils, strformat, times]
 import ../src/nim_physics
@@ -2777,6 +2778,68 @@ proc runGranularPourBench[T: SomeFloat](
     hashHex: toHex(refHash, 16),
   ))
 
+proc runEulerianSmoke32Bench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Slice 66: 32^3 MAC-grid smoke (MacCormack, buoyancy, vorticity confinement, implicit viscosity)
+  ## around a kinematic box driven through PhysicsWorld.step().
+  proc buildScene(): (PhysicsWorld[T], BodyHandle) =
+    var wCfg = defaultSolverConfig[T]()
+    wCfg.enableSleeping = false
+    wCfg.gravity = vec3(T(0), T(-9.81), T(0))
+    wCfg.substeps = 1
+    var w = initWorld[T](cfg = wCfg, initialBodyCap = 4)
+    var bd = defaultBodyDef[T](boxShape[T](vec3(T(0.08), T(0.08), T(0.08))), btKinematic, vec3(T(0.3), T(0.6), T(0.5)))
+    bd.linVel = vec3(T(0.2), T(0), T(0))
+    let box = w.createBody(bd)
+    var cfg = defaultEulerianConfig[T](32, 32, 32, T(1) / T(32))
+    cfg.buoyAlpha = T(0.1); cfg.buoyBeta = T(1); cfg.vorticityEps = T(0.2); cfg.nu = T(1e-3)
+    var f = initEulerianFluid(cfg)
+    f.addSmokeSphere(vec3(T(0.5), T(0.25), T(0.5)), T(0.15), T(1), T(1))
+    discard w.addEulerianFluid(f)
+    (w, box)
+
+  let dt = T(1.0 / 60.0)
+  let warmup = max(opt.warmup, 5)
+  let frames = opt.frames
+  proc drive(w: var PhysicsWorld[T]; box: BodyHandle; s: int) =
+    discard w.setBodyPos(box, vec3(T(0.3) + T(0.2) * T(s) * dt, T(0.6), T(0.5)))
+    w.step(dt)
+
+  var (w, box) = buildScene()
+  for s in 0 ..< warmup:
+    w.drive(box, s)
+  var samples = newSeq[float64](frames)
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      w.drive(box, warmup + fr)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  let refHash = worldStateHash(w)
+
+  if opt.validateHashes:
+    var (w2, box2) = buildScene()
+    for s in 0 ..< (warmup + frames):
+      w2.drive(box2, s)
+    let h2 = worldStateHash(w2)
+    if h2 != refHash:
+      echo "HASH MISMATCH eulerian_smoke_32 (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "eulerian_smoke_32",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -2860,6 +2923,8 @@ proc runAllForPrec[T: SomeFloat](
     runSteepWavesBench[T](precName, opt, records)
   if shouldRunScene(opt, "granular_pour"):
     runGranularPourBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "eulerian_smoke_32"):
+    runEulerianSmoke32Bench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

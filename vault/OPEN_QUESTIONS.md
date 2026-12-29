@@ -8,7 +8,7 @@
 - **OQ-S65-7 (new, process):** spec freezes must grep the test tree for seUnsupportedActiveSubsystem assertions on the subsystem being covered.
 - *Next: Build Slice 66 (even — Creative), Cycles 260–263.*
 
-## Active: Build Slice 66 (Cycles 260–263 — Even Creative Physics Track: 3D Eulerian MAC-Grid Incompressible Flow & Smoke)
+## Done: Build Slice 66 (Cycles 260–263 — Even Creative Physics Track: 3D Eulerian MAC-Grid Incompressible Flow & Smoke)
 - **Question:** add a staggered MAC-grid incompressible solver (advection, buoyancy, vorticity confinement, pressure projection, kinematic rigid boundaries) validated against Taylor–Green decay and the Ghia 1982 cavity.
 - *Cycle 260 (Slot 0, Note 261) Done:* literature + live TG probe (divergence at round-off; semi-Lag first-order dissipative; MacCormack error time-step dominated: 0.214 -> 0.052 from CFL 0.5 to 0.125 at n=32). No Cartograph grid/Poisson widget -> plan universal-mac-grid-poisson3d-nim. Draft gates S66-1..9.
 - **OQ-S66-1:** is the remaining first-order h-trend at fixed CFL from operator splitting or the frozen-field RK2 backtrace? Test BFECC and a full-stencil Selle clamp.
@@ -23,7 +23,11 @@
 - **OQ-S66-8:** two-way rigid coupling via face pressure impulses (Batty 2007).
 - **OQ-S66-9:** extract convex-shape SDF evaluation into a widget (shared by MPM / Eulerian / DEM).
 - **OQ-S66-10:** EGRD snapshot chunk; flip gate S66-9 when it lands.
-- *Next — Cycle 263 (Slot 3): BUILD Slice 66* per Note 263 §7. Fallback: drop vorticity confinement (S66-6 control) and S66-3b only.
+- *Cycle 263 (Slot 3, Note 264) Done — BUILT:* all gates S66-1..10 pass in f64/f32 (f32 Ghia behind -d:slowTests per spec). Full parallel suite 70 files / 1009 OK / 0 failures.
+- **OQ-S66-11:** smoke mass +55 % in S66-5 rotating field (non-conservative clamp/MacCormack); try conservative/flux-form scalar advection or global rescale and gate it.
+- **OQ-S66-12:** slice66 grid/sweep64 files take 175–199 s (>120 s budget); split without weakening gates.
+- **OQ-S66-13:** time eulerian_smoke_32 in release; CG iterations vs warm start → OQ-S66-6.
+- *Next: Build Slice 67 (odd — Hardening), Cycles 264–267, from the Hardening & Usability Backlog.*
 - **OQ-S65-5:** flip the `addParticleBox` snapCount default to true after a full-suite measurement of how test_slice42 tolerances move.
 - **OQ-S65-3:** granular wall keys (planes.len + dense index) go stale when a body is destroyed or a plane is added mid-simulation, so springs attach to the wrong wall.
 - **OQ-S65-4:** MPM encode at ≈ 0.52 GB/s is ~12 % of a small step; consider a bulk LE array path or a codec `putFloatArray`.

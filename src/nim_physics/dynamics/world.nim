@@ -26,6 +26,7 @@ import ./vehicle
 import ../soft/cosserat_rod
 import ../soft/mls_mpm
 import ../granular/dem
+import ../fluid/eulerian_grid
 import ../fields/electromagnetics
 import ../fields/aerodynamics
 import ../fields/orbital
@@ -205,6 +206,7 @@ type
     cosseratRods*: seq[CosseratRod3D[T]]
     mpmSystems*: seq[MlsMpmSystem[T]]
     granularSystems*: seq[GranularSystem[T]]
+    eulerianFluids*: seq[EulerianFluid[T]]  ## Slice 66: MAC-grid fluids (rigid bodies are one-way kinematic solids)
     emSystem*: EmSystem[T]
     aeroSystem*: AeroSystem[T]
     vehicleSystem*: VehicleSystem[T]
@@ -325,6 +327,7 @@ proc initWorld*[T: SomeFloat](
     cosseratRods: @[],
     mpmSystems: @[],
     granularSystems: @[],
+    eulerianFluids: @[],
     emSystem: initEmSystem[T](),
     aeroSystem: initAeroSystem[T](),
     vehicleSystem: initVehicleSystem[T](),
@@ -6535,9 +6538,72 @@ proc stepPreSolveFieldsSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T) {.inl
   if w.orbitalSystem.isActive(): w.stepOrbitalSubstep(h)
   if w.marineSystem.isActive(): w.stepMarineSubstep(h)
 
+# --- Slice 66: Eulerian MAC-grid fluid (one-way rigid -> fluid coupling) ---
+
+proc addEulerianFluid*[T: SomeFloat](w: var PhysicsWorld[T]; fluid: sink EulerianFluid[T]): EulerianHandle =
+  ## Adds an Eulerian grid fluid to the world and returns its handle.
+  let idx = int32(w.eulerianFluids.len)
+  w.eulerianFluids.add(fluid)
+  EulerianHandle(idx)
+
+template eulerian*[T: SomeFloat](w: PhysicsWorld[T]; h: EulerianHandle): untyped =
+  ## Access an Eulerian fluid by handle (mutable when `w` is a var).
+  w.eulerianFluids[int(h)]
+
+proc markEulerianSolid[T: SomeFloat](f: var EulerianFluid[T]; shape: ConvexShape[T]; bp, bodyPos: Vec3[T];
+                                     br: Quat[T]; linV, angV: Vec3[T]) =
+  ## Cells whose centre lies inside the convex shape (exact SDF < 0) become solid with the
+  ## rigid velocity v + omega x (x - bodyPos).
+  let rad = granularShapeBound(shape) + f.cfg.h
+  let ih = T(1) / f.cfg.h
+  let lo = (bp - vec3(rad, rad, rad) - f.cfg.origin) * ih
+  let hi = (bp + vec3(rad, rad, rad) - f.cfg.origin) * ih
+  let i0 = max(0, int(floor(lo.x))); let i1 = min(f.dims.nx - 1, int(ceil(hi.x)))
+  let j0 = max(0, int(floor(lo.y))); let j1 = min(f.dims.ny - 1, int(ceil(hi.y)))
+  let k0 = max(0, int(floor(lo.z))); let k1 = min(f.dims.nz - 1, int(ceil(hi.z)))
+  for k in k0 .. k1:
+    for j in j0 .. j1:
+      for i in i0 .. i1:
+        let x = f.cellCenter(i, j, k)
+        let res = convexShapeSdfWorld(shape, bp, br, x)
+        if res.phi < T(0):
+          let c = f.dims.cellIndex(i, j, k)
+          f.cellKind[c] = cellSolid
+          f.solidVel[c] = linV + cross(angV, x - bodyPos)
+          f.density[c] = T(0)
+
+proc stepEulerianSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
+  ## Advances every Eulerian fluid by one world substep. Rigid bodies (convex and compound,
+  ## non-sensor) are rasterised as kinematic solid cells; the fluid exerts no force back.
+  let nB = w.arena.len
+  for fi in 0 ..< w.eulerianFluids.len:
+    template f: untyped = w.eulerianFluids[fi]
+    f.resetCellsFromUser()
+    if f.cfg.couplesRigidBodies:
+      for ib in 0 ..< nB:
+        let sim = w.arena.sims[ib]
+        if sim.isSensor: continue
+        let (bp, br, _) = liveBodyPoseForRod(w, ib)
+        let moving = sim.kind == btDynamic or sim.kind == btKinematic
+        let linV = if moving: w.arena.states[ib].linVel else: zeroVec3[T]()
+        let angV = if moving: w.arena.states[ib].angVel else: zeroVec3[T]()
+        case sim.colliderKind
+        of ckConvex:
+          f.markEulerianSolid(sim.shape, bp, bp, br, linV, angV)
+        of ckCompound:
+          let cIdx = int(sim.staticColliderIdx)
+          if cIdx >= 0 and cIdx < w.compounds.len:
+            for ci in 0 ..< w.compounds[cIdx].children.len:
+              let ch = w.compounds[cIdx].children[ci]
+              let cPos = bp + rotate(br, ch.localXf.translation)
+              let cRot = normalize(br * ch.localXf.rotation)
+              f.markEulerianSolid(ch.shape, cPos, bp, cRot, linV, angV)
+        else: discard
+    f.stepEulerianSolidsSet(h, w.cfg.gravity)
+
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0 or
-    w.granularSystems.len > 0 or w.mooringSystem.isActive()
+    w.granularSystems.len > 0 or w.eulerianFluids.len > 0 or w.mooringSystem.isActive()
 
 proc stepPostSolveSubsystemsSubstep[T: SomeFloat](
   w: var PhysicsWorld[T]; h: T; velIters: int;
@@ -6547,6 +6613,7 @@ proc stepPostSolveSubsystemsSubstep[T: SomeFloat](
   if w.mooringSystem.isActive(): w.stepMooringSubstep(h)
   if w.mpmSystems.len > 0: w.stepMlsMpmSubstep(h)
   if w.granularSystems.len > 0: w.stepGranularSubstep(h)
+  if w.eulerianFluids.len > 0: w.stepEulerianSubstep(h)
 
 func canRunIslandParallel[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   not w.hasActivePreSolveFields() and not w.hasActivePostSolveSubsystems()
@@ -7285,6 +7352,10 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     h.updateUint64(uint64(w.granularSystems.len))
     for i in 0 ..< w.granularSystems.len:
       hashGranularSystem(h, w.granularSystems[i])
+  if w.eulerianFluids.len > 0:
+    h.updateUint64(uint64(w.eulerianFluids.len))
+    for i in 0 ..< w.eulerianFluids.len:
+      hashEulerianFluid(h, w.eulerianFluids[i])
   if w.emSystem.isActive():
     hashEmSystem(h, w.emSystem)
   if w.aeroSystem.isActive():

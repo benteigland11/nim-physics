@@ -24,7 +24,7 @@ import ./nim_physics/dynamics/[arena, islands, graph_color, sleeping, contact_ca
 import ./nim_physics/soft/[mesh, spatial_hash, constraints, soft_body, xpbd, coupling, cosserat_rod, mls_mpm]
 import ./nim_physics/fields/[fields, electromagnetics, aerodynamics, orbital, marine, mooring, propulsion]
 import ./nim_physics/parallel/[pool, hypergraph_color]
-import ./nim_physics/fluid/[kernels, boundary, rheology, view_factors, acoustic_probes, reverb_enclosure, vibro_panel, pbf_solver, fluid_coupling, fluid_multiphysics, multiphysics_world]
+import ./nim_physics/fluid/[kernels, boundary, rheology, view_factors, acoustic_probes, reverb_enclosure, vibro_panel, pbf_solver, fluid_coupling, fluid_multiphysics, multiphysics_world, eulerian_grid]
 
 export scalar, vec3, mat3, quat, transform, aabb, inertia, morton3d
 export integrators, rotation_dynamics, determinism
@@ -33,7 +33,7 @@ export arena, islands, graph_color, sleeping, contact_cache, solver, joints, spa
 export mesh, spatial_hash, constraints, soft_body, xpbd, coupling, cosserat_rod, mls_mpm
 export fields, electromagnetics, aerodynamics, orbital, marine, mooring, propulsion
 export pool, hypergraph_color
-export kernels, boundary, rheology, view_factors, acoustic_probes, reverb_enclosure, vibro_panel, pbf_solver, fluid_coupling, fluid_multiphysics, multiphysics_world
+export kernels, boundary, rheology, view_factors, acoustic_probes, reverb_enclosure, vibro_panel, pbf_solver, fluid_coupling, fluid_multiphysics, multiphysics_world, eulerian_grid
 import ./nim_physics/validation
 export validation
 import ./nim_physics/fracture/brittle_fracture
