@@ -4465,14 +4465,18 @@ proc stepMooringSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
     let iters = ln.iterations
     let nSeg = ln.nSegments
     for it in 0 ..< iters:
-      var e = 0
-      while e < nSeg:
-        solveMoorSegmentEnv(ln, env, e, h)
-        e += 2
-      e = 1
-      while e < nSeg:
-        solveMoorSegmentEnv(ln, env, e, h)
-        e += 2
+      when defined(cgReferenceKernels):
+        var e = 0
+        while e < nSeg:
+          solveMoorSegmentEnv(ln, env, e, h)
+          e += 2
+        e = 1
+        while e < nSeg:
+          solveMoorSegmentEnv(ln, env, e, h)
+          e += 2
+      else:
+        solveMoorSweepEnv(ln, env, h, 0, nSeg)
+        solveMoorSweepEnv(ln, env, h, 1, nSeg)
       for k in 0 .. nSeg:
         solveMoorSeabed(ln, env, k)
       if ln.endA.kind == meBody: w.solveMooringBodyEnd(li, false, env, h, invH)

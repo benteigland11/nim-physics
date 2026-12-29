@@ -433,49 +433,131 @@ proc predictMoorNodes*[T: SomeFloat](line: var MoorLine[T]; env: MoorEnv[T];
   line.lambdaEndA = moorZero[T]()
   line.lambdaEndB = moorZero[T]()
 
+when defined(cgReferenceKernels):
+  proc solveMoorSegmentReference[T: SomeFloat](line: var MoorLine[T]; env: MoorEnv[T]; e: int; h: T) =
+    let a = e
+    let b = e + 1
+    let d = line.pos[b] - line.pos[a]
+    let len = moorNorm(d)
+    if len < T(1e-15): return
+    let n = d / len
+    let C = len - line.l0
+    if C <= T(0) and line.tensionLambda[e] == T(0): return
+    let iaA = line.invMPar[a]; let ipA = line.invMPerp[a]
+    let iaB = line.invMPar[b]; let ipB = line.invMPerp[b]
+    let qA = line.tangent[a]; let qB = line.tangent[b]
+    let cA = moorDot(n, qA); let cB = moorDot(n, qB)
+    let wa = if iaA == ipA: ipA else: (T(1) - cA * cA) * ipA + (cA * cA) * iaA
+    let wb = if iaB == ipB: ipB else: (T(1) - cB * cB) * ipB + (cB * cB) * iaB
+    let lt = line.lineType
+    let alpha = line.l0 / lt.ea
+    let at = alpha / (h * h)
+    var beta: T
+    if lt.dampingBA >= T(0): beta = lt.dampingBA / line.l0
+    else: beta = -lt.dampingBA * sqrt(lt.ea * lt.massPerLen)
+    let tau = line.tensionLambda[e]
+    var dTau: T
+    if beta > T(0):
+      let gamma = at * (beta * h * h) / h
+      let dCa = moorDot(-n, line.pos[a] - line.prevPos[a]) + moorDot(n, line.pos[b] - line.prevPos[b])
+      dTau = (C - at * tau + gamma * dCa) / ((T(1) + gamma) * (wa + wb) + at)
+    else:
+      dTau = (C - at * tau) / (wa + wb + at)
+    let newTau = max(T(0), tau + dTau)
+    dTau = newTau - tau
+    line.tensionLambda[e] = newTau
+    let fImp = n * dTau
+    if ipA > T(0) or iaA > T(0):
+      if iaA == ipA: line.pos[a] = line.pos[a] + fImp * ipA
+      else:
+        let fq = qA * moorDot(fImp, qA)
+        line.pos[a] = line.pos[a] + fq * iaA + (fImp - fq) * ipA
+    if ipB > T(0) or iaB > T(0):
+      if iaB == ipB: line.pos[b] = line.pos[b] - fImp * ipB
+      else:
+        let fq = qB * moorDot(fImp, qB)
+        line.pos[b] = line.pos[b] - (fq * iaB + (fImp - fq) * ipB)
+
+
+type MoorCoefficients[T: SomeFloat] = object
+  ready: bool
+  at, beta, gamma: T
+
+template solveMoorSegmentShared(line, e, h, coef: untyped; T: typedesc; cached: static bool) =
+  block moorSegment:
+    let a = e
+    let b = e + 1
+    let d = line.pos[b] - line.pos[a]
+    let len = moorNorm(d)
+    if len < T(1e-15): break moorSegment
+    let n = d / len
+    let C = len - line.l0
+    if C <= T(0) and line.tensionLambda[e] == T(0): break moorSegment
+    let iaA = line.invMPar[a]; let ipA = line.invMPerp[a]
+    let iaB = line.invMPar[b]; let ipB = line.invMPerp[b]
+    let qA = line.tangent[a]; let qB = line.tangent[b]
+    let cA = moorDot(n, qA); let cB = moorDot(n, qB)
+    let wa = if iaA == ipA: ipA else: (T(1) - cA * cA) * ipA + (cA * cA) * iaA
+    let wb = if iaB == ipB: ipB else: (T(1) - cB * cB) * ipB + (cB * cB) * iaB
+    var need = true
+    when cached:
+      need = not coef.ready
+    if need:
+      let hh = h * h
+      let ea = line.lineType.ea
+      let damping = line.lineType.dampingBA
+      let alpha = line.l0 / ea
+      coef.at = alpha / hh
+      if damping >= T(0): coef.beta = damping / line.l0
+      else: coef.beta = -damping * sqrt(ea * line.lineType.massPerLen)
+      if coef.beta > T(0):
+        coef.gamma = coef.at * (coef.beta * h * h) / h
+      coef.ready = true
+    let at = coef.at
+    let beta = coef.beta
+    let tau = line.tensionLambda[e]
+    var dTau: T
+    if beta > T(0):
+      let gamma = coef.gamma
+      let dCa = moorDot(-n, line.pos[a] - line.prevPos[a]) + moorDot(n, line.pos[b] - line.prevPos[b])
+      dTau = (C - at * tau + gamma * dCa) / ((T(1) + gamma) * (wa + wb) + at)
+    else:
+      dTau = (C - at * tau) / (wa + wb + at)
+    let newTau = max(T(0), tau + dTau)
+    dTau = newTau - tau
+    line.tensionLambda[e] = newTau
+    let fImp = n * dTau
+    if ipA > T(0) or iaA > T(0):
+      if iaA == ipA: line.pos[a] = line.pos[a] + fImp * ipA
+      else:
+        let fq = qA * moorDot(fImp, qA)
+        line.pos[a] = line.pos[a] + fq * iaA + (fImp - fq) * ipA
+    if ipB > T(0) or iaB > T(0):
+      if iaB == ipB: line.pos[b] = line.pos[b] - fImp * ipB
+      else:
+        let fq = qB * moorDot(fImp, qB)
+        line.pos[b] = line.pos[b] - (fq * iaB + (fImp - fq) * ipB)
+
 proc solveMoorSegmentEnv*[T: SomeFloat](line: var MoorLine[T]; env: MoorEnv[T]; e: int; h: T) =
-  let a = e
-  let b = e + 1
-  let d = line.pos[b] - line.pos[a]
-  let len = moorNorm(d)
-  if len < T(1e-15): return
-  let n = d / len
-  let C = len - line.l0
-  if C <= T(0) and line.tensionLambda[e] == T(0): return
-  let iaA = line.invMPar[a]; let ipA = line.invMPerp[a]
-  let iaB = line.invMPar[b]; let ipB = line.invMPerp[b]
-  let qA = line.tangent[a]; let qB = line.tangent[b]
-  let cA = moorDot(n, qA); let cB = moorDot(n, qB)
-  let wa = if iaA == ipA: ipA else: (T(1) - cA * cA) * ipA + (cA * cA) * iaA
-  let wb = if iaB == ipB: ipB else: (T(1) - cB * cB) * ipB + (cB * cB) * iaB
-  let lt = line.lineType
-  let alpha = line.l0 / lt.ea
-  let at = alpha / (h * h)
-  var beta: T
-  if lt.dampingBA >= T(0): beta = lt.dampingBA / line.l0
-  else: beta = -lt.dampingBA * sqrt(lt.ea * lt.massPerLen)
-  let tau = line.tensionLambda[e]
-  var dTau: T
-  if beta > T(0):
-    let gamma = at * (beta * h * h) / h
-    let dCa = moorDot(-n, line.pos[a] - line.prevPos[a]) + moorDot(n, line.pos[b] - line.prevPos[b])
-    dTau = (C - at * tau + gamma * dCa) / ((T(1) + gamma) * (wa + wb) + at)
+  when defined(cgReferenceKernels):
+    solveMoorSegmentReference(line, env, e, h)
   else:
-    dTau = (C - at * tau) / (wa + wb + at)
-  let newTau = max(T(0), tau + dTau)
-  dTau = newTau - tau
-  line.tensionLambda[e] = newTau
-  let fImp = n * dTau
-  if ipA > T(0) or iaA > T(0):
-    if iaA == ipA: line.pos[a] = line.pos[a] + fImp * ipA
-    else:
-      let fq = qA * moorDot(fImp, qA)
-      line.pos[a] = line.pos[a] + fq * iaA + (fImp - fq) * ipA
-  if ipB > T(0) or iaB > T(0):
-    if iaB == ipB: line.pos[b] = line.pos[b] - fImp * ipB
-    else:
-      let fq = qB * moorDot(fImp, qB)
-      line.pos[b] = line.pos[b] - (fq * iaB + (fImp - fq) * ipB)
+    var coef: MoorCoefficients[T]
+    solveMoorSegmentShared(line, e, h, coef, T, false)
+
+proc solveMoorSweepEnv*[T: SomeFloat](line: var MoorLine[T]; env: MoorEnv[T]; h: T; parity, nSegments: int) =
+  ## Solve segments parity, parity+2, ... below nSegments. Coefficients are
+  ## computed lazily on the first segment that does not return early.
+  var e = parity
+  when defined(cgReferenceKernels):
+    while e < nSegments:
+      solveMoorSegmentReference(line, env, e, h)
+      e += 2
+  else:
+    var coef: MoorCoefficients[T]
+    while e < nSegments:
+      solveMoorSegmentShared(line, e, h, coef, T, true)
+      e += 2
 
 proc solveMoorSegment*[T: SomeFloat](line: var MoorLine[T]; e: int; h: T) =
   ## Frozen signature; uses a dry environment (no added mass).

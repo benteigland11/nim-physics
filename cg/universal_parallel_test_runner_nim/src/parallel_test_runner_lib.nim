@@ -2,8 +2,8 @@
 ## suite of independent test programs in parallel. No I/O: callers own
 ## processes, files and clocks.
 import std/[algorithm, strutils, tables]
-import parallel_test_shards, parallel_test_budget
-export parallel_test_shards, parallel_test_budget
+import parallel_test_shards, parallel_test_budget, parallel_test_binary_cache
+export parallel_test_shards, parallel_test_budget, parallel_test_binary_cache
 
 type
   FileStatus* = enum

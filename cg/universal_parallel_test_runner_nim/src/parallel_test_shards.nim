@@ -40,25 +40,57 @@ func shaCompress(h: var array[8, uint32]; data: string; off: int) =
   h[0] += a; h[1] += b; h[2] += c; h[3] += d
   h[4] += e; h[5] += f; h[6] += g; h[7] += k
 
-func sha256Hex*(data: string): string =
-  ## FIPS 180-4 SHA-256 as 64 lowercase hexadecimal characters.
-  var h: array[8, uint32] = [0x6a09e667'u32, 0xbb67ae85'u32, 0x3c6ef372'u32,
+type Sha256State* = object
+  h: array[8, uint32]
+  buffer: string
+  total: uint64
+  finished: bool
+
+func initSha256*(): Sha256State =
+  result.h = [0x6a09e667'u32, 0xbb67ae85'u32, 0x3c6ef372'u32,
     0xa54ff53a'u32, 0x510e527f'u32, 0x9b05688c'u32, 0x1f83d9ab'u32, 0x5be0cd19'u32]
+
+func shaUpdate(s: var Sha256State; data: string) =
+  if s.finished: raise newException(ValueError, "SHA-256 state is already finished")
+  s.total += uint64(data.len)
   var off = 0
+  if s.buffer.len > 0:
+    let take = min(64 - s.buffer.len, data.len)
+    if take > 0: s.buffer.add data[0 ..< take]
+    off = take
+    if s.buffer.len == 64:
+      shaCompress(s.h, s.buffer, 0)
+      s.buffer.setLen(0)
   while off + 64 <= data.len:
-    shaCompress(h, data, off)
+    shaCompress(s.h, data, off)
     off += 64
-  var tail = data[off .. ^1]
+  if off < data.len:
+    s.buffer.add data[off .. ^1]
+
+func shaFinish(s: var Sha256State): string =
+  if s.finished: raise newException(ValueError, "SHA-256 state is already finished")
+  var tail = s.buffer
   tail.add('\x80')
   while tail.len mod 64 != 56: tail.add('\0')
-  let bits = uint64(data.len) * 8'u64
+  let bits = s.total * 8'u64
   for i in countdown(7, 0):
     tail.add char((bits shr (8 * i)) and 255'u64)
-  off = 0
+  var off = 0
   while off < tail.len:
-    shaCompress(h, tail, off)
+    shaCompress(s.h, tail, off)
     off += 64
-  for x in h: result.add toHex(x, 8).toLowerAscii
+  s.finished = true
+  s.buffer.setLen(0)
+  for x in s.h: result.add toHex(x, 8).toLowerAscii
+
+proc updateSha256*(s: var Sha256State; data: string) = shaUpdate(s, data)
+proc finishSha256*(s: var Sha256State): string = shaFinish(s)
+
+func sha256Hex*(data: string): string =
+  ## FIPS 180-4 SHA-256 as 64 lowercase hexadecimal characters.
+  var s = initSha256()
+  shaUpdate(s, data)
+  shaFinish(s)
 
 func canonicalEncode*(fields: openArray[string]): string =
   ## Unambiguous encoding: each UTF-8 field becomes \`<byte length>:<field>;\`.

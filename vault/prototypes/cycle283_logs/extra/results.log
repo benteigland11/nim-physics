@@ -1,0 +1,23 @@
+copy_first exit 0 seconds 10.523
+copy_first {"files": 3, "ok": 81, "failures": 0, "mode": "default", "resumed": 0, "compiled_files": 3, "binary_reused_files": 0, "budget_class": "C", "budget_status": "warn", "source_change_class": "unavailable"} {"test_collision": ["rdMissing", "1"], "test_independent": ["rdMissing", "1"], "test_math_invariants": ["rdMissing", "1"]}
+copy_cached exit 0 seconds 1.139
+copy_cached {"files": 3, "ok": 81, "failures": 0, "mode": "default", "resumed": 0, "compiled_files": 0, "binary_reused_files": 3, "budget_class": "W", "budget_status": "warn", "source_change_class": "unchanged"} {"test_collision": ["rdHit", "0"], "test_independent": ["rdHit", "0"], "test_math_invariants": ["rdHit", "0"]}
+copy_world_edit exit 0 seconds 5.189
+copy_world_edit {"files": 3, "ok": 81, "failures": 0, "mode": "default", "resumed": 0, "compiled_files": 2, "binary_reused_files": 1, "budget_class": "F", "budget_status": "warn", "source_change_class": "broad"} {"test_collision": ["rdInputsChanged", "1"], "test_independent": ["rdHit", "0"], "test_math_invariants": ["rdInputsChanged", "1"]}
+copy_world_edit_cached exit 0 seconds 1.191
+copy_world_edit_cached {"files": 3, "ok": 81, "failures": 0, "mode": "default", "resumed": 0, "compiled_files": 0, "binary_reused_files": 3, "budget_class": "W", "budget_status": "warn", "source_change_class": "unchanged"} {"test_collision": ["rdHit", "0"], "test_independent": ["rdHit", "0"], "test_math_invariants": ["rdHit", "0"]}
+serial_cached exit 0 seconds 1.291
+serial_cached {"files": 3, "ok": 81, "failures": 0, "mode": "default", "resumed": 0, "compiled_files": 0, "binary_reused_files": 3, "budget_class": "W", "budget_status": "warn", "source_change_class": "unchanged"} {"test_collision": ["rdHit", "0"], "test_independent": ["rdHit", "0"], "test_math_invariants": ["rdHit", "0"]}
+debug_first exit 0 seconds 8.200
+debug_first {"files": 3, "ok": 81, "failures": 0, "mode": "debug", "resumed": 0, "compiled_files": 3, "binary_reused_files": 0, "budget_class": "C", "budget_status": "warn", "source_change_class": "broad"} {"test_collision": ["rdInputsChanged", "1"], "test_independent": ["rdInputsChanged", "1"], "test_math_invariants": ["rdInputsChanged", "1"]}
+debug_cached exit 0 seconds 1.419
+debug_cached {"files": 3, "ok": 81, "failures": 0, "mode": "debug", "resumed": 0, "compiled_files": 0, "binary_reused_files": 3, "budget_class": "W", "budget_status": "warn", "source_change_class": "unchanged"} {"test_collision": ["rdHit", "0"], "test_independent": ["rdHit", "0"], "test_math_invariants": ["rdHit", "0"]}
+default_restore exit 0 seconds 10.358
+default_restore {"files": 3, "ok": 81, "failures": 0, "mode": "default", "resumed": 0, "compiled_files": 3, "binary_reused_files": 0, "budget_class": "F", "budget_status": "warn", "source_change_class": "broad"} {"test_collision": ["rdInputsChanged", "1"], "test_independent": ["rdInputsChanged", "1"], "test_math_invariants": ["rdInputsChanged", "1"]}
+resume_full exit 0 seconds 0.764
+resume_full {"files": 3, "ok": 81, "failures": 0, "mode": "default", "resumed": 3, "compiled_files": 0, "binary_reused_files": 0, "budget_class": "F", "budget_status": "warn", "source_change_class": "unchanged"} {"test_collision": ["resumed", "0"], "test_independent": ["resumed", "0"], "test_math_invariants": ["resumed", "0"]}
+resume_after_edit exit 0 seconds 5.168
+resume_after_edit {"files": 3, "ok": 81, "failures": 0, "mode": "default", "resumed": 0, "compiled_files": 2, "binary_reused_files": 1, "budget_class": "F", "budget_status": "warn", "source_change_class": "broad"} {"test_collision": ["rdInputsChanged", "1"], "test_independent": ["rdHit", "0"], "test_math_invariants": ["rdInputsChanged", "1"]}
+update_baseline_fixture exit 0 seconds 1.177
+update_baseline_fixture {"files": 3, "ok": 81, "failures": 0, "mode": "default", "resumed": 0, "compiled_files": 0, "binary_reused_files": 3, "budget_class": "W", "budget_status": "warn", "source_change_class": "unchanged"} {"test_collision": ["rdHit", "0"], "test_independent": ["rdHit", "0"], "test_math_invariants": ["rdHit", "0"]}
+ALL SELECTED CHECKS PASSED ['modes']

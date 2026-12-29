@@ -1,0 +1,15 @@
+
+Warnings:
+  Hardcoded values found in src/ - consider making these configurable:
+  src/parallel_test_binary_cache.nim:6: binarySchema = "s71-v1" - consider making this a parameter
+  Environment variable access found in src/ - verify it's not project-specific:
+  tests/test_binary_cache.nim:75: environment variable access - verify it is not project-specific
+
+{
+  "status": "success",
+  "message": "Widget is valid",
+  "warnings": [
+    "Hardcoded values found in src/ - consider making these configurable:\n  src/parallel_test_binary_cache.nim:6: binarySchema = \"s71-v1\" - consider making this a parameter",
+    "Environment variable access found in src/ - verify it's not project-specific:\n  tests/test_binary_cache.nim:75: environment variable access - verify it is not project-specific"
+  ]
+}

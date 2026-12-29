@@ -25,6 +25,10 @@ type
 
   CgScratch*[T: SomeFloat] = object
     r*, d*, q*: seq[T]
+    stencil: seq[uint16]
+    stencilMask: seq[uint8]
+    stencilDims: GridDims
+    stencilValid: bool
 
   CgResult*[T: SomeFloat] = object
     iterations*: int
@@ -105,6 +109,93 @@ proc applyPoisson*[T: SomeFloat](g: GridDims; mask: openArray[uint8]; x: openArr
               if kind == cellFluid: s += x[nb]
         y[c] = diag * x[c] - s
 
+proc preparePoissonStencil[T: SomeFloat](g: GridDims; mask: openArray[uint8]; s: var CgScratch[T]) =
+  let n = g.cellCount
+  if s.stencilValid and s.stencilDims == g and s.stencil.len == n and s.stencilMask.len == mask.len:
+    var same = true
+    for c in 0 ..< mask.len:
+      if s.stencilMask[c] != mask[c]:
+        same = false
+        break
+    if same: return
+  s.stencilValid = false
+  s.stencil.setLen(n)
+  s.stencilMask.setLen(mask.len)
+  for c in 0 ..< mask.len: s.stencilMask[c] = mask[c]
+  s.stencilDims = g
+  for k in 0 ..< g.nz:
+    for j in 0 ..< g.ny:
+      for i in 0 ..< g.nx:
+        let c = g.cellIndex(i, j, k)
+        var code = 0'u16
+        if mask[c] == cellFluid:
+          code = code or 512'u16
+          let interior = i > 0 and i < g.nx - 1 and j > 0 and j < g.ny - 1 and k > 0 and k < g.nz - 1
+          if interior: code = code or 1024'u16
+          var diag = 0
+          for axis in 0 .. 2:
+            for di in 0 .. 1:
+              var nb = 0
+              let kind = g.neighborKind(mask, i, j, k, axis, (if di == 0: -1 else: 1), nb)
+              if kind != cellSolid: inc diag
+              if kind == cellFluid: code = code or (1'u16 shl (2 * axis + di))
+          code = code or (uint16(diag) shl 6)
+        s.stencil[c] = code
+  s.stencilValid = true
+
+proc applyPoissonPrepared[T: SomeFloat](g: GridDims; mask: openArray[uint8]; x: openArray[T];
+                                        y: var openArray[T]; s: CgScratch[T]) {.inline.} =
+  let sy = g.nx
+  let sz = g.nx * g.ny
+  let n = g.cellCount
+  for c in 0 ..< n:
+    let code = s.stencil[c]
+    if (code and 512'u16) == 0:
+      y[c] = T(0)
+      continue
+    if (code and 1024'u16) != 0:
+      var sum = T(0)
+      if (code and 63'u16) == 63'u16:
+        sum += x[c - 1]
+        sum += x[c + 1]
+        sum += x[c - sy]
+        sum += x[c + sy]
+        sum += x[c - sz]
+        sum += x[c + sz]
+      else:
+        if (code and 1'u16) != 0: sum += x[c - 1]
+        if (code and 2'u16) != 0: sum += x[c + 1]
+        if (code and 4'u16) != 0: sum += x[c - sy]
+        if (code and 8'u16) != 0: sum += x[c + sy]
+        if (code and 16'u16) != 0: sum += x[c - sz]
+        if (code and 32'u16) != 0: sum += x[c + sz]
+      let diag = int((code shr 6) and 7'u16)
+      y[c] = T(diag) * x[c] - sum
+    else:
+      let i = c mod g.nx
+      let j = (c div g.nx) mod g.ny
+      let k = c div sz
+      var diag = T(0)
+      var sum = T(0)
+      for axis in 0 .. 2:
+        for dir in [-1, 1]:
+          var nb = 0
+          let kind = g.neighborKind(mask, i, j, k, axis, dir, nb)
+          if kind == cellSolid: continue
+          diag += T(1)
+          if kind == cellFluid: sum += x[nb]
+      y[c] = diag * x[c] - sum
+
+proc applyPoissonCached*[T: SomeFloat](g: GridDims; mask: openArray[uint8]; x: openArray[T];
+                                       y: var openArray[T]; s: var CgScratch[T]) =
+  ## Same operator as applyPoisson, reusing a stencil derived from the mask and dimensions.
+  ## The standalone call validates the cache on every invocation.
+  when defined(cgReferenceKernels):
+    applyPoisson(g, mask, x, y)
+  else:
+    preparePoissonStencil(g, mask, s)
+    applyPoissonPrepared(g, mask, x, y, s)
+
 func dotFluid[T: SomeFloat](mask: openArray[uint8]; a, b: openArray[T]): T {.inline.} =
   for c in 0 ..< a.len:
     if mask[c] == cellFluid: result += a[c] * b[c]
@@ -154,8 +245,14 @@ proc cgSolve*[T: SomeFloat](g: GridDims; mask: openArray[uint8]; rhs: openArray[
     return CgResult[T](iterations: 0, relResidual: (if bn == T(0): T(0) else: sqrt(rr) / bn))
   for c in 0 ..< n: s.d[c] = s.r[c]
   var it = 0
+  when not defined(cgReferenceKernels):
+    if maxIter > 0:
+      preparePoissonStencil(g, mask, s)
   while it < maxIter:
-    applyPoisson(g, mask, s.d, s.q)
+    when defined(cgReferenceKernels):
+      applyPoisson(g, mask, s.d, s.q)
+    else:
+      applyPoissonPrepared(g, mask, s.d, s.q, s)
     let dq = dotFluid(mask, s.d, s.q)
     if dq <= T(0): break
     let a = rr / dq
@@ -225,8 +322,14 @@ proc cgSolveOp*[T: SomeFloat; Op](g: GridDims; mask: openArray[uint8]; rhs: open
     return CgResult[T](iterations: 0, relResidual: (if bn == T(0): T(0) else: sqrt(rr) / bn))
   for c in 0 ..< n: s.d[c] = s.r[c]
   var it = 0
+  when not defined(cgReferenceKernels):
+    if maxIter > 0:
+      preparePoissonStencil(g, mask, s)
   while it < maxIter:
-    applyPoisson(g, mask, s.d, s.q)
+    when defined(cgReferenceKernels):
+      applyPoisson(g, mask, s.d, s.q)
+    else:
+      applyPoissonPrepared(g, mask, s.d, s.q, s)
     applyExtra(op, s.d, s.q)
     let dq = dotFluid(mask, s.d, s.q)
     if dq <= T(0): break

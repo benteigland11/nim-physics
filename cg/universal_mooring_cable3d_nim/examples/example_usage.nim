@@ -35,14 +35,8 @@ proc runExample() =
     let t = float64(step) * h
     predictMoorNodes(line, env, nil, t, h, grav)
     for _ in 0 ..< line.iterations:
-      var e = 0
-      while e < line.nSegments:
-        solveMoorSegmentEnv(line, env, e, h)
-        e += 2
-      e = 1
-      while e < line.nSegments:
-        solveMoorSegmentEnv(line, env, e, h)
-        e += 2
+      solveMoorSweepEnv(line, env, h, 0, line.nSegments)
+      solveMoorSweepEnv(line, env, h, 1, line.nSegments)
       for k in 0 .. line.nSegments:
         solveMoorSeabed(line, env, k)
       discard solveMoorEndEnv(line, env, false, h)

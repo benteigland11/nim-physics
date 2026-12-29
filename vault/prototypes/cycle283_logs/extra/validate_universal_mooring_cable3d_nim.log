@@ -1,0 +1,13 @@
+
+Warnings:
+  Top-level mutable state found - prefer local state or explicit parameters:
+  src/mooring_cable3d_lib.nim:455: var beta - avoid top-level mutable state in widgets
+  src/mooring_cable3d_lib.nim:459: var dTau - avoid top-level mutable state in widgets
+
+{
+  "status": "success",
+  "message": "Widget is valid",
+  "warnings": [
+    "Top-level mutable state found - prefer local state or explicit parameters:\n  src/mooring_cable3d_lib.nim:455: var beta - avoid top-level mutable state in widgets\n  src/mooring_cable3d_lib.nim:459: var dTau - avoid top-level mutable state in widgets"
+  ]
+}

@@ -27,3 +27,10 @@ let budgetReport = evaluateBudget(budget,
   BudgetRun(wallS: 12, eligible: true, selectedFiles: 1, budgetPresent: true),
   BudgetRules(fileFactor: 1.5, fileSlackS: 20, newFileS: 120, suiteFactor: 1.2))
 echo "budget: ", budgetReport.status, " ", budgetReport.warnings
+
+var hasher = initSha256()
+hasher.updateSha256("compiled ")
+hasher.updateSha256("binary")
+let binaryKey = compileInputKey([(name: "binary", fields: @[hasher.finishSha256()])])
+echo "binary key: ", binaryKey
+echo "reuse decision: ", decideBinaryReuse(true, true, true, true, true, true, false)

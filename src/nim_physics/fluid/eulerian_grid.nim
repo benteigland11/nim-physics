@@ -255,17 +255,58 @@ proc sampleComp[T](f: EulerianFluid[T]; arr: openArray[T]; c: int; pos: array[3,
     let y0 = x0 + t[1] * (x1 - x0)
     let y1 = x2 + t[1] * (x3 - x2)
     return y0 + t[2] * (y1 - y0)
-  mn = T(Inf); mx = T(-Inf)
-  result = T(0)
-  for dk in 0 .. 1:
-    let wk = (if dk == 0: T(1) - t[2] else: t[2])
-    for dj in 0 .. 1:
-      let wj = (if dj == 0: T(1) - t[1] else: t[1])
-      for di in 0 .. 1:
-        let wi = (if di == 0: T(1) - t[0] else: t[0])
-        let val = f.compAt(arr, c, i0[0] + di, i0[1] + dj, i0[2] + dk, false)
-        mn = min(mn, val); mx = max(mx, val)
-        result += wi * wj * wk * val
+  when defined(cgReferenceKernels):
+    mn = T(Inf); mx = T(-Inf)
+    result = T(0)
+    for dk in 0 .. 1:
+      let wk = (if dk == 0: T(1) - t[2] else: t[2])
+      for dj in 0 .. 1:
+        let wj = (if dj == 0: T(1) - t[1] else: t[1])
+        for di in 0 .. 1:
+          let wi = (if di == 0: T(1) - t[0] else: t[0])
+          let val = f.compAt(arr, c, i0[0] + di, i0[1] + dj, i0[2] + dk, false)
+          mn = min(mn, val); mx = max(mx, val)
+          result += wi * wj * wk * val
+
+  else:
+    # Resolve both neighbours of each axis once instead of once per corner.
+    var resolved: array[3, array[2, int]]
+    var ghosts: array[3, array[2, int]]
+    let nn = f.n3
+    for a in 0 .. 2:
+      for d in 0 .. 1:
+        var index = i0[a] + d
+        var ghost = -1
+        if a == c:
+          if f.dims.periodic[a]: index = floorMod(index, nn[a])
+          else: index = clamp(index, 0, nn[a])
+        elif f.dims.periodic[a]:
+          index = floorMod(index, nn[a])
+        elif index < 0:
+          index = 0
+          if f.cfg.boundary[2*a] == ebSolidWall: ghost = 2*a
+        elif index >= nn[a]:
+          index = nn[a] - 1
+          if f.cfg.boundary[2*a+1] == ebSolidWall: ghost = 2*a + 1
+        resolved[a][d] = index
+        ghosts[a][d] = ghost
+    mn = T(Inf); mx = T(-Inf)
+    result = T(0)
+    for dk in 0 .. 1:
+      let wk = (if dk == 0: T(1) - t[2] else: t[2])
+      for dj in 0 .. 1:
+        let wj = (if dj == 0: T(1) - t[1] else: t[1])
+        for di in 0 .. 1:
+          let wi = (if di == 0: T(1) - t[0] else: t[0])
+          var val = arr[f.compIdx(c, resolved[0][di], resolved[1][dj], resolved[2][dk])]
+          if ghosts[0][di] >= 0:
+            val = T(2) * vc(f.cfg.wallVelocity[ghosts[0][di]], c) - val
+          if ghosts[1][dj] >= 0:
+            val = T(2) * vc(f.cfg.wallVelocity[ghosts[1][dj]], c) - val
+          if ghosts[2][dk] >= 0:
+            val = T(2) * vc(f.cfg.wallVelocity[ghosts[2][dk]], c) - val
+          mn = min(mn, val); mx = max(mx, val)
+          result += wi * wj * wk * val
 
 proc sampleVelGrid[T](f: EulerianFluid[T]; uu, vv, ww: openArray[T]; pos: array[3, T]): array[3, T] {.inline.} =
   var a, b: T

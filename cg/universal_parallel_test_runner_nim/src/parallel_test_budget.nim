@@ -21,6 +21,7 @@ type
     coldFiles*, selectedFiles*: int
     budgetPresent*: bool
     budgetRequired*: bool
+    enforceCold*: bool
   BudgetReport* = object
     status*: string           ## pass, warn, fail, exempt, cold
     warnings*: seq[string]
@@ -114,6 +115,21 @@ func isColdRun*(coldFiles, selectedFiles: int): bool =
 
 func fmt(x: float): string = formatFloat(x, ffDecimal, 1)
 
+func selectSuiteBudget*(b: TimeBudget; budgetClass: string;
+                        warmTarget, warmLimit, coldTarget, coldLimit: float): TimeBudget =
+  ## Return a copy with the limits for the selected run class.
+  result = b
+  result.files = b.files
+  case budgetClass
+  of "W":
+    result.targetS = warmTarget
+    result.limitS = warmLimit
+  of "C":
+    result.targetS = coldTarget
+    result.limitS = coldLimit
+  of "F": discard
+  else: raise newException(ValueError, "unknown budget class: " & budgetClass)
+
 func evaluateBudget*(b: TimeBudget; run: BudgetRun; rules: BudgetRules): BudgetReport =
   result.cold = isColdRun(run.coldFiles, run.selectedFiles)
   if result.cold:
@@ -140,6 +156,9 @@ func evaluateBudget*(b: TimeBudget; run: BudgetRun; rules: BudgetRules): BudgetR
   if not run.eligible:
     result.status = "exempt"
     return
+  if run.enforceCold and (not finite(run.wallS) or run.wallS < 0):
+    result.warnings.add "full suite reported an invalid wall time"
+    if run.strict: result.strictFailed = true
   if run.wallS > b.targetS:
     result.warnings.add "full suite took " & fmt(run.wallS) & " s > target " & fmt(b.targetS) & " s"
   if b.hasBaseline and run.wallS > rules.suiteFactor * b.baselineWallS:
@@ -147,7 +166,7 @@ func evaluateBudget*(b: TimeBudget; run: BudgetRun; rules: BudgetRules): BudgetR
       $rules.suiteFactor & " x baseline " & fmt(b.baselineWallS) & " s"
   if run.wallS > b.limitS:
     result.warnings.add "full suite took " & fmt(run.wallS) & " s > limit " & fmt(b.limitS) & " s"
-    if run.strict and not result.cold: result.strictFailed = true
+    if run.strict and (not result.cold or run.enforceCold): result.strictFailed = true
   if result.strictFailed: result.status = "fail"
   elif result.cold: result.status = "cold"
   elif result.warnings.len > 0: result.status = "warn"

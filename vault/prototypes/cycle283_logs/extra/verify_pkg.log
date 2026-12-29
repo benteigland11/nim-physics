@@ -1,0 +1,35 @@
+      Info: using /home/box/.local/nim/bin/nim for compilation
+  Executing task verify_pkg in /workspace/nim-physics/nim_physics.nimble
+=== verify_pkg (a): Local nimble install -y ===
+      Info: Using the environment variable: NIMBLE_DIR='/tmp/nim_physics_verify_pkg.EsB4Nw/nimble_local'
+    Prompt: No local packages.json found, download it from internet? -> [forced yes]
+Downloading Official package list
+    Success Package list downloaded.
+      Info: using /home/box/.local/nim/bin/nim for compilation
+      Info: Using the environment variable: NIMBLE_DIR='/tmp/nim_physics_verify_pkg.EsB4Nw/nimble_local'
+      Info: using /home/box/.local/nim/bin/nim for compilation
+   Building consumer/consumer using c backend
+=== [local] VERIFY_PKG_CONSUMER_OK y=0.4997238997745793 begins=1 hits=1 morton=53 hash=11564594493944467145 islands=2 snapshot_bytes=2151 ===
+=== verify_pkg (b): Git-URL nimble install -y ===
+=== verify_pkg (b): working tree has uncommitted changes; snapshotting to temp git repo ===
+      Info: Using the environment variable: NIMBLE_DIR='/tmp/nim_physics_verify_pkg.EsB4Nw/nimble_git'
+    Prompt: No local packages.json found, download it from internet? -> [forced yes]
+Downloading Official package list
+    Success Package list downloaded.
+      Info: using /home/box/.local/nim/bin/nim for compilation
+      Info: Using the environment variable: NIMBLE_DIR='/tmp/nim_physics_verify_pkg.EsB4Nw/nimble_git'
+      Info: using /home/box/.local/nim/bin/nim for compilation
+   Building consumer/consumer using c backend
+=== [git-url] VERIFY_PKG_CONSUMER_OK y=0.4997238997745793 begins=1 hits=1 morton=53 hash=11564594493944467145 islands=2 snapshot_bytes=2151 ===
+=== verify_pkg (c): nimble develop -a:<repo> -y ===
+      Info: Using the environment variable: NIMBLE_DIR='/tmp/nim_physics_verify_pkg.EsB4Nw/nimble_dev'
+  Success:  The package "nim_physics@0.1.0" at path "/workspace/nim-physics" is added to the develop file "nimble.develop".
+      Info: Using the environment variable: NIMBLE_DIR='/tmp/nim_physics_verify_pkg.EsB4Nw/nimble_dev'
+    Prompt: No local packages.json found, download it from internet? -> [forced yes]
+Downloading Official package list
+    Success Package list downloaded.
+      Info: using /home/box/.local/nim/bin/nim for compilation
+     Info:  nim_physics [develop: /workspace/nim-physics]
+   Building consumer/consumer using c backend
+=== [develop] VERIFY_PKG_CONSUMER_OK y=0.4997238997745793 begins=1 hits=1 morton=53 hash=11564594493944467145 islands=2 snapshot_bytes=2151 ===
+=== verify_pkg: ALL 3 MODES PASSED (git status unchanged) ===

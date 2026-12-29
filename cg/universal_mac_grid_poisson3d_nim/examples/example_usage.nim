@@ -24,3 +24,10 @@ var s = initCgScratch[float](g)
 let res = projectMac(g, mask, h, 0.01, u, v, w, p, rhs, 1e-12, 2000, s)
 let after = maxAbsDivergence(g, mask, h, u, v, w) * h
 echo &"max |div|*h before: {before:.3e}  after: {after:.3e}  (CG iterations: {res.iterations})"
+
+var cachedResult = newSeq[float](g.cellCount)
+applyPoissonCached(g, mask, p, cachedResult, s)
+var directResult = newSeq[float](g.cellCount)
+applyPoisson(g, mask, p, directResult)
+doAssert cachedResult == directResult
+echo "cached Poisson operator matches the direct operator"

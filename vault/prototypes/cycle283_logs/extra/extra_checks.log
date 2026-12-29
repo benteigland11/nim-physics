@@ -1,0 +1,26 @@
+trace_reference_build exit 0 seconds 58.592
+trace_reference exit 0 seconds 0.294
+trace_reference matches golden: 288 rows
+trace_optimized_build exit 0 seconds 58.735
+trace_optimized exit 0 seconds 0.235
+trace_optimized matches golden: 288 rows
+memory_arc_build exit 0 seconds 10.270
+memory_arc exit 0 seconds 0.001
+
+Traceback (most recent call last):
+  File "/workspace/slice71-work/extra_checks.py", line 132, in <module>
+    {"traces":traces,"memory":memory,"modes":modes}[name]()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/workspace/slice71-work/extra_checks.py", line 62, in memory
+    assert p.stdout.count("[OK]")==2 and "[FAILED]" not in p.stdout
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+
+Traceback (most recent call last):
+  File "/workspace/slice71-work/extra_checks.py", line 132, in <module>
+    {"traces":traces,"memory":memory,"modes":modes}[name]()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/workspace/slice71-work/extra_checks.py", line 62, in memory
+    assert p.stdout.count("[OK]")==2 and "[FAILED]" not in p.stdout
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

@@ -29,7 +29,7 @@ proc runTestRunner(extra: string) =
     elif p == "test" or p == "test_serial": seen = true
   exec "build/tools/run_tests" & args
 
-task test, "Run every tests/test_*.nim in parallel (bounded workers, compiled-once shards); --resume, -j:N, --only:X, --debug, --fast, --flags:X, --no-shards, --budget:warn|strict, --update-time-budget, --update-shards":
+task test, "Run every tests/test_*.nim in parallel (bounded workers, verified binary reuse, every test executed); --resume, --rebuild, --no-binary-cache, -j:N, --only:X, --debug, --fast, --flags:X, --no-shards, --budget:warn|strict, --update-time-budget, --update-shards":
   runTestRunner("")
 
 task test_serial, "Run the full suite one file at a time with live output (debugging)":

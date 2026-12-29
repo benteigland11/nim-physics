@@ -301,7 +301,7 @@ suite "Slice 69 test-suite wall-time budget":
           tracked.add extractFilename(line)
       tracked.sort()
       check configs == tracked
-      check tracked.len == 49
+      check tracked.len == 50
 
   test "T69-1: manifest inventory":
     let m = parseShardManifest(readFile(repoRoot / "tests" / "shards.json"))
