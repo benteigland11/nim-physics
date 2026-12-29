@@ -2,7 +2,8 @@
 - **Question:** smallest correct, deterministic variable-mass rigid-body model inside the real world `step()`, covering propellant tanks (CoM and inertia migration), gimbaled engines, jet damping, exhaust momentum ledger and an equivalent-mechanical slosh mode, with the fixed-mass path left bit-identical.
 - *Cycle 284 (Slot 0, Note 285) Done:* chose variable-mass bodies over another fluid slice. Verified Eke NASA CR-208246 (1998) and the Irvine (2013) cylindrical slosh formula; reproduced 0.8626 Hz independently. Draft gates S72-1..10. Reuse: `tsiolkovskySubstep` and `combineMassProperties`.
 - *Cycle 285 (Slot 1, Note 286) Done:* transcribed Dodge 2000 Table 3.2 (Bauer 1964) cylindrical pendulum parameters and Mikishev damping; L1 cross-checks the Irvine formula. Derived the jet-damping closed form ω=ω0(I/I0)^((le²−kp²)/kp²), RK4 rel err 8.9e-15. CoM re-referencing design for compound bodies from live code reading.
-- *Cycle 286 (Slot 2) Next:* freeze API, tolerances, gates S72-1..10 and widget plan.
+- *Cycle 286 (Slot 2, Note 287) Done:* **SPEC FROZEN.** API in `dynamics/variable_mass.nim` plus the included `world_variable_mass.nim`, hooked into `stepPreSolveFieldsSubstep`. Orbital point thruster left bit-identical. Snapshot bit 13 VMAS. Gates S72-1..10 plus S72-A; three test files each ≤ 60 s. Widgets to extract: universal-slosh-emm-nim and universal-variable-mass3d-nim.
+- *Cycle 287 (Slot 3) Next:* build Slice 72 exactly per Note 287 using the parallel `nimble test`.
 - **OQ-S72-5:** rigid-mass inertia I0 (Dodge Fig. 3.3, graphical); v1 uses frozen-liquid inertia.
 - **OQ-S72-6:** principal-axis re-diagonalisation for asymmetric tanks.
 - **OQ-S72-1 (resolved, Note 286):** exact sign and form of the jet-damping and inertia-variation moments for a body-fixed nozzle; closed-form planar decay for gate S72-4.
