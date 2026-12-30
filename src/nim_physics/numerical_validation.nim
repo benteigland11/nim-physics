@@ -21,7 +21,7 @@ type
     nsStaticMesh, nsHeightField, nsCompound,
     nsArticulation, nsGranular, nsMpm, nsEulerian,
     nsRod, nsEm, nsAero, nsVehicle, nsOrbital, nsMarine, nsMooring,
-    nsPropulsion, nsFracture, nsCallback, nsCollision, nsFragment
+    nsPropulsion, nsFracture, nsCallback, nsCollision, nsFragment, nsTendon
 
   NumericalRollback* = enum
     nrNone, nrRestored, nrRestoreFailed

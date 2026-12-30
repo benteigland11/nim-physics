@@ -20,7 +20,7 @@
 import ./nim_physics/math/[scalar, vec3, mat3, quat, transform, aabb, inertia, morton3d]
 import ./nim_physics/[integrators, rotation_dynamics, determinism, numerical_validation]
 import ./nim_physics/collision/[shapes, broadphase, manifold, gjk_epa, analytic, queries, static_bvh, heightfield, tri_narrowphase, compound, compound_narrowphase, rotational_ccd]
-import ./nim_physics/dynamics/[arena, islands, graph_color, sleeping, contact_cache, solver, joints, spatial, articulation, vehicle, world, snapshot]
+import ./nim_physics/dynamics/[arena, islands, graph_color, sleeping, contact_cache, solver, joints, spatial, articulation, vehicle, tendon, world, snapshot]
 import ./nim_physics/soft/[mesh, spatial_hash, constraints, soft_body, xpbd, coupling, cosserat_rod, mls_mpm]
 import ./nim_physics/fields/[fields, electromagnetics, aerodynamics, orbital, marine, mooring, propulsion]
 import ./nim_physics/parallel/[pool, hypergraph_color]

@@ -543,6 +543,12 @@ proc clearNumericalFault*[T: SomeFloat](w: var PhysicsWorld[T]): NumericalDiagno
   if not result.isOk: return result
   result = scanWorld(w, dt, npPostStep)
   if not result.isOk: return result
+  if w.tendonSystem.slots.len > 0:
+    result = w.tdInvalidGeometry()
+    if not result.isOk: return result
+    # Tendon faults are cleared together with the latched diagnostic.
+    for ti in 0 ..< w.tendonSystem.slots.len:
+      w.tendonSystem.slots[ti].fault = default(NumericalDiagnostic)
   w.numerical.latched = false
   w.numerical.last = default(NumericalDiagnostic)
   w.markGeometryClean()

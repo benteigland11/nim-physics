@@ -28,6 +28,8 @@ import ./articulation
 import ./vehicle
 import ./variable_mass
 export variable_mass
+import ./tendon
+export tendon
 import ../soft/cosserat_rod
 import ../soft/mls_mpm
 import ../granular/dem
@@ -177,6 +179,7 @@ type
     narrowCounts*: seq[uint8]
     islandContacts*: seq[seq[int32]]
     islandJoints*: seq[seq[int32]]
+    islandTendons*: seq[seq[int32]]
     activeIslands*: seq[int32]
     islandWork*: seq[int32]
     simdScratch*: ColoredSimdScratch[T]
@@ -225,6 +228,7 @@ type
     propulsionSystem*: PropulsionSystem[T]
     fractureSystem*: BrittleFractureSystem[T]
     variableMassSystem*: VariableMassSystem[T]  ## Slice 72: variable-mass compound bodies (engines, tanks, slosh)
+    tendonSystem: TendonSystem[T]  ## Slice 74: tendons, pulleys, winches and muscles
     pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
     lastContactEvents*: ContactEventBuffers[T]
     lastActiveContacts*: seq[ContactEvent[T]]
@@ -242,6 +246,17 @@ func defaultParallelWorldConfig*(): ParallelWorldConfig {.inline.} =
     minParallelBroadphaseLeaves: 128,
     substepBarrierSpinIters: -1,
   )
+
+
+# Slice 74 lifecycle hooks; implementations are included later in world_tendon.nim.
+proc tdDestroyBody[T](w: var PhysicsWorld[T]; h: BodyHandle)
+proc tdRemoveJoint[T](w: var PhysicsWorld[T]; h: JointHandle)
+proc tdTeleport[T](w: var PhysicsWorld[T]; h: BodyHandle)
+proc tdKinematicChanged[T](w: var PhysicsWorld[T]; h: BodyHandle)
+proc reserveTendonScratch[T: SomeFloat](w: var PhysicsWorld[T])
+proc tdFinishFrame[T](w: var PhysicsWorld[T]; dt: T)
+func tdIslandDriven[T](w: PhysicsWorld[T]; isl: int): bool
+func tdInvalidGeometry[T](w: PhysicsWorld[T]): NumericalDiagnostic
 
 proc reserveScratch*[T: SomeFloat](
   w: var PhysicsWorld[T];
@@ -315,6 +330,13 @@ proc reserveScratch*[T: SomeFloat](
   w.scratch.ccdBvhIds = newSeqOfCap[int32](bCap)
   w.scratch.ccdPairs = newSeqOfCap[BodyPair](pCap)
   w.scratch.ccdHits = newSeqOfCap[CcdHit[T]](pCap)
+  if w.tendonSystem.slots.len > 0:
+    w.tendonSystem.baseEdgeCapacity = cCap
+    w.tendonSystem.edgeCapacity = cCap
+    var tendonCap = islCap
+    if w.scratch.islandTendons.len < tendonCap:
+      w.scratch.islandTendons.setLen(tendonCap)
+    w.reserveTendonScratch()
 
 proc initWorld*[T: SomeFloat](
   cfg: SolverConfig[T] = defaultSolverConfig[T]();
@@ -632,6 +654,8 @@ proc createCompoundBody*[T: SomeFloat](
 proc destroyBody*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle): bool =
   if not w.arena.isAlive(h):
     return false
+  if w.tendonSystem.slots.len > 0:
+    w.tdDestroyBody(h)
   let dIdx = int(w.arena.denseIndex(h))
   let lastIdx = w.arena.len - 1
 
@@ -900,7 +924,9 @@ proc setBodyPos*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; pos: Vec3[
   if d < 0: return false
   w.requireApi(nsBody, d, "pos", pos)
   let disp = pos - w.arena.sims[d].pos
+  let tendonChanged = w.tendonSystem.slots.len > 0 and w.arena.sims[d].pos != pos
   w.arena.sims[d].pos = pos
+  if tendonChanged: w.tdTeleport(h)
   w.syncBodyProxyAfterTransform(d, disp)
   if w.arena.sims[d].kind == btDynamic:
     w.wakeIslandOf(d)
@@ -910,7 +936,10 @@ proc setBodyRot*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; rot: Quat[
   let d = int(w.arena.denseIndex(h))
   if d < 0: return false
   w.requireApi(nsBody, d, "rot", rot)
+  let tendonRot = normalize(rot)
+  let tendonChanged = w.tendonSystem.slots.len > 0 and w.arena.sims[d].rot != tendonRot
   w.arena.sims[d].rot = normalize(rot)
+  if tendonChanged: w.tdTeleport(h)
   w.arena.sims[d].updateWorldInertia()
   w.syncBodyProxyAfterTransform(d, zeroVec3[T]())
   if w.arena.sims[d].kind == btDynamic:
@@ -923,8 +952,11 @@ proc setBodyTransform*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; pos:
   w.requireApi(nsBody, d, "pos", pos)
   w.requireApi(nsBody, d, "rot", rot)
   let disp = pos - w.arena.sims[d].pos
+  let tendonChanged = w.tendonSystem.slots.len > 0 and
+    (w.arena.sims[d].pos != pos or w.arena.sims[d].rot != normalize(rot))
   w.arena.sims[d].pos = pos
   w.arena.sims[d].rot = normalize(rot)
+  if tendonChanged: w.tdTeleport(h)
   w.arena.sims[d].updateWorldInertia()
   w.syncBodyProxyAfterTransform(d, disp)
   if w.arena.sims[d].kind == btDynamic:
@@ -935,7 +967,10 @@ proc setBodyLinVel*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; vel: Ve
   let d = int(w.arena.denseIndex(h))
   if d < 0: return false
   w.requireApi(nsBody, d, "linVel", vel)
+  let tendonChanged = w.tendonSystem.slots.len > 0 and w.arena.sims[d].kind == btKinematic and
+    w.arena.states[d].linVel != vel
   w.arena.states[d].linVel = vel
+  if tendonChanged: w.tdKinematicChanged(h)
   if w.arena.sims[d].kind == btDynamic and lengthSq(vel) > T(0):
     w.wakeIslandOf(d)
   true
@@ -944,7 +979,10 @@ proc setBodyAngVel*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; vel: Ve
   let d = int(w.arena.denseIndex(h))
   if d < 0: return false
   w.requireApi(nsBody, d, "angVel", vel)
+  let tendonChanged = w.tendonSystem.slots.len > 0 and w.arena.sims[d].kind == btKinematic and
+    w.arena.states[d].angVel != vel
   w.arena.states[d].angVel = vel
+  if tendonChanged: w.tdKinematicChanged(h)
   if w.arena.sims[d].kind == btDynamic and lengthSq(vel) > T(0):
     w.wakeIslandOf(d)
   true
@@ -1014,6 +1052,8 @@ proc removeJoint*[T: SomeFloat](w: var PhysicsWorld[T]; h: JointHandle): bool =
   if idx < 0 or idx >= w.joints.len or not w.joints[idx].alive or w.joints[idx].gen != h.gen:
     return false
   w.joints[idx].alive = false
+  if w.tendonSystem.slots.len > 0:
+    w.tdRemoveJoint(h)
   w.wakeBody(w.joints[idx].def.bodyA)
   w.wakeBody(w.joints[idx].def.bodyB)
   true
@@ -3241,6 +3281,11 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
       w.lastBrokenJoints.add(JointHandle(index: uint32(ji), gen: w.joints[ji].gen))
       w.wakeBody(w.joints[ji].def.bodyA)
       w.wakeBody(w.joints[ji].def.bodyB)
+      if w.tendonSystem.slots.len > 0:
+        w.tdRemoveJoint(JointHandle(index: uint32(ji), gen: w.joints[ji].gen))
+
+  if w.tendonSystem.slots.len > 0:
+    w.tdFinishFrame(dt)
 
   # 7. Per-island Jolt 3-point bounding-sphere sleeping
   if w.cfg.enableSleeping:
@@ -3264,6 +3309,9 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         w.arena.metas[i].sleepTime = float64(w.sleepTrackers[i].sleepTime)
         w.arena.metas[i].sleepSpheresInit = w.sleepTrackers[i].initialized
         if not canSleep:
+          islandCanSleep = false
+      if hasAwakeDyn and islandCanSleep and w.tendonSystem.slots.len > 0:
+        if w.tdIslandDriven(isl):
           islandCanSleep = false
       if hasAwakeDyn and islandCanSleep:
         for k in 0 ..< w.lastIslands.members[isl].len:
@@ -7049,6 +7097,7 @@ proc stepEulerianSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
 
 include ./world_free_surface
 include ./world_variable_mass
+include ./world_tendon
 
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0 or
@@ -7135,6 +7184,9 @@ proc prepareIslandsAndColors[T: SomeFloat](w: var PhysicsWorld[T]) =
         w.sleepTrackers[ib].resetSleepTracker()
       w.scratch.islandEdges.add((ia, ib))
 
+  if w.tendonSystem.slots.len > 0:
+    w.tdPrepareIslands()
+
   buildIslandsInto(
     nBodies,
     w.scratch.islandEdges,
@@ -7145,6 +7197,8 @@ proc prepareIslandsAndColors[T: SomeFloat](w: var PhysicsWorld[T]) =
   )
   for i in 0 ..< nBodies:
     w.arena.metas[i].islandId = w.lastIslands.islandOf[i]
+  if w.tendonSystem.slots.len > 0:
+    w.tdAssignIslands()
   colorConstraintsInto(nBodies, w.scratch.colorEdges, w.lastColors, w.scratch.bodyMask)
 
   for i in 0 ..< nBodies:
@@ -7212,6 +7266,9 @@ proc partitionIslandsForParallel[T: SomeFloat](w: var PhysicsWorld[T]) =
         w.lastIslands.members[isl].len
       )
 
+  if w.tendonSystem.slots.len > 0:
+    w.tdPartition()
+
 proc runSerialSubsteps[T: SomeFloat](
   w: var PhysicsWorld[T]; mode: SerialContactMode; substeps, velIters: int; h: T; soft: SoftCoeffs[T];
 ) =
@@ -7226,6 +7283,8 @@ proc runSerialSubsteps[T: SomeFloat](
     for i in 0 ..< nBodies:
       integrateBodyForces(w, i, h)
     w.stepPreSolveFieldsSubstep(h)
+    let tendons = w.tendonSystem.intactCount > 0
+    if tendons: w.tdPrepareAll(h)
 
     if w.cfg.enableWarmStarting:
       case mode
@@ -7233,12 +7292,14 @@ proc runSerialSubsteps[T: SomeFloat](
       of scmColoredScalar: runColorPhaseScalarSerial(w, soft, h, cpWarmStart)
       of scmColoredSimd: runColorPhaseSimdSerial(w, soft, h, cpWarmStart)
       warmStartJoints(w.arena, w.joints)
+      if tendons: w.tdWarmAll()
     else:
       case mode
       of scmCanonical: resetContactImpulses(w.scratch.contacts)
       of scmColoredScalar: runColorPhaseScalarSerial(w, soft, h, cpResetImpulses)
       of scmColoredSimd: runColorPhaseSimdSerial(w, soft, h, cpResetImpulses)
       resetJointImpulses(w.joints)
+      if tendons: w.tdWarmAll()
 
     for iter in 0 ..< velIters:
       case mode
@@ -7246,6 +7307,7 @@ proc runSerialSubsteps[T: SomeFloat](
       of scmColoredScalar: runColorPhaseScalarSerial(w, soft, h, cpSolveBias)
       of scmColoredSimd: runColorPhaseSimdSerial(w, soft, h, cpSolveBias)
       solveJoints(w.arena, w.joints, h, true)
+      if tendons: w.tdSolveAll(h, true)
 
     for i in 0 ..< nBodies:
       integrateBodyPosition(w, i, h)
@@ -7256,8 +7318,10 @@ proc runSerialSubsteps[T: SomeFloat](
       of scmColoredScalar: runColorPhaseScalarSerial(w, soft, h, cpSolveRelax)
       of scmColoredSimd: runColorPhaseSimdSerial(w, soft, h, cpSolveRelax)
       solveJoints(w.arena, w.joints, h, false)
+      if tendons: w.tdSolveAll(h, false)
 
     accumulateJointSubstepImpulses(w.arena, w.joints)
+    if tendons: w.tdAccumulateAll(h, s)
     w.stepPostSolveSubsystemsSubstep(h, velIters)
 
   case mode
@@ -7272,6 +7336,8 @@ proc stepUnchecked[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   if dt <= T(0):
     return
   w.lastBrokenJoints.setLen(0)
+  if w.tendonSystem.slots.len > 0:
+    w.tdBeginFrame(dt)
 
   let substeps = max(1, w.cfg.substeps)
   let velIters = max(1, w.cfg.velocityIterations)
@@ -7312,6 +7378,7 @@ type
     soft: SoftCoeffs[T]
     h: T
     velIters: int
+    substep: int
     useWide4: bool
 
   IslandTaskCtx[T: SomeFloat] = object
@@ -7357,6 +7424,18 @@ proc refreshBroadphaseParallel[T: SomeFloat](
       w.scratch.bpThreadPairs.setLen(nThreads)
     if w.scratch.bpThreadStacks.len < nThreads:
       w.scratch.bpThreadStacks.setLen(nThreads)
+    if w.tendonSystem.slots.len > 0:
+      # Tendons can pull initially separated bodies into overlapping bounds.
+      let pairCapacity = max(16, 2 * w.arena.len)
+      for t in 0 ..< nThreads:
+        if w.scratch.bpThreadPairs[t].capacity < pairCapacity:
+          var grown = newSeqOfCap[BodyPair](pairCapacity)
+          for pair in w.scratch.bpThreadPairs[t]: grown.add pair
+          w.scratch.bpThreadPairs[t] = move(grown)
+        if w.scratch.bpThreadStacks[t].capacity < 64:
+          var grown = newSeqOfCap[int32](64)
+          for node in w.scratch.bpThreadStacks[t]: grown.add node
+          w.scratch.bpThreadStacks[t] = move(grown)
     var bpCtx = BroadphaseTeamCtx[T](world: addr w, poolLen: int(w.bvh.nodePoolLen()))
     pool.parallelTeam(broadphaseTeamWorker[T], addr bpCtx)
 
@@ -7498,7 +7577,8 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
       let nBodies = w[].arena.len
       let ov = w[].lastColors.overflowColor
       let ovLen = w[].lastColors.buckets[ov].len
-      let hasSerialTail = ovLen > 0 or w[].joints.len > 0
+      let tendons = w[].hasActiveTendons()
+      let hasSerialTail = ovLen > 0 or w[].joints.len > 0 or tendons
       var sense = false
 
       let bLo = (tid * nBodies) div numThreads
@@ -7513,6 +7593,11 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
           w[].stepPreSolveFieldsSubstep(h)
         bar[].wait(sense)
 
+      if tendons:
+        if tid == 0:
+          w[].tdPrepareAll(h)
+        bar[].wait(sense)
+
       if w[].cfg.enableWarmStarting:
         runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpWarmStart, useWide4, bar, sense)
         if hasSerialTail:
@@ -7520,6 +7605,7 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
             for k in 0 ..< ovLen:
               warmStartOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])])
             warmStartJoints(w[].arena, w[].joints)
+            if tendons: w[].tdWarmAll()
           bar[].wait(sense)
       else:
         runSubstepColorPhase(w, tid, numThreads, soft, h, maxPen, cpResetImpulses, useWide4, bar, sense)
@@ -7528,6 +7614,7 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
             for k in 0 ..< ovLen:
               resetContactImpulsesOne(w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])])
             resetJointImpulses(w[].joints)
+            if tendons: w[].tdWarmAll()
           bar[].wait(sense)
 
       for iter in 0 ..< c.velIters:
@@ -7537,6 +7624,7 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
             for k in 0 ..< ovLen:
               solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])], soft, h, maxPen, true)
             solveJoints(w[].arena, w[].joints, h, true)
+            if tendons: w[].tdSolveAll(h, true)
           bar[].wait(sense)
 
       for i in bLo ..< bHi:
@@ -7550,10 +7638,12 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
             for k in 0 ..< ovLen:
               solveOneContact(w[].arena, w[].scratch.contacts[int(w[].lastColors.buckets[ov][k])], soft, h, maxPen, false)
             solveJoints(w[].arena, w[].joints, h, false)
+            if tendons: w[].tdSolveAll(h, false)
           bar[].wait(sense)
 
       if tid == 0:
         accumulateJointSubstepImpulses(w[].arena, w[].joints)
+        if tendons: w[].tdAccumulateAll(h, c.substep)
 
 proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimcall, gcsafe.} =
   let c = cast[ptr IslandTaskCtx[T]](ctx)
@@ -7572,11 +7662,15 @@ proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
         let nMem = w[].lastIslands.members[isl].len
         let nCon = w[].scratch.islandContacts[isl].len
         let nJnt = w[].scratch.islandJoints[isl].len
+        let nTen = if isl < w[].scratch.islandTendons.len: w[].scratch.islandTendons[isl].len else: 0
 
         for s in 0 ..< substeps:
           if not w.numerical.freeSurfaceFault.isOk: break
           for m in 0 ..< nMem:
             integrateBodyForces(w[], int(w[].lastIslands.members[isl][m]), h)
+
+          for kt in 0 ..< nTen:
+            w[].prepareTendon(int(w[].scratch.islandTendons[isl][kt]), h)
 
           if warmStart:
             for k in 0 ..< nCon:
@@ -7585,6 +7679,8 @@ proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
             for k in 0 ..< nJnt:
               let ji = int(w[].scratch.islandJoints[isl][k])
               warmStartOneJoint(w[].arena, w[].joints[ji])
+            for kt in 0 ..< nTen:
+              w[].warmStartTendon(int(w[].scratch.islandTendons[isl][kt]))
           else:
             for k in 0 ..< nCon:
               let ci = int(w[].scratch.islandContacts[isl][k])
@@ -7592,6 +7688,8 @@ proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
             for k in 0 ..< nJnt:
               let ji = int(w[].scratch.islandJoints[isl][k])
               resetOneJointImpulses(w[].joints[ji])
+            for kt in 0 ..< nTen:
+              w[].warmStartTendon(int(w[].scratch.islandTendons[isl][kt]))
 
           for iter in 0 ..< velIters:
             for k in 0 ..< nCon:
@@ -7600,6 +7698,8 @@ proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
             for k in 0 ..< nJnt:
               let ji = int(w[].scratch.islandJoints[isl][k])
               solveOneJoint(w[].arena, w[].joints[ji], h, true)
+            for kt in 0 ..< nTen:
+              w[].solveTendon(int(w[].scratch.islandTendons[isl][kt]), h, true)
 
           for m in 0 ..< nMem:
             integrateBodyPosition(w[], int(w[].lastIslands.members[isl][m]), h)
@@ -7611,10 +7711,15 @@ proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
             for k in 0 ..< nJnt:
               let ji = int(w[].scratch.islandJoints[isl][k])
               solveOneJoint(w[].arena, w[].joints[ji], h, false)
+            for kt in 0 ..< nTen:
+              w[].solveTendon(int(w[].scratch.islandTendons[isl][kt]), h, false)
 
           for k in 0 ..< nJnt:
             let ji = int(w[].scratch.islandJoints[isl][k])
             accumulateOneJointSubstepImpulse(w[].arena, w[].joints[ji])
+
+          for kt in 0 ..< nTen:
+            w[].accumulateTendon(int(w[].scratch.islandTendons[isl][kt]), h, s)
 
         for k in 0 ..< nCon:
           let ci = int(w[].scratch.islandContacts[isl][k])
@@ -7663,6 +7768,8 @@ proc stepParallelUnchecked[T: SomeFloat](
   if dt <= T(0):
     return
   w.lastBrokenJoints.setLen(0)
+  if w.tendonSystem.slots.len > 0:
+    w.tdBeginFrame(dt)
 
   let substeps = max(1, w.cfg.substeps)
   let velIters = max(1, w.cfg.velocityIterations)
@@ -7755,6 +7862,8 @@ proc stepParallelUnchecked[T: SomeFloat](
       soft: soft,
     )
     pool.parallelFor(w.scratch.activeIslands.len, 1, islandTaskWorker[T], addr iCtx)
+    if w.tendonSystem.slots.len > 0:
+      w.tdAdvanceNonDynamic(substeps, h)
   elif mode != scmCanonical and pool.threadCount() > 1 and w.scratch.contacts.len >= pCfg.minIntraIslandContacts:
     let useWide4 = mode == scmColoredSimd
     if useWide4:
@@ -7771,6 +7880,7 @@ proc stepParallelUnchecked[T: SomeFloat](
     for s in 0 ..< substeps:
       if not w.numerical.freeSurfaceFault.isOk: break
       barPtr[].reset()
+      sCtx.substep = s
       pool.parallelTeam(substepTeamWorker[T], addr sCtx)
       w.stepPostSolveSubsystemsSubstep(h, velIters)
     barPtr[].reset()
@@ -7828,6 +7938,8 @@ proc collectStepFault[T: SomeFloat](w: var PhysicsWorld[T]; dt: T): NumericalDia
       result = w.numerical.freeSurfaceFault
     if result.isOk and not w.numerical.granularFault.isOk:
       result = w.numerical.granularFault
+    if result.isOk and w.tendonSystem.slots.len > 0:
+      result = w.tdCurrentFault()
     if result.isOk and w.numerical.collisionKey.load() != 0:
       result = numericalDiagnostic(nfDegenerateCollision, npPostStep, nsCollision, -1, cstring("collideBoxBox"))
   if result.isOk:
@@ -7841,9 +7953,13 @@ template guardedWorldStep(w: var untyped; dt: untyped; call: untyped): Numerical
     var guardedResult = default(NumericalDiagnostic)
     if w.numerical.cfg.policy == npLegacyOff and not w.numerical.latched:
       w.numerical.freeSurfaceFault = default(NumericalDiagnostic)
+      if dt > T(0) and w.tendonSystem.slots.len > 0:
+        w.tdClearFaults()
       call
       if not w.numerical.freeSurfaceFault.isOk:
         guardedResult = w.numerical.freeSurfaceFault
+      elif dt > T(0) and w.tendonSystem.slots.len > 0:
+        guardedResult = w.tdCurrentFault()
     else:
       guardedResult = numericalPreflight(w, dt)
       if guardedResult.isOk and dt > T(0):
@@ -7854,6 +7970,8 @@ template guardedWorldStep(w: var untyped; dt: untyped; call: untyped): Numerical
         w.numerical.fragment = default(NumericalDiagnostic)
         w.numerical.granularFault = default(NumericalDiagnostic)
         w.numerical.freeSurfaceFault = default(NumericalDiagnostic)
+        if w.tendonSystem.slots.len > 0:
+          w.tdClearFaults()
         let previousSink = swapCollisionSink(addr w.numerical.collisionKey)
         try:
           call
@@ -7945,4 +8063,6 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     hashFractureSystem(h, w.fractureSystem)
   if w.variableMassSystem.isActive():
     hashVariableMassSystem(h, w.variableMassSystem)
+  if w.tendonSystem.slots.len > 0:
+    hashTendons(h, w)
   h.finish()

@@ -98,6 +98,8 @@ proc vmShiftBody[T](w: var PhysicsWorld[T]; vi, idx: int; dc: Vec3[T]; rot: Quat
     w.compounds[ci].localBounds.min = w.compounds[ci].localBounds.min - dc
     w.compounds[ci].localBounds.max = w.compounds[ci].localBounds.max - dc
   let hb = veh.body
+  if w.tendonSystem.slots.len > 0:
+    shiftTendonAttachments(w.tendonSystem, hb, dc)
   for j in 0 ..< w.joints.len:
     if not w.joints[j].alive: continue
     if w.joints[j].def.bodyA == hb: w.joints[j].def.localAnchorA = w.joints[j].def.localAnchorA - dc

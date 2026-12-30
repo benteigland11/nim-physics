@@ -11,12 +11,14 @@
 ##    eulerian_smoke_32 — Slice 66 32^3 MAC-grid smoke around a kinematic box)
 ##    eulerian_two_way_32 — Slice 68 32^3 water tank with 3 two-way coupled spheres
 ##    eulerian_free_surface_32 — Slice 70 32^3 free-surface tank with 3 two-way coupled spheres
+##    tendon_world — Slice 74 100 wrapped tendons with dynamic sphere and cylinder obstacles
 
 import std/[math, monotimes, os, strutils, strformat, times]
 import ../src/nim_physics
 import cg/universal_marine_propulsion3d_nim/src/marine_propulsion3d_lib as mpProp
 import ../src/nim_physics/fields/propulsion
 import ./bench_harness
+import ./tendon_world
 
 type
   BenchRecord = object
@@ -2981,6 +2983,61 @@ proc runEulerianFreeSurface32Bench[T: SomeFloat](
   ))
   stderr.writeLine &"eulerian_free_surface_32 ({precName}): warmup={warmup} frames={frames} fluidSubsteps/step={float64(sumSub)/float64(max(1,frames)):.2f} cgIters/step={float64(sumCg)/float64(max(1,frames)):.2f} retries={sumRetry}"
 
+proc runTendonWorldBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Slice 74: 100 wrapped tendons, serial and four-thread islands.
+  let dt = T(1.0 / 60.0)
+  let warmup = opt.warmup
+  let frames = opt.frames
+  var refHash = 0'u64
+  var counts = @[0, 4]
+  if opt.threads != "all" and parseInt(opt.threads) != 4:
+    counts.add(max(1, parseInt(opt.threads)))
+  for nt in counts:
+    var w = buildTendonWorld[T]()
+    var pool: ForkJoinPool
+    if nt > 0: pool = initForkJoinPool(nt)
+    for _ in 0 ..< warmup:
+      if nt == 0: w.step(dt)
+      else: w.stepParallel(dt, pool)
+    var samples = newSeq[float64](frames)
+    let allocs = measureAllocDelta:
+      for f in 0 ..< frames:
+        let t0 = getMonoTime()
+        if nt == 0: w.step(dt)
+        else: w.stepParallel(dt, pool)
+        let t1 = getMonoTime()
+        samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    let h = worldStateHash(w)
+    if nt > 0: pool.shutdown()
+    if nt == 0:
+      refHash = h
+    elif opt.validateHashes and h != refHash:
+      echo "HASH MISMATCH tendon_world (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+    for t in w.tendonHandles():
+      let info = w.tendonInfo(t)
+      if not info.geometryValid or classify(info.length) in {fcNan, fcInf, fcNegInf}:
+        echo "INVALID tendon_world geometry (", precName, ")"
+        hashOk = false
+        break
+    if opt.allocAudit and allocs.allocs != 0:
+      echo "ALLOCATIONS tendon_world (", precName, " T=", nt, "): ", allocs.allocs
+      hashOk = false
+    let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+    emitRecord(records, BenchRecord(
+      name: (if nt == 0: "tendon_world" else: "tendon_world_par"),
+      prec: precName,
+      threads: max(1, nt),
+      stats: computeBenchStats(samples),
+      allocsPerStep: allocPerStep,
+      hashHex: toHex(h, 16),
+    ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -3070,6 +3127,8 @@ proc runAllForPrec[T: SomeFloat](
     runEulerianTwoWay32Bench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "eulerian_free_surface_32"):
     runEulerianFreeSurface32Bench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "tendon_world"):
+    runTendonWorldBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

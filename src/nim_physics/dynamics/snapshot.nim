@@ -33,7 +33,7 @@ import cg/universal_pair_events_nim/src/pair_events_lib as cgPairs
 import ../math/[vec3, mat3, quat, transform, aabb]
 import ../collision/[shapes, broadphase, manifold, static_bvh, heightfield, compound]
 import ../rotation_dynamics
-import ./[arena, sleeping, contact_cache, solver, joints, world]
+import ./[arena, sleeping, contact_cache, solver, joints, world, tendon]
 import ../soft/cosserat_rod
 import ../fields/[marine, mooring, propulsion, orbital, electromagnetics, aerodynamics]
 import ./[articulation, spatial]
@@ -133,6 +133,9 @@ type
     # Slice 72 (VMAS)
     maxVmVehicles*: int
     maxVmTanks*: int         ## per vehicle (also the engine limit)
+    # Slice 74 (TEND)
+    maxTendonSlots*: int
+    maxTendonElements*: int
 
   SnapshotSubsystem* = enum
     ## Bit order is the wire format of the v2 `subsystemMask`.
@@ -150,6 +153,7 @@ type
     ssMpm            ## bit 11 -> MPMS (Slice 65)
     ssGranular       ## bit 12 -> GRAN (Slice 65)
     ssVariableMass   ## bit 13 -> VMAS (Slice 72)
+    ssTendons        ## bit 14 -> TEND (Slice 74)
 
   SnapshotSubsystems* = set[SnapshotSubsystem]
 
@@ -213,6 +217,8 @@ type
     granularSystems: seq[GranularSystem[T]]
     # Slice 72
     variableMass: VariableMassSystem[T]
+    # Slice 74
+    tendons: TendonSystem[T]
     vmGeom: seq[VmGeomStage[T]]
     subsystems: SnapshotSubsystems
     version: uint16
@@ -254,7 +260,8 @@ const
   TagMpms = ['M', 'P', 'M', 'S']
   TagGran = ['G', 'R', 'A', 'N']
   TagVmas = ['V', 'M', 'A', 'S']
-  NumChunkRanks = 23
+  TagTend = ['T', 'E', 'N', 'D']
+  NumChunkRanks = 24
   ## Every bit that names a SnapshotSubsystem (0x1FFF since Slice 65).
   SubsystemMaskBits = (1'u32 shl (ord(high(SnapshotSubsystem)) + 1)) - 1'u32
 
@@ -311,6 +318,8 @@ func defaultSnapshotLimits*(): SnapshotLimits =
     maxGranularHistory: 1 shl 24,
     maxVmVehicles: 4096,
     maxVmTanks: 256,
+    maxTendonSlots: 65_536,
+    maxTendonElements: 128,
   )
 
 func snapshotErrorMessage*(e: SnapshotError): string =
@@ -557,6 +566,7 @@ func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
   if w.granularSystems.len > 0: result.incl(ssGranular)
   # Slice 72: any attached (or detached) variable-mass vehicle record.
   if w.variableMassSystem.vehicles.len > 0: result.incl(ssVariableMass)
+  if w.tendonSystemView().slots.len > 0: result.incl(ssTendons)
 
 func subsystemMaskOf(subs: SnapshotSubsystems): uint32 {.inline.} =
   for s in subs: result = result or (1'u32 shl ord(s))
@@ -648,6 +658,7 @@ proc encodeAero[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeMpm[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeGranular[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeVariableMass[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeTendons[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 
 proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter;
                                   slotSnap: var cgArena.GenSlotTableSnapshot;
@@ -891,6 +902,7 @@ proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
   if ssMpm in subs: encodeMpm(wld, w)
   if ssGranular in subs: encodeGranular(wld, w)
   if ssVariableMass in subs: encodeVariableMass(wld, w)
+  if ssTendons in subs: encodeTendons(wld, w)
 
   let total = w.len
   w.patchU32(8, uint32(total - SnapshotHeaderSize))
@@ -1649,6 +1661,7 @@ func tagRank(tag: array[4, char]): int =
   elif cgCodec.tagEquals(tag, "MPMS"): 20
   elif cgCodec.tagEquals(tag, "GRAN"): 21
   elif cgCodec.tagEquals(tag, "VMAS"): 22
+  elif cgCodec.tagEquals(tag, "TEND"): 23
   else: -1
 
 func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRanks, ChunkSpan]): SnapshotError =
@@ -3506,6 +3519,8 @@ proc decodeVariableMass[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var 
   st.vmGeom = geoms
   finishSpan(sr)
 
+include ./snapshot_tendon
+
 proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
                                   st: var SnapshotStage[T]): SnapshotError =
   ## Full validation into staging buffers. Does not touch any world.
@@ -3634,6 +3649,12 @@ proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
   else:
     st.variableMass = initVariableMassSystem[T]()
     st.vmGeom.setLen(0)
+  # Slice 74 (TEND)
+  if spans[23].present:
+    e = decodeTendons[T](d, spans[23], st, limits)
+    if e != seOk: return e
+  else:
+    st.tendons = TendonSystem[T]()
   seOk
 
 func vmGeometryMatches[T: SomeFloat](st: SnapshotStage[T]; w: PhysicsWorld[T]): bool =
@@ -3910,6 +3931,12 @@ proc applySubsystems[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage
   elif not legacyPartial:
     w.variableMassSystem.vehicles.setLen(0)
     w.variableMassSystem.activeCount = 0
+  # Slice 74
+  if ssTendons in st.subsystems:
+    w.restoreTendonSystem(move(st.tendons))
+  elif not legacyPartial:
+    if w.tendonSystemView().slots.len > 0:
+      w.restoreTendonSystem(TendonSystem[T]())
 
 proc applyStage[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) =
   w.cfg = st.cfg

@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-tendon3d-nim",
+    "name": "Tendon3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "tendon",
+      "pulley",
+      "wrapping",
+      "muscle",
+      "physics"
+    ]
+  },
+  "description": "Generic T: SomeFloat kernels for straight and sphere- or cylinder-wrapped 3D tendon paths, merged wrenches, projected elastic, hard and muscle impulses, and activation dynamics.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-30T07:10:12.587510+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}
