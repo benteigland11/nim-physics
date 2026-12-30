@@ -3,6 +3,9 @@
 - **OQ-S70-8 finding (Note 289):** the failure is the `fsContain` "AABB extent > tank width" guard. A tumbling 0.25 m cube (AABB up to 0.433 m) does not fit the 0.375 m tank under translation-only containment. Ratio 0.5 capsizing is correct physics (Gilbert 1991: face-down stable only for ρ < 0.2113 or ρ > 0.7887). Ratio 2.0 spins up to 2.3 rad/s while resting on the floor, which is unphysical because walls give no friction or angular response.
 - **OQ-S73-1 (open):** wall model: generated static colliders (B, reverses D6) vs solver-injected wall manifolds (C). Check for a solver contact-injection hook at Cycle 289.
 - **OQ-S73-2 (resolved, Note 290):** the correction is not the source. With it off, the ratio-2 cube still tips on the floor (wall at step 75 vs 70). The cause is the missing floor reaction.
+- **SPEC FROZEN (Cycle 290, Note 291):** generated static tank walls (`wallMode = fwContact`, reverses D6), narrowed guard, VOF widget 1.1.0 `vsmCapacityInflow`. H1 prototype: max missing 5.56/4.04/3.57 → 0.52/0.49/0.53 cells. Gates S73-1..9. Build at Cycle 291.
+- **OQ-S73-3 (open):** H2 deferred (≈ 0.5-cell remaining wake deficit).
+- **OQ-S73-4 (open):** wall thickness when larger bodies are registered after enable.
 - **OQ-S73-1 (recommendation, Note 290):** option B, generated static wall boxes via `createStaticBox` (reverses D6). Freeze at Cycle 290.
 - **OQ-S70-9 finding (Note 290):** 60–75 % of the deficit is on the **leading** face. `transportVof3D` scales the swept exchange by C for both signs (widget line 229). H1 (unscaled, capacity-limited leading exchange in a new opt-in widget mode) and H2 (reconcile also refills under-filled leading cells) still need to be verified at build.
 
