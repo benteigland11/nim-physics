@@ -1,0 +1,9 @@
+{"label": "cold_test_slice76_kernel", "seconds": 15.546, "cpu_s": 15.414, "exit": 0, "ok": 0, "failed": 0, "sha256": "daf8717d6bf285f3ebe11797b6c1d456948debb7e906b5145e5d01fbf57a710b"}
+{"label": "cold_test_slice76_kernel32", "seconds": 13.279, "cpu_s": 13.257, "exit": 0, "ok": 0, "failed": 0, "sha256": "daf8717d6bf285f3ebe11797b6c1d456948debb7e906b5145e5d01fbf57a710b"}
+{"label": "cold_group76", "seconds": 15.005, "cpu_s": 14.984, "exit": 0, "ok": 0, "failed": 0, "sha256": "daf8717d6bf285f3ebe11797b6c1d456948debb7e906b5145e5d01fbf57a710b"}
+{"label": "warm_test_slice76_kernel", "seconds": 4.975, "cpu_s": 4.973, "exit": 0, "ok": 0, "failed": 0, "sha256": "daf8717d6bf285f3ebe11797b6c1d456948debb7e906b5145e5d01fbf57a710b"}
+{"label": "warm_test_slice76_kernel32", "seconds": 5.509, "cpu_s": 5.503, "exit": 0, "ok": 0, "failed": 0, "sha256": "daf8717d6bf285f3ebe11797b6c1d456948debb7e906b5145e5d01fbf57a710b"}
+{"label": "warm_group76", "seconds": 5.478, "cpu_s": 5.432, "exit": 0, "ok": 0, "failed": 0, "sha256": "daf8717d6bf285f3ebe11797b6c1d456948debb7e906b5145e5d01fbf57a710b"}
+{"label": "run_test_slice76_kernel", "seconds": 0.184, "cpu_s": 0.182, "exit": 0, "ok": 5, "failed": 0, "sha256": "f96e20eefa0e03b4127be4beeb12b54c2c2925e4054c35d9e308737e081a2ad2"}
+{"label": "run_test_slice76_kernel32", "seconds": 0.151, "cpu_s": 0.15, "exit": 0, "ok": 5, "failed": 0, "sha256": "d791e022cf3e9cf7a253e62812697412eb6ed358632e9d3a5f077872ececbc88"}
+{"label": "run_group76", "seconds": 0.273, "cpu_s": 0.273, "exit": 0, "ok": 10, "failed": 0, "sha256": "143774937fd8ba595feb467455d2881cbca8291629261083471011b6372e551d"}

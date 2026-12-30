@@ -1,0 +1,8 @@
+open float64 16x12x10 iterations=60 base_ms=1.5405 prev_ms=1.0146 fused_ms=0.8412 bit_comparisons=26880 mismatches=0
+periodic-closed float64 16x12x10 iterations=60 base_ms=2.1956 prev_ms=1.3183 fused_ms=1.2367 bit_comparisons=26880 mismatches=0
+full-closed float64 12x10x8 iterations=60 base_ms=1.1557 prev_ms=0.6202 fused_ms=0.5969 bit_comparisons=13440 mismatches=0
+thin float64 1x5x7 iterations=18 base_ms=0.0127 prev_ms=0.0063 fused_ms=0.0048 bit_comparisons=490 mismatches=0
+open float32 16x12x10 iterations=60 base_ms=1.5178 prev_ms=0.9323 fused_ms=0.8325 bit_comparisons=26880 mismatches=0
+periodic-closed float32 16x12x10 iterations=42 base_ms=1.5931 prev_ms=0.9192 fused_ms=0.8587 bit_comparisons=26880 mismatches=0
+full-closed float32 12x10x8 iterations=46 base_ms=0.8976 prev_ms=0.5420 fused_ms=0.4676 bit_comparisons=13440 mismatches=0
+thin float32 1x5x7 iterations=15 base_ms=0.0216 prev_ms=0.0101 fused_ms=0.0083 bit_comparisons=490 mismatches=0

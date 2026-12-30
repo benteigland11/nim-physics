@@ -1,0 +1,5 @@
+source_files=560
+source_bytes=6645306
+analyze_ms=269.795 pure_sha_ms=30.632 reread_hash_cached_analysis_ms=36.357 mismatches=0
+canonical_1000_ms=2.476
+metadata_files=114 dependency_entries=29861 unique_dependencies=408

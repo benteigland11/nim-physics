@@ -1,0 +1,32 @@
+[
+  {
+    "name": "conservative",
+    "start": 5801.845,
+    "group_ratio": 0.2,
+    "group_saved": 307.1,
+    "runner_extra": 0,
+    "other_saved": 0.0,
+    "total": 5494.8,
+    "projected_wall": 700.8
+  },
+  {
+    "name": "central",
+    "start": 5674.022,
+    "group_ratio": 0.35,
+    "group_saved": 537.4,
+    "runner_extra": 95.8,
+    "other_saved": 0.0,
+    "total": 5040.9,
+    "projected_wall": 642.9
+  },
+  {
+    "name": "extended",
+    "start": 5674.022,
+    "group_ratio": 0.5,
+    "group_saved": 767.6,
+    "runner_extra": 95.8,
+    "other_saved": 99.8,
+    "total": 4710.8,
+    "projected_wall": 600.8
+  }
+]
