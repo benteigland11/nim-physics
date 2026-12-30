@@ -727,3 +727,6 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 - **OQ-S78-2:** snapshot chunk for body temperatures in this slice (likely yes).
 - **OQ-S78-3:** opt-in temperature-dependent friction (brake fade); stretch.
 - **OQ-S78-4:** DECIDED (Note 310): Jacobi-preconditioned CG per island (Jacobi 6356 vs CG 99 iterations in the stiff probe).
+- **OQ-S78-5:** body-to-body radiation via universal-view-factor3d-nim (deferred from Slice 78).
+- **OQ-S78-6:** thermal expansion of collision shapes (deferred).
+- **OQ-S78-7:** W_ext accounting so joint, motor, tendon, force-driven and hydroelastic components can receive dissipation heat.
