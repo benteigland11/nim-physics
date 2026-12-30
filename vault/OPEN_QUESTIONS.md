@@ -5,6 +5,11 @@
 - **OQ-S76-2 (open):** unequal-modulus sphere pairs and sphere–box closed forms.
 - **OQ-S76-3 (open):** per-point soft constraints vs an aggregated patch stiffness in TGS, stable at E = 1e8 Pa, dt = 1/60.
 - **OQ-S76-4 (open):** margin/speculative contact (Drake hydro margin) and its interaction with existing speculative CCD.
+- **Cycle 301 (Slot 1, Note 302) Done:** closed forms verified by quadrature: sphere–half-space F = πE d²(1 − 2d/(3r)) to 1.2e-9; face-down box F = (4E/h_m)[d(a−d)(b−d) + (a+b−2d)d²/2 + d³/3] to ≤ 7.8e-7; equal sphere pair confirmed.
+- **OQ-S76-1: resolved (Note 302):** Drake `MakeBoxPressureField` uses p = E·dist_to_boundary/min_half_size; adopted analytically.
+- **OQ-S76-2: partly resolved (Note 302):** equal pairs closed form; unequal pairs use a numeric bisection-quadrature oracle (heuristic series model within 0.97–0.99); sphere–box open.
+- **OQ-S76-5 (open):** zero contact stiffness at first touch for curved fields; margin vs speculative velocity bound (folds into OQ-S76-4).
+- **OQ-S76-6 (open):** saturation when penetration exceeds the field (d > r or h_m).
 - **Completed: Build Slice 75** (Cycle 299, Note 300, commit ff6d2be): opt-in resting mode; full nimble test 111 files / 1177 OK / 0 failures.
 
 ## Next: Build Slice 75 (Cycles 296–299 — Odd Hardening Track)
