@@ -10,6 +10,13 @@
 - **OQ-S73-9 (open):** S73-4 compound shape + 4-thread hash, ρ = 0.25/0.75, frozen 32×32×28 / 240-step capsizing run, `examples/floating_cubes.nim`.
 - *Next: Build Slice 74 (even — Creative), Cycles 292–295. Then Slice 75 (odd — Hardening): OQ-S73-3/5 are the leading candidates alongside OQ-S71-6, OQ-S72-10/11.*
 
+## Next: Build Slice 74 (Cycles 292–295 — Even Creative Physics Exploration Track: 3D Tendons, Pulleys, Winches and Muscles)
+
+- **Cycle 292 (Slot 0, Note 293) Done:** selected 3D tendons because one massless transmission can couple many rigid bodies and compounds with joints, vehicles, rockets and fracture. Standalone prototype `vault/prototypes/cycle292_tendon_probe.nim` verified sphere/cylinder gradients in f32/f64 and the projected implicit tension solve. Draft gates S74-1..11; proposed widget `universal-tendon3d-nim`.
+- **Cycle 293 (Slot 1) Next:** probe live-world integration: tendon impulses in serial, team and island TGS loops, warm starting and relaxation (OQ-S74-1); sphere side selection and degeneracies (OQ-S74-2); slack damping and energy (OQ-S74-3); feasibility of articulation coupling (OQ-S74-4); joint conventions, lifecycle, CoM re-referencing and snapshots (OQ-S74-5).
+- **Cycle 294 (Slot 2) Planned:** freeze API, tolerances and gates (OQ-S74-6/7). **Cycle 295 (Slot 3) Planned:** build Slice 74.
+- *After Slice 74: Build Slice 75 (odd — Hardening), Cycles 296–299: OQ-S73-3/5 remain leading candidates alongside OQ-S71-6, OQ-S72-10/11.*
+
 ## Next: Build Slice 73 (Cycles 288–291 — Odd Hardening, Usability, Performance & External Validation Track)
 - **Selected (Cycle 288, Note 289): Hardening backlog #10, OQ-S70-8 + OQ-S70-9** (unmet frozen Slice 70 gates). Deferred to later odd slices: OQ-S71-6, OQ-S72-10, OQ-S72-11.
 - **OQ-S70-8 finding (Note 289):** the failure is the `fsContain` "AABB extent > tank width" guard. A tumbling 0.25 m cube (AABB up to 0.433 m) does not fit the 0.375 m tank under translation-only containment. Ratio 0.5 capsizing is correct physics (Gilbert 1991: face-down stable only for ρ < 0.2113 or ρ > 0.7887). Ratio 2.0 spins up to 2.3 rad/s while resting on the floor, which is unphysical because walls give no friction or angular response.
