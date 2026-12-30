@@ -13,8 +13,11 @@
 ## Next: Build Slice 74 (Cycles 292–295 — Even Creative Physics Exploration Track: 3D Tendons, Pulleys, Winches and Muscles)
 
 - **Cycle 292 (Slot 0, Note 293) Done:** selected 3D tendons because one massless transmission can couple many rigid bodies and compounds with joints, vehicles, rockets and fracture. Standalone prototype `vault/prototypes/cycle292_tendon_probe.nim` verified sphere/cylinder gradients in f32/f64 and the projected implicit tension solve. Draft gates S74-1..11; proposed widget `universal-tendon3d-nim`.
-- **Cycle 293 (Slot 1) Next:** probe live-world integration: tendon impulses in serial, team and island TGS loops, warm starting and relaxation (OQ-S74-1); sphere side selection and degeneracies (OQ-S74-2); slack damping and energy (OQ-S74-3); feasibility of articulation coupling (OQ-S74-4); joint conventions, lifecycle, CoM re-referencing and snapshots (OQ-S74-5).
+- **Cycle 293 (Slot 1, Note 294) Done:** mapped OQ-S74-1..5 to the serial, team and island TGS loops and lifecycle hooks. f32/f64 prototype `vault/prototypes/cycle293_tendon_integration_probe.nim` compared relaxation, sphere side selection and slack damping, and measured articulation coupling and live-world joint conventions. Recommended maximal-body-only v1; corrected Note 293: rollback requires `tryStepRollback`, not `tryStep`.
 - **Cycle 294 (Slot 2) Planned:** freeze API, tolerances and gates (OQ-S74-6/7). **Cycle 295 (Slot 3) Planned:** build Slice 74.
+- **OQ-S74-8 (new, Note 294):** end-of-frame contact restitution runs after the last tendon relaxation. Decide whether a post-restitution tendon correction is needed; otherwise document and test the residual.
+- **OQ-S74-9 (new, Note 294):** define sleeping behavior for active winches, side-site island connectivity, and advancement of tendons attached only to static/kinematic bodies, identically across serial, team and island kernels.
+- **OQ-S74-10 (new, Note 294):** when a winch changes rest length on an elastic tendon with an optional hard maximum length, decide whether the hard limit moves with it. Also decide whether to fix the omitted `a × d` term in existing prismatic motor/limit rates; changing existing joints may affect reference hashes.
 - *After Slice 74: Build Slice 75 (odd — Hardening), Cycles 296–299: OQ-S73-3/5 remain leading candidates alongside OQ-S71-6, OQ-S72-10/11.*
 
 ## Next: Build Slice 73 (Cycles 288–291 — Odd Hardening, Usability, Performance & External Validation Track)
