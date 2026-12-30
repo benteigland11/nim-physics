@@ -1,3 +1,12 @@
+## Next: Build Slice 76 (Cycles 300–303 — Even Creative Physics Track: Pressure-Field (Hydroelastic) Compliant Contact)
+- **Selected (Cycle 300, Note 301):** pressure-field contact after Elandt et al. 2019 (arXiv:1904.11433), with the velocity-level patch approximation of Masterjohn et al. (arXiv:2110.04157). No compliant rigid contact exists in `src/` today.
+- **Cycle 300 (Slot 0, Note 301) Done:** sources read; PFC sphere–half-space closed form F(d) = πE d²(1 − 2d/(3r)) derived (verify at slot 1); draft scope, draft gates S76-1..7 and Cartograph candidates recorded.
+- **OQ-S76-1 (open):** box pressure-field definition and face-down closed form.
+- **OQ-S76-2 (open):** unequal-modulus sphere pairs and sphere–box closed forms.
+- **OQ-S76-3 (open):** per-point soft constraints vs an aggregated patch stiffness in TGS, stable at E = 1e8 Pa, dt = 1/60.
+- **OQ-S76-4 (open):** margin/speculative contact (Drake hydro margin) and its interaction with existing speculative CCD.
+- **Completed: Build Slice 75** (Cycle 299, Note 300, commit ff6d2be): opt-in resting mode; full nimble test 111 files / 1177 OK / 0 failures.
+
 ## Next: Build Slice 75 (Cycles 296–299 — Odd Hardening Track)
 - **Selected (Cycle 296, Note 297): OQ-S73-5** (resting-body chatter under the post-solve fluid kick, plus the f32 tip). Deferred to later odd slices: OQ-S73-3, OQ-S71-6, OQ-S72-10/11.
 - **Cycle 296 (Slot 0, Note 297) Done:** diagnosed chatter (not tipping in f64): finite-difference rotation 0.35–0.47 rad/s, kick mean 0.07–0.45 rad/s. An emulated 6-DOF predictor fixes the f32 tip but reduces chatter by only about 25 %.
