@@ -5,7 +5,9 @@
 - **Cycle 297 (Slot 1, Note 298) Done:** **root cause found: the `fsContain` AABB clamp** fights the `fwContact` walls. Dry registered cube |ω| 0.70 vs plain-world 0. With the clamp off, FD rotation is ≤ 0.003 rad/s in f64. This corrects Note 297.
 - **OQ-S75-1: resolved (Note 298):** the still-water torque on a held aligned cube is ≈0.1 N m (kick ≤ 0.006 rad/s), so it is not the cause.
 - **OQ-S75-4 (open):** lazy wall creation happens after the first rigid solve. Measure the effect of creating the walls earlier.
-- **OQ-S75-5 (open):** choose the F1 escape-only tolerance τ and confirm that the S73-4 sweep has no escapes.
+- **Cycle 298 (Slot 2, Note 299) Done:** **SPEC FROZEN** for Slice 75, gates S75-1..9 (see Note 299 §4).
+- **OQ-S75-5: resolved (Note 299):** τ = 0.5h. Prototype S73-4: 0 escapes, 7 clamp hits, sphere penetration 2.785e-3 m (soft-contact, previously erased by the clamp).
+- **Cycle 299 (Slot 3) Planned — Build Slice 75:** implement F1 + F2 (+ F3 only if S75-1 wide misses), example `floating_cubes.nim`, bench `free_surface_resting`.
 - **OQ-S75-2 (reframed, Note 298):** the post-fluid contact pass (H-A) is now a fallback, only if F1 (escape-only clamp) + F2 (6-DOF predictor) miss the f32 wide FD bound (FD 0.041 with the clamp off).
 - **OQ-S75-3 (open):** H-C stability for light bodies (ρ ≤ 0.5) under a lagged angular predictor (added-mass instability guard).
 - **Process:** never benchmark beside a `run-locked` suite run.
