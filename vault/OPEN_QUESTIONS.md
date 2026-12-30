@@ -2,7 +2,9 @@
 - **Selected (Cycle 288, Note 289): Hardening backlog #10, OQ-S70-8 + OQ-S70-9** (unmet frozen Slice 70 gates). Deferred to later odd slices: OQ-S71-6, OQ-S72-10, OQ-S72-11.
 - **OQ-S70-8 finding (Note 289):** the failure is the `fsContain` "AABB extent > tank width" guard. A tumbling 0.25 m cube (AABB up to 0.433 m) does not fit the 0.375 m tank under translation-only containment. Ratio 0.5 capsizing is correct physics (Gilbert 1991: face-down stable only for ρ < 0.2113 or ρ > 0.7887). Ratio 2.0 spins up to 2.3 rad/s while resting on the floor, which is unphysical because walls give no friction or angular response.
 - **OQ-S73-1 (open):** wall model: generated static colliders (B, reverses D6) vs solver-injected wall manifolds (C). Check for a solver contact-injection hook at Cycle 289.
-- **OQ-S73-2 (open):** source of the ratio-2 floor torque. Probe with buoyancyCorrection on and off.
+- **OQ-S73-2 (resolved, Note 290):** the correction is not the source. With it off, the ratio-2 cube still tips on the floor (wall at step 75 vs 70). The cause is the missing floor reaction.
+- **OQ-S73-1 (recommendation, Note 290):** option B, generated static wall boxes via `createStaticBox` (reverses D6). Freeze at Cycle 290.
+- **OQ-S70-9 finding (Note 290):** 60–75 % of the deficit is on the **leading** face. `transportVof3D` scales the swept exchange by C for both signs (widget line 229). H1 (unscaled, capacity-limited leading exchange in a new opt-in widget mode) and H2 (reconcile also refills under-filled leading cells) still need to be verified at build.
 
 ## Completed: Build Slice 72 (Cycle 287, Note 288 — Even Creative Track: Variable-Mass Rigid Bodies)
 - Built: `VariableMassSystem[T]`, world API, VMAS snapshot bit 13, `examples/rocket_hop.nim`; widgets `universal-slosh-emm-nim` 1.0.0 and `universal-variable-mass3d-nim` 1.0.0 extracted. Full suite 91 files / 1112 OK / 0 failures, 539.2 s.
