@@ -321,6 +321,34 @@ proc runSlice50Suite[T: SomeFloat](label: string) =
       let dIdx = int(w.arena.denseIndex(ch))
       check length(w.arena.states[dIdx].linVel) < T(1e-3)
 
+    # Wheels spinning under a parked car push it no harder than its tires can grip
+    block burnout:
+      for dt in [T(1.0 / 60.0), T(1.0 / 240.0)]:
+        var cfg = defaultSolverConfig[T]()
+        cfg.gravity = vec3(T(0.0), T(-9.81), T(0.0))
+        cfg.substeps = 1
+        var sc = defaultSleepConfig[T]()
+        sc.timeBeforeSleep = T(1e9)
+        var w = initWorld[T](cfg, sc)
+        discard w.createBody(defaultBodyDef[T](boxShape(vec3(T(500.0), T(1.0), T(500.0))), btStatic, pos = vec3(T(0.0), T(-1.0), T(0.0))))
+        let vi = w.makeFourWheelVehicle(vec3(T(0.0), T(0.89), T(0.0)), awd = true)
+        let ch = w.vehicleSystem.vehicles[int(vi)].chassis
+        for _ in 1 .. int(T(3.0) / dt):
+          w.step(dt)
+        for i in 0 ..< 4:
+          w.vehicleSystem.vehicles[int(vi)].states[i].omega = T(15.0) / w.vehicleSystem.vehicles[int(vi)].wheels[i].radius
+        let tire = defaultPassengerTire[T]()
+        let most = (tire.pDx1 - tire.pDx2) * T(9.81)
+        var hardest = T(0.0)
+        var before = w.arena.states[int(w.arena.denseIndex(ch))].linVel.x
+        for _ in 1 .. int(T(0.5) / dt):
+          w.step(dt)
+          let now = w.arena.states[int(w.arena.denseIndex(ch))].linVel.x
+          hardest = max(hardest, (now - before) / dt)
+          before = now
+        check hardest > T(1.0)
+        check hardest <= most
+
     # Parked vehicle sleeps cleanly when allowSleep = true and wakes on throttle
     block parkedSleep:
       var cfg = defaultSolverConfig[T]()

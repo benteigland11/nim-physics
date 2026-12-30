@@ -134,6 +134,11 @@ func evalPacejkaLinearStiffness*[T: SomeFloat](
   let ky = p.pKy1 * p.fz0 * sin(T(2.0) * arctan(fz / max(p.pKy2 * p.fz0, T(1.0))))
   (kx, ky)
 
+func peakForces[T: SomeFloat](p: PacejkaParams[T]; fz: T): tuple[dx, dy: T] {.inline.} =
+  ## Most the contact patch can push at load fz: the half-axes of the friction ellipse [N].
+  let dfz = clamp((fz - p.fz0) / max(p.fz0, T(1.0)), T(-0.95), T(3.0))
+  (max(T(0.05), p.pDx1 + p.pDx2 * dfz) * fz, max(T(0.05), p.pDy1 + p.pDy2 * dfz) * fz)
+
 func evalPacejkaCombined*[T: SomeFloat](
   p: PacejkaParams[T];
   fz, kappa, alpha, gamma: T;
@@ -143,11 +148,7 @@ func evalPacejkaCombined*[T: SomeFloat](
   ## Returns longitudinal force fx, lateral force fy, and restoring aligning torque mz = +trail * fy + mzr.
   if fz <= T(0.0):
     return TireOutput[T]()
-  let dfz = clamp((fz - p.fz0) / max(p.fz0, T(1.0)), T(-0.95), T(3.0))
-  let muX = max(T(0.05), p.pDx1 + p.pDx2 * dfz)
-  let muY = max(T(0.05), p.pDy1 + p.pDy2 * dfz)
-  let dx = muX * fz
-  let dy = muY * fz
+  let (dx, dy) = peakForces(p, fz)
   let cx = max(p.pCx1, T(0.1))
   let cy = max(p.pCy1, T(0.1))
 
@@ -195,6 +196,8 @@ func stepRelaxationAndWheelSpin*[T: SomeFloat](
 ): TireOutput[T] =
   ## Coupled exponential relaxation-length carcass solver + linearized implicit wheel-spin update,
   ## exact Coulomb brake clamp, and gravity-agnostic Pacejka Ch. 7 low-speed carcass damping.
+  ## With clampEllipse the damping shares the tire's friction ellipse: it settles a parked
+  ## car but never gives a spinning or sliding tire more grip than it has.
   if fz <= T(0.0) or h <= T(0.0):
     return TireOutput[T]()
 
@@ -220,20 +223,37 @@ func stepRelaxationAndWheelSpin*[T: SomeFloat](
     else:
       T(0.0)
 
-  # Linearized implicit coupled (omega, u) update
+  # The friction ellipse holds for slip and damping together
+  let (dx, dy) = peakForces(p, fz)
+  func overload(fx, fy: T): T =
+    if clampEllipse: max(T(1.0), hypot(fx / max(dx, T(1e-6)), fy / max(dy, T(1e-6))))
+    else: T(1.0)
+
+  # Gravity-agnostic Pacejka Ch. 7 load-scaled implicit carcass damping
+  let (kxLin, kyLin) = evalPacejkaLinearStiffness(p, fz)
+  let gMag = max(gravityMag, T(0.1))
+  let mWheelEff = max(fz / gMag, T(0.5))
+  let cCritX = T(1.2) * sqrt(mWheelEff * kxLin / sigK)
+  let cCritY = T(1.2) * sqrt(mWheelEff * kyLin / sigA)
+  let cEffX = max(p.cLowX, cCritX) * wDamp
+  let cEffY = max(p.cLowY, cCritY) * wDamp
+  let cStepX = cEffX / (T(1.0) + cEffX * h / mWheelEff)
+  let fyDamp = -(cEffY * vz) / (T(1.0) + cEffY * h / mWheelEff)
+
+  # Linearized implicit coupled (omega, u) update. The wheel feels the force the road gets.
   let uFree = state.u * expAx - vx * alphaU
   let uCur = uFree + alphaU * rEff * omega
   let kCur = uCur / sigK
   let outCur = evalPacejkaCombined(p, fz, kCur, alphaEff, camber, clampEllipse)
-  let fDampXCur = p.cLowX * wDamp * (omega * rEff - vx)
-  let fxCur = outCur.fx + fDampXCur
+  let fxWant = outCur.fx + cStepX * (omega * rEff - vx)
+  let overCur = overload(fxWant, outCur.fy + fyDamp)
+  let fxCur = fxWant / overCur
 
-  let (kxLin, kyLin) = evalPacejkaLinearStiffness(p, fz)
   let dkTest = T(1e-3)
   let outPlus = evalPacejkaCombined(p, fz, kCur + dkTest, alphaEff, camber, clampEllipse)
   let dFxDk = max(T(0.0), (outPlus.fx - outCur.fx) / dkTest)
   let kTan = max(dFxDk, T(0.15) * kxLin * outCur.gxAlpha)
-  let dFxDw = (kTan / sigK) * alphaU * rEff + p.cLowX * wDamp * rEff
+  let dFxDw = (kTan / sigK) * alphaU * rEff + (if overCur > T(1.0): T(0.0) else: cStepX * rEff)
 
   let tauRR = p.cRoll * fz * rEff * (
     if abs(omega) > T(1e-4):
@@ -260,20 +280,13 @@ func stepRelaxationAndWheelSpin*[T: SomeFloat](
   let kFinal = uNext / sigK
   let outFinal = evalPacejkaCombined(p, fz, kFinal, alphaEff, camber, clampEllipse)
 
-  # Gravity-agnostic Pacejka Ch. 7 load-scaled implicit carcass damping
-  let gMag = max(gravityMag, T(0.1))
-  let mWheelEff = max(fz / gMag, T(0.5))
-  let cCritX = T(1.2) * sqrt(mWheelEff * kxLin / sigK)
-  let cCritY = T(1.2) * sqrt(mWheelEff * kyLin / sigA)
-  let cEffX = max(p.cLowX, cCritX) * wDamp
-  let cEffY = max(p.cLowY, cCritY) * wDamp
-  let vSlipX = wNext * rEff - vx
-  let fxDamp = (cEffX * vSlipX) / (T(1.0) + cEffX * h / mWheelEff)
-  let fyDamp = -(cEffY * vz) / (T(1.0) + cEffY * h / mWheelEff)
+  let fxSum = outFinal.fx + cStepX * (wNext * rEff - vx)
+  let fySum = outFinal.fy + fyDamp
+  let over = overload(fxSum, fySum)
 
   TireOutput[T](
-    fx: outFinal.fx + fxDamp,
-    fy: outFinal.fy + fyDamp,
+    fx: fxSum / over,
+    fy: fySum / over,
     mz: outFinal.mz,
     kappaEff: kFinal,
     alphaEff: alphaEff,
