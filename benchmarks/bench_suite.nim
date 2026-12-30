@@ -12,6 +12,7 @@
 ##    eulerian_two_way_32 — Slice 68 32^3 water tank with 3 two-way coupled spheres
 ##    eulerian_free_surface_32 — Slice 70 32^3 free-surface tank with 3 two-way coupled spheres
 ##    tendon_world — Slice 74 100 wrapped tendons with dynamic sphere and cylinder obstacles
+##    free_surface_resting — Slice 75 resting-mode free-surface tank with a heavy cube on the floor
 
 import std/[math, monotimes, os, strutils, strformat, times]
 import ../src/nim_physics
@@ -3038,6 +3039,66 @@ proc runTendonWorldBench[T: SomeFloat](
       hashHex: toHex(h, 16),
     ))
 
+proc runFreeSurfaceRestingBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Slice 75: resting-mode (escape-only clamp + angular predictor) free-surface tank, 20x12x24, h = 1/32,
+  ## heavy cube resting on the floor after a drop. Serial; reported hash checked against a rerun.
+  proc buildScene(): PhysicsWorld[T] =
+    var wCfg = defaultSolverConfig[T]()
+    wCfg.enableSleeping = false
+    wCfg.gravity = vec3(T(0), T(0), T(-9.81))
+    wCfg.substeps = 1
+    var w = initWorld[T](cfg = wCfg, initialBodyCap = 16)
+    var cfg = defaultEulerianConfig[T](20, 12, 24, T(1) / T(32))
+    cfg.fluidDensity = T(1000)
+    let fh = w.addEulerianFluid(initEulerianFluid(cfg))
+    var fs = defaultFreeSurfaceConfig[T]()
+    fs.containToleranceCells = T(0.5)
+    w.setEulerianFreeSurface(fh, fs)
+    let side = T(0.25)
+    let b = w.createBody(defaultBodyDef[T](boxShape(vec3(side/2, side/2, side/2)), btDynamic,
+                                           vec3(T(0.3125), T(0.1875), T(0.30)), mass = T(2000) * side*side*side))
+    w.setEulerianTwoWay(fh, b)
+    w.fillEulerianLiquid(fh, vec3(T(0), T(0), T(0)), vec3(T(0.625), T(0.375), T(0.53)))
+    w
+
+  let dt = T(1.0 / 60.0)
+  var warmup = 30
+  var frames = 30
+  for i in 1 .. paramCount():
+    if paramStr(i).startsWith("--warmup="): warmup = opt.warmup
+    if paramStr(i).startsWith("--frames="): frames = opt.frames
+  var hashes: array[2, uint64]
+  var samples = newSeq[float64](frames)
+  var allocCount = 0
+  for run in 0 .. 1:
+    var w = buildScene()
+    for _ in 0 ..< warmup: w.step(dt)
+    let allocs = measureAllocDelta:
+      for fr in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.step(dt)
+        let t1 = getMonoTime()
+        if run == 0: samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    if run == 0: allocCount = allocs.allocs
+    hashes[run] = worldStateHash(w)
+  if opt.validateHashes and hashes[0] != hashes[1]:
+    echo "HASH MISMATCH free_surface_resting (", precName, "): ", toHex(hashes[0], 16), " != ", toHex(hashes[1], 16)
+    hashOk = false
+  let allocPerStep = if opt.allocAudit: float64(allocCount) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "free_surface_resting",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(hashes[0], 16),
+  ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -3129,6 +3190,8 @@ proc runAllForPrec[T: SomeFloat](
     runEulerianFreeSurface32Bench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "tendon_world"):
     runTendonWorldBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "free_surface_resting"):
+    runFreeSurfaceRestingBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

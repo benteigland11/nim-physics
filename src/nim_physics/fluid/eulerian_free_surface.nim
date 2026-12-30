@@ -85,7 +85,8 @@ proc fsFail[T](f: EulerianFluid[T]; field: cstring; fault = nfOutOfRange) {.noin
 func fsConfigValid*[T: SomeFloat](cfg: FreeSurfaceConfig[T]): bool =
   isFiniteBits(cfg.cfl) and cfg.cfl > T(0) and cfg.cfl <= T(0.5) and
     isFiniteBits(cfg.activeThreshold) and cfg.activeThreshold > T(0) and cfg.activeThreshold < T(0.5) and
-    cfg.extrapolationLayers >= 1 and cfg.extrapolationLayers <= 8
+    cfg.extrapolationLayers >= 1 and cfg.extrapolationLayers <= 8 and
+    isFiniteBits(cfg.containToleranceCells)
 
 func freeSurfaceSupportIssue*[T: SomeFloat](f: EulerianFluid[T]; gravity: Vec3[T]; checkGravity = true): cstring =
   ## Returns the name of the first unsupported setting, or nil.

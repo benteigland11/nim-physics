@@ -10,6 +10,11 @@
 - **Cycle 299 (Slot 3) Planned — Build Slice 75:** implement F1 + F2 (+ F3 only if S75-1 wide misses), example `floating_cubes.nim`, bench `free_surface_resting`.
 - **OQ-S75-2 (reframed, Note 298):** the post-fluid contact pass (H-A) is now a fallback, only if F1 (escape-only clamp) + F2 (6-DOF predictor) miss the f32 wide FD bound (FD 0.041 with the clamp off).
 - **OQ-S75-3 (open):** H-C stability for light bodies (ρ ≤ 0.5) under a lagged angular predictor (added-mass instability guard).
+- **OQ-S75-3: partly answered (Note 300, S75-6):** F2 keeps light-body peaks within 2× of F2-off; the q=0.8 cube's final |ω| is higher with F2 (2.08 vs 1.31).
+- **OQ-S75-6 (open, Note 300):** f64 wide-tank resting residual 0.02642 rad/s (f32 0.02231). Candidate: F3 velocity-only post-fluid contact pass (risk of stale impulses under colored-SIMD packing).
+- **OQ-S75-7 (open, Note 300):** marginal floaters (q 0.2–0.8) tumble with or without F2. Physical (Gilbert 1991 cube stability) or numerical? Compare against metacentric analysis.
+- **OQ-S75-8 (open, Note 300):** dry two-way bodies in a free-surface world follow a different free-fall trajectory from the plain world (z lag ≈0.0032 per step from step 2; pre-existing). Locate the source.
+- **OQ-S75-9 (open, Note 300):** make resting mode the default? That would require re-specifying the frozen exact-clamp contracts S70-8/9, S73-4 and S74-15 for fwContact (needs Ben's call).
 - **Process:** never benchmark beside a `run-locked` suite run.
 
 ## Completed: Build Slice 74 (Cycle 295, Note 296 — Even Creative Physics Track: 3D tendons, pulleys, winches and muscles)
@@ -23,7 +28,7 @@
 - Met: S73-1 (S70-5 free rotation, no wall failure, asserted), S70-6b +x/+y/+z (0.520/0.493/0.531 cells ≤ 1), S73-4 sweep (72 cases, sphere penetration ≤ 3.6e-8 m), Gilbert ρ = 0.5 capsizes / ρ = 0.85 stable, determinism serial == p1 == p4 == tryStep.
 - **Backlog #10 partially closed:** OQ-S70-8 resolved; OQ-S70-9 resolved for positive directions only.
 - **OQ-S73-3 (open):** negative-direction wake deficit −x 24.9 / −y 3.2 / −z 2.4 cells (frozen 1-cell gate unmet). Try H2.
-- **OQ-S73-5 (open):** resting cube rocks at ~0.55 rad/s (|ω| ≤ 1e-2 gate unmet); f32 upZ 0.989.
+- **OQ-S73-5: resolved for opt-in resting mode (Note 300):** frozen-tank FD 0.00113 / 0.00091 rad/s, upZ 1. The legacy default (exact clamp) still chatters by design.
 - **OQ-S73-6 (open):** ρ = 0.15 capsizes (draft ≈ 1.2 cells, under-resolved).
 - **OQ-S73-7 (open):** capacity inflow does not improve −x (legacy ≥ 20.6 cells).
 - **OQ-S73-8 (open):** no snapshot chunk for Eulerian/free-surface state (saves refused since Slice 66).

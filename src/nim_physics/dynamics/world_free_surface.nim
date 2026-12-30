@@ -503,6 +503,11 @@ proc fsMinWidth[T](w: PhysicsWorld[T]; ib: int): T =
 proc fsContain[T](w: var PhysicsWorld[T]; fi: int) =
   template f: untyped = w.eulerianFluids[fi]
   if not f.freeSurface.config.containBodies or not f.cfg.couplesRigidBodies: return
+  # Slice 75 (Note 299 F1): with contact walls the clamp only recovers genuine escapes; small overshoots
+  # are left to the soft wall contacts (the full clamp fought them and made resting bodies chatter).
+  let escapeOnly = f.freeSurface.config.wallMode == fwContact and f.freeSurface.hasWalls and
+                   f.freeSurface.config.containToleranceCells >= T(0)
+  let tau = max(f.freeSurface.config.containToleranceCells, T(0)) * f.cfg.h
   for b in 0 ..< f.twoWay.len:
     let d = int(w.arena.denseIndex(twoWayHandle(f.twoWay[b].key)))
     if d < 0 or w.arena.sims[d].kind != btDynamic: continue
@@ -527,6 +532,7 @@ proc fsContain[T](w: var PhysicsWorld[T]; fi: int) =
         shift = lo - bb.lo[a]
       elif bb.hi[a] > hi:
         shift = hi - bb.hi[a]
+      if escapeOnly and abs(shift) <= tau: continue
       if shift != T(0):
         if w.arena.isSleeping(d): w.wakeIslandOf(d)
         fsAssign(w.arena.states[d].deltaPos, a, fsComp(w.arena.states[d].deltaPos, a) + shift)
@@ -539,7 +545,7 @@ proc fsContain[T](w: var PhysicsWorld[T]; fi: int) =
         if (shift > T(0) and v < T(0)) or (shift < T(0) and v > T(0)):
           fsAssign(w.arena.states[d].linVel, a, T(0))
         inc f.freeSurface.stats.wallContacts
-      else:
+      elif not escapeOnly:
         if bb.lo[a] == lo and fsComp(w.arena.states[d].linVel, a) < T(0):
           fsAssign(w.arena.states[d].linVel, a, T(0))
         elif bb.hi[a] == hi and fsComp(w.arena.states[d].linVel, a) > T(0):
@@ -549,11 +555,19 @@ proc fsPredict[T](w: var PhysicsWorld[T]; fi: int; h: T) =
   template f: untyped = w.eulerianFluids[fi]
   w.fsEnsureGeometry(fi)
   let rho = f.cfg.fluidDensity
+  let angular = f.freeSurface.config.angularPredictor and f.freeSurface.config.wallMode == fwContact and
+                f.freeSurface.config.containToleranceCells >= T(0)
   for b in 0 ..< f.twoWay.len:
     f.twoWay[b].preOn = false
     f.twoWay[b].preDv = zeroVec3[T]()
+    let rec = b < f.freeSurface.bodies.len and f.freeSurface.bodies[b].key == f.twoWay[b].key
+    if rec:
+      f.freeSurface.bodies[b].preDwOn = false
+      f.freeSurface.bodies[b].preDw = default(array[3, T])
     let d = int(w.arena.denseIndex(twoWayHandle(f.twoWay[b].key)))
-    if d < 0 or w.arena.sims[d].kind != btDynamic or w.arena.isSleeping(d): continue
+    if d < 0 or w.arena.sims[d].kind != btDynamic or w.arena.isSleeping(d):
+      if rec: f.freeSurface.bodies[b].prevKickW = default(array[3, T])
+      continue
     let lv = w.fsLocalLevel(fi, d)
     if not lv.found: continue
     let sub = fsSubmergedWith(w, fi, d, lv.level, f.freeSurface.marine[0])
@@ -565,6 +579,16 @@ proc fsPredict[T](w: var PhysicsWorld[T]; fi: int; h: T) =
     w.arena.states[d].linVel = w.arena.states[d].linVel + dv
     f.twoWay[b].preDv = dv
     f.twoWay[b].preOn = true
+    if angular and rec:
+      # Slice 75 (Note 299 F2): the contact solve sees the expected fluid angular kick; the fluid hook
+      # removes it again before the coupled solve, as for preDv. Bodies heavier than the displaced liquid
+      # (q <= 1) use the full kick; lighter ones keep the linear term's added-mass guard 1/(1 + 0.5 q).
+      let k = f.freeSurface.bodies[b].prevKickW
+      let r = (if q <= T(1): T(1) else: T(1) / (T(1) + T(0.5) * q))
+      let dw = vec3(k[0] * r, k[1] * r, k[2] * r)
+      w.arena.states[d].angVel = w.arena.states[d].angVel + dw
+      f.freeSurface.bodies[b].preDw = [dw.x, dw.y, dw.z]
+      f.freeSurface.bodies[b].preDwOn = true
 
 proc fsPrepareCorrections[T](w: var PhysicsWorld[T]; fi: int) =
   template f: untyped = w.eulerianFluids[fi]
@@ -637,6 +661,11 @@ proc fsWorldCore[T](w: var PhysicsWorld[T]; fi: int; h: T) =
       w.arena.states[d].linVel = w.arena.states[d].linVel - f.twoWay[b].preDv
     f.twoWay[b].preOn = false
     f.twoWay[b].preDv = zeroVec3[T]()
+    if b < f.freeSurface.bodies.len and f.freeSurface.bodies[b].preDwOn:
+      let p = f.freeSurface.bodies[b].preDw
+      if d >= 0: w.arena.states[d].angVel = w.arena.states[d].angVel - vec3(p[0], p[1], p[2])
+      f.freeSurface.bodies[b].preDwOn = false
+      f.freeSurface.bodies[b].preDw = default(array[3, T])
 
   w.fsRasterize(fi)
   f.freeSurface.worldCoupled = true
@@ -674,6 +703,7 @@ proc fsWorldCore[T](w: var PhysicsWorld[T]; fi: int; h: T) =
     let d = int(w.arena.denseIndex(twoWayHandle(f.twoWay[b].key)))
     if d < 0:
       f.freeSurface.bodies[b].wet = false
+      f.freeSurface.bodies[b].prevKickW = default(array[3, T])
       continue
     let wet = f.fsBodyWet(b)
     let old = f.preVel[b]
@@ -688,10 +718,12 @@ proc fsWorldCore[T](w: var PhysicsWorld[T]; fi: int; h: T) =
       else:
         f.twoWay[b].vel = old
         f.freeSurface.bodies[b].wet = wet.wet
+        f.freeSurface.bodies[b].prevKickW = default(array[3, T])
         continue
     w.arena.states[d].linVel = vec3(nv[0], nv[1], nv[2])
     w.arena.states[d].angVel = vec3(nv[3], nv[4], nv[5])
     f.freeSurface.bodies[b].wet = wet.wet
+    f.freeSurface.bodies[b].prevKickW = [dw.x, dw.y, dw.z]
 
   w.fsContain(fi)
   f.fsStoreHistory()
@@ -791,11 +823,17 @@ proc stepFreeSurfaceWorld[T](w: var PhysicsWorld[T]; fi: int; h: T) =
       w.arena.states[d].flags = bk.flags
       if b < f.freeSurfaceBodies.len and f.freeSurfaceBodies[b].preOn:
         w.arena.states[d].linVel = w.arena.states[d].linVel - f.freeSurfaceBodies[b].preDv
+      if b < f.freeSurface.backup[0].bodies.len and f.freeSurface.backup[0].bodies[b].preDwOn:
+        let p = f.freeSurface.backup[0].bodies[b].preDw
+        w.arena.states[d].angVel = w.arena.states[d].angVel - vec3(p[0], p[1], p[2])
   f.fsRestoreBackup()
   f.stats = savedStats
   for b in 0 ..< f.twoWay.len:
     f.twoWay[b].preOn = false
     f.twoWay[b].preDv = zeroVec3[T]()
+  for b in 0 ..< f.freeSurface.bodies.len:
+    f.freeSurface.bodies[b].preDwOn = false
+    f.freeSurface.bodies[b].preDw = default(array[3, T])
   fault.rollback = nrRestored
   w.numerical.freeSurfaceFault = fault
   w.numerical.last = fault

@@ -13,6 +13,10 @@ type
     containBodies*: bool      ## default true
     wallMode*: FreeSurfaceWallMode ## default fwContact (Slice 73): closed faces become world static boxes
     legacySweptScaling*: bool ## default false; true restores Slice 70 C-scaled leading swept inflow (vsmScaled)
+    containToleranceCells*: T ## default -1 = Slice 73 exact clamp. >= 0 (Slice 75 resting mode, fwContact only): the clamp
+                              ## acts only on overshoot > this many cells (0.5 recommended) and wall contacts hold bodies, which
+                              ## removes resting chatter but allows soft-contact wall penetration (not exact containment)
+    angularPredictor*: bool   ## default true; used only in resting mode: pre-solve angular predictor from the last fluid kick
 
   FreeSurfaceWallMode* = enum
     fwContact,   ## Slice 73: world-owned static wall boxes give contact, friction and torque; clamp is a fallback
@@ -46,6 +50,9 @@ type
     correctionResult*: array[6, T]
     meanPressure*, meanCorrection*: array[6, T]
     cached*: bool
+    prevKickW*: array[3, T]   ## Slice 75: world-frame angular velocity change applied by the fluid last substep
+    preDw*: array[3, T]       ## Slice 75: angular predictor applied before the rigid solve this substep
+    preDwOn*: bool
 
   FreeSurfaceBodyBackup*[T: SomeFloat] = object
     index*: int
@@ -117,4 +124,5 @@ type
 
 func defaultFreeSurfaceConfig*[T: SomeFloat](): FreeSurfaceConfig[T] =
   FreeSurfaceConfig[T](cfl: T(0.4), activeThreshold: T(1e-4), extrapolationLayers: 3,
-                       compressive: true, buoyancyCorrection: true, containBodies: true)
+                       compressive: true, buoyancyCorrection: true, containBodies: true,
+                       containToleranceCells: T(-1), angularPredictor: true)
