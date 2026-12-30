@@ -723,7 +723,7 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 - **OQ-S77-14:** review the Cartograph contamination warnings that paused checkin of universal-mac-grid-poisson3d-nim 1.4.0 and universal-parallel-test-runner-nim 1.3.0; fix or justify before checking in.
 
 ## Slice 78 (even, Creative) — thermal rigid bodies (Note 309)
-- **OQ-S78-1:** where to sample frictional and impact work in TGS substeps for the smallest energy-ledger residual.
+- **OQ-S78-1:** DECIDED (Note 310): island energy ledger (measured ΔE_mech − W_ext), split by Σ|λ·v_rel| per pair; negative goes to numericalGain. Open sub-question: W_ext for joint/motor/tendon islands.
 - **OQ-S78-2:** snapshot chunk for body temperatures in this slice (likely yes).
 - **OQ-S78-3:** opt-in temperature-dependent friction (brake fade); stretch.
-- **OQ-S78-4:** Jacobi vs CG for implicit contact-graph conduction at high conductivity.
+- **OQ-S78-4:** DECIDED (Note 310): Jacobi-preconditioned CG per island (Jacobi 6356 vs CG 99 iterations in the stiff probe).
