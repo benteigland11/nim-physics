@@ -1,3 +1,14 @@
+## Next: Build Slice 77 (Cycles 304–307 — Odd Hardening Track: Restore Full Test-Suite Time Budget)
+- **Selected (Cycle 304, Note 305):** bring the full suite back under 600 s without skipping, weakening or loosening any test. Slice 76 took 789.4 s (6189.0 worker-s; compile 1717.3 s, run 4471.7 s; 98.0 % utilization). Deferred: OQ-S76-9/10 (leading corrective physics for Slice 79), OQ-S75-6, and further external validation.
+- **Cycle 304 (Slot 0, Note 305) Done:** analyzed current and archived timing logs; explained `changed_files` = 114 (113 files depend on changed engine sources; 1 file has no changed recorded dependency; 6 Slice 74 files are uncacheable because they import `examples/` or `benchmarks/`). Draft API, gates S77-1..11 and Cartograph candidates recorded.
+- **OQ-S77-1 (open):** current hot functions in Slice 73/75 free-surface tests, including rollback backups and wetness scans.
+- **OQ-S77-2 (open):** breakdown of the 499.7 s used by the Slice 59, 69 and 71 runner self-tests.
+- **OQ-S77-3 (open):** whether separating included world modules or using Nim incremental compilation reduces compilation safely.
+- **OQ-S77-4 (open):** per-file import-resolution guards versus the global module inventory.
+- **OQ-S77-5 (open):** acceptance rule for the first full run after a broad engine edit (OQ-S71-7).
+- **OQ-S77-6 (open):** whether future slices should have an added-work allowance without limiting test coverage.
+- **Cycle 305 (Slot 1) Next:** profile fluid and runner-fixture hotspots and run paired probes per Note 305 §9. Freeze at Cycle 306; build at Cycle 307.
+
 ## Completed: Build Slice 76 (Cycle 303, Note 304 — Even Creative Track: pressure-field hydroelastic contact)
 - Full suite 120 files / 1208 OK / 0 failures. Next build slice 77 is the **Odd Hardening Track** — pick from the Hardening & Usability Backlog.
 - **OQ-S76-9 (open, Note 304):** undamped hydroelastic bounce apex ratio 0.7316 at 4 substeps (0.9253 at 16) vs frozen band [0.95, 1.01]; implicit soft rows dissipate. Candidate: energy-corrected/symplectic soft rows or substep-adaptive stiffness.
@@ -345,6 +356,7 @@ Alternates with Creative Physics Exploration on even build slices (40, 42, 44, .
 
 9. **[DONE — Build Slice 71, Note 284: forced 564.8 s / warm 436.0 s, 88 files, 1090 OK; S71-8 open as OQ-S71-6] Restore test-suite time budget and leave growth margin (OQ-S70-10):** reduce total compilation and execution work in the existing parallel suite; preserve all tests, both precisions and the 600/660 s limits. Queued corrective physics work follows: OQ-S70-8 and OQ-S70-9, then OQ-S68-11/12.
 
+   - *Cycle 304 (Slot 0, Note 305):* **Regressed again at Slice 76 (789.4 s, 120 files, 1208 OK).** Selected as Build Slice 77 (Cycles 304–307).
 10. **[PARTIAL — Build Slice 73, Note 292: OQ-S70-8 closed; OQ-S70-9 closed for +x/+y/+z, negative directions open as OQ-S73-3] Free-surface rotating-body wall containment and displacement (OQ-S70-8, OQ-S70-9):** unmet frozen Slice 70 gates; address together as the next corrective physics hardening item.
 
 ## Completed: Build Slice 58 (Cycles 228–231 — Even Creative Physics Track: 3D Ship Propulsion & Maneuvering)
