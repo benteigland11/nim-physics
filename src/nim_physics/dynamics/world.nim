@@ -46,6 +46,9 @@ import ../fields/mooring
 import ../fields/propulsion
 import ../fracture/brittle_fracture
 import cg/universal_pair_events_nim/src/pair_events_lib
+import std/options
+import ../collision/pressure_field
+import ./hydroelastic
 
 type
   WorldRayHit*[T: SomeFloat] = object
@@ -229,6 +232,7 @@ type
     fractureSystem*: BrittleFractureSystem[T]
     variableMassSystem*: VariableMassSystem[T]  ## Slice 72: variable-mass compound bodies (engines, tanks, slosh)
     tendonSystem: TendonSystem[T]  ## Slice 74: tendons, pulleys, winches and muscles
+    hydro*: HydroSystem[T]  ## Slice 76: hydroelastic (pressure-field) materials, patches and soft rows
     pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
     lastContactEvents*: ContactEventBuffers[T]
     lastActiveContacts*: seq[ContactEvent[T]]
@@ -656,6 +660,10 @@ proc destroyBody*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle): bool =
     return false
   if w.tendonSystem.slots.len > 0:
     w.tdDestroyBody(h)
+  let hydroIdx = int(h.index)
+  if hydroIdx < w.hydro.slots.len and w.hydro.slots[hydroIdx].active and w.hydro.slots[hydroIdx].handle == h:
+    w.hydro.slots[hydroIdx].active = false
+    dec w.hydro.count
   let dIdx = int(w.arena.denseIndex(h))
   let lastIdx = w.arena.len - 1
 
@@ -1884,6 +1892,10 @@ proc evalNarrowPairMulti[T: SomeFloat](
   if ckA == ckConvex and ckB == ckConvex:
     let m = collideWithSpeculative(w[].arena.sims[ia].shape, xfA, w[].arena.sims[ib].shape, xfB, pairSpec)
     if m.count > 0:
+      if w[].hydro.count > 0:
+        # Slice 76: supported hydroelastic pairs keep only the speculative / saturation rigid row.
+        if hydroPairMode(w[].hydro, w[].arena, ia, ib) in {hpSphereSphere, hpSphereBox, hpBoxBox}:
+          return hydroFilterManifold(w[].hydro, w[].arena, ia, ib, m, outManifolds[0])
       outManifolds[0] = m
       return 1
     return 0
@@ -7098,6 +7110,7 @@ proc stepEulerianSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
 include ./world_free_surface
 include ./world_variable_mass
 include ./world_tendon
+include ./world_hydroelastic
 
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0 or
@@ -7114,7 +7127,7 @@ proc stepPostSolveSubsystemsSubstep[T: SomeFloat](
   if w.eulerianFluids.len > 0: w.stepEulerianSubstep(h)
 
 func canRunIslandParallel[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
-  not w.hasActivePreSolveFields() and not w.hasActivePostSolveSubsystems()
+  not w.hasActivePreSolveFields() and not w.hasActivePostSolveSubsystems() and w.hydro.count == 0
 
 proc runSerialNarrowphase[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   ## Serial narrowphase + sorted-merge contact cache + waking across contact edges.
@@ -7300,12 +7313,16 @@ proc runSerialSubsteps[T: SomeFloat](
       of scmColoredSimd: runColorPhaseSimdSerial(w, soft, h, cpResetImpulses)
       resetJointImpulses(w.joints)
       if tendons: w.tdWarmAll()
+    if s > 0 and w.hydro.count > 0: w.refreshHydroPatches(h)
+    let hydroRows = w.hydro.patches.len > 0
+    if hydroRows: w.hydroWarmStart()
 
     for iter in 0 ..< velIters:
       case mode
       of scmCanonical: solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, true)
       of scmColoredScalar: runColorPhaseScalarSerial(w, soft, h, cpSolveBias)
       of scmColoredSimd: runColorPhaseSimdSerial(w, soft, h, cpSolveBias)
+      if hydroRows: w.hydroSolve(h)
       solveJoints(w.arena, w.joints, h, true)
       if tendons: w.tdSolveAll(h, true)
 
@@ -7317,6 +7334,7 @@ proc runSerialSubsteps[T: SomeFloat](
       of scmCanonical: solveContacts(w.arena, w.scratch.contacts, soft, h, w.cfg.maxPenetrationBias, false)
       of scmColoredScalar: runColorPhaseScalarSerial(w, soft, h, cpSolveRelax)
       of scmColoredSimd: runColorPhaseSimdSerial(w, soft, h, cpSolveRelax)
+      if hydroRows: w.hydroRelax()
       solveJoints(w.arena, w.joints, h, false)
       if tendons: w.tdSolveAll(h, false)
 
@@ -7324,6 +7342,7 @@ proc runSerialSubsteps[T: SomeFloat](
     if tendons: w.tdAccumulateAll(h, s)
     w.stepPostSolveSubsystemsSubstep(h, velIters)
 
+  if w.hydro.patches.len > 0: w.hydroFinish(h)
   case mode
   of scmCanonical: applyRestitution(w.arena, w.scratch.contacts)
   of scmColoredScalar: runColorPhaseScalarSerial(w, soft, h, cpRestitution)
@@ -7354,6 +7373,7 @@ proc stepUnchecked[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   w.scratch.islandEdges.setLen(0)
   w.scratch.colorEdges.setLen(0)
   w.runSerialNarrowphase(dt)
+  if w.hydro.count > 0 or w.hydro.infos.len > 0: w.buildHydroPatches(dt)
   w.prepareIslandsAndColors()
 
   # 3. TGS_Soft Substep Loop (Kernel 1)
@@ -7843,6 +7863,7 @@ proc stepParallelUnchecked[T: SomeFloat](
     else:
       w.runSerialNarrowphase(dt)
 
+  if w.hydro.count > 0 or w.hydro.infos.len > 0: w.buildHydroPatches(dt)
   w.prepareIslandsAndColors()
 
   # 3. Dispatch: island-parallel (Kernel 3), intra-island team (Kernel 2) or serial (Kernel 1)
@@ -7864,7 +7885,8 @@ proc stepParallelUnchecked[T: SomeFloat](
     pool.parallelFor(w.scratch.activeIslands.len, 1, islandTaskWorker[T], addr iCtx)
     if w.tendonSystem.slots.len > 0:
       w.tdAdvanceNonDynamic(substeps, h)
-  elif mode != scmCanonical and pool.threadCount() > 1 and w.scratch.contacts.len >= pCfg.minIntraIslandContacts:
+  elif mode != scmCanonical and pool.threadCount() > 1 and w.scratch.contacts.len >= pCfg.minIntraIslandContacts and
+      w.hydro.count == 0:
     let useWide4 = mode == scmColoredSimd
     if useWide4:
       packColorBucketsWide4(w.arena, w.scratch.contacts, w.lastColors, w.scratch.simdScratch)

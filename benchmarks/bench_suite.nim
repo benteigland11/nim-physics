@@ -13,6 +13,7 @@
 ##    eulerian_free_surface_32 — Slice 70 32^3 free-surface tank with 3 two-way coupled spheres
 ##    tendon_world — Slice 74 100 wrapped tendons with dynamic sphere and cylinder obstacles
 ##    free_surface_resting — Slice 75 resting-mode free-surface tank with a heavy cube on the floor
+##    hydroelastic_stack — Slice 76 10-box hydroelastic stack (compliant / rigid-material) + 50 compliant spheres
 
 import std/[math, monotimes, os, strutils, strformat, times]
 import ../src/nim_physics
@@ -3099,6 +3100,74 @@ proc runFreeSurfaceRestingBench[T: SomeFloat](
     hashHex: toHex(hashes[0], 16),
   ))
 
+proc runHydroelasticStackBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Slice 76: 10-box stack alternating compliant (E = 1e6 Pa, d = 10 s/m) and rigid-material boxes on a
+  ## static floor, plus 50 compliant spheres (5 x 10 grid) beside it. Serial (hydro worlds run the serial
+  ## substep path); reported hash checked against a rerun.
+  proc buildScene(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.enableSleeping = false
+    cfg.gravity = vec3(T(0), T(0), T(-9.81))
+    cfg.substeps = 4
+    var w = initWorld[T](cfg = cfg, initialBodyCap = 64)
+    discard w.createStaticBox(vec3(T(5), T(5), T(0.5)), vec3(T(0), T(0), T(-0.5)), friction = T(0.5))
+    let soft = HydroMaterial[T](modulus: T(1e6), dissipation: T(10), friction: T(0.5), resolution: 16)
+    let rigid = HydroMaterial[T](rigid: true, friction: T(0.5), resolution: 16)
+    for i in 0 ..< 10:
+      var bd = defaultBodyDef[T](boxShape[T](vec3(T(0.1), T(0.1), T(0.05))), btDynamic,
+                                 vec3(T(0), T(0), T(0.05) + T(0.1) * T(i)))
+      bd.mass = T(1)
+      let b = w.createBody(bd)
+      w.setHydroelastic(b, (if i mod 2 == 0: soft else: rigid))
+    for i in 0 ..< 50:
+      var bd = defaultBodyDef[T](sphereShape[T](T(0.04)), btDynamic,
+                                 vec3(T(0.5) + T(0.1) * T(i mod 5), T(-0.45) + T(0.1) * T(i div 5), T(0.04)))
+      bd.mass = T(0.3)
+      let s = w.createBody(bd)
+      w.setHydroelastic(s, soft)
+    w
+
+  let dt = T(1.0 / 60.0)
+  var warmup = 60
+  var frames = 120
+  for i in 1 .. paramCount():
+    if paramStr(i).startsWith("--warmup="): warmup = opt.warmup
+    if paramStr(i).startsWith("--frames="): frames = opt.frames
+  var hashes: array[2, uint64]
+  var samples = newSeq[float64](frames)
+  var allocCount = 0
+  for run in 0 .. 1:
+    var w = buildScene()
+    for _ in 0 ..< warmup: w.step(dt)
+    let allocs = measureAllocDelta:
+      for fr in 0 ..< frames:
+        let t0 = getMonoTime()
+        w.step(dt)
+        let t1 = getMonoTime()
+        if run == 0: samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    if run == 0:
+      allocCount = allocs.allocs
+      if opt.allocAudit:
+        echo "ALLOCATIONS hydroelastic_stack (", precName, "): ", allocs.allocs, " patches=", w.hydroStats.patches
+    hashes[run] = worldStateHash(w)
+  if opt.validateHashes and hashes[0] != hashes[1]:
+    echo "HASH MISMATCH hydroelastic_stack (", precName, "): ", toHex(hashes[0], 16), " != ", toHex(hashes[1], 16)
+    hashOk = false
+  let allocPerStep = if opt.allocAudit: float64(allocCount) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "hydroelastic_stack",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(hashes[0], 16),
+  ))
+
 proc runAllForPrec[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -3192,6 +3261,8 @@ proc runAllForPrec[T: SomeFloat](
     runTendonWorldBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "free_surface_resting"):
     runFreeSurfaceRestingBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "hydroelastic_stack"):
+    runHydroelasticStackBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()

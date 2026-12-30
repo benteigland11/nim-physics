@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-pressure-field-contact3d-nim",
+    "name": "Pressure Field Contact3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "contact",
+      "hydroelastic",
+      "pressure-field",
+      "quadrature",
+      "physics"
+    ]
+  },
+  "description": "Generic T: SomeFloat analytic pressure-field (hydroelastic) contact patches in 3D (Elandt et al. 2019 pressure field contact): linear sphere and box pressure fields; compliant sphere vs rigid plane with an exact-annulus rho rule; compliant box vs rigid plane with an exact split of the cross-section into the six face cells (exact force and moment by fan edge-midpoint quadrature) and optional convex clip polygon; compliant sphere vs compliant sphere with the equal-pressure surface found by bisection per ring and projected-area force; per-point area, pressure and effective normal gradient for implicit soft-constraint solvers; closed forms (sphere-halfspace, face-down box, equal sphere pair) and a high-resolution unequal sphere-pair oracle. Fixed-capacity patches, no heap allocation, vectors are length-3 arrays.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-30T14:18:02.794383+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

@@ -33,7 +33,7 @@ import cg/universal_pair_events_nim/src/pair_events_lib as cgPairs
 import ../math/[vec3, mat3, quat, transform, aabb]
 import ../collision/[shapes, broadphase, manifold, static_bvh, heightfield, compound]
 import ../rotation_dynamics
-import ./[arena, sleeping, contact_cache, solver, joints, world, tendon]
+import ./[arena, sleeping, contact_cache, solver, joints, world, tendon, hydroelastic]
 import ../soft/cosserat_rod
 import ../fields/[marine, mooring, propulsion, orbital, electromagnetics, aerodynamics]
 import ./[articulation, spatial]
@@ -154,6 +154,7 @@ type
     ssGranular       ## bit 12 -> GRAN (Slice 65)
     ssVariableMass   ## bit 13 -> VMAS (Slice 72)
     ssTendons        ## bit 14 -> TEND (Slice 74)
+    ssHydroelastic   ## bit 15 -> HYDR (Slice 76)
 
   SnapshotSubsystems* = set[SnapshotSubsystem]
 
@@ -219,6 +220,8 @@ type
     variableMass: VariableMassSystem[T]
     # Slice 74
     tendons: TendonSystem[T]
+    # Slice 76
+    hydroSlots: seq[HydroSlot[T]]
     vmGeom: seq[VmGeomStage[T]]
     subsystems: SnapshotSubsystems
     version: uint16
@@ -261,7 +264,8 @@ const
   TagGran = ['G', 'R', 'A', 'N']
   TagVmas = ['V', 'M', 'A', 'S']
   TagTend = ['T', 'E', 'N', 'D']
-  NumChunkRanks = 24
+  TagHydr = ['H', 'Y', 'D', 'R']
+  NumChunkRanks = 25
   ## Every bit that names a SnapshotSubsystem (0x1FFF since Slice 65).
   SubsystemMaskBits = (1'u32 shl (ord(high(SnapshotSubsystem)) + 1)) - 1'u32
 
@@ -567,6 +571,7 @@ func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
   # Slice 72: any attached (or detached) variable-mass vehicle record.
   if w.variableMassSystem.vehicles.len > 0: result.incl(ssVariableMass)
   if w.tendonSystemView().slots.len > 0: result.incl(ssTendons)
+  if w.hydro.count > 0: result.incl(ssHydroelastic)
 
 func subsystemMaskOf(subs: SnapshotSubsystems): uint32 {.inline.} =
   for s in subs: result = result or (1'u32 shl ord(s))
@@ -659,6 +664,7 @@ proc encodeMpm[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeGranular[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeVariableMass[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeTendons[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeHydro[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 
 proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter;
                                   slotSnap: var cgArena.GenSlotTableSnapshot;
@@ -903,6 +909,7 @@ proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
   if ssGranular in subs: encodeGranular(wld, w)
   if ssVariableMass in subs: encodeVariableMass(wld, w)
   if ssTendons in subs: encodeTendons(wld, w)
+  if ssHydroelastic in subs: encodeHydro(wld, w)
 
   let total = w.len
   w.patchU32(8, uint32(total - SnapshotHeaderSize))
@@ -1662,6 +1669,7 @@ func tagRank(tag: array[4, char]): int =
   elif cgCodec.tagEquals(tag, "GRAN"): 21
   elif cgCodec.tagEquals(tag, "VMAS"): 22
   elif cgCodec.tagEquals(tag, "TEND"): 23
+  elif cgCodec.tagEquals(tag, "HYDR"): 24
   else: -1
 
 func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRanks, ChunkSpan]): SnapshotError =
@@ -3520,6 +3528,7 @@ proc decodeVariableMass[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var 
   finishSpan(sr)
 
 include ./snapshot_tendon
+include ./snapshot_hydro
 
 proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
                                   st: var SnapshotStage[T]): SnapshotError =
@@ -3655,6 +3664,12 @@ proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
     if e != seOk: return e
   else:
     st.tendons = TendonSystem[T]()
+  # Slice 76 (HYDR)
+  if spans[24].present:
+    e = decodeHydro[T](d, spans[24], st, limits)
+    if e != seOk: return e
+  else:
+    st.hydroSlots.setLen(0)
   seOk
 
 func vmGeometryMatches[T: SomeFloat](st: SnapshotStage[T]; w: PhysicsWorld[T]): bool =
@@ -3937,6 +3952,11 @@ proc applySubsystems[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage
   elif not legacyPartial:
     if w.tendonSystemView().slots.len > 0:
       w.restoreTendonSystem(TendonSystem[T]())
+  # Slice 76
+  if ssHydroelastic in st.subsystems:
+    w.restoreHydroSlots(st.hydroSlots)
+  elif not legacyPartial:
+    w.restoreHydroSlots(@[])
 
 proc applyStage[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) =
   w.cfg = st.cfg

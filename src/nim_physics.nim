@@ -39,4 +39,7 @@ export validation
 import ./nim_physics/fracture/brittle_fracture
 import ./nim_physics/granular/dem
 export brittle_fracture
+import ./nim_physics/collision/pressure_field
+import ./nim_physics/dynamics/hydroelastic
+export pressure_field, hydroelastic
 export dem

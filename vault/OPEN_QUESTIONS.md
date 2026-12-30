@@ -1,3 +1,8 @@
+## Completed: Build Slice 76 (Cycle 303, Note 304 — Even Creative Track: pressure-field hydroelastic contact)
+- Full suite 120 files / 1208 OK / 0 failures. Next build slice 77 is the **Odd Hardening Track** — pick from the Hardening & Usability Backlog.
+- **OQ-S76-9 (open, Note 304):** undamped hydroelastic bounce apex ratio 0.7316 at 4 substeps (0.9253 at 16) vs frozen band [0.95, 1.01]; implicit soft rows dissipate. Candidate: energy-corrected/symplectic soft rows or substep-adaptive stiffness.
+- **OQ-S76-10 (open, Note 304):** float32 compliant box rest depth unresolvable at E=1e7–1e8 Pa, m=0.01 kg (d ~1e-9–1e-8 m; 6 KNOWN UNMET cases).
+
 ## Next: Build Slice 76 (Cycles 300–303 — Even Creative Physics Track: Pressure-Field (Hydroelastic) Compliant Contact)
 - **Selected (Cycle 300, Note 301):** pressure-field contact after Elandt et al. 2019 (arXiv:1904.11433), with the velocity-level patch approximation of Masterjohn et al. (arXiv:2110.04157). No compliant rigid contact exists in `src/` today.
 - **Cycle 300 (Slot 0, Note 301) Done:** sources read; PFC sphere–half-space closed form F(d) = πE d²(1 − 2d/(3r)) derived (verify at slot 1); draft scope, draft gates S76-1..7 and Cartograph candidates recorded.
