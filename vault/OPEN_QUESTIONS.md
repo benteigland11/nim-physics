@@ -1,3 +1,12 @@
+## Next: Build Slice 75 (Cycles 296–299 — Odd Hardening Track)
+- **Selected (Cycle 296, Note 297): OQ-S73-5** (resting-body chatter under the post-solve fluid kick, plus the f32 tip). Deferred to later odd slices: OQ-S73-3, OQ-S71-6, OQ-S72-10/11.
+- **Cycle 296 (Slot 0, Note 297) Done:** diagnosed chatter (not tipping in f64): finite-difference rotation 0.35–0.47 rad/s, kick mean 0.07–0.45 rad/s. An emulated 6-DOF predictor fixes the f32 tip but reduces chatter by only about 25 %.
+- **OQ-S74-15: resolved (Note 297):** contention artifact. On a quiet box 4 threads beat serial in all 3 reruns.
+- **OQ-S75-1 (open, Cycle 297):** H-D: is there a nonzero fluid torque on a static, grid-aligned cube in still water (separate discretization from drop sloshing)?
+- **OQ-S75-2 (open, Cycle 297):** H-A: prototype a velocity-only post-fluid contact pass on wet bodies; measure chatter, cost, and serial/parallel hash equality.
+- **OQ-S75-3 (open):** H-C stability for light bodies (ρ ≤ 0.5) under a lagged angular predictor (added-mass instability guard).
+- **Process:** never benchmark beside a `run-locked` suite run.
+
 ## Completed: Build Slice 74 (Cycle 295, Note 296 — Even Creative Physics Track: 3D tendons, pulleys, winches and muscles)
 - Built: generic `T: SomeFloat` tendon API with wrapping, elastic/hard/bilateral laws, winches, muscles and rupture, integrated with serial/team/island TGS, sleeping, lifecycle, variable mass, faults and `TEND` snapshots. Added `examples/tendon_crane.nim`, the `tendon_world` benchmark, and widget `universal-tendon3d-nim` 1.0.0 (validated, checked in with `--no-publish`, imported from `cg/`).
 - Met: S74-1..16 in f64 and f32, including the Atwood/drum analytics, the 42-case damping sweep, the 180+20-case adversarial sweep, determinism across 7 execution modes, ARC = ORC, and snapshot round-trips. Full `nimble test`: 103 files / 1156 OK / 0 failures (1730.4 s).
