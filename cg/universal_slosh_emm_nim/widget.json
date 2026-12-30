@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-slosh-emm-nim",
+    "name": "Slosh Equivalent Mechanical Model",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "slosh",
+      "pendulum-model",
+      "liquid-tank",
+      "damping",
+      "dynamics"
+    ]
+  },
+  "description": "Generic T: SomeFloat first-order liquid slosh equivalent mechanical model for upright cylindrical tanks: Dodge (2000) Table 3.2 pendulum mass, length and hinge height for any mode, rigid-mass offset from the centre-of-mass balance, Mikishev damping ratio, natural frequency, and a momentum-conserving pendulum-bob substep on a moving hinge (returns the reaction impulse). No allocation.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-30T00:28:53.770515+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

@@ -26,6 +26,8 @@ import ./joints
 import ./spatial
 import ./articulation
 import ./vehicle
+import ./variable_mass
+export variable_mass
 import ../soft/cosserat_rod
 import ../soft/mls_mpm
 import ../granular/dem
@@ -222,6 +224,7 @@ type
     mooringSystem*: MooringSystem[T]
     propulsionSystem*: PropulsionSystem[T]
     fractureSystem*: BrittleFractureSystem[T]
+    variableMassSystem*: VariableMassSystem[T]  ## Slice 72: variable-mass compound bodies (engines, tanks, slosh)
     pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
     lastContactEvents*: ContactEventBuffers[T]
     lastActiveContacts*: seq[ContactEvent[T]]
@@ -6739,8 +6742,9 @@ func resolveSerialContactMode[T: SomeFloat](order: SolveOrder): SerialContactMod
 
 func hasActivePreSolveFields[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.emSystem.isActive() or w.aeroSystem.isActive() or w.vehicleSystem.isActive() or
-    w.orbitalSystem.isActive() or w.marineSystem.isActive()
+    w.orbitalSystem.isActive() or w.marineSystem.isActive() or w.variableMassSystem.isActive()
 
+proc stepVariableMassSubstep[T](w: var PhysicsWorld[T]; h: T)
 proc applyEulerianBuoyancy[T: SomeFloat](w: var PhysicsWorld[T]; h: T)
 proc fsPrepareGeometry[T](w: var PhysicsWorld[T]; fi: int)
 proc fsPredict[T](w: var PhysicsWorld[T]; fi: int; h: T)
@@ -6752,6 +6756,7 @@ proc stepPreSolveFieldsSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T) {.inl
   if w.vehicleSystem.isActive(): w.stepVehiclesSubstep(h)
   if w.orbitalSystem.isActive(): w.stepOrbitalSubstep(h)
   if w.marineSystem.isActive(): w.stepMarineSubstep(h)
+  if w.variableMassSystem.isActive(): w.stepVariableMassSubstep(h)
   if w.eulerianFluids.len > 0: w.applyEulerianBuoyancy(h)
 
 # --- Slice 66: Eulerian MAC-grid fluid (one-way rigid -> fluid coupling) ---
@@ -7043,6 +7048,7 @@ proc stepEulerianSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
     f.stepEulerianSolidsSet(h, w.cfg.gravity)
 
 include ./world_free_surface
+include ./world_variable_mass
 
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0 or
@@ -7937,4 +7943,6 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     hashMooringSystem(h, w.mooringSystem)
   if w.fractureSystem.enabled and w.fractureSystem.bodies.len > 0:
     hashFractureSystem(h, w.fractureSystem)
+  if w.variableMassSystem.isActive():
+    hashVariableMassSystem(h, w.variableMassSystem)
   h.finish()

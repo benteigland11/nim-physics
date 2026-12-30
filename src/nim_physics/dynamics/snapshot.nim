@@ -130,6 +130,9 @@ type
     maxGranularMaterials*: int  ## per granular system
     maxGranularPlanes*: int  ## per granular system
     maxGranularHistory*: int ## total contact-history entries across all granular systems
+    # Slice 72 (VMAS)
+    maxVmVehicles*: int
+    maxVmTanks*: int         ## per vehicle (also the engine limit)
 
   SnapshotSubsystem* = enum
     ## Bit order is the wire format of the v2 `subsystemMask`.
@@ -146,6 +149,7 @@ type
     ssAero           ## bit 10 -> AERO (Slice 63)
     ssMpm            ## bit 11 -> MPMS (Slice 65)
     ssGranular       ## bit 12 -> GRAN (Slice 65)
+    ssVariableMass   ## bit 13 -> VMAS (Slice 72)
 
   SnapshotSubsystems* = set[SnapshotSubsystem]
 
@@ -156,6 +160,13 @@ type
   SnapshotLoadResult*[T: SomeFloat] = object
     error*: SnapshotError
     world*: PhysicsWorld[T]
+
+  VmGeomStage[T: SomeFloat] = object
+    ## Slice 72: re-referenced compound geometry of one variable-mass vehicle.
+    childPos: seq[Vec3[T]]
+    childAabb: seq[Aabb[T]]
+    nodeMin, nodeMax: seq[Vec3[T]]
+    bounds: Aabb[T]
 
   SnapshotStage[T: SomeFloat] = object
     slotSnap: cgArena.GenSlotTableSnapshot
@@ -200,6 +211,9 @@ type
     # Slice 65
     mpmSystems: seq[MlsMpmSystem[T]]
     granularSystems: seq[GranularSystem[T]]
+    # Slice 72
+    variableMass: VariableMassSystem[T]
+    vmGeom: seq[VmGeomStage[T]]
     subsystems: SnapshotSubsystems
     version: uint16
 
@@ -239,7 +253,8 @@ const
   TagAero = ['A', 'E', 'R', 'O']
   TagMpms = ['M', 'P', 'M', 'S']
   TagGran = ['G', 'R', 'A', 'N']
-  NumChunkRanks = 22
+  TagVmas = ['V', 'M', 'A', 'S']
+  NumChunkRanks = 23
   ## Every bit that names a SnapshotSubsystem (0x1FFF since Slice 65).
   SubsystemMaskBits = (1'u32 shl (ord(high(SnapshotSubsystem)) + 1)) - 1'u32
 
@@ -294,6 +309,8 @@ func defaultSnapshotLimits*(): SnapshotLimits =
     maxGranularMaterials: 256,
     maxGranularPlanes: 4096,
     maxGranularHistory: 1 shl 24,
+    maxVmVehicles: 4096,
+    maxVmTanks: 256,
   )
 
 func snapshotErrorMessage*(e: SnapshotError): string =
@@ -538,6 +555,8 @@ func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
   # Slice 65: systems, not particles, so an empty MPM / granular system round-trips.
   if w.mpmSystems.len > 0: result.incl(ssMpm)
   if w.granularSystems.len > 0: result.incl(ssGranular)
+  # Slice 72: any attached (or detached) variable-mass vehicle record.
+  if w.variableMassSystem.vehicles.len > 0: result.incl(ssVariableMass)
 
 func subsystemMaskOf(subs: SnapshotSubsystems): uint32 {.inline.} =
   for s in subs: result = result or (1'u32 shl ord(s))
@@ -628,6 +647,7 @@ proc encodeEm[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeAero[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeMpm[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeGranular[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeVariableMass[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 
 proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter;
                                   slotSnap: var cgArena.GenSlotTableSnapshot;
@@ -870,6 +890,7 @@ proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
   if ssAero in subs: encodeAero(wld, w)
   if ssMpm in subs: encodeMpm(wld, w)
   if ssGranular in subs: encodeGranular(wld, w)
+  if ssVariableMass in subs: encodeVariableMass(wld, w)
 
   let total = w.len
   w.patchU32(8, uint32(total - SnapshotHeaderSize))
@@ -1480,6 +1501,56 @@ proc encodeGranular[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
     w.putFloat(sys.stats.maxOverlapRatio)
   w.endChunk(tok)
 
+proc encodeVariableMass[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter) =
+  ## VMAS chunk (Slice 72): every vehicle record with its tanks, engines, ledger and the
+  ## re-referenced geometry of its compound (the CoM shifts move the compound children).
+  let tok = w.beginChunk(TagVmas)
+  w.putU32(uint32(wld.variableMassSystem.vehicles.len))
+  for v in wld.variableMassSystem.vehicles:
+    w.putBool(v.alive)
+    w.wrBodyHandle(v.body)
+    w.putI32(v.compound)
+    w.putFloat(v.dryMass); w.wrVec3(v.dryCom); w.wrVec3(v.dryInertia)
+    w.putFloat(v.bodyMass); w.wrVec3(v.bodyInertia)
+    w.wrVec3(v.comShift)
+    w.putFloat(v.ledgerMass); w.wrVec3(v.ledgerLin); w.wrVec3(v.ledgerAng); w.wrVec3(v.feedAng)
+    w.wrVec3(v.prevVmeas); w.putBool(v.hasPrev); w.wrVec3(v.prevV1)
+    w.wrVec3(v.lastAngImpulse); w.wrVec3(v.lastJetDamping); w.wrVec3(v.lastMomentumFix)
+    w.putU64(v.substeps)
+    w.putU32(uint32(v.tanks.len))
+    for t in v.tanks:
+      w.wrVec3(t.desc.centerBody); w.putI32(int32(t.desc.axis)); w.putFloat(t.desc.axisSign)
+      w.putFloat(t.desc.radius); w.putFloat(t.desc.height); w.putFloat(t.desc.density)
+      w.putFloat(t.desc.propMass); w.putBool(t.desc.slosh); w.putFloat(t.desc.kinViscosity)
+      w.wrVec3(t.center); w.putFloat(t.prop); w.putFloat(t.bobMass)
+      w.wrVec3(t.bobPos); w.wrVec3(t.bobVel)
+      w.putFloat(t.m1); w.putFloat(t.L1); w.putFloat(t.H1); w.putFloat(t.H0)
+      w.putFloat(t.gamma); w.putFloat(t.omega1); w.putBool(t.sloshActive); w.wrVec3(t.lastReaction)
+    w.putU32(uint32(v.engines.len))
+    for e in v.engines:
+      w.putI32(int32(e.desc.tank)); w.wrVec3(e.desc.nozzleBody); w.wrVec3(e.desc.axisBody)
+      w.putFloat(e.desc.mdotMax); w.putFloat(e.desc.exhaustVel)
+      w.putFloat(e.desc.gimbalMax); w.putFloat(e.desc.gimbalRateMax)
+      w.wrVec3(e.nozzle); w.wrVec3(e.axis); w.wrVec3(e.a1); w.wrVec3(e.a2)
+      w.putFloat(e.throttle); w.putFloat(e.hoverAccel)
+      w.putFloat(e.pitch); w.putFloat(e.yaw); w.putFloat(e.cmdPitch); w.putFloat(e.cmdYaw)
+      w.wrVec3(e.lastDir); w.putFloat(e.lastDm); w.putFloat(e.lastDv)
+    let ci = int(v.compound)
+    if v.alive and ci >= 0 and ci < wld.compounds.len:
+      let c = wld.compounds[ci]
+      w.putU32(uint32(c.children.len))
+      for ch in c.children:
+        w.wrVec3(ch.localXf.translation); w.wrAabb(ch.localAabb)
+      w.putU32(uint32(c.nodes.len))
+      for nd in c.nodes:
+        w.wrVec3(nd.bmin); w.wrVec3(nd.bmax)
+      w.wrAabb(c.localBounds)
+    else:
+      w.putU32(0'u32)
+      w.putU32(0'u32)
+      w.wrAabb(Aabb[T]())
+  w.endChunk(tok)
+
 var gEncodeWriter {.global.}: cgCodec.BinWriter
 var gEncodeSlotSnap {.global.}: cgArena.GenSlotTableSnapshot
 
@@ -1577,6 +1648,7 @@ func tagRank(tag: array[4, char]): int =
   elif cgCodec.tagEquals(tag, "AERO"): 19
   elif cgCodec.tagEquals(tag, "MPMS"): 20
   elif cgCodec.tagEquals(tag, "GRAN"): 21
+  elif cgCodec.tagEquals(tag, "VMAS"): 22
   else: -1
 
 func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRanks, ChunkSpan]): SnapshotError =
@@ -2058,7 +2130,7 @@ proc decodeComp[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var Snapshot
     if not sr.ok(): return sr.err
     for o in c.childOrder:
       if o < 0 or int(o) >= nc: return seInconsistentState
-    for nd in c.nodes:
+    for k, nd in c.nodes:
       if nd.count < 0: return seInconsistentState
       if nd.count > 0:
         let first = int(nd.leftOrFirst)
@@ -2067,7 +2139,11 @@ proc decodeComp[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var Snapshot
           if first + int(nd.count) > no: return seInconsistentState
         elif first + int(nd.count) > nc: return seInconsistentState
       else:
-        if nd.leftOrFirst < 0 or int(nd.leftOrFirst) >= nnodes or int(nd.leftOrFirst) + 1 >= nnodes:
+        # Internal node layout (collision/compound.nim): left child = k + 1, right child =
+        # leftOrFirst. Both must be forward references (keeps traversal acyclic).
+        # Slice 72 fix: the old check read leftOrFirst as the left child and rejected every
+        # compound BVH with an internal node (>= 5 children).
+        if k + 1 >= nnodes or int(nd.leftOrFirst) <= k + 1 or int(nd.leftOrFirst) >= nnodes:
           return seInconsistentState
     st.compounds[i] = c
   finishSpan(sr)
@@ -3335,6 +3411,101 @@ proc decodeGranular[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var Snap
   st.granularSystems = staged
   finishSpan(sr)
 
+proc decodeVariableMass[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var SnapshotStage[T];
+                                      limits: SnapshotLimits): SnapshotError =
+  ## VMAS (Slice 72). Staged; body handles must be alive in the staged arena and the
+  ## referenced compound must back that body. Geometry counts are checked at apply time.
+  template fin(x: untyped): bool = (x == x and x - x == x - x)
+  var sr: SnapReader
+  sr.enterSpan(s)
+  let n = rdCount(sr, d, limits.maxVmVehicles, 8)
+  if not sr.ok(): return sr.err
+  if n == 0: return seInconsistentState
+  var sys = initVariableMassSystem[T]()
+  var geoms = newSeq[VmGeomStage[T]](0)
+  var maxTanks = 0
+  for vi in 0 ..< n:
+    var v: VmVehicle[T]
+    v.alive = rdBool(sr, d)
+    v.body = rdBodyHandle(sr, d)
+    v.compound = rdI32(sr, d)
+    v.dryMass = rdScalar[T](sr, d); v.dryCom = rdVec3[T](sr, d); v.dryInertia = rdVec3[T](sr, d)
+    v.bodyMass = rdScalar[T](sr, d); v.bodyInertia = rdVec3[T](sr, d)
+    v.comShift = rdVec3[T](sr, d)
+    v.ledgerMass = rdScalar[T](sr, d); v.ledgerLin = rdVec3[T](sr, d)
+    v.ledgerAng = rdVec3[T](sr, d); v.feedAng = rdVec3[T](sr, d)
+    v.prevVmeas = rdVec3[T](sr, d); v.hasPrev = rdBool(sr, d); v.prevV1 = rdVec3[T](sr, d)
+    v.lastAngImpulse = rdVec3[T](sr, d); v.lastJetDamping = rdVec3[T](sr, d); v.lastMomentumFix = rdVec3[T](sr, d)
+    v.substeps = rdU64(sr, d)
+    if not sr.ok(): return sr.err
+    if not (v.dryMass > T(0)) or not (v.bodyMass > T(0)) or not fin(v.dryMass) or not fin(v.bodyMass):
+      return seInconsistentState
+    if not (v.bodyInertia.x > T(0) and v.bodyInertia.y > T(0) and v.bodyInertia.z > T(0)):
+      return seInconsistentState
+    if v.alive:
+      if not snapAlive(st.slotSnap, v.body.index, v.body.gen): return seInconsistentState
+      let di = int(st.slotSnap.slots[int(v.body.index)].denseIdx)
+      if di < 0 or di >= st.arenaSims.len: return seInconsistentState
+      if st.arenaSims[di].colliderKind != ckCompound or st.arenaSims[di].staticColliderIdx != v.compound:
+        return seInconsistentState
+    let nT = rdCount(sr, d, limits.maxVmTanks, 4 * sizeof(T))
+    if not sr.ok(): return sr.err
+    for k in 0 ..< nT:
+      var t: VmTank[T]
+      t.desc.centerBody = rdVec3[T](sr, d); t.desc.axis = int(rdI32(sr, d)); t.desc.axisSign = rdScalar[T](sr, d)
+      t.desc.radius = rdScalar[T](sr, d); t.desc.height = rdScalar[T](sr, d); t.desc.density = rdScalar[T](sr, d)
+      t.desc.propMass = rdScalar[T](sr, d); t.desc.slosh = rdBool(sr, d); t.desc.kinViscosity = rdScalar[T](sr, d)
+      t.center = rdVec3[T](sr, d); t.prop = rdScalar[T](sr, d); t.bobMass = rdScalar[T](sr, d)
+      t.bobPos = rdVec3[T](sr, d); t.bobVel = rdVec3[T](sr, d)
+      t.m1 = rdScalar[T](sr, d); t.L1 = rdScalar[T](sr, d); t.H1 = rdScalar[T](sr, d); t.H0 = rdScalar[T](sr, d)
+      t.gamma = rdScalar[T](sr, d); t.omega1 = rdScalar[T](sr, d); t.sloshActive = rdBool(sr, d)
+      t.lastReaction = rdVec3[T](sr, d)
+      if not sr.ok(): return sr.err
+      if t.desc.axis < 0 or t.desc.axis > 2: return seInconsistentState
+      if not (t.desc.axisSign == T(1) or t.desc.axisSign == T(-1)): return seInconsistentState
+      if not (t.desc.radius > T(0) and t.desc.height > T(0) and t.desc.density > T(0)): return seInconsistentState
+      if not (t.prop >= T(0)) or not (t.bobMass >= T(0)) or t.bobMass > t.prop: return seInconsistentState
+      v.tanks.add t
+    let nE = rdCount(sr, d, limits.maxVmTanks, 4 * sizeof(T))
+    if not sr.ok(): return sr.err
+    for k in 0 ..< nE:
+      var e: VmEngine[T]
+      e.desc.tank = int(rdI32(sr, d)); e.desc.nozzleBody = rdVec3[T](sr, d); e.desc.axisBody = rdVec3[T](sr, d)
+      e.desc.mdotMax = rdScalar[T](sr, d); e.desc.exhaustVel = rdScalar[T](sr, d)
+      e.desc.gimbalMax = rdScalar[T](sr, d); e.desc.gimbalRateMax = rdScalar[T](sr, d)
+      e.nozzle = rdVec3[T](sr, d); e.axis = rdVec3[T](sr, d); e.a1 = rdVec3[T](sr, d); e.a2 = rdVec3[T](sr, d)
+      e.throttle = rdScalar[T](sr, d); e.hoverAccel = rdScalar[T](sr, d)
+      e.pitch = rdScalar[T](sr, d); e.yaw = rdScalar[T](sr, d); e.cmdPitch = rdScalar[T](sr, d); e.cmdYaw = rdScalar[T](sr, d)
+      e.lastDir = rdVec3[T](sr, d); e.lastDm = rdScalar[T](sr, d); e.lastDv = rdScalar[T](sr, d)
+      if not sr.ok(): return sr.err
+      if e.desc.tank < 0 or e.desc.tank >= nT: return seInconsistentState
+      if not (e.desc.mdotMax > T(0) and e.desc.exhaustVel > T(0)): return seInconsistentState
+      if not (e.throttle >= T(0) and e.throttle <= T(1)) or not (e.hoverAccel >= T(0)): return seInconsistentState
+      v.engines.add e
+    var g: VmGeomStage[T]
+    let nC = rdCount(sr, d, limits.maxShapeElements, 9 * sizeof(T))
+    if not sr.ok(): return sr.err
+    g.childPos.setLen(nC); g.childAabb.setLen(nC)
+    for k in 0 ..< nC:
+      g.childPos[k] = rdVec3[T](sr, d); g.childAabb[k] = rdAabb[T](sr, d)
+    let nN = rdCount(sr, d, limits.maxShapeElements, 6 * sizeof(T))
+    if not sr.ok(): return sr.err
+    g.nodeMin.setLen(nN); g.nodeMax.setLen(nN)
+    for k in 0 ..< nN:
+      g.nodeMin[k] = rdVec3[T](sr, d); g.nodeMax[k] = rdVec3[T](sr, d)
+    g.bounds = rdAabb[T](sr, d)
+    if not sr.ok(): return sr.err
+    if v.alive:
+      inc sys.activeCount
+      if nC == 0: return seInconsistentState
+    maxTanks = max(maxTanks, 2 * nT + 1)
+    sys.vehicles.add v
+    geoms.add g
+  sys.parts = newSeqOfCap[VmPart[T]](maxTanks)
+  st.variableMass = sys
+  st.vmGeom = geoms
+  finishSpan(sr)
+
 proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
                                   st: var SnapshotStage[T]): SnapshotError =
   ## Full validation into staging buffers. Does not touch any world.
@@ -3456,11 +3627,34 @@ proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
     if e != seOk: return e
   else:
     st.granularSystems.setLen(0)
+  # Slice 72 (VMAS after AREN: vehicles reference staged bodies and compounds)
+  if spans[22].present:
+    e = decodeVariableMass[T](d, spans[22], st, limits)
+    if e != seOk: return e
+  else:
+    st.variableMass = initVariableMassSystem[T]()
+    st.vmGeom.setLen(0)
   seOk
+
+func vmGeometryMatches[T: SomeFloat](st: SnapshotStage[T]; w: PhysicsWorld[T]): bool =
+  ## Slice 72: the staged VMAS geometry must fit the compounds it will overwrite.
+  if ssVariableMass notin st.subsystems: return true
+  for vi in 0 ..< st.variableMass.vehicles.len:
+    let v = st.variableMass.vehicles[vi]
+    if not v.alive: continue
+    let ci = int(v.compound)
+    let g = st.vmGeom[vi]
+    if st.hasStatic:
+      if ci < 0 or ci >= st.compounds.len: return false
+      if st.compounds[ci].children.len != g.childPos.len or st.compounds[ci].nodes.len != g.nodeMin.len: return false
+    else:
+      if ci < 0 or ci >= w.compounds.len: return false
+      if w.compounds[ci].children.len != g.childPos.len or w.compounds[ci].nodes.len != g.nodeMin.len: return false
+  true
 
 func staticRefsSatisfied[T: SomeFloat](st: SnapshotStage[T]; w: PhysicsWorld[T]): bool =
   ## When the stream carries static geometry, ranges were checked at decode.
-  if st.hasStatic: return true
+  if st.hasStatic: return vmGeometryMatches(st, w)
   for i in 0 ..< st.arenaSims.len:
     let sim = st.arenaSims[i]
     if sim.colliderKind == ckConvex: continue
@@ -3473,7 +3667,7 @@ func staticRefsSatisfied[T: SomeFloat](st: SnapshotStage[T]; w: PhysicsWorld[T])
     of ckCompound:
       if idx >= w.compounds.len: return false
     of ckConvex: discard
-  true
+  vmGeometryMatches(st, w)
 
 proc resetTransients[T: SomeFloat](w: var PhysicsWorld[T]) =
   template clr(s: untyped) = s.setLen(0)
@@ -3710,6 +3904,12 @@ proc applySubsystems[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage
     swap(w.granularSystems, st.granularSystems)
   elif not legacyPartial:
     w.granularSystems.setLen(0)
+  # Slice 72
+  if ssVariableMass in st.subsystems:
+    swap(w.variableMassSystem, st.variableMass)
+  elif not legacyPartial:
+    w.variableMassSystem.vehicles.setLen(0)
+    w.variableMassSystem.activeCount = 0
 
 proc applyStage[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) =
   w.cfg = st.cfg
@@ -3733,6 +3933,18 @@ proc applyStage[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) 
     swap(w.staticMeshes, st.meshes)
     swap(w.heightFields, st.heightFields)
     swap(w.compounds, st.compounds)
+  # Slice 72: re-referenced compound geometry of variable-mass vehicles (before the BVH rebuild).
+  if ssVariableMass in st.subsystems:
+    for vi in 0 ..< st.variableMass.vehicles.len:
+      if not st.variableMass.vehicles[vi].alive: continue
+      let ci = int(st.variableMass.vehicles[vi].compound)
+      for k in 0 ..< st.vmGeom[vi].childPos.len:
+        w.compounds[ci].children[k].localXf.translation = st.vmGeom[vi].childPos[k]
+        w.compounds[ci].children[k].localAabb = st.vmGeom[vi].childAabb[k]
+      for k in 0 ..< st.vmGeom[vi].nodeMin.len:
+        w.compounds[ci].nodes[k].bmin = st.vmGeom[vi].nodeMin[k]
+        w.compounds[ci].nodes[k].bmax = st.vmGeom[vi].nodeMax[k]
+      w.compounds[ci].localBounds = st.vmGeom[vi].bounds
   w.bvh.clear()
   for i in 0 ..< w.arena.metas.len:
     w.arena.metas[i].proxyId = w.bvh.insert(int32(i), w.computeBodyAabb(i))

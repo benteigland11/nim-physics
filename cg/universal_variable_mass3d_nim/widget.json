@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-variable-mass3d-nim",
+    "name": "Variable Mass 3D Kernels",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "variable-mass",
+      "rocket",
+      "rigid-body",
+      "thrust-vectoring",
+      "momentum"
+    ]
+  },
+  "description": "Generic T: SomeFloat kernels for variable-mass rigid bodies: liquid-column (or reduced rigid part) mass properties in axis-aligned cylindrical tanks, drained-slice centre, Thomson/Eke jet-damping angular impulse, thrust moment, effective exhaust velocity and an exhaust momentum ledger that closes exactly for finite burn substeps, and a rate/angle-limited two-axis gimbal with deterministic basis. array[3, T] vectors, no allocation.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-30T00:28:55.330098+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

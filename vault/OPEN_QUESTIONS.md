@@ -1,4 +1,15 @@
-## Next: Build Slice 72 (Cycles 284–287 — Even Creative Physics Exploration Track: Variable-Mass Rigid Bodies — Rockets, Tanks, TVC and Slosh)
+## Next: Build Slice 73 (Cycles 288–291 — Odd Hardening, Usability, Performance & External Validation Track)
+- Candidates (pick at Cycle 288): OQ-S70-8/9 (backlog #10), OQ-S71-6 (T71 file 209.9 s worker time vs 120 s budget), OQ-S72-11 (bench scene + verify_pkg consumer for variable mass), OQ-S72-10 (upstream f32 Tsiolkovsky precision).
+
+## Completed: Build Slice 72 (Cycle 287, Note 288 — Even Creative Track: Variable-Mass Rigid Bodies)
+- Built: `VariableMassSystem[T]`, world API, VMAS snapshot bit 13, `examples/rocket_hop.nim`; widgets `universal-slosh-emm-nim` 1.0.0 and `universal-variable-mass3d-nim` 1.0.0 extracted. Full suite 91 files / 1112 OK / 0 failures, 539.2 s.
+- Fixed a pre-existing snapshot bug: compound BVH internal-node decode (compounds with ≥ 5 children failed restore).
+- **OQ-S72-9 (open):** hover feed-forward should use the exact burn (thrust = m₁Δv/h) so drift meets the frozen 1e-3 m gate (S72-5 currently UNMET: 1.25e-2 m f64, 4.83e-2 m f32, matching the analytic log term).
+- **OQ-S72-10 (open, hardening):** upstream `tsiolkovskySubstep` f32 precision (evaluate via log1p(dm/newMass)); bump the widget and drop the float64 re-evaluation.
+- **OQ-S72-11 (open, hardening):** bench scene `variable_mass_landers_8` and the `nimble verify_pkg` consumer for the component (not done in Slice 72).
+- **OQ-S72-12 (open):** vehicle-level hover that splits thrust across engines (`setEngineHover` is per engine today).
+
+## Built: Build Slice 72 (Cycles 284–287 — Even Creative Physics Exploration Track: Variable-Mass Rigid Bodies — Rockets, Tanks, TVC and Slosh)
 - **Question:** smallest correct, deterministic variable-mass rigid-body model inside the real world `step()`, covering propellant tanks (CoM and inertia migration), gimbaled engines, jet damping, exhaust momentum ledger and an equivalent-mechanical slosh mode, with the fixed-mass path left bit-identical.
 - *Cycle 284 (Slot 0, Note 285) Done:* chose variable-mass bodies over another fluid slice. Verified Eke NASA CR-208246 (1998) and the Irvine (2013) cylindrical slosh formula; reproduced 0.8626 Hz independently. Draft gates S72-1..10. Reuse: `tsiolkovskySubstep` and `combineMassProperties`.
 - *Cycle 285 (Slot 1, Note 286) Done:* transcribed Dodge 2000 Table 3.2 (Bauer 1964) cylindrical pendulum parameters and Mikishev damping; L1 cross-checks the Irvine formula. Derived the jet-damping closed form ω=ω0(I/I0)^((le²−kp²)/kp²), RK4 rel err 8.9e-15. CoM re-referencing design for compound bodies from live code reading.
