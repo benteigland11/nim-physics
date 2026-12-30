@@ -433,6 +433,14 @@ proc fsMarkShape[T](f: var EulerianFluid[T]; shape: ConvexShape[T]; cp, bp: Vec3
             f.freeSurface.keys[c] = key + 1'u64
             f.solidOwner[c] = owner
 
+proc fsIsWall[T](w: PhysicsWorld[T]; fi, ib: int): bool =
+  ## Slice 73: generated wall bodies lie outside the domain and are never rasterized.
+  let s = w.eulerianFluids[fi].freeSurface
+  if not s.hasWalls: return false
+  for k in s.wallKeys:
+    if k != 0'u64 and int(w.arena.denseIndex(twoWayHandle(k))) == ib: return true
+  false
+
 proc fsRasterBody[T](w: var PhysicsWorld[T]; fi, ib: int; owner: int32; fillOnly = false): T =
   template f: untyped = w.eulerianFluids[fi]
   let kind = w.arena.sims[ib].kind
@@ -473,13 +481,24 @@ proc fsRasterize[T](w: var PhysicsWorld[T]; fi: int) =
   var speed = T(0)
   if f.cfg.couplesRigidBodies:
     for ib in 0 ..< nB:
-      if w.arena.sims[ib].isSensor or f.denseToTwoWay[ib] >= 0: continue
+      if w.arena.sims[ib].isSensor or f.denseToTwoWay[ib] >= 0 or w.fsIsWall(fi, ib): continue
       speed = max(speed, w.fsRasterBody(fi, ib, -1))
     for b in 0 ..< two:
       let d = int(w.arena.denseIndex(twoWayHandle(f.twoWay[b].key)))
       if d < 0: continue
       speed = max(speed, w.fsRasterBody(fi, d, int32(b)))
   f.freeSurface.movingSpeed = speed
+
+proc fsMinWidth[T](w: PhysicsWorld[T]; ib: int): T =
+  ## Lower bound on the body's minimum width over all orientations (exact for spheres, boxes and
+  ## capsules; 0 for hulls and compounds, which are then never rejected by the width guard).
+  if w.arena.sims[ib].colliderKind != ckConvex: return T(0)
+  let sh = w.arena.sims[ib].shape
+  case sh.kind
+  of skSphere: T(2) * (sh.radius + sh.convexRadius)
+  of skBox: T(2) * (min(sh.halfExtents.x, min(sh.halfExtents.y, sh.halfExtents.z)) + sh.convexRadius)
+  of skCapsule: T(2) * (sh.capsuleRadius + sh.convexRadius)
+  of skConvexHull: T(0)
 
 proc fsContain[T](w: var PhysicsWorld[T]; fi: int) =
   template f: untyped = w.eulerianFluids[fi]
@@ -494,7 +513,15 @@ proc fsContain[T](w: var PhysicsWorld[T]; fi: int) =
       let lo = fsComp(f.cfg.origin, a)
       let hi = lo + T(n[a]) * f.cfg.h
       if bb.hi[a] - bb.lo[a] > hi - lo:
-        raiseNumerical(numericalDiagnostic(nfOutOfRange, npPostStep, nsEulerian, fi, cstring("freeSurface.wall")))
+        # Slice 73: fail only when the body cannot fit in any orientation; otherwise centre it on
+        # this axis and leave orientation to the wall contacts.
+        if w.fsMinWidth(d) > hi - lo:
+          raiseNumerical(numericalDiagnostic(nfOutOfRange, npPostStep, nsEulerian, fi, cstring("freeSurface.wall")))
+        let centre = T(0.5) * (lo + hi) - T(0.5) * (bb.lo[a] + bb.hi[a])
+        if w.arena.isSleeping(d): w.wakeIslandOf(d)
+        fsAssign(w.arena.sims[d].pos, a, fsComp(w.arena.sims[d].pos, a) + centre)
+        inc f.freeSurface.stats.wallContacts
+        continue
       var shift = T(0)
       if bb.lo[a] < lo:
         shift = lo - bb.lo[a]
@@ -669,9 +696,55 @@ proc fsWorldCore[T](w: var PhysicsWorld[T]; fi: int; h: T) =
   w.fsContain(fi)
   f.fsStoreHistory()
 
+const fsWallUserData = 0x4E50_4653_5741_4C4C'u64  ## "NPFSWALL" xor fluid index
+const fsWallLayer = 0x8000_0000'u32
+
+proc fsDestroyWalls[T](w: var PhysicsWorld[T]; fi: int) =
+  template s: untyped = w.eulerianFluids[fi].freeSurface
+  for k in 0 .. 5:
+    if s.wallKeys[k] != 0'u64:
+      discard w.destroyBody(twoWayHandle(s.wallKeys[k]))
+      s.wallKeys[k] = 0'u64
+  s.hasWalls = false
+
+proc fsCreateWalls[T](w: var PhysicsWorld[T]; fi: int) =
+  ## One static box per closed face; inner face exactly on the domain face. Half-thickness is half
+  ## the largest domain extent (no body that fits the domain can tunnel through or reach around it).
+  template f: untyped = w.eulerianFluids[fi]
+  if f.freeSurface.hasWalls or not f.freeSurface.config.containBodies or
+     f.freeSurface.config.wallMode != fwContact or not f.cfg.couplesRigidBodies: return
+  let n = [f.dims.nx, f.dims.ny, f.dims.nz]
+  var lo, hi: array[3, T]
+  var big = T(0)
+  for a in 0 .. 2:
+    lo[a] = fsComp(f.cfg.origin, a)
+    hi[a] = lo[a] + T(n[a]) * f.cfg.h
+    big = max(big, hi[a] - lo[a])
+  let t = max(T(2) * f.cfg.h, T(0.5) * big)
+  for a in 0 .. 2:
+    if f.dims.periodic[a]: continue
+    for side in 0 .. 1:
+      var he, c: array[3, T]
+      for b in 0 .. 2:
+        if b == a:
+          he[b] = t
+          c[b] = (if side == 0: lo[b] - t else: hi[b] + t)
+        else:
+          he[b] = T(0.5) * (hi[b] - lo[b]) + T(2) * t
+          c[b] = T(0.5) * (lo[b] + hi[b])
+      let hnd = w.createStaticBox(vec3(he[0], he[1], he[2]), vec3(c[0], c[1], c[2]),
+                                  friction = T(0.5), restitution = T(0),
+                                  userData = fsWallUserData xor uint64(fi),
+                                  collisionLayer = fsWallLayer)
+      f.freeSurface.wallKeys[2 * a + side] = twoWayKey(hnd)
+      f.freeSurface.hasWalls = true
+
 proc stepFreeSurfaceWorld[T](w: var PhysicsWorld[T]; fi: int; h: T) =
   template f: untyped = w.eulerianFluids[fi]
   if not w.numerical.freeSurfaceFault.isOk: return
+  # Slice 73: walls are created lazily on the first step, after all user bodies registered so far
+  # (so body-registration order relative to setEulerianFreeSurface does not change the result).
+  w.fsCreateWalls(fi)
   f.fsSyncBodies()
   w.fsEnsureGeometry(fi)
   f.freeSurface.fluidIndex = fi
@@ -742,6 +815,7 @@ proc setEulerianFreeSurface*[T: SomeFloat](w: var PhysicsWorld[T]; fh: EulerianH
   f.freeSurface.config = old
   if issue != nil:
     raise newException(ValueError, "setEulerianFreeSurface: unsupported setting " & $issue)
+  w.fsDestroyWalls(fi)
   f.enableEulerianFreeSurface(cfg)
   f.freeSurface.fluidIndex = fi
   f.freeSurface.gravity = w.cfg.gravity
@@ -749,7 +823,16 @@ proc setEulerianFreeSurface*[T: SomeFloat](w: var PhysicsWorld[T]; fh: EulerianH
 
 proc disableEulerianFreeSurface*[T: SomeFloat](w: var PhysicsWorld[T]; fh: EulerianHandle) =
   let fi = w.fsIndex(fh)
+  w.fsDestroyWalls(fi)
   w.eulerianFluids[fi].disableEulerianFreeSurface()
+
+proc eulerianWallBodies*[T: SomeFloat](w: PhysicsWorld[T]; fh: EulerianHandle): array[6, BodyHandle] =
+  ## Slice 73: static wall bodies generated for the closed faces (order -x, +x, -y, +y, -z, +z).
+  ## Open or periodic faces, and `wallMode = fwClampOnly`, give the invalid handle.
+  let fi = w.fsIndex(fh)
+  let s = w.eulerianFluids[fi].freeSurface
+  for k in 0 .. 5:
+    result[k] = (if s.wallKeys[k] != 0'u64: twoWayHandle(s.wallKeys[k]) else: InvalidBodyHandle)
 
 proc fsWorldFill[T](w: var PhysicsWorld[T]; fh: EulerianHandle; sphere: bool; lo, hi: Vec3[T]; radius: T) =
   let fi = w.fsIndex(fh)
@@ -764,7 +847,7 @@ proc fsWorldFill[T](w: var PhysicsWorld[T]; fh: EulerianHandle; sphere: bool; lo
       if not isFiniteBits(fsComp(lo, a)) or not isFiniteBits(fsComp(hi, a)): valid = false
     if valid:
       for ib in 0 ..< w.arena.len:
-        if w.arena.sims[ib].isSensor: continue
+        if w.arena.sims[ib].isSensor or w.fsIsWall(fi, ib): continue
         discard w.fsRasterBody(fi, ib, -1, true)
   try:
     f.fsFill(sphere, lo, hi, radius, true)

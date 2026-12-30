@@ -1128,7 +1128,8 @@ proc fsTransport[T](f: var EulerianFluid[T]; dt: T) =
   let rep = transportVof3D(f.fsGrid, f.cfg.h, dt, f.u, f.v, f.w, f.freeSurface.solid,
                            f.freeSurface.c, f.freeSurface.ledger, f.freeSurface.swept,
                            (if f.freeSurface.config.compressive: vsCompressive else: vsDonorCell),
-                           f.freeSurface.vof)
+                           f.freeSurface.vof,
+                           (if f.freeSurface.config.legacySweptScaling: vsmScaled else: vsmCapacityInflow))
   f.freeSurface.redistributed += rep.redistributed
   case rep.status
   of vsOk: discard
@@ -1418,6 +1419,8 @@ proc fsHash[T](h: var StateHasher; f: EulerianFluid[T]) =
   h.updateUint64(uint64(ord(s.config.compressive)))
   h.updateUint64(uint64(ord(s.config.buoyancyCorrection)))
   h.updateUint64(uint64(ord(s.config.containBodies)))
+  h.updateUint64(uint64(ord(s.config.wallMode)))
+  h.updateUint64(uint64(ord(s.config.legacySweptScaling)))
   for x in s.c: h.update(x)
   for x in s.prevSolid: h.updateUint64(uint64(x))
   for x in s.prevKeys: h.updateUint64(x)

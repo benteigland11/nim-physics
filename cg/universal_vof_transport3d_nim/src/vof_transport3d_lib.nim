@@ -18,6 +18,9 @@ type
     periodic*: array[3, bool]
   VofScheme* = enum
     vsDonorCell, vsCompressive
+  VofSweptMode* = enum
+    vsmScaled,          ## 1.0.x behaviour: delta = v_in*dt/h*C for both signs
+    vsmCapacityInflow   ## leading (v_in > 0) inflow unscaled, capacity overflow redistributed; trailing drain v_in*dt/h*C
   VofStatus* = enum
     vsOk, vsInvalidInput, vsNoCapacity, vsBoundsError
   VofSweptFace*[T: SomeFloat] = object
@@ -141,7 +144,7 @@ proc placeVof3D*[T: SomeFloat](g: VofGrid3D; solid: openArray[uint8];
 proc transportVof3D*[T: SomeFloat](g: VofGrid3D; h, dt: T;
     u, v, w: openArray[T]; solid: openArray[uint8]; C: var openArray[T];
     ledger: var float64; swept: openArray[VofSweptFace[T]];
-    scheme: VofScheme; s: var VofScratch3D[T]): VofReport =
+    scheme: VofScheme; s: var VofScratch3D[T]; sweptMode = vsmScaled): VofReport =
   ## Advances fractions by dt with donor-cell or compressive fluxes, then exchanges swept volume
   ## with movable solids and repairs bounds conservatively. Returns a status instead of raising.
   if not g.validGridV or s.dims != g.dimsV:
@@ -226,7 +229,8 @@ proc transportVof3D*[T: SomeFloat](g: VofGrid3D; h, dt: T;
   for sw in swept:
     let c = int(sw.cell)
     let before = C[c]
-    var delta = sw.inwardVelocity * dt / h * before
+    var delta = (if sweptMode == vsmCapacityInflow and sw.inwardVelocity > T(0): sw.inwardVelocity * dt / h
+                 else: sw.inwardVelocity * dt / h * before)
     if not finiteV(delta):
       return VofReport(status: vsBoundsError)
     if delta < -before: delta = -before

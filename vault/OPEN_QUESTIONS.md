@@ -1,3 +1,15 @@
+## Completed: Build Slice 73 (Cycle 291, Note 292 — Odd Hardening Track: contact-backed tank walls + capacity-inflow swept VOF)
+- Built: generated static tank walls (`wallMode = fwContact`, `eulerianWallBodies`), narrowed wall guard, widget `universal-vof-transport3d-nim` 1.1.0 (`vsmCapacityInflow`, engine default; `legacySweptScaling` restores Slice 70). Full `nimble test`: 95 files / 1120 OK / 0 failures.
+- Met: S73-1 (S70-5 free rotation, no wall failure, asserted), S70-6b +x/+y/+z (0.520/0.493/0.531 cells ≤ 1), S73-4 sweep (72 cases, sphere penetration ≤ 3.6e-8 m), Gilbert ρ = 0.5 capsizes / ρ = 0.85 stable, determinism serial == p1 == p4 == tryStep.
+- **Backlog #10 partially closed:** OQ-S70-8 resolved; OQ-S70-9 resolved for positive directions only.
+- **OQ-S73-3 (open):** negative-direction wake deficit −x 24.9 / −y 3.2 / −z 2.4 cells (frozen 1-cell gate unmet). Try H2.
+- **OQ-S73-5 (open):** resting cube rocks at ~0.55 rad/s (|ω| ≤ 1e-2 gate unmet); f32 upZ 0.989.
+- **OQ-S73-6 (open):** ρ = 0.15 capsizes (draft ≈ 1.2 cells, under-resolved).
+- **OQ-S73-7 (open):** capacity inflow does not improve −x (legacy ≥ 20.6 cells).
+- **OQ-S73-8 (open):** no snapshot chunk for Eulerian/free-surface state (saves refused since Slice 66).
+- **OQ-S73-9 (open):** S73-4 compound shape + 4-thread hash, ρ = 0.25/0.75, frozen 32×32×28 / 240-step capsizing run, `examples/floating_cubes.nim`.
+- *Next: Build Slice 74 (even — Creative), Cycles 292–295. Then Slice 75 (odd — Hardening): OQ-S73-3/5 are the leading candidates alongside OQ-S71-6, OQ-S72-10/11.*
+
 ## Next: Build Slice 73 (Cycles 288–291 — Odd Hardening, Usability, Performance & External Validation Track)
 - **Selected (Cycle 288, Note 289): Hardening backlog #10, OQ-S70-8 + OQ-S70-9** (unmet frozen Slice 70 gates). Deferred to later odd slices: OQ-S71-6, OQ-S72-10, OQ-S72-11.
 - **OQ-S70-8 finding (Note 289):** the failure is the `fsContain` "AABB extent > tank width" guard. A tumbling 0.25 m cube (AABB up to 0.433 m) does not fit the 0.375 m tank under translation-only containment. Ratio 0.5 capsizing is correct physics (Gilbert 1991: face-down stable only for ρ < 0.2113 or ρ > 0.7887). Ratio 2.0 spins up to 2.3 rad/s while resting on the floor, which is unphysical because walls give no friction or angular response.
@@ -272,7 +284,7 @@ Alternates with Creative Physics Exploration on even build slices (40, 42, 44, .
 
 9. **[DONE — Build Slice 71, Note 284: forced 564.8 s / warm 436.0 s, 88 files, 1090 OK; S71-8 open as OQ-S71-6] Restore test-suite time budget and leave growth margin (OQ-S70-10):** reduce total compilation and execution work in the existing parallel suite; preserve all tests, both precisions and the 600/660 s limits. Queued corrective physics work follows: OQ-S70-8 and OQ-S70-9, then OQ-S68-11/12.
 
-10. **[QUEUED] Free-surface rotating-body wall containment and displacement (OQ-S70-8, OQ-S70-9):** unmet frozen Slice 70 gates; address together as the next corrective physics hardening item.
+10. **[PARTIAL — Build Slice 73, Note 292: OQ-S70-8 closed; OQ-S70-9 closed for +x/+y/+z, negative directions open as OQ-S73-3] Free-surface rotating-body wall containment and displacement (OQ-S70-8, OQ-S70-9):** unmet frozen Slice 70 gates; address together as the next corrective physics hardening item.
 
 ## Completed: Build Slice 58 (Cycles 228–231 — Even Creative Physics Track: 3D Ship Propulsion & Maneuvering)
 - Shipped per Note 231 (build record Note 232); all S58-1..10 + S58-A gates pass in f64/f32; widget `universal-marine-propulsion3d-nim` v1.0.0 checked in and live-imported; full suite 59 files / 880 OK / 0 failed. Follow-ups: island-parallel with propulsion active; S58-4 -1.5% AD/L offset vs 3-DOF reference.

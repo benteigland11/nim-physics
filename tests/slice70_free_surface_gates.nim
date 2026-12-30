@@ -520,11 +520,8 @@ proc bodyCase70[T](ratio: float64; locked: bool; m: var Metrics70) =
     added=1000*g70*0.25^2*(period/(2*PI))^2-mass
   let label=(if locked: "rotation-suppressed supplement" else: "free rotation")
   echo &"S70-5 T={$T} {label} ratio={ratio} initialZ={z0:.4f} final=({float64(p.x):.5f},{float64(p.y):.5f},{float64(p.z):.5f}) upZ={float64(up.z):.4f} submerged={mean:.5f} range/h={(zhi-zlo)/h:.5f} bottom/h={bb.lo[2]/h:.5f} wallFailureStep={wallStep} heavePeriod={period:.4f} addedMass={added:.4f}"
-  if wallStep>0:
-    # Regression bounds for the known rotational failure; the frozen gate is NOT met (OQ-S70-8).
-    if ratio==0.5: doAssert wallStep>=100,"rotated cube failed earlier than expected: "& $wallStep
-    else: doAssert wallStep>=55 and touchedFloor,"sinking cube failed at "& $wallStep
-    echo &"S70-5 T={$T} KNOWN UNMET frozen gate: ratio={ratio} free-surface wall failure at step {wallStep} (OQ-S70-8)"
+  # Slice 73 (Note 291, S73-1): contact-backed walls; the frozen S70-5 gate is now asserted.
+  doAssert wallStep==0, "free-surface wall failure at step " & $wallStep
   if ratio<1:
     doAssert count>0
     doAssert abs(mean-ratio)<=0.08, "mean submerged fraction " & $mean
@@ -612,11 +609,15 @@ proc prescribed70[T](axis,dir: int; m: var Metrics70) =
               miss+=1-float64(s.fl.freeSurface.c[c])
     missing=max(missing,miss)
   echo &"S70-6b T={$T} axis={axis} dir={dir} maxMissingCells={missing:.6f}"
-  # The frozen limit is 1.0 cell. Strategy 3 leaves larger underwater deficits in 3D (OQ-S70-9).
-  # This regression bound does not claim that the frozen limit was met.
-  if missing>1.0:
-    echo &"S70-6b T={$T} KNOWN UNMET frozen gate: {missing:.4f} > 1.0 cell (OQ-S70-9)"
-  doAssert missing<=7.0, "missing underwater liquid regression " & $missing
+  # Slice 73 (Note 292, S73-5): capacity-limited leading swept inflow meets the frozen 1-cell gate
+  # for +x, +y and +z. All negative directions leave a wake (trailing) refill deficit (-x 24.9,
+  # -y 3.20, -z 2.38 cells, Cycle 291); the frozen gate is not met there and is tracked as OQ-S73-3.
+  # Regression bounds: -x 30 (legacy scaled mode reaches >= 20.6 cells in probe_s73_minus_x, so -x is not improved, OQ-S73-7), -y/-z 7.
+  if dir<0:
+    echo &"S70-6b T={$T} KNOWN UNMET frozen gate: axis={axis} dir={dir} {missing:.4f} > 1.0 cell (OQ-S73-3, wake refill)"
+    doAssert missing<=(if axis==0: 30.0 else: 7.0), "missing underwater liquid regression " & $missing
+  else:
+    doAssert missing<=1.0, "missing underwater liquid " & $missing
 
 proc level70[T](m: var Metrics70) =
   let h=1.0/32
@@ -654,9 +655,9 @@ proc gate6*[T]() =
   let t0=cpuTime()
   var m: Metrics70
   entry70[T](m)
-  prescribed70[T](0,1,m)
-  prescribed70[T](2,1,m)
-  prescribed70[T](2,-1,m)
+  for axis in 0..2:
+    for dir in [1,-1]:
+      prescribed70[T](axis,dir,m)
   level70[T](m)
   let a=crate70[T](true,m)
   let c=crate70[T](false,m)

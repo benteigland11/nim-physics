@@ -11,6 +11,12 @@ type
     compressive*: bool        ## default true; false selects donor-cell transport
     buoyancyCorrection*: bool ## default true
     containBodies*: bool      ## default true
+    wallMode*: FreeSurfaceWallMode ## default fwContact (Slice 73): closed faces become world static boxes
+    legacySweptScaling*: bool ## default false; true restores Slice 70 C-scaled leading swept inflow (vsmScaled)
+
+  FreeSurfaceWallMode* = enum
+    fwContact,   ## Slice 73: world-owned static wall boxes give contact, friction and torque; clamp is a fallback
+    fwClampOnly  ## Slice 70: translation-only clamp (no generated bodies)
 
   FreeSurfaceStats*[T: SomeFloat] = object
     liquidVolume*, ledgerVolume*, totalVolume*: T ## m^3; ledger is signed
@@ -69,6 +75,8 @@ type
   # World geometry caches are values stored per fluid.
   EulerianFreeSurface*[T: SomeFloat] = object
     enabled*: bool
+    wallKeys*: array[6, uint64]   ## Slice 73: generated wall body keys (index | gen << 32); 0 = none
+    hasWalls*: bool
     config*: FreeSurfaceConfig[T]
     c*: seq[T]
     solid*, prevSolid*: seq[uint8]       ## 0 free, 1 static solid, 2 movable solid

@@ -278,3 +278,64 @@ suite "conservative volume-of-fluid transport 3d":
   test "deterministic and allocation free":
     repeatAndAlloc[float64]()
     repeatAndAlloc[float32]()
+
+proc sweptModes[T]() =
+  # Exact single-step exchange: no advection, one partially filled leading cell.
+  for mode in [vsmScaled, vsmCapacityInflow]:
+    var f = make[T](8, 1, 1, periodic = false)
+    f.solid[0] = 2
+    for i in 1 .. 4: f.c[idx(f.g, i, 0, 0)] = T(1)
+    f.c[idx(f.g, 1, 0, 0)] = T(0.5)
+    let v0 = f.total
+    let dt = T(0.01)
+    let vin = T(1)
+    let sw = [VofSweptFace[T](cell: int32(idx(f.g, 1, 0, 0)), inwardVelocity: vin)]
+    let st = transportVof3D(f.g, f.h, dt, f.u, f.v, f.w, f.solid, f.c, f.ledger, sw, vsDonorCell, f.s, mode).status
+    check st == vsOk
+    let expect = (if mode == vsmCapacityInflow: 0.5 + float64(vin*dt/f.h) else: 0.5 + 0.5*float64(vin*dt/f.h))
+    check abs(float64(f.c[idx(f.g, 1, 0, 0)]) - expect) <= tol[T]()
+    check abs(f.total - v0) <= tol[T]()
+    # Trailing drain is C-scaled in both modes and limited to -C.
+    var g2 = make[T](8, 1, 1, periodic = false)
+    g2.solid[0] = 2
+    g2.c[idx(g2.g, 1, 0, 0)] = T(0.25)
+    let sw2 = [VofSweptFace[T](cell: int32(idx(g2.g, 1, 0, 0)), inwardVelocity: T(-1))]
+    discard transportVof3D(g2.g, g2.h, dt, g2.u, g2.v, g2.w, g2.solid, g2.c, g2.ledger, sw2, vsDonorCell, g2.s, mode)
+    check abs(float64(g2.c[idx(g2.g, 1, 0, 0)]) - 0.25*(1 - float64(dt/g2.h))) <= tol[T]()
+  # Piston: a solid face drives a full liquid column at speed U; 200 steps, conservation and front position.
+  for mode in [vsmScaled, vsmCapacityInflow]:
+    var f = make[T](32, 1, 1, periodic = false)
+    f.solid[0] = 2
+    for i in 1 .. 8: f.c[idx(f.g, i, 0, 0)] = T(1)
+    let U = T(0.05)
+    for i in 1 .. 32: f.u[i] = U        # interior faces and right wall face carry U (closed right wall face unused)
+    f.u[32] = T(0)
+    let v0 = f.total
+    let dt = T(0.02)
+    let sw = [VofSweptFace[T](cell: int32(idx(f.g, 1, 0, 0)), inwardVelocity: U)]
+    for step in 1 .. 200:
+      let st = transportVof3D(f.g, f.h, dt, f.u, f.v, f.w, f.solid, f.c, f.ledger, sw, vsCompressive, f.s, mode).status
+      check st == vsOk
+    check abs(f.total - v0) <= 10*tol[T]()*200
+    # Liquid moved in: displaced volume equals -ledger change (per unit cross-section, h^3 cells).
+    var liquid = 0.0
+    for i in 1 ..< 32: liquid += float64(f.c[idx(f.g, i, 0, 0)])
+    let added = 200.0*float64(U*dt/f.h)
+    if mode == vsmCapacityInflow:
+      check abs(liquid - (8.0 + added)) <= 1e-9 + 2000*tol[T]()
+    else:
+      # 1.0.x scaled inflow under-delivers once the leading cell drops below 1 (documented defect).
+      check liquid < 8.0 + added - 0.1
+  # Default call is the 1.0.x scaled mode (bitwise equal results).
+  var a = initShape[T](1, false)
+  var b = a
+  let sw = [VofSweptFace[T](cell: 5, inwardVelocity: T(0.3)), VofSweptFace[T](cell: 77, inwardVelocity: T(-0.2))]
+  for k in 0 ..< a.u.len: (a.u[k] = T(0.1); b.u[k] = T(0.1))
+  for step in 1 .. 20:
+    discard transportVof3D(a.g, a.h, T(0.01), a.u, a.v, a.w, a.solid, a.c, a.ledger, sw, vsCompressive, a.s)
+    discard transportVof3D(b.g, b.h, T(0.01), b.u, b.v, b.w, b.solid, b.c, b.ledger, sw, vsCompressive, b.s, vsmScaled)
+  check a.c == b.c and a.ledger == b.ledger
+
+suite "swept modes (1.1.0)":
+  test "capacity inflow vs scaled, exact, piston, default f64": sweptModes[float64]()
+  test "capacity inflow vs scaled, exact, piston, default f32": sweptModes[float32]()
