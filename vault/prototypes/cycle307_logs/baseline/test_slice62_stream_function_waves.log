@@ -1,0 +1,67 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 62 — S62-1: Fenton 1988 Table 3 (deep, d = 50 L, H/L = 0.09762055, N = 10)
+  S62-1 kH=0.613368 tau=5.994646 c=1.048133 q=0.043984 R=0.549291
+  S62-1 max|dketa|=3.69e-05 max|dB|=4.69e-07 I=4.398385e-02 T=2.305046e-02 V=2.195553e-02 Sxx=2.633211e-02 F=2.645356e-02 ub2=-1.000785e-08
+  S62-1 ub2 at N=16: -1.1495e-12
+  S62-1 f32 c rel err=3.87e-09
+  [OK] solution, elevations, coefficients, integrals
+
+[Suite] Slice 62 — S62-2: raschii 2.0.0 fixtures (c_E = 0, L/d <= 31)
+  S62-2 max rel diff vs raschii (7 rows) = 2.20e-07
+  [OK] c, crest, trough, u_mid, u_q, w_q within 2e-7 rel or 2e-9 abs
+
+[Suite] Slice 62 — S62-3: Limits
+  S62-3a kd=0.5 ord=1.970 ord=1.992
+  S62-3a kd=1.5 ord=2.000 ord=2.000
+  S62-3a kd=4.0 ord=2.000 ord=2.000
+  [OK] (a) H -> 0: c -> linear dispersion at order >= 1.9
+  S62-3b kd=1.0 etaRel=8.82e-08 uRel=3.00e-08 cRel=2.56e-10
+  S62-3b kd=1.5 etaRel=1.12e-08 uRel=2.38e-09 cRel=6.58e-13
+  S62-3b kd=3.0 etaRel=4.82e-09 uRel=3.84e-10 cRel=4.12e-12
+  [OK] (b) agreement with Slice 60 Stokes-5 at kd in {1, 1.5, 3}, eps = 0.02
+  S62-3c L/d: N10=31.2020 (sfMultiCrest, trough ripple => status) N24=31.1568 (sfOk) N32=31.1569 (sfOk)
+  [OK] (c) Le Mehaute Fig. 9 (period input, c_S = 0)
+
+[Suite] Slice 62 — S62-4: Single-crest branch guard
+  S62-4 auto: n=56 M=8 status=sfOk c/sqrt(gd)=1.100488 trunc=9.45e-13
+  S62-4 forced N=32 M=4 no retry: status=sfMultiCrest c/sqrt(gd)=1.032531
+  [OK] L/d = 50, H/d = 0.3: auto picks the physical branch; forced N=32 M=4 without retry is rejected
+
+[Suite] Slice 62 — S62-5: Residuals between nodes, Laplace, bed, mean level
+  S62-5 H/d=0.1 L/d=2.0 n=16 trunc=2.8e-16 kin=1.99e-13 dyn=2.01e-13 mean-d=-1.67e-15 lapOrd=2.000
+  S62-5 H/d=0.3 L/d=6.0 n=24 trunc=1.9e-16 kin=2.71e-13 dyn=3.24e-13 mean-d=-1.67e-15 lapOrd=2.000
+  S62-5 H/d=0.4 L/d=10.0 n=24 trunc=2.6e-15 kin=3.29e-09 dyn=4.86e-09 mean-d=2.00e-15 lapOrd=2.000
+  S62-5 H/d=0.3 L/d=31.0 n=40 trunc=5.8e-12 kin=2.42e-09 dyn=5.58e-09 mean-d=1.78e-15 lapOrd=2.000
+  S62-5 H/d=0.3 L/d=50.0 n=56 trunc=9.4e-13 kin=5.87e-09 dyn=1.72e-08 mean-d=-5.55e-16 lapOrd=2.000
+  S62-5 H/d=0.548 L/d=10.0 n=32 trunc=3.3e-15 kin=1.87e-07 dyn=3.02e-07 mean-d=-1.55e-15 lapOrd=2.000
+  S62-5 H/d=0.548 L/d=20.0 n=48 trunc=1.1e-14 kin=9.66e-08 dyn=2.01e-07 mean-d=-1.11e-16 lapOrd=2.000
+  S62-5 H/d=0.5 L/d=20.0 n=40 trunc=6.8e-14 kin=1.04e-07 dyn=2.15e-07 mean-d=-5.55e-16 lapOrd=2.000
+  S62-5 H/d=0.548 L/d=31.0 n=64 trunc=1.9e-14 kin=1.01e-07 dyn=2.59e-07 mean-d=-4.44e-16 lapOrd=2.000
+  [OK] BC residuals, FD Laplacian order >= 1.8, bed w = 0, mean eta = d
+
+[Suite] Slice 62 — S62-6: End-to-end world.step()
+  S62-6a f64 heaveAmp=1.1366 surfAmp=0.6000 heave/surf=1.8944 airyHeave=1.1239 heave/airyHeave=1.0113 surgeRange=11.8736 per-period amp drift=1.38%
+  S62-6a f32 heaveAmp=1.1884 surfAmp=0.6000 heave/surf=1.9806 airyHeave=1.1348 heave/airyHeave=1.0472 surgeRange=13.0133 per-period amp drift=4.52%
+  [OK] (a) shallow floating box d=4 m, T=9 s, H=1.2 m over 20 T: finite, periodic, heave vs surface
+  S62-6b f64 fkPeak SF=5888.246 S5=5888.246 rel=0.0000%
+  S62-6b f32 fkPeak SF=5888.240 S5=5888.205 rel=0.0006%
+  [OK] (b) FK wrench at kd = 1.5, eps = 0.01 within 2% of Stokes-5
+  S62-6c f64 drift=0.06558 u_S=c_S-c_E=0.05391 ratio=121.7%
+  S62-6c f32 drift=0.06479 u_S=c_S-c_E=0.05391 ratio=120.2%
+  [OK] (c) neutrally buoyant Morison tracer at mid-depth drifts within 30% of c_S - c_E
+  S62-6d serial hash f64=9A2F8C848706A43C
+  [OK] (d) serial == stepParallel T1/T4/T8 hashes, f32 and f64
+
+[Suite] Slice 62 — S62-7: WAVE kind 3 snapshot
+  S62-7 n=65 restore -> seLimitExceeded
+  S62-7 NaN k*eta restore -> seNonFiniteValue
+  [OK] save -> restore -> 200 steps bit-identical (f64, f32); rejections; legacy payloads
+
+[Suite] Slice 62 — S62-8: Adversarial sweep
+  S62-8 48-case sweep: sfOk 47/48; non-ok: L/d=10.0 frac=0.9 sfNoConvergence
+  S62-8 extra variant groups: 24
+  S62-8 T=1e4: status=sfMultiCrest n=64 L/d=9991.011
+  S62-8 kd=30: status=sfOk c=0.600750
+  [OK] 48-case sweep + N variants, period input, currents, H=0, T=1e4, kd=30

@@ -1,0 +1,36 @@
+
+[Suite] Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f64)
+  [f64] APOR-1: refrErr=9.899e-08 rad (k1/k2=100), maxSO3Err=3.581e-12 (k1/k2<=1e6), maxIters=16
+  [OK] APOR-1: Darcy channeling refraction angle & SO(3) invariance (k1/k2 in [1, 1e6])
+  [f64] APOR-2: isoParity=2.148e-16, rigP_err=1.254e-16, rigL_err=5.567e-15, dKeRig=-2.080e+00, dKeArt=-1.359e+04
+  [OK] APOR-2: Citardauq isotropic parity + live Rigid/Art momentum conservation & passivity
+  [f64] APOR-3: mapped=12/12, phiCol=1.00e-04, kCompKC=6.173e-02, kColHM=1.479e-08, vDropRest=6.3077e-03 < vDropComp=3.9580e-01, pErr=0.000e+00
+  [OK] APOR-3: Live SoftBody TetRest sampleTetIdx, Kozeny-Carman & Holmes-Mow K(J) + pore-collapse clamp
+  [f64] APOR-4: itOnly=1, itVisc=1, itMono=1, vHigh=1.3105 > vLow=0.5311, dKeMono=-4.702e-03
+  [OK] APOR-4: Monolithic 3x3 anisotropic Darcy-Brinkman PCG in applyRheologyImplicitPcg & applyMonolithicViscousPcg
+  [f64] FHEAT-1: 1step=8.67e-17, 10step=5.55e-17, sub4=4.16e-16, spin=5.86e-17, colSc=4.16e-16, colSm=4.16e-16
+  [OK] FHEAT-1: Live PhysicsWorld Rigid-Rigid First-Law conservation (1-step, 10-step, 4-substep, 3D spin+slide, all solveOrders)
+  [f64] FHEAT-2: bEq=0.50, bCond=0.75, bChar=0.75, bBlok0=0.75, bBlokAdia=1.00, dryErr=7.53e-15, isoTccNoneErr=7.31e-14
+  [OK] FHEAT-2: Blok/Charron/Conductivity/Equal partitioning + dry & wet coupled BE solve parity
+  [f64] FHEAT-3: SR_dyn_err=1.18e-16 (q=2.5943 J), softPosQ=1.6008 J, raQ=0.0619 J, saQ=0.2820 J
+  [OK] FHEAT-3: Live SoftBody (static positional & dynamic two-way) & Articulation (Rigid-Art & Soft-Art) First-Law conservation
+  [f64] DET-1/ALLOC-1: hash=0x0d9061ce7c57e692 S==T1==T4==T8=true, allocs(S)=n/a, allocs(T4)=n/a
+  [OK] REG-1 / ALLOC-1 / DET-1: bit-identity when off, 0.00 allocs/step & S == T1 == T4 == T8 determinism
+
+[Suite] Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f32)
+  [f32] APOR-1: refrErr=9.844e-08 rad (k1/k2=100), maxSO3Err=7.980e-08 (k1/k2<=1e6), maxIters=16
+  [OK] APOR-1: Darcy channeling refraction angle & SO(3) invariance (k1/k2 in [1, 1e6])
+  [f32] APOR-2: isoParity=2.718e-08, rigP_err=7.140e-08, rigL_err=7.071e-07, dKeRig=-2.080e+00, dKeArt=-1.359e+04
+  [OK] APOR-2: Citardauq isotropic parity + live Rigid/Art momentum conservation & passivity
+  [f32] APOR-3: mapped=12/12, phiCol=1.00e-04, kCompKC=6.173e-02, kColHM=1.479e-08, vDropRest=6.3081e-03 < vDropComp=3.9663e-01, pErr=9.419e-08
+  [OK] APOR-3: Live SoftBody TetRest sampleTetIdx, Kozeny-Carman & Holmes-Mow K(J) + pore-collapse clamp
+  [f32] APOR-4: itOnly=1, itVisc=1, itMono=1, vHigh=1.3105 > vLow=0.5311, dKeMono=-4.702e-03
+  [OK] APOR-4: Monolithic 3x3 anisotropic Darcy-Brinkman PCG in applyRheologyImplicitPcg & applyMonolithicViscousPcg
+  [f32] FHEAT-1: 1step=0.00e+00, 10step=1.33e-07, sub4=4.13e-07, spin=3.89e-08, colSc=4.13e-07, colSm=4.13e-07
+  [OK] FHEAT-1: Live PhysicsWorld Rigid-Rigid First-Law conservation (1-step, 10-step, 4-substep, 3D spin+slide, all solveOrders)
+  [f32] FHEAT-2: bEq=0.50, bCond=0.75, bChar=0.75, bBlok0=0.75, bBlokAdia=1.00, dryErr=1.32e-04, isoTccNoneErr=9.97e-05
+  [OK] FHEAT-2: Blok/Charron/Conductivity/Equal partitioning + dry & wet coupled BE solve parity
+  [f32] FHEAT-3: SR_dyn_err=3.33e-08 (q=2.5943 J), softPosQ=1.6009 J, raQ=0.0619 J, saQ=0.2820 J
+  [OK] FHEAT-3: Live SoftBody (static positional & dynamic two-way) & Articulation (Rigid-Art & Soft-Art) First-Law conservation
+  [f32] DET-1/ALLOC-1: hash=0xcafbe8747ed0f376 S==T1==T4==T8=true, allocs(S)=n/a, allocs(T4)=n/a
+  [OK] REG-1 / ALLOC-1 / DET-1: bit-identity when off, 0.00 allocs/step & S == T1 == T4 == T8 determinism

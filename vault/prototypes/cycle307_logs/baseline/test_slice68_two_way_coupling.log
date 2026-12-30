@@ -1,0 +1,26 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 68 two-way coupling core (float64)
+  [S68-1 float64] rho_f=1000.00 |v| step1=0.000e+00 after120=0.000e+00 |dx|=0.000e+00 m
+  [OK] S68-1 neutral buoyancy: exact rest
+  [S68-2 float64] N=32 R=4.0 Ca=0.5628926916 ref=0.5628926916 rel=7.13e-13 iters=139 nvox=280
+  [S68-2 float64] N=64 R=8.0 Ca=0.5475132499 ref=0.5475132499 rel=8.78e-14 iters=278 nvox=2176
+  [S68-2 float64] N=64 R=4.0 Ca=0.5454294083 ref=0.5454294083 rel=9.07e-13 iters=273 nvox=280
+  [S68-2 float64] N/D=4: Ca(24,3)=0.575126 >= Ca(32,4)=0.562893 >= Ca(64,8)=0.547513; density spread 2.25e-10 over 8 ratios
+  [OK] S68-2 probe parity and added mass
+  [S68-3 float64] single projection spin=false: |dP|/|P| = 2.11e-15
+  [S68-3 float64] single projection spin=true: |dP|/|P| = 3.59e-15
+  [S68-3 float64] 60 steps eaSemiLagrangian: max momentum drift 2.895e-01 (regression gate 0.35)
+  [S68-4 float64] 60 steps eaSemiLagrangian: max step-to-step KE ratio - 1 = +1.760e-02, KE60/KE1 = 0.859028
+  [S68-3 float64] 60 steps eaMacCormack: max momentum drift 1.919e-01 (regression gate 0.35)
+  [S68-4 float64] 60 steps eaMacCormack: max step-to-step KE ratio - 1 = +2.209e-02, KE60/KE1 = 1.157735
+  [OK] S68-3 momentum (single projection exact, 60-step drift) and S68-4 energy
+  [S68-6 float64] |w|max=2.882e-05 rad/s lateral=1.132e-06 m z_end=0.2080
+  [OK] S68-6 symmetry: sphere sinking on the centreline
+  [S68-8 float64] 5/5 Slice 66-style scenes serial+parallel bit-identical, 20/20 Slice 67 golden digests, no-op cgSolveOp bitwise = cgSolve
+  [OK] S68-8 compatibility: Slice 66 scenes, golden scenes and the no-op operator path
+  [S68-9 float64] 7 config + 4 handle rejections, open-later npApi, NaN pre-step, post-step latch npPostStep nfNonFinite nsEulerian[0].u[1], rollback ok
+  [OK] S68-9 validation and errors
+  [S68-10 float64] 32^3 + 3 spheres: two-way 363.7 ms/step, 235 CG it/step, allocs 0; one-way 548.5 ms/step, 420 CG it/step, allocs 0
+  [OK] S68-10 allocations and per-step cost

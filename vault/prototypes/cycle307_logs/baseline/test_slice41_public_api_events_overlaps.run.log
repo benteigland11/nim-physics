@@ -1,0 +1,10 @@
+
+[Suite] Slice 41 — Public Handle API, Contact/Sensor Events & Overlap Queries
+  [OK] API-1: Handle constructors, getters, setters, BVH coherence & stale safety (f64 & f32)
+  [OK] EVT-1: Full contact lifecycle touchdown -> persist -> sleep -> wake -> liftoff (f64 & f32)
+  [OK] EVT-2: Swap-remove mid-contact & destroy-while-asleep (f64 & f32)
+  [OK] EVT-3: Sensor isolation & 32-bit layer/mask filtering (f64 & f32)
+  [OK] EVT-4: Serial step() == parallel stepParallel() bitwise event parity (f64 & f32)
+  [OK] EVT-5: Adversarial pair-event sweep (0, 1, 32, 33, 1024 + dedup)
+  [OK] OVL-1: Exact overlap queries across all 4 ColliderKinds & QueryFilter (f64 & f32)
+  [OK] OVL-2: Adversarial scale (0.02..5.0 m) & 3D rotation sweep + empty queries (f64 & f32)

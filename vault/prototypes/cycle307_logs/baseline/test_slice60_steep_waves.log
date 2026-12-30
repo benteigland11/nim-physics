@@ -1,0 +1,37 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 60 — S60-1: Airy Limit Convergence
+  S60-1 Airy convergence orders: eta=2.02 u=2.04 c=2.00
+  [OK] Stokes-5 eta, u, c converge to Airy at order >= 1.9 as eps halves
+
+[Suite] Slice 60 — S60-2: Free-Surface Boundary Condition Residuals
+  S60-2 min BC residual orders: kin=5.95 bern=6.00
+  [OK] kinematic & Bernoulli residuals converge at order >= 5.7 across kd in {0.8, 1.5, 3, 10}
+
+[Suite] Slice 60 — S60-3: Field Equations (Laplace & Bed Impermeability)
+  S60-3 Laplace FD order=2.00 max|w_bed|=0.00e+00
+  [OK] FD Laplacian of phi converges at order >= 1.8 as h halves; |w(bed)| <= 1e-12
+
+[Suite] Slice 60 — S60-4: Deep-Water Dispersion
+  [OK] (c/sqrt(g/k) - 1)/eps^2 -> 0.5 at kd = 10 within O(eps^2)
+
+[Suite] Slice 60 — S60-5: Crest Asymmetry & Wave Height
+  [OK] eta(crest) - eta(trough) = H to 1e-9*H and crest - d > H/2 for eps >= 0.05
+
+[Suite] Slice 60 — S60-6: External raschii 2.0.0 Fixture (7 rows, f64 & f32)
+  S60-6 max rel err vs raschii: f64=3.93e-15 f32=1.41e-06
+  [OK] relative error <= 1e-10 in f64 and <= 1e-4 in f32
+
+[Suite] Slice 60 — S60-7: Gerstner Exactness
+  [OK] dyn BC, Jacobian, 100T orbit, mean eta, damped inversion (<=12 iters), pressure grad
+
+[Suite] Slice 60 — S60-8: End-to-End step(), Stokes Drift vs Gerstner, Linear Limit, Parallel & Snapshot
+  S60-8 tracer drift: U_s=0.0663 m/s, Stokes5=0.0668 (100.7%), Gerstner=-0.0015 (2.3%)
+  [OK] Morison-dominated submerged tracer: Stokes-5 drifts at ~U_s, Gerstner has |drift| <= 15% U_s
+  S60-8 box linear limit: heaveRel=0.255% fkRel=0.515%
+  [OK] floating box heave & FK wrench with Stokes-5 at eps=0.01 match linear Airy within 2%
+  [OK] serial vs stepParallel T1/T4/T8 hash equality, f32 & f64, and WAVE snapshot 200-step bit-identicality
+
+[Suite] Slice 60 — S60-9: Adversarial Sweep (No NaN/Inf, Bounds, Air, Deep, Cusp)
+  [OK] eps, kd, unnormalized/(0,0) dirs, H=0, T=1e4, out-of-range, air, deep, cusp-adjacent

@@ -1,0 +1,164 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 65 snapshot wave 4 f64
+  [S65-1 f64] MPM kind=0 particles=256: bytes=78499 resaveEq=true hashEq=true
+  [S65-1 f64] MPM kind=1 particles=256: bytes=78499 resaveEq=true hashEq=true
+  [S65-1 f64] MPM kind=2 particles=256: bytes=78499 resaveEq=true hashEq=true
+  [S65-1 f64] MPM kind=3 particles=256: bytes=78499 resaveEq=true hashEq=true
+  [S65-1 f64] GRAN grains=144 hist=65: bytes=24413 resaveEq=true hashEq=true
+  [S65-1 f64] mixed kind=0: bytes=99367 resaveEq=true hashEq=true MPMS=true GRAN=true
+  [S65-1 f64] mixed kind=1: bytes=99367 resaveEq=true hashEq=true MPMS=true GRAN=true
+  [S65-1 f64] mixed kind=2: bytes=99367 resaveEq=true hashEq=true MPMS=true GRAN=true
+  [S65-1 f64] mixed kind=3: bytes=99367 resaveEq=true hashEq=true MPMS=true GRAN=true
+  [S65-1 f64] empty MPM + empty granular systems: bytes=3405 resaveEq=true hashEq=true MPMS=true GRAN=true
+  [OK] S65-1: round trip (4 MPM materials, GRAN, mixed, empty systems)
+  [S65-2 f64] kind=0 fresh: seOk hashEq=true mismatches=0/60; in place: seOk hashEq=true mismatches=0/60
+  [S65-2 f64] kind=1 fresh: seOk hashEq=true mismatches=0/60; in place: seOk hashEq=true mismatches=0/60
+  [S65-2 f64] kind=2 fresh: seOk hashEq=true mismatches=0/60; in place: seOk hashEq=true mismatches=0/60
+  [S65-2 f64] kind=3 fresh: seOk hashEq=true mismatches=0/60; in place: seOk hashEq=true mismatches=0/60
+  [OK] S65-2: end-to-end replay through step() (fresh world and in place)
+  [S65-3 f64] kind=0 postRestoreHashEq=true divergentSteps=0/40
+  [S65-3 f64] kind=1 postRestoreHashEq=true divergentSteps=0/40
+  [S65-3 f64] kind=2 postRestoreHashEq=true divergentSteps=0/40
+  [S65-3 f64] kind=3 postRestoreHashEq=true divergentSteps=0/40
+  [OK] S65-3: divergent in-place rollback
+  [S65-4 f64] kind=1 tauDirty=false tauLen=256 mismatches=0/30
+  [S65-4 f64] kind=2 tauDirty=false tauLen=256 mismatches=0/30
+  [S65-4 f64] kind=3 tauDirty=false tauLen=256 mismatches=0/30
+  [OK] S65-4: plastic tau restored into a fresh world
+  [S65-5 f64] tau[0].c0.x +1ULP differs=true; stepStamp+1 differs=true; tauDirty flip differs=true
+  [OK] S65-5: hash gap closed (particleTau, stepStamp)
+  [S65-6 f64] pairs at save=79 after decode=79 equal=true; neighborRebuilds save=2000 decode=2000; stats mismatches=0/60; rebuilds after 60=6800
+  [OK] S65-6: GRAN cadence, stats and pair list
+  [S65-7 f64] grains=0 ratio=1.0 stiff=0.0001 save@5: bytes=3783 roundTrip=true mismatches=0 (0.0 s) -> PASS
+  [S65-7 f64] grains=0 ratio=1.0 stiff=0.01 save@5: bytes=3783 roundTrip=true mismatches=0 (0.0 s) -> PASS
+  [S65-7 f64] grains=1 ratio=1.0 stiff=0.0001 save@5: bytes=3645 roundTrip=true mismatches=0 (0.0 s) -> PASS
+  [S65-7 f64] grains=1 ratio=1.0 stiff=0.01 save@5: bytes=3041 roundTrip=true mismatches=0 (0.0 s) -> PASS
+  [S65-7 f64] grains=64 ratio=1.0 stiff=0.0001 save@5: bytes=11457 roundTrip=true mismatches=0 (0.1 s) -> PASS
+  [S65-7 f64] grains=64 ratio=1.0 stiff=0.01 save@5: bytes=10853 roundTrip=true mismatches=0 (0.6 s) -> PASS
+  [S65-7 f64] grains=64 ratio=3.0 stiff=0.0001 save@5: bytes=11719 roundTrip=true mismatches=0 (0.2 s) -> PASS
+  [S65-7 f64] grains=64 ratio=3.0 stiff=0.01 save@5: bytes=11719 roundTrip=true mismatches=0 (1.3 s) -> PASS
+  [S65-7 f64] grains=1000 ratio=1.0 stiff=0.0001 save@5: bytes=130607 roundTrip=true mismatches=0 (2.8 s) -> PASS
+  [S65-7 f64] MPM particles=0 save@3: bytes=3405 roundTrip=true mismatches=0 (0.0 s) -> PASS
+  [S65-7 f64] MPM particles=1 save@3: bytes=3515 roundTrip=true mismatches=0 (0.0 s) -> PASS
+  [S65-7 f64] MPM particles=4096 save@3: bytes=1207691 roundTrip=true mismatches=0 (3.9 s) -> PASS
+  [S65-7 f64] mixed save@0: bytes=94861 roundTrip=true mismatches=0 (0.4 s) -> PASS
+  [S65-7 f64] mixed save@1: bytes=96611 roundTrip=true mismatches=0 (0.4 s) -> PASS
+  [S65-7 f64] mixed save@37: bytes=102223 roundTrip=true mismatches=0 (1.0 s) -> PASS
+  [S65-7 f64] sweep wall time 10.7 s
+  [OK] S65-7: adversarial sweep
+  [S65-8 f64] MPMS fuzz: chunk bytes=74946 truncations=1789 (of 174313 cut points) bitflips=512 accepted=504 (resave differs 0) rejected=8 bad=0
+  [S65-8 f64] GRAN fuzz: chunk bytes=21726 truncations=1786 (of 121093 cut points) bitflips=512 accepted=482 (resave differs 0) rejected=30 bad=0
+  [S65-8 f64] MPM matIdx=7 (out of range) -> seInconsistentState, target unchanged=true
+  [S65-8 f64] MPM matIdx=-1 -> seInconsistentState, target unchanged=true
+  [S65-8 f64] MPM material kind=9 -> seInvalidEnum, target unchanged=true
+  [S65-8 f64] MPM particle pos.x = NaN -> seNonFiniteValue, target unchanged=true
+  [S65-8 f64] MPM grid 4096^3 > maxMpmGridNodes -> seLimitExceeded, target unchanged=true
+  [S65-8 f64] MPM nx=0 -> seInconsistentState, target unchanged=true
+  [S65-8 f64] MPM tauCount=1 (nP=256) -> seInconsistentState, target unchanged=true
+  [S65-8 f64] MPM tauCount=nP+1 -> seLimitExceeded, target unchanged=true
+  [S65-8 f64] MPM particleCount > maxMpmParticles -> seLimitExceeded, target unchanged=true
+  [S65-8 f64] MPM systemCount=257 > maxMpmSystems -> seLimitExceeded, target unchanged=true
+  [S65-8 f64] GRAN matIdx=3 (out of range) -> seInconsistentState, target unchanged=true
+  [S65-8 f64] GRAN grain pos.x = NaN -> seNonFiniteValue, target unchanged=true
+  [S65-8 f64] GRAN material youngs = NaN -> seNonFiniteValue, target unchanged=true
+  [S65-8 f64] GRAN stepsPerContact=0 -> seInconsistentState, target unchanged=true
+  [S65-8 f64] GRAN history keys unsorted (nH=65) -> seInconsistentState, target unchanged=true
+  [S65-8 f64] GRAN duplicate history key -> seInconsistentState, target unchanged=true
+  [S65-8 f64] GRAN wall index 1000 >= planes + bodies -> seInconsistentState, target unchanged=true
+  [S65-8 f64] GRAN grain-grain key with b == a -> seInconsistentState, target unchanged=true
+  [S65-8 f64] GRAN history key grain a out of range -> seInconsistentState, target unchanged=true
+  [S65-8 f64] GRAN grainCount > maxGrains -> seLimitExceeded, target unchanged=true
+  [S65-8 f64] GRAN historyCount > maxGranularHistory -> seLimitExceeded, target unchanged=true
+  [S65-8 f64] GRAN planeCount > maxGranularPlanes -> seLimitExceeded, target unchanged=true
+  [OK] S65-8: corruption fuzz (MPMS / GRAN)
+  [S65-9 f64] saveCheckpoint=seOk sfPartial=false subsystems={ssMpm, ssGranular} active-uncovered=@[]
+  [S65-9 f64] MPMS bit cleared with chunk present -> seBadChunkLayout
+  [S65-9 f64] anonymous wind: save=seUnsupportedActiveSubsystem, allowPartial=seOk sfPartial=true
+  [OK] S65-9: coverage and mask bits
+  [S65-10 f64] destroy floor dense=2 last=2: hist 76 -> 48, keys on floor=28, on moved body=28, matches brute force=true, sorted=true
+  [S65-10 f64] destroy boxA dense=0 last=2: hist 76 -> 76, keys on moved body=28, matches brute force=true, sorted=true
+  [S65-10 f64] addGranularPlane: hist 76 -> 76, body keys shifted=28, matches brute force=true, sorted=true
+  [OK] S65-10: topology-change history fix
+
+[Suite] Slice 65 snapshot wave 4 f32
+  [S65-1 f32] MPM kind=0 particles=256: bytes=40055 resaveEq=true hashEq=true
+  [S65-1 f32] MPM kind=1 particles=256: bytes=40055 resaveEq=true hashEq=true
+  [S65-1 f32] MPM kind=2 particles=256: bytes=40055 resaveEq=true hashEq=true
+  [S65-1 f32] MPM kind=3 particles=256: bytes=40055 resaveEq=true hashEq=true
+  [S65-1 f32] GRAN grains=144 hist=63: bytes=12941 resaveEq=true hashEq=true
+  [S65-1 f32] mixed kind=0: bytes=50959 resaveEq=true hashEq=true MPMS=true GRAN=true
+  [S65-1 f32] mixed kind=1: bytes=50959 resaveEq=true hashEq=true MPMS=true GRAN=true
+  [S65-1 f32] mixed kind=2: bytes=50959 resaveEq=true hashEq=true MPMS=true GRAN=true
+  [S65-1 f32] mixed kind=3: bytes=50959 resaveEq=true hashEq=true MPMS=true GRAN=true
+  [S65-1 f32] empty MPM + empty granular systems: bytes=1977 resaveEq=true hashEq=true MPMS=true GRAN=true
+  [OK] S65-1: round trip (4 MPM materials, GRAN, mixed, empty systems)
+  [S65-2 f32] kind=0 fresh: seOk hashEq=true mismatches=0/60; in place: seOk hashEq=true mismatches=0/60
+  [S65-2 f32] kind=1 fresh: seOk hashEq=true mismatches=0/60; in place: seOk hashEq=true mismatches=0/60
+  [S65-2 f32] kind=2 fresh: seOk hashEq=true mismatches=0/60; in place: seOk hashEq=true mismatches=0/60
+  [S65-2 f32] kind=3 fresh: seOk hashEq=true mismatches=0/60; in place: seOk hashEq=true mismatches=0/60
+  [OK] S65-2: end-to-end replay through step() (fresh world and in place)
+  [S65-3 f32] kind=0 postRestoreHashEq=true divergentSteps=0/40
+  [S65-3 f32] kind=1 postRestoreHashEq=true divergentSteps=0/40
+  [S65-3 f32] kind=2 postRestoreHashEq=true divergentSteps=0/40
+  [S65-3 f32] kind=3 postRestoreHashEq=true divergentSteps=0/40
+  [OK] S65-3: divergent in-place rollback
+  [S65-4 f32] kind=1 tauDirty=false tauLen=256 mismatches=0/30
+  [S65-4 f32] kind=2 tauDirty=false tauLen=256 mismatches=0/30
+  [S65-4 f32] kind=3 tauDirty=false tauLen=256 mismatches=0/30
+  [OK] S65-4: plastic tau restored into a fresh world
+  [S65-5 f32] tau[0].c0.x +1ULP differs=true; stepStamp+1 differs=true; tauDirty flip differs=true
+  [OK] S65-5: hash gap closed (particleTau, stepStamp)
+  [S65-6 f32] pairs at save=89 after decode=89 equal=true; neighborRebuilds save=2000 decode=2000; stats mismatches=0/60; rebuilds after 60=6800
+  [OK] S65-6: GRAN cadence, stats and pair list
+  [S65-7 f32] grains=0 ratio=1.0 stiff=0.0001 save@5: bytes=2191 roundTrip=true mismatches=0 (0.0 s) -> PASS
+  [S65-7 f32] grains=0 ratio=1.0 stiff=0.01 save@5: bytes=2191 roundTrip=true mismatches=0 (0.0 s) -> PASS
+  [S65-7 f32] grains=1 ratio=1.0 stiff=0.0001 save@5: bytes=2097 roundTrip=true mismatches=0 (0.0 s) -> PASS
+  [S65-7 f32] grains=1 ratio=1.0 stiff=0.01 save@5: bytes=1773 roundTrip=true mismatches=0 (0.0 s) -> PASS
+  [S65-7 f32] grains=64 ratio=1.0 stiff=0.0001 save@5: bytes=6129 roundTrip=true mismatches=0 (0.2 s) -> PASS
+  [S65-7 f32] grains=64 ratio=1.0 stiff=0.01 save@5: bytes=5805 roundTrip=true mismatches=0 (0.6 s) -> PASS
+  [S65-7 f32] grains=64 ratio=3.0 stiff=0.0001 save@5: bytes=6287 roundTrip=true mismatches=0 (0.2 s) -> PASS
+  [S65-7 f32] grains=64 ratio=3.0 stiff=0.01 save@5: bytes=6287 roundTrip=true mismatches=0 (1.4 s) -> PASS
+  [S65-7 f32] grains=1000 ratio=1.0 stiff=0.0001 save@5: bytes=67071 roundTrip=true mismatches=0 (3.2 s) -> PASS
+  [S65-7 f32] MPM particles=0 save@3: bytes=1977 roundTrip=true mismatches=0 (0.0 s) -> PASS
+  [S65-7 f32] MPM particles=1 save@3: bytes=1999 roundTrip=true mismatches=0 (0.0 s) -> PASS
+  [S65-7 f32] MPM particles=4096 save@3: bytes=612467 roundTrip=true mismatches=0 (3.4 s) -> PASS
+  [S65-7 f32] mixed save@0: bytes=48461 roundTrip=true mismatches=0 (0.4 s) -> PASS
+  [S65-7 f32] mixed save@1: bytes=49427 roundTrip=true mismatches=0 (0.5 s) -> PASS
+  [S65-7 f32] mixed save@37: bytes=52687 roundTrip=true mismatches=0 (1.2 s) -> PASS
+  [S65-7 f32] sweep wall time 11.2 s
+  [OK] S65-7: adversarial sweep
+  [S65-8 f32] MPMS fuzz: chunk bytes=38010 truncations=1787 (of 88969 cut points) bitflips=512 accepted=496 (resave differs 1) rejected=16 bad=0
+  [S65-8 f32] GRAN fuzz: chunk bytes=11378 truncations=1779 (of 62337 cut points) bitflips=512 accepted=460 (resave differs 2) rejected=52 bad=0
+  [S65-8 f32] MPM matIdx=7 (out of range) -> seInconsistentState, target unchanged=true
+  [S65-8 f32] MPM matIdx=-1 -> seInconsistentState, target unchanged=true
+  [S65-8 f32] MPM material kind=9 -> seInvalidEnum, target unchanged=true
+  [S65-8 f32] MPM particle pos.x = NaN -> seNonFiniteValue, target unchanged=true
+  [S65-8 f32] MPM grid 4096^3 > maxMpmGridNodes -> seLimitExceeded, target unchanged=true
+  [S65-8 f32] MPM nx=0 -> seInconsistentState, target unchanged=true
+  [S65-8 f32] MPM tauCount=1 (nP=256) -> seInconsistentState, target unchanged=true
+  [S65-8 f32] MPM tauCount=nP+1 -> seLimitExceeded, target unchanged=true
+  [S65-8 f32] MPM particleCount > maxMpmParticles -> seLimitExceeded, target unchanged=true
+  [S65-8 f32] MPM systemCount=257 > maxMpmSystems -> seLimitExceeded, target unchanged=true
+  [S65-8 f32] GRAN matIdx=3 (out of range) -> seInconsistentState, target unchanged=true
+  [S65-8 f32] GRAN grain pos.x = NaN -> seNonFiniteValue, target unchanged=true
+  [S65-8 f32] GRAN material youngs = NaN -> seNonFiniteValue, target unchanged=true
+  [S65-8 f32] GRAN stepsPerContact=0 -> seInconsistentState, target unchanged=true
+  [S65-8 f32] GRAN history keys unsorted (nH=63) -> seInconsistentState, target unchanged=true
+  [S65-8 f32] GRAN duplicate history key -> seInconsistentState, target unchanged=true
+  [S65-8 f32] GRAN wall index 1000 >= planes + bodies -> seInconsistentState, target unchanged=true
+  [S65-8 f32] GRAN grain-grain key with b == a -> seInconsistentState, target unchanged=true
+  [S65-8 f32] GRAN history key grain a out of range -> seInconsistentState, target unchanged=true
+  [S65-8 f32] GRAN grainCount > maxGrains -> seLimitExceeded, target unchanged=true
+  [S65-8 f32] GRAN historyCount > maxGranularHistory -> seLimitExceeded, target unchanged=true
+  [S65-8 f32] GRAN planeCount > maxGranularPlanes -> seLimitExceeded, target unchanged=true
+  [OK] S65-8: corruption fuzz (MPMS / GRAN)
+  [S65-9 f32] saveCheckpoint=seOk sfPartial=false subsystems={ssMpm, ssGranular} active-uncovered=@[]
+  [S65-9 f32] MPMS bit cleared with chunk present -> seBadChunkLayout
+  [S65-9 f32] anonymous wind: save=seUnsupportedActiveSubsystem, allowPartial=seOk sfPartial=true
+  [OK] S65-9: coverage and mask bits
+  [S65-10 f32] destroy floor dense=2 last=2: hist 49 -> 28, keys on floor=21, on moved body=21, matches brute force=true, sorted=true
+  [S65-10 f32] destroy boxA dense=0 last=2: hist 49 -> 49, keys on moved body=21, matches brute force=true, sorted=true
+  [S65-10 f32] addGranularPlane: hist 49 -> 49, body keys shifted=21, matches brute force=true, sorted=true
+  [OK] S65-10: topology-change history fix

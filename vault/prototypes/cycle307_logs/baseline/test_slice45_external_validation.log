@@ -1,0 +1,46 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 45 — External Validation & Adversarial Suite [float64]
+  [OK] S45-1: universal-curve-validation-nim API, edge cases & zero-alloc
+  [S45-2A f64] Bowling: tRoll=0.8750 (err=0.144%), v=4.2827 (err=0.071%), w=39.7049 (err=0.056%)
+  [S45-2B f64] SimBench Rolling: vBox=0.73891 (exact=0.73850, err=0.056%), vBall=0.21173 (exact=0.21100, err=0.345%)
+  [OK] S45-2: SimBenchmark Bowling Ball & Rolling Circular Friction Cone
+  [S45-3 f64] Elastic bounce dt=1e-3: Ef=195.238 vs E0=196.200 (dE/E0=-0.490%)
+  [S45-3 f64] Convergence sweep: errs=[0.020352343750000057, 0.0097903800000009, 0.004900095000007725], p=0.998, R^2=1.00000
+  [OK] S45-3: SimBenchmark Elastic Bouncing & multi-dt convergence
+  [S45-4A f64] ABA RK4 DoublePend t=2s: err1=3.016e-10, err2=2.608e-10
+  [S45-4B f64] Maximal DoublePend (dt=1/240, hz=60): err1=5.326e-04, err2=2.514e-03
+  [S45-4B f64] Maximal hz=0 convergence: p=0.969, R^2=0.99996
+  [OK] S45-4: External scipy DOP853 Double Pendulum (ABA RK4 & PhysicsWorld)
+  [S45-5 f64] Lagrange Top dt=1/1000: gmSplitting |de3|=4.272e-03 |dLz|=2.509e-14, gmImplicitEuler |de3|=1.173e-01 (ratio=27.5x)
+  [OK] S45-5: External scipy DOP853 Heavy Symmetric Lagrange Spinning Top
+  [S45-6 f64] DamBreak n^2=2 nx=8: inBand=5/5 maxSignedRel=0.85% minSignedRel=-3.22% step1MaxSpd=0.01251
+  [S45-6 f64] DamBreak n^2=2 nx=12: inBand=5/5 maxSignedRel=3.10% minSignedRel=-0.70% step1MaxSpd=0.01266
+  [S45-6 f64] DamBreak n^2=1 nx=8: Z(3.0)=5.215, H(3.0)=0.324, step1MaxSpd=0.01251
+  [S45-6 f64] Hydrostatic 8x12x8 (1.0s): maxSpd=0.1685 m/s, yMax=0.5578 m (ref=0.600 m)
+  [OK] S45-6: Martin & Moyce (1952) Dam Break & Hydrostatic Settling
+  [S45-7 f64] Lattice sums (2.1): Wendland=1.028097, Cubic=1.002863, Poly6=1.014802
+  [OK] S45-7: Adversarial PBF multi-kernel, multi-supportScale & multi-scale sweep
+
+[Suite] Slice 45 — External Validation & Adversarial Suite [float32]
+  [OK] S45-1: universal-curve-validation-nim API, edge cases & zero-alloc
+  [S45-2A f32] Bowling: tRoll=0.8750 (err=0.144%), v=4.2827 (err=0.071%), w=39.7051 (err=0.057%)
+  [S45-2B f32] SimBench Rolling: vBox=0.73919 (exact=0.73850, err=0.093%), vBall=0.21181 (exact=0.21100, err=0.384%)
+  [OK] S45-2: SimBenchmark Bowling Ball & Rolling Circular Friction Cone
+  [S45-3 f32] Elastic bounce dt=1e-3: Ef=195.361 vs E0=196.200 (dE/E0=-0.427%)
+  [S45-3 f32] Convergence sweep: errs=[0.020353062078356743, 0.009792378172278404, 0.00490225525572896], p=0.997, R^2=1.00000
+  [OK] S45-3: SimBenchmark Elastic Bouncing & multi-dt convergence
+  [S45-4A f32] ABA RK4 DoublePend t=2s: err1=1.729e-06, err2=2.027e-06
+  [S45-4B f32] Maximal DoublePend (dt=1/240, hz=60): err1=5.298e-04, err2=2.474e-03
+  [S45-4B f32] Maximal hz=0 convergence: p=0.970, R^2=0.99991
+  [OK] S45-4: External scipy DOP853 Double Pendulum (ABA RK4 & PhysicsWorld)
+  [S45-5 f32] Lagrange Top dt=1/1000: gmSplitting |de3|=4.041e-03 |dLz|=1.739e-04, gmImplicitEuler |de3|=1.173e-01 (ratio=29.0x)
+  [OK] S45-5: External scipy DOP853 Heavy Symmetric Lagrange Spinning Top
+  [S45-6 f32] DamBreak n^2=2 nx=8: inBand=5/5 maxSignedRel=0.85% minSignedRel=-3.22% step1MaxSpd=0.01251
+  [S45-6 f32] DamBreak n^2=2 nx=12: inBand=5/5 maxSignedRel=3.11% minSignedRel=-0.70% step1MaxSpd=0.01267
+  [S45-6 f32] DamBreak n^2=1 nx=8: Z(3.0)=5.215, H(3.0)=0.324, step1MaxSpd=0.01251
+  [S45-6 f32] Hydrostatic 8x12x8 (1.0s): maxSpd=0.2085 m/s, yMax=0.5604 m (ref=0.600 m)
+  [OK] S45-6: Martin & Moyce (1952) Dam Break & Hydrostatic Settling
+  [S45-7 f32] Lattice sums (2.1): Wendland=1.028097, Cubic=1.002863, Poly6=1.014801
+  [OK] S45-7: Adversarial PBF multi-kernel, multi-supportScale & multi-scale sweep

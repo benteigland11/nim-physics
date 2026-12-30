@@ -1,0 +1,11 @@
+
+[Suite] Slice 75 legacy default and ARC determinism
+  [OK] memory manager is ARC
+S75-7 T=float64 default (Slice 73 clamp) max|w|=0.56589 expected 0.56589
+  [OK] S75-7 default config reproduces Slice 73 (float64)
+S75-7 T=float32 default (Slice 73 clamp) max|w|=0.66992 expected 0.66992
+  [OK] S75-7 default config reproduces Slice 73 (float32)
+S75-8 T=float64 serial=8040094615230088052 parallel1=8040094615230088052 parallel4=8040094615230088052
+  [OK] S75-8 ARC float64 digest
+S75-8 T=float32 serial=16465269679947003065 parallel1=16465269679947003065 parallel4=16465269679947003065
+  [OK] S75-8 ARC float32 digest

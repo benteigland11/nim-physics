@@ -1,0 +1,16 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 69 test-suite wall-time budget
+  [OK] T69-0: repository configuration
+  [OK] T69-1: manifest inventory
+  [OK] T69-2: invalid manifests
+  [OK] T69-3: end-to-end sharding across workers
+  [OK] T69-4: injected failures
+  [OK] T69-5: resume invalidation
+  [OK] T69-6: interrupted run
+  [OK] T69-7: checks remain enabled
+  [OK] T69-8: budget and normalization
+
+[Suite] Slice 69 granular cache
+  [OK] T69-9: exact granular cache and world step

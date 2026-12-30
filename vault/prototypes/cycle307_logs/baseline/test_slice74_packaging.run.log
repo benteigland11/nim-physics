@@ -1,0 +1,8 @@
+
+[Suite] Slice 74 tendon packaging
+  [S74-16 float64] mode=0, allocations=0, hash=40139FFB9F3FD156
+  [S74-16 float64] mode=1, allocations=0, hash=40139FFB9F3FD156
+  [OK] S74-16 float64 crane, benchmark allocations and determinism
+  [S74-16 float32] mode=0, allocations=0, hash=DF98B9121483E9F0
+  [S74-16 float32] mode=1, allocations=0, hash=DF98B9121483E9F0
+  [OK] S74-16 float32 crane, benchmark allocations and determinism

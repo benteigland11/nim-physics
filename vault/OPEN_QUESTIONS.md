@@ -715,3 +715,8 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 - Duff et al. (2017) branchless ONB flips `t1`/`t2` across `n.z = 0` (`dot(t1Old, t1New) = -0.9231`): raw scalar tangent warm-starting injects an `8.00 N·s` reversal error on a `4.08 N·s` impulse; world-space tangent re-projection eliminates it (`6.28e-16 N·s` on 5° tilt).
 - Independent 1D tangent box clamping causes `-29.62%` stopping-distance error at 45° and `11.61°` trajectory curvature at 30°; coupled 2D Coulomb disk clamping achieves `0.000°` path deviation across all azimuths.
 - Soft-bias restitution inside `TGS_Soft` loses >50% of rebound height (`e = 1.0 -> h1/h0 = 0.463`); single-shot rigid-mass restitution gated by `vn0 < -1.0 m/s` hits `0.985` while resting stacks settle to `1.19e-27 J`.
+
+## Discovered in Cycle 307 (Build Slice 77, Note 308)
+- **OQ-S77-11 (next hardening priority):** the new Slice 77 test costs 706.5 s (runner-integration fixtures T77-3..6 ≈ 658 s) vs the 60 worker-s gate. Share one verified runner build and fixture project; keep every check.
+- **OQ-S77-12:** hunch, unverified — CPU oversubscription from nested runner processes doubled Slice 57 (452.5 → 944.1 s) and Slice 14 (122.3 → 234.9 s). Measure with the runner-integration test isolated.
+- **OQ-S77-13:** record S77-4, S77-6, S77-7, S77-8, S77-10 in one acceptance run.

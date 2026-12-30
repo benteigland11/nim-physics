@@ -1,0 +1,46 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f64)
+  [f64] DVF-1 (RobertsR4): errC11=2.324e-03, errC14=1.802e-03, rmsCube=2.580e-03
+  [OK] DVF-1: Howell C-11, C-14, Concentric Spheres (R1/R2=0.5), 6-Face Cube (Halton4D & RobertsR4, N=1024), Discs
+  [f64] DVF-2: W12_full=0.000e+00, ambAccumErr=0.000e+00
+  [OK] DVF-2: Moving reflective baffle (eps=0.10, split-face sharing bulk DOF) 0% -> 100% occlusion
+  [f64] DVF-3: relFirstLaw=1.194e-16, Sgen=645.3158 J/K, refreshes=11, cacheHits=9
+  [OK] DVF-3: Coupled dynamic-shutter transient inside live MultiPhysicsCoupler thermal PCG
+  [f64] THEXP-1 (T=400K): V_sc=1.349859, V_simd=1.349859, exact=1.349859, relErr=3.287e-12
+  [OK] THEXP-1: Free heating & cooling SNH cube volume == theta(T)^3 * V0 (scalar == Wide-4 SIMD)
+  [f64] THEXP-2: sigma_thermo=-1345.47 Pa, sigma_lin=-1346.15 Pa, relPk1=4.005e-14, relLin=5.070e-04
+  [OK] THEXP-2: Clamped-cube thermal stress vs nonlinear SNH PK1 & linearized -3*K_SNH*alpha_L*dT
+  [f64] KELV-1: dT=-1.08635 K (Kelvin=-1.08238 K, relErr=3.667e-03), relFirstLaw=0.000e+00
+  [OK] KELV-1: Adiabatic Aluminum stretch cools (dT < 0, < 1% of Lord Kelvin analytical, First-Law)
+  [f64] GJ-1: dT_stretch=+0.11175 K, U_el=2.910e-11, dL_heat=-0.02030 m, relFirstLaw=0.000e+00
+  [OK] GJ-1: Adiabatic entropic rubber stretch heats (dT>0, U_el==0), constant-tension heating contracts (dL<0)
+  [f64] THEXP-3 (eta_th=2.5): T_rig=798.17 K, T_soft=301.76 K, pcgIters=9, relFirstLaw=0.000e+00
+  [OK] THEXP-3: High-eta_th = 2.5 Mayer-compensated coupled conduction + radiation inside monolithic PCG
+  [f64] COUP-27: W02_closed=0.000e+00, W02_open=0.169373, V_soft=1.017988, T_soft=312.36 K, relFirstLaw=2.070e-16
+  [OK] COUP-27: Simultaneous dynamic BVH baffle + active F_th(T) soft cube expansion + Helmholtz thermal PCG
+  [f64] DET-1: hash=0xb966d13904228950 S==T1==T4==T8=true
+  [OK] REG-1 / ALLOC-1 / DET-1: Disabled-path bit-identity, (0,0) steady-state allocs & S==T1==T4==T8
+
+[Suite] Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f32)
+  [f32] DVF-1 (RobertsR4): errC11=2.324e-03, errC14=1.802e-03, rmsCube=2.580e-03
+  [OK] DVF-1: Howell C-11, C-14, Concentric Spheres (R1/R2=0.5), 6-Face Cube (Halton4D & RobertsR4, N=1024), Discs
+  [f32] DVF-2: W12_full=0.000e+00, ambAccumErr=7.451e-09
+  [OK] DVF-2: Moving reflective baffle (eps=0.10, split-face sharing bulk DOF) 0% -> 100% occlusion
+  [f32] DVF-3: relFirstLaw=3.645e-08, Sgen=645.3133 J/K, refreshes=11, cacheHits=9
+  [OK] DVF-3: Coupled dynamic-shutter transient inside live MultiPhysicsCoupler thermal PCG
+  [f32] THEXP-1 (T=400K): V_sc=1.349864, V_simd=1.349864, exact=1.349859, relErr=3.383e-06
+  [OK] THEXP-1: Free heating & cooling SNH cube volume == theta(T)^3 * V0 (scalar == Wide-4 SIMD)
+  [f32] THEXP-2: sigma_thermo=-1345.47 Pa, sigma_lin=-1346.15 Pa, relPk1=2.261e-13, relLin=5.070e-04
+  [OK] THEXP-2: Clamped-cube thermal stress vs nonlinear SNH PK1 & linearized -3*K_SNH*alpha_L*dT
+  [f32] KELV-1: dT=-1.08640 K (Kelvin=-1.08238 K, relErr=3.710e-03), relFirstLaw=1.591e-08
+  [OK] KELV-1: Adiabatic Aluminum stretch cools (dT < 0, < 1% of Lord Kelvin analytical, First-Law)
+  [f32] GJ-1: dT_stretch=+0.11176 K, U_el=-2.634e-03, dL_heat=-0.02029 m, relFirstLaw=1.900e-08
+  [OK] GJ-1: Adiabatic entropic rubber stretch heats (dT>0, U_el==0), constant-tension heating contracts (dL<0)
+  [f32] THEXP-3 (eta_th=2.5): T_rig=798.17 K, T_soft=301.76 K, pcgIters=3, relFirstLaw=9.858e-08
+  [OK] THEXP-3: High-eta_th = 2.5 Mayer-compensated coupled conduction + radiation inside monolithic PCG
+  [f32] COUP-27: W02_closed=0.000e+00, W02_open=0.169373, V_soft=1.017986, T_soft=312.37 K, relFirstLaw=1.115e-08
+  [OK] COUP-27: Simultaneous dynamic BVH baffle + active F_th(T) soft cube expansion + Helmholtz thermal PCG
+  [f32] DET-1: hash=0x807fdb2236e1f633 S==T1==T4==T8=true
+  [OK] REG-1 / ALLOC-1 / DET-1: Disabled-path bit-identity, (0,0) steady-state allocs & S==T1==T4==T8

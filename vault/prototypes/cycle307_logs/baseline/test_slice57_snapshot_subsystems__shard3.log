@@ -1,0 +1,29 @@
+
+[Suite] Slice 57 snapshot subsystems (float64)
+
+[Suite] Slice 57 snapshot subsystems (float32)
+  [S57-1 float32] scene A snap@60 serial bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=BB34A89C8EE67714 hRef@+60=96A01F838FF2651D OK
+  [S57-1 float32] scene A snap@60 stepParallel T1 bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=BB34A89C8EE67714 hRef@+60=96A01F838FF2651D OK
+  [S57-1 float32] scene A snap@60 stepParallel T4 bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=BB34A89C8EE67714 hRef@+60=96A01F838FF2651D OK
+  [S57-1 float32] scene A snap@60 stepParallel T8 bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=BB34A89C8EE67714 hRef@+60=96A01F838FF2651D OK
+  [S57-1 float32] scene A snap@137 serial bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=6E9EC555DF35383B hRef@+60=CBA5650EECA9CF2C OK
+  [S57-1 float32] scene A snap@137 stepParallel T1 bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=6E9EC555DF35383B hRef@+60=CBA5650EECA9CF2C OK
+  [S57-1 float32] scene A snap@137 stepParallel T4 bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=6E9EC555DF35383B hRef@+60=CBA5650EECA9CF2C OK
+  [S57-1 float32] scene A snap@137 stepParallel T8 bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=6E9EC555DF35383B hRef@+60=CBA5650EECA9CF2C OK
+  [S57-1 float32] scene B snap@60 serial bytes=5151 mask={ssCosseratRods} hSnap=1DA88695F5913F3A hRef@+60=8D26A7D0CA77F41C OK
+  [S57-1 float32] scene B snap@60 stepParallel T1 bytes=5151 mask={ssCosseratRods} hSnap=1DA88695F5913F3A hRef@+60=8D26A7D0CA77F41C OK
+  [S57-1 float32] scene B snap@60 stepParallel T4 bytes=5151 mask={ssCosseratRods} hSnap=1DA88695F5913F3A hRef@+60=8D26A7D0CA77F41C OK
+  [S57-1 float32] scene B snap@60 stepParallel T8 bytes=5151 mask={ssCosseratRods} hSnap=1DA88695F5913F3A hRef@+60=8D26A7D0CA77F41C OK
+  [S57-1 float32] scene B snap@137 serial bytes=5151 mask={ssCosseratRods} hSnap=078AC4D0AF197384 hRef@+60=A5FCEEC14C7C346B OK
+  [S57-1 float32] scene B snap@137 stepParallel T1 bytes=5151 mask={ssCosseratRods} hSnap=078AC4D0AF197384 hRef@+60=A5FCEEC14C7C346B OK
+  [S57-1 float32] scene B snap@137 stepParallel T4 bytes=5151 mask={ssCosseratRods} hSnap=078AC4D0AF197384 hRef@+60=A5FCEEC14C7C346B OK
+  [S57-1 float32] scene B snap@137 stepParallel T8 bytes=5151 mask={ssCosseratRods} hSnap=078AC4D0AF197384 hRef@+60=A5FCEEC14C7C346B OK
+  [S57-1 float32] configurations checked: 16
+  [OK] S57-1: round-trip bit-exactness (scenes A, B; step and stepParallel T1/T4/T8; Tier 1 and 2)
+  [S57-4 float32] ROD1: default numerical reports=0
+  [S57-4 float32] ROD1: chunk bytes=4536 truncations=4536 (errors 4536, accepted 0); bitflips=9072 (errors 131, accepted 8941, stepped 10x 64) error kinds=@[seBadChunkLayout, seTruncated, seLimitExceeded, seInconsistentState, seInvalidBool, seInvalidEnum]
+  [S57-4 float32] MARN: default numerical reports=0
+  [S57-4 float32] MARN: chunk bytes=1648 truncations=1648 (errors 1648, accepted 0); bitflips=3296 (errors 184, accepted 3112, stepped 10x 62) error kinds=@[seBadChunkLayout, seChunkLengthMismatch, seLimitExceeded, seInconsistentState, seTruncated, seInvalidBool, seInvalidEnum]
+  [S57-4 float32] MOOR: default numerical reports=3
+  [S57-4 float32] MOOR: chunk bytes=5922 truncations=5922 (errors 5922, accepted 0); bitflips=11844 (errors 175, accepted 11669, stepped 10x 64) error kinds=@[seBadChunkLayout, seInvalidBool, seLimitExceeded, seTruncated, seInvalidEnum, seInconsistentState]
+  [OK] S57-4: adversarial corruption sweep (truncate / bit-flip in ROD1, MARN, MOOR)

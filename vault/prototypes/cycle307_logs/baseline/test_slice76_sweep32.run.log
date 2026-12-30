@@ -1,0 +1,14 @@
+
+[Suite] Slice 76 sweeps float32
+S76-2 T=float32 box=false cases=39 worst met rel=2.361e-04 unmet=0
+  [OK] S76-2 sphere rest depth
+S76-2 T=float32 box=true KNOWN UNMET E=1.e+07 m=0.01 dt=0.01667 d=2.0862e-08 d*=2.4525e-08 rel=1.494e-01 (bound 2.e-02)
+S76-2 T=float32 box=true KNOWN UNMET E=1.e+07 m=0.01 dt=0.00417 d=2.0862e-08 d*=2.4525e-08 rel=1.494e-01 (bound 2.e-02)
+S76-2 T=float32 box=true KNOWN UNMET E=1.e+07 m=0.01 dt=0.00100 d=2.0862e-08 d*=2.4525e-08 rel=1.494e-01 (bound 2.e-02)
+S76-2 T=float32 box=true KNOWN UNMET E=1.e+08 m=0.01 dt=0.01667 d=5.9605e-09 d*=2.4525e-09 rel=1.430e+00 (bound 2.e-02)
+S76-2 T=float32 box=true KNOWN UNMET E=1.e+08 m=0.01 dt=0.00417 d=-1.4901e-09 d*=2.4525e-09 rel=1.608e+00 (bound 2.e-02)
+S76-2 T=float32 box=true KNOWN UNMET E=1.e+08 m=0.01 dt=0.00100 d=-1.4901e-09 d*=2.4525e-09 rel=1.608e+00 (bound 2.e-02)
+S76-2 T=float32 box=true cases=42 worst met rel=3.554e-03 unmet=6
+  [OK] S76-2 box rest depth
+S76-8 T=float32 adversarial cases=54 saturating cases=15 no NaN, no escape
+  [OK] S76-8 adversarial

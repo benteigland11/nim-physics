@@ -1,0 +1,37 @@
+
+[Suite] Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float32)
+  [SIMD-1 float32] contacts=1390 maxDiff=0.000e+00 hashMatch=true (0x5728B4715F4FED04)
+  [OK] SIMD-1: Bitwise Contact Identity (soColoredScalar == soColoredSimd)
+  [SIMD-2 float32] tets=8640 hashMatch=true (0x4337F2F14D1247BE)
+  [OK] SIMD-2: Bitwise SNH Identity (8,640-tet cube colored scalar == Wide-4 SIMD T=4)
+  [SIMD-3 float32] 1-island=0xA68CF590DCE44337 multi-island=0x352B2A54CF551F99 T=1,2,4,8 exactMatch=true
+  [OK] SIMD-3: Intra-Island & Multi-Island Thread Invariance (T=1==2==4==8)
+  [SIMD-4 float32] (compiled without -d:nimAllocStats; run with -d:nimAllocStats for hard alloc gate)
+  [CCD-1 float32] queries=4000 hits=351 FN=0 overshoot=0
+  [OK] CCD-1: Randomized 4,000-Query L2 Oracle Audit (FN=0, overshoot=0)
+  [CCD-2 float32] T1=0.4994/0.4990 T2=0.4989/0.4985 T3=0.4989/0.4990 T4=0.4994/0.4990
+  [OK] CCD-2: Analytical & Adversarial Thin-Shell Cases (T1..T4, ACCD + TI)
+  [CCD-3 float32] yNoCcd=-1.467 yCcd=0.0200 |dP|=0.000e+00 detHash=0xC17DBA9FFC15ADB0
+  [OK] CCD-3: Cloth Anti-Tunneling & Linear Momentum Conservation
+  [CCD-4 float32] vx(mu=0)=1.5000 vx(mu=0.8)=0.0000 yRough=0.0200
+  [OK] CCD-4: Swept CCD Friction & Rest Stability
+
+[Suite] Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float64)
+  [SIMD-1 float64] contacts=1448 maxDiff=0.000e+00 hashMatch=true (0x1FEEAA7283C63DDB)
+  [OK] SIMD-1: Bitwise Contact Identity (soColoredScalar == soColoredSimd)
+  [SIMD-2 float64] tets=8640 hashMatch=true (0x5A4B9FB21AC9E8CF)
+  [OK] SIMD-2: Bitwise SNH Identity (8,640-tet cube colored scalar == Wide-4 SIMD T=4)
+  [SIMD-3 float64] 1-island=0xED9E94FD016D1D0C multi-island=0x8A00FAC2B0C4E236 T=1,2,4,8 exactMatch=true
+  [OK] SIMD-3: Intra-Island & Multi-Island Thread Invariance (T=1==2==4==8)
+  [SIMD-4 float64] (compiled without -d:nimAllocStats; run with -d:nimAllocStats for hard alloc gate)
+  [CCD-1 float64] queries=4000 hits=351 FN=0 overshoot=0
+  [OK] CCD-1: Randomized 4,000-Query L2 Oracle Audit (FN=0, overshoot=0)
+  [CCD-2 float64] T1=0.4995/0.4990 T2=0.4989/0.4985 T3=0.4989/0.4990 T4=0.4995/0.4990
+  [OK] CCD-2: Analytical & Adversarial Thin-Shell Cases (T1..T4, ACCD + TI)
+  [CCD-3 float64] yNoCcd=-1.467 yCcd=0.0200 |dP|=0.000e+00 detHash=0xD502A4FEFDB65B0A
+  [OK] CCD-3: Cloth Anti-Tunneling & Linear Momentum Conservation
+  [CCD-4 float64] vx(mu=0)=1.5000 vx(mu=0.8)=0.0000 yRough=0.0200
+  [OK] CCD-4: Swept CCD Friction & Rest Stability
+  [SIMD-5] (skipping throughput timing in Debug; run with -d:release)
+
+All Build Slice 7 gates passed!

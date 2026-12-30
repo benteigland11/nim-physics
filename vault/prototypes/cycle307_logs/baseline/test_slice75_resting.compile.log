@@ -1,0 +1,8 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(346, 61) Warning: Number of spaces around '&' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(499, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(500, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(501, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(2, 47) Warning: imported and not used: 'unittest' [UnusedImport]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(2, 19) Warning: imported and not used: 'strutils' [UnusedImport]

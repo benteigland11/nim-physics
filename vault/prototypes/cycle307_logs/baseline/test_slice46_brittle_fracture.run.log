@@ -1,0 +1,12 @@
+
+[Suite] Slice 46 — 3D Brittle Fracture & Convex Voronoi Fragmentation
+  [OK] S46-1: exact half-space clipping, Euler chi = 2, and degenerate cuts (f64 & f32)
+  [OK] S46-2: bounded 3D Voronoi tessellation (K = 2, 8, 16, 32, 64) invariants (f64 & f32)
+  [OK] S46-3: impact-radial seeding (>= 3x finer near impact) & plane-slice exact split
+  [OK] S46-4: 6-DoF zero-momentum blast projection (f64 & f32)
+  [OK] S46-5: E2E PhysicsWorld.step() projectile vs brittle block (substeps=4, e=0.3, exact M/P/L)
+  [OK] S46-6: E2E static-to-dynamic anchored wall fracture (anchorPlaneNormal = +Y)
+  [OK] S46-7: multi-generation recursive fracture (falling glass slab gen 0 -> 1 -> 2)
+  [OK] S46-8: Griffith energy gating blocks weak impacts & 0.00 Allocs/step for skConvexHull
+  [OK] S46-9: adversarial parameter sweep (scales 0.2..4.0m, speeds 2..60m/s, mass ratios 0.05..20x, K=4..32)
+  [OK] S46-10: bitwise determinism S == T1 == T4 == T8 across serial and parallel step (f64 & f32)

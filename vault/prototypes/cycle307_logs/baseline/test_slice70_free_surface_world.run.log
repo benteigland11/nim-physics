@@ -1,0 +1,21 @@
+
+[Suite] Slice 70 world
+S70-8 T=float64 parallel=false steps=120 woke=true wallContacts=126 maxPenetration=2.082e-17 hash=1FA679F3529529B9
+S70-8 T=float64 parallel=false steps=120 woke=true wallContacts=126 maxPenetration=2.082e-17 hash=1FA679F3529529B9
+S70-8 T=float64 parallel=true steps=120 woke=true wallContacts=126 maxPenetration=2.082e-17 hash=1FA679F3529529B9
+S70-8 T=float64 parallel=false steps=30 woke=true wallContacts=5 maxPenetration=0.000e+00 hash=EFD4F67083E123B2
+S70-8 cross-GC T=float64 steps=30 hash=EFD4F67083E123B2 mm=orc
+S70-8 T=float64 steps=390 maxVolErr=4.219e-15 maxDiv=4.440e-09 retries=0 time=17.677s
+S70-8 T=float32 parallel=false steps=120 woke=true wallContacts=123 maxPenetration=3.725e-08 hash=E27024E5CCA30D60
+S70-8 T=float32 parallel=false steps=120 woke=true wallContacts=123 maxPenetration=3.725e-08 hash=E27024E5CCA30D60
+S70-8 T=float32 parallel=true steps=120 woke=true wallContacts=123 maxPenetration=3.725e-08 hash=E27024E5CCA30D60
+S70-8 T=float32 parallel=false steps=30 woke=true wallContacts=5 maxPenetration=7.451e-09 hash=C42C5C86F08E1536
+S70-8 cross-GC T=float32 steps=30 hash=C42C5C86F08E1536 mm=orc
+S70-8 T=float32 steps=390 maxVolErr=6.616e-08 maxDiv=7.617e-04 retries=0 time=19.404s
+  [OK] S70-8 serial, parallel and repeated world runs
+S70-8 allocations T=float64 count=0
+S70-8 allocations T=float32 count=0
+  [OK] S70-8 zero allocations after warm-up
+S70-10 T=float64 legacy hashes match; toggle equivalent; snapshot refused
+S70-10 T=float32 legacy hashes match; toggle equivalent; snapshot refused
+  [OK] S70-10 legacy compatibility and snapshot refusal

@@ -1,0 +1,77 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 64 granular DEM f64
+  [S64-1 f64] v=0.10 wall rel err 3.199e-08, pair rel err 2.424e-08
+  [S64-1 f64] v=1.00 wall rel err 3.199e-08, pair rel err 2.424e-08
+  [S64-1 f64] v=5.00 wall rel err 3.199e-08, pair rel err 2.424e-08
+  [OK] S64-1: Hertz contact duration (wall and pair)
+  [S64-2 f64] alpha round-trip worst 2.220e-16
+  [S64-2 f64] measured e = 0.700002, 0.700002, 0.700002 (target 0.7), spread 3.098e-14
+  [OK] S64-2: damping round trip and speed-independent restitution
+  [S64-3a f64] e=1.0 psi=3.5 measured e=1.00000 vt' err 3.109e-15 omega err 2.961e-16
+  [S64-3a f64] e=1.0 psi=4.0 measured e=1.00000 vt' err 2.961e-15 omega err 2.961e-16
+  [S64-3a f64] e=1.0 psi=6.0 measured e=1.00000 vt' err 7.401e-16 omega err 2.961e-16
+  [S64-3a f64] e=1.0 psi=10.0 measured e=1.00000 vt' err 1.974e-15 omega err 2.961e-16
+  [S64-3a f64] e=1.0 psi=20.0 measured e=1.00000 vt' err 1.870e-15 omega err 2.961e-16
+  [S64-3a f64] e=0.8 psi=3.5 measured e=0.80000 vt' err 3.573e-04 omega err 8.933e-04
+  [S64-3a f64] e=0.8 psi=4.0 measured e=0.80000 vt' err 2.555e-04 omega err 7.666e-04
+  [S64-3a f64] e=0.8 psi=6.0 measured e=0.80000 vt' err 9.749e-05 omega err 4.874e-04
+  [S64-3a f64] e=0.8 psi=10.0 measured e=0.80000 vt' err 3.105e-05 omega err 2.794e-04
+  [S64-3a f64] e=0.8 psi=20.0 measured e=0.80000 vt' err 6.939e-06 omega err 1.318e-04
+  [S64-3b f64] psi=0.5 tangential restitution (contact point) 0.4090
+  [S64-3b f64] psi=1.0 tangential restitution (contact point) -0.1753
+  [S64-3b f64] psi=2.0 tangential restitution (contact point) -0.3474
+  [OK] S64-3a/b: oblique sliding impact matches gross-slip theory
+  [S64-4 f64] contacts 8945, |dP|/sum m|v| 4.999e-17, |dL| rel 2.298e-15, max |dE|/E 3.639e-03, end 7.589e-04
+  [OK] S64-4: frictionless elastic gas conserves momentum and energy
+  [S64-5 f64] stop distance 0.06421 m (pred 0.06422, rel err 1.027e-04), stop time 0.4278 s (pred 0.4281), creep over 0.2 s 3.372e-07 m
+  [OK] S64-5: rolling resistance stops a rolling sphere at the analytic distance
+  [S64-6a f64] 126 grains: base load / weight at max fill 0.729, Janssen fit R^2 0.9890, Finf 1.9234 N, Wc 1.5385 N
+  [OK] S64-6a: silo filling follows Janssen saturation
+  [S64-6b f64] mu_r=0: height 0.0110 m runout 0.2936 m; mu_r=0.3: height 0.0684 m runout 0.0991 m
+  [OK] S64-6b: rolling friction steepens a collapsed column
+  [S64-7 f64] max overlap / radius across the sweep 0.0418
+  [OK] S64-7: adversarial sweep
+  [S64-8 f64] serial hash 0x5a69ecd0f513b843 parallel(T4) 0x5a69ecd0f513b843; box on bed y=0.0318 m |v|=1.345e-02 m/s
+  [S64-8 f64] two-way momentum |dP|/scale 4.832e-17, body speed 8.2100e-02 m/s
+  [OK] S64-8: world step(): parity, two-way momentum, snapshot round-trip, supported box
+  [S64-9 f64] 20201 brute-force contacts over 1500 steps, count mismatches 0, missing from list 0, rebuilds 238
+  [OK] S64-9: Verlet neighbor list never misses a brute-force contact
+
+[Suite] Slice 64 granular DEM f32
+  [S64-1 f32] v=0.10 wall rel err 9.964e-05, pair rel err 6.232e-04
+  [S64-1 f32] v=1.00 wall rel err 3.463e-05, pair rel err 8.792e-06
+  [S64-1 f32] v=5.00 wall rel err 9.048e-06, pair rel err 1.103e-05
+  [OK] S64-1: Hertz contact duration (wall and pair)
+  [S64-2 f32] measured e = 0.699978, 0.700014, 0.699995 (target 0.7), spread 3.606e-05
+  [OK] S64-2: damping round trip and speed-independent restitution
+  [S64-3a f32] e=1.0 psi=3.5 measured e=1.00001 vt' err 1.669e-06 omega err 1.113e-06
+  [S64-3a f32] e=1.0 psi=4.0 measured e=1.00001 vt' err 6.623e-08 omega err 1.113e-06
+  [S64-3a f32] e=1.0 psi=6.0 measured e=1.00001 vt' err 3.974e-07 omega err 1.113e-06
+  [S64-3a f32] e=1.0 psi=10.0 measured e=1.00001 vt' err 2.649e-06 omega err 1.113e-06
+  [S64-3a f32] e=1.0 psi=20.0 measured e=1.00001 vt' err 9.202e-07 omega err 1.113e-06
+  [S64-3a f32] e=0.8 psi=3.5 measured e=0.79999 vt' err 3.567e-04 omega err 8.932e-04
+  [S64-3a f32] e=0.8 psi=4.0 measured e=0.79999 vt' err 2.548e-04 omega err 7.667e-04
+  [S64-3a f32] e=0.8 psi=6.0 measured e=0.79999 vt' err 9.775e-05 omega err 4.874e-04
+  [S64-3a f32] e=0.8 psi=10.0 measured e=0.79999 vt' err 3.091e-05 omega err 2.795e-04
+  [S64-3a f32] e=0.8 psi=20.0 measured e=0.79999 vt' err 7.064e-06 omega err 1.318e-04
+  [S64-3b f32] psi=0.5 tangential restitution (contact point) 0.4090
+  [S64-3b f32] psi=1.0 tangential restitution (contact point) -0.1753
+  [S64-3b f32] psi=2.0 tangential restitution (contact point) -0.3474
+  [OK] S64-3a/b: oblique sliding impact matches gross-slip theory
+  [S64-4 f32] contacts 8945, |dP|/sum m|v| 8.140e-08, |dL| rel 1.163e-06, max |dE|/E 3.638e-03, end 7.578e-04
+  [OK] S64-4: frictionless elastic gas conserves momentum and energy
+  [S64-5 f32] stop distance 0.06421 m (pred 0.06422, rel err 1.065e-04), stop time 0.4278 s (pred 0.4281), creep over 0.2 s 4.321e-07 m
+  [OK] S64-5: rolling resistance stops a rolling sphere at the analytic distance
+  [S64-6a f32] 126 grains: base load / weight at max fill 0.732, Janssen fit R^2 0.9901, Finf 1.9940 N, Wc 1.6170 N
+  [OK] S64-6a: silo filling follows Janssen saturation
+  [S64-6b f32] mu_r=0: height 0.0110 m runout 0.2938 m; mu_r=0.3: height 0.0898 m runout 0.0941 m
+  [OK] S64-6b: rolling friction steepens a collapsed column
+  [S64-7 f32] max overlap / radius across the sweep 0.0418
+  [OK] S64-7: adversarial sweep
+  [S64-8 f32] serial hash 0x27acbe473454172a parallel(T4) 0x27acbe473454172a; box on bed y=0.0318 m |v|=1.345e-02 m/s
+  [S64-8 f32] two-way momentum |dP|/scale 2.129e-08, body speed 8.2099e-02 m/s
+  [OK] S64-8: world step(): parity, two-way momentum, snapshot round-trip, supported box
+  [S64-9 f32] 20490 brute-force contacts over 1500 steps, count mismatches 0, missing from list 0, rebuilds 236
+  [OK] S64-9: Verlet neighbor list never misses a brute-force contact

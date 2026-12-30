@@ -1,0 +1,24 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+[f32] CMP-1 PASS: maxRecon=2.98e-07 maxOrtho=4.13e-07 maxSweeps=5
+[f32] CMP-2 PASS: capsule, box, regular tet, 10:1:0.1 slab & hullTris exact
+[f32] CMP-3 PASS: 8-octant Steiner & arbitrary-Q rotational invariance
+[f32] CMP-4 PASS: BVH AABB & raycast 100% exact across N=4,8,16,64 (500 queries each)
+[f32] CMP-5 (4-leg) PASS: yErr=2.49e-04 tiltDeg=0.0000 speed=4.52e-06 warmHit=89.4%
+[f32] CMP-5 (8-leg) PASS: yErr=2.10e-04 tiltDeg=0.0000 speed=9.94e-07 warmHit=100.0%
+[f32] CMP-6 PASS: cornerClusters=2 xMin=-2.0000 yMin=-0.0022 speed=8.41e-08
+[f32] CMP-7 PASS: 2-table stack tiltDeg=0.0000 speed=7.11e-04 yDiff=4.90e-04
+[f32] CMP-8 PASS: Compound vs TriMesh & HeightField (both body orders)
+[f32] CMP-10 PASS: raycast/sweep subShapeIdx exact & T=1..8 bitwise hash=229F8ABF298185D1
+[f64] CMP-1 PASS: maxRecon=9.24e-16 maxOrtho=7.16e-16 maxSweeps=5
+[f64] CMP-2 PASS: capsule, box, regular tet, 10:1:0.1 slab & hullTris exact
+[f64] CMP-3 PASS: 8-octant Steiner & arbitrary-Q rotational invariance
+[f64] CMP-4 PASS: BVH AABB & raycast 100% exact across N=4,8,16,64 (500 queries each)
+[f64] CMP-5 (4-leg) PASS: yErr=2.49e-04 tiltDeg=0.0000 speed=3.67e-16 warmHit=99.5%
+[f64] CMP-5 (8-leg) PASS: yErr=2.02e-04 tiltDeg=0.0003 speed=1.10e-04 warmHit=91.8%
+[f64] CMP-6 PASS: cornerClusters=2 xMin=-2.0016 yMin=-0.0034 speed=1.59e-05
+[f64] CMP-7 PASS: 2-table stack tiltDeg=0.0000 speed=9.04e-15 yDiff=4.98e-04
+[f64] CMP-8 PASS: Compound vs TriMesh & HeightField (both body orders)
+[f64] CMP-9 PASS: gmSplitting maxRelT=4.65e-05 maxRelL=4.78e-03
+[f64] CMP-10 PASS: raycast/sweep subShapeIdx exact & T=1..8 bitwise hash=E341395A9509036B
+ALL CMP-1..CMP-10 GATES PASSED (f32 + f64)!

@@ -1,0 +1,52 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 47 — S47-1: Static Zero-Duplication & Import Hygiene
+  [OK] all 10 migrated src/ files import their widget via 'from cg/... as cg... import nil'
+  [OK] zero '../cg/' imports anywhere under src/
+  [OK] removed shadow bodies do not reappear in src/
+  [OK] Trap #6: constraints.nim hoists dmInv columns before constructing cgSnh.TetElement
+
+[Suite] Slice 47 — S47-2: Math Adversarial Sweep (aabb, quat, inertia)
+  [OK] f64 math sweep
+  [OK] f32 math sweep
+
+[Suite] Slice 47 — S47-3: Integrators & Rigid Rotation Adversarial Sweep
+  [S47-3 float64] harmonic drift: symplecticEuler=0.025641023124339135 yoshida4 ratio=16.088993554861638 verlet ratio=3.9999989615717912
+  [OK] f64 integrators
+  [S47-3 float32] harmonic drift: symplecticEuler=0.025642633 yoshida4 ratio=1.653333306312561 verlet ratio=3.9875452518463135
+  [OK] f32 integrators
+  [S47-3 float64 gmImplicitEuler] Dzhanibekov max |dL|/|L|=0.05684367056383803 max dE/E=0.11023769834263976 flips=5
+  [S47-3 float64 gmSplitting] Dzhanibekov max |dL|/|L|=8.822583229678368e-14 max dE/E=0.0000030137949359851906 flips=5
+  [OK] f64 rigid rotation
+  [S47-3 float32 gmImplicitEuler] Dzhanibekov max |dL|/|L|=0.05878806 max dE/E=0.110317186 flips=5
+  [S47-3 float32 gmSplitting] Dzhanibekov max |dL|/|L|=0.000066520435 max dE/E=0.00012145899 flips=5
+  [OK] f32 rigid rotation
+
+[Suite] Slice 47 — S47-4: GenSlotTable & BodyArena Adversarial Sweep
+  [OK] f64 arena sweep
+  [OK] f32 arena sweep
+
+[Suite] Slice 47 — S47-5: SpatialHash3D Adversarial Sweep
+  [OK] f64 spatial hash
+  [OK] f32 spatial hash
+
+[Suite] Slice 47 — S47-6: Soft-Body SNH XPBD & Cloth Bending Adversarial Sweep
+  [OK] f64 soft sweep
+  [OK] f32 soft sweep
+
+[Suite] Slice 47 — S47-7: End-to-End step() Determinism & Invariants
+  [S47-7 float64] serial=55AD852D15E02CB5 T1=55AD852D15E02CB5
+  [S47-7 float64] serial=55AD852D15E02CB5 T4=55AD852D15E02CB5
+  [S47-7 float64] serial=55AD852D15E02CB5 T8=55AD852D15E02CB5
+  [S47-7 float64] soft serial cube=BC01788594A79222 cloth=B674703DE5E5E663 T1 cube=BC01788594A79222 cloth=856608002F68B8B3
+  [S47-7 float64] soft serial cube=BC01788594A79222 cloth=B674703DE5E5E663 T4 cube=BC01788594A79222 cloth=856608002F68B8B3
+  [S47-7 float64] soft serial cube=BC01788594A79222 cloth=B674703DE5E5E663 T8 cube=BC01788594A79222 cloth=856608002F68B8B3
+  [OK] f64 end-to-end
+  [S47-7 float32] serial=D0CD7BF40611855B T1=D0CD7BF40611855B
+  [S47-7 float32] serial=D0CD7BF40611855B T4=D0CD7BF40611855B
+  [S47-7 float32] serial=D0CD7BF40611855B T8=D0CD7BF40611855B
+  [S47-7 float32] soft serial cube=FEFEAE011AC7B6CA cloth=D0C3D848B395BDDC T1 cube=FEFEAE011AC7B6CA cloth=9983447FD6D8722F
+  [S47-7 float32] soft serial cube=FEFEAE011AC7B6CA cloth=D0C3D848B395BDDC T4 cube=FEFEAE011AC7B6CA cloth=9983447FD6D8722F
+  [S47-7 float32] soft serial cube=FEFEAE011AC7B6CA cloth=D0C3D848B395BDDC T8 cube=FEFEAE011AC7B6CA cloth=9983447FD6D8722F
+  [OK] f32 end-to-end

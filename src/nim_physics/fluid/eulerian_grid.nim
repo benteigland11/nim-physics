@@ -223,7 +223,7 @@ proc compAt[T](f: EulerianFluid[T]; arr: openArray[T]; c, i0, j0, k0: int; homog
     if ghost[a] >= 0:
       result = (if homog: T(0) else: T(2) * vc(f.cfg.wallVelocity[ghost[a]], c)) - result
 
-proc sampleComp[T](f: EulerianFluid[T]; arr: openArray[T]; c: int; pos: array[3, T];
+proc sampleCompCore[T; withExtrema: static bool](f: EulerianFluid[T]; arr: openArray[T]; c: int; pos: array[3, T];
                    mn, mx: var T): T {.inline.} =
   ## Trilinear sample of component c at grid-unit position pos; mn/mx get the stencil extrema.
   var i0: array[3, int]
@@ -246,8 +246,9 @@ proc sampleComp[T](f: EulerianFluid[T]; arr: openArray[T]; c: int; pos: array[3,
     let v010 = arr[b + sy]; let v110 = arr[b + sy + 1]
     let v001 = arr[b + sz]; let v101 = arr[b + sz + 1]
     let v011 = arr[b + sy + sz]; let v111 = arr[b + sy + sz + 1]
-    mn = min(min(min(v000, v100), min(v010, v110)), min(min(v001, v101), min(v011, v111)))
-    mx = max(max(max(v000, v100), max(v010, v110)), max(max(v001, v101), max(v011, v111)))
+    when withExtrema or defined(cgReferenceKernels):
+      mn = min(min(min(v000, v100), min(v010, v110)), min(min(v001, v101), min(v011, v111)))
+      mx = max(max(max(v000, v100), max(v010, v110)), max(max(v001, v101), max(v011, v111)))
     let x0 = v000 + t[0] * (v100 - v000)
     let x1 = v010 + t[0] * (v110 - v010)
     let x2 = v001 + t[0] * (v101 - v001)
@@ -256,7 +257,8 @@ proc sampleComp[T](f: EulerianFluid[T]; arr: openArray[T]; c: int; pos: array[3,
     let y1 = x2 + t[1] * (x3 - x2)
     return y0 + t[2] * (y1 - y0)
   when defined(cgReferenceKernels):
-    mn = T(Inf); mx = T(-Inf)
+    when withExtrema or defined(cgReferenceKernels):
+      mn = T(Inf); mx = T(-Inf)
     result = T(0)
     for dk in 0 .. 1:
       let wk = (if dk == 0: T(1) - t[2] else: t[2])
@@ -265,7 +267,8 @@ proc sampleComp[T](f: EulerianFluid[T]; arr: openArray[T]; c: int; pos: array[3,
         for di in 0 .. 1:
           let wi = (if di == 0: T(1) - t[0] else: t[0])
           let val = f.compAt(arr, c, i0[0] + di, i0[1] + dj, i0[2] + dk, false)
-          mn = min(mn, val); mx = max(mx, val)
+          when withExtrema or defined(cgReferenceKernels):
+            mn = min(mn, val); mx = max(mx, val)
           result += wi * wj * wk * val
 
   else:
@@ -290,7 +293,8 @@ proc sampleComp[T](f: EulerianFluid[T]; arr: openArray[T]; c: int; pos: array[3,
           if f.cfg.boundary[2*a+1] == ebSolidWall: ghost = 2*a + 1
         resolved[a][d] = index
         ghosts[a][d] = ghost
-    mn = T(Inf); mx = T(-Inf)
+    when withExtrema or defined(cgReferenceKernels):
+      mn = T(Inf); mx = T(-Inf)
     result = T(0)
     for dk in 0 .. 1:
       let wk = (if dk == 0: T(1) - t[2] else: t[2])
@@ -305,12 +309,36 @@ proc sampleComp[T](f: EulerianFluid[T]; arr: openArray[T]; c: int; pos: array[3,
             val = T(2) * vc(f.cfg.wallVelocity[ghosts[1][dj]], c) - val
           if ghosts[2][dk] >= 0:
             val = T(2) * vc(f.cfg.wallVelocity[ghosts[2][dk]], c) - val
-          mn = min(mn, val); mx = max(mx, val)
+          when withExtrema or defined(cgReferenceKernels):
+            mn = min(mn, val); mx = max(mx, val)
           result += wi * wj * wk * val
+
+proc sampleComp[T](f: EulerianFluid[T]; arr: openArray[T]; c: int; pos: array[3, T];
+                   mn, mx: var T): T {.inline.} =
+  sampleCompCore[T, true](f, arr, c, pos, mn, mx)
+
+proc sampleEulerianComponent*[T: SomeFloat](f: EulerianFluid[T]; c: int;
+    pos: array[3, T]; withExtrema = true): tuple[value, lo, hi: T] =
+  ## Read-only component sample for differential tests.
+  if c < 0 or c > 2:
+    raise newException(ValueError, "sampleEulerianComponent: invalid component index")
+  var lo, hi: T
+  if withExtrema:
+    let v = case c
+      of 0: sampleCompCore[T, true](f, f.u, c, pos, lo, hi)
+      of 1: sampleCompCore[T, true](f, f.v, c, pos, lo, hi)
+      else: sampleCompCore[T, true](f, f.w, c, pos, lo, hi)
+    (value: v, lo: lo, hi: hi)
+  else:
+    let v = case c
+      of 0: sampleCompCore[T, false](f, f.u, c, pos, lo, hi)
+      of 1: sampleCompCore[T, false](f, f.v, c, pos, lo, hi)
+      else: sampleCompCore[T, false](f, f.w, c, pos, lo, hi)
+    (value: v, lo: T(0), hi: T(0))
 
 proc sampleVelGrid[T](f: EulerianFluid[T]; uu, vv, ww: openArray[T]; pos: array[3, T]): array[3, T] {.inline.} =
   var a, b: T
-  [f.sampleComp(uu, 0, pos, a, b), f.sampleComp(vv, 1, pos, a, b), f.sampleComp(ww, 2, pos, a, b)]
+  [sampleCompCore[T, false](f, uu, 0, pos, a, b), sampleCompCore[T, false](f, vv, 1, pos, a, b), sampleCompCore[T, false](f, ww, 2, pos, a, b)]
 
 proc scalarAt[T](f: EulerianFluid[T]; arr: openArray[T]; i0, j0, k0: int): T {.inline.} =
   let n = f.n3
@@ -479,8 +507,20 @@ proc buildFaceMasks[T](f: var EulerianFluid[T]) =
             f.fmask[c][fi] = fmAlias
             continue
           var ca, cb: int
-          let ka = f.cellKindAcross(c, i, j, k, 0, ca)
-          let kb = f.cellKindAcross(c, i, j, k, 1, cb)
+          var ka, kb: int
+          when defined(cgReferenceKernels):
+            ka = f.cellKindAcross(c, i, j, k, 0, ca)
+            kb = f.cellKindAcross(c, i, j, k, 1, cb)
+          else:
+            if ic > 0 and ic < n[c]:
+              cb = f.dims.cellIndex(i, j, k)
+              let stride = (if c == 0: 1 elif c == 1: f.dims.nx else: f.dims.nx * f.dims.ny)
+              ca = cb - stride
+              ka = int(f.cellKind[ca])
+              kb = int(f.cellKind[cb])
+            else:
+              ka = f.cellKindAcross(c, i, j, k, 0, ca)
+              kb = f.cellKindAcross(c, i, j, k, 1, cb)
           var fixed = ka == int(mg.cellSolid) or kb == int(mg.cellSolid)
           if ka < 0 and f.cfg.boundary[2*c] == ebSolidWall: fixed = true
           if kb < 0 and f.cfg.boundary[2*c+1] == ebSolidWall: fixed = true
@@ -557,7 +597,7 @@ proc advectVelocity[T](f: var EulerianFluid[T]; dt: T) =
             let fi = f.compIdx(c, i, j, k)
             let xf = f.traceBack(facePos[T](c, i, j, k), -s)
             var mn, mx: T
-            let back = f.sampleComp(f.hat[c], c, xf, mn, mx)
+            let back = sampleCompCore[T, false](f, f.hat[c], c, xf, mn, mx)
             let val = f.hat[c][fi] + T(0.5) * (f.old[c][fi] - back)
             compArr(f, c)[fi] = clamp(val, f.lo[fi], f.hi[fi])
     else:

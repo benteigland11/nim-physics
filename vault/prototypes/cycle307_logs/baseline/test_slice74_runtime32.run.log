@@ -1,0 +1,47 @@
+
+[Suite] Slice 74 tendon runtime
+  [S74-11 f32] invalid definitions tested=19
+  [S74-11 f32] CoM maximum error=3.017e-05
+  [OK] S74-11 validation, lifecycle, CoM and rollback
+  [S74-12 f32] parallel variant=0, side-only=false, equal=true, max winch error=6.380e-08
+  [S74-12 f32] parallel variant=0, side-only=true, equal=true, max winch error=6.380e-08
+  [S74-12 f32] parallel variant=1, side-only=false, equal=true, max winch error=6.380e-08
+  [S74-12 f32] parallel variant=1, side-only=true, equal=true, max winch error=6.380e-08
+  [S74-12 f32] parallel variant=2, side-only=false, equal=true, max winch error=6.380e-08
+  [S74-12 f32] parallel variant=2, side-only=true, equal=true, max winch error=6.380e-08
+  [S74-12 f32] parallel variant=3, side-only=false, equal=true, max winch error=6.380e-08
+  [S74-12 f32] parallel variant=3, side-only=true, equal=true, max winch error=6.380e-08
+  [OK] S74-12 team and island dispatch
+  [S74-12 f32] wake trigger=0, slept=true, awake=true, active winch sleeping frames=0
+  [S74-12 f32] wake trigger=1, slept=true, awake=true, active winch sleeping frames=0
+  [S74-12 f32] wake trigger=2, slept=true, awake=true, active winch sleeping frames=0
+  [S74-12 f32] wake trigger=3, slept=true, awake=true, active winch sleeping frames=0
+  [OK] S74-12 sleeping and waking
+  [S74-13 f32] relaxation=false, iterations=1, tension=18.94737244, expected=18.94737288
+  [S74-13 f32] relaxation=false, iterations=2, tension=18.94737244, expected=18.94737288
+  [S74-13 f32] relaxation=false, iterations=8, tension=18.94737244, expected=18.94737288
+  [S74-13 f32] relaxation=true, iterations=1, tension=18.94737244, expected=18.94737288
+  [S74-13 f32] relaxation=true, iterations=2, tension=18.94737244, expected=18.94737288
+  [S74-13 f32] relaxation=true, iterations=8, tension=18.94737244, expected=18.94737288
+  [S74-13 f32] chain warm=false, relaxation=false: upper=39.133012, lower=29.339381
+  [S74-13 f32] chain warm=false, relaxation=true: upper=39.133767, lower=29.340016
+  [S74-13 f32] chain warm=true, relaxation=false: upper=39.133806, lower=29.340044
+  [S74-13 f32] chain warm=true, relaxation=true: upper=39.133832, lower=29.340069
+  [S74-13 f32] warm release frame=3, velocity change=0.000e+00, tension=0.000e+00
+  [S74-13 f32] tension after dt change=19.6200008
+  [OK] S74-13 warm start and relaxation
+  [S74-14 f32] memory manager=ORC, modes=7, frames=120, differing hashes=0, final hash=4460012966498379806
+  [S74-14 f32] trajectory kind=0, transformed error=7.587e-06, f32/f64 error=1.748e-07
+  [S74-14 f32] trajectory kind=1, transformed error=2.265e-05, f32/f64 error=1.168e-06
+  [S74-14 f32] trajectory kind=2, transformed error=1.029e-05, f32/f64 error=1.327e-06
+  [OK] S74-14 determinism, transformation and precision
+  [S74-15 f32] active: continuation equal=true
+  [S74-15 f32] rupture and removal: continuation equal=true
+  [S74-15 f32] corrupt truncation: seTruncated
+  [S74-15 f32] corrupt bad count: seLimitExceeded
+  [S74-15 f32] corrupt invalid enum: seInvalidEnum
+  [S74-15 f32] corrupt NaN: seNonFiniteValue
+  [S74-15 f32] corrupt stale reference: seInconsistentState
+  [S74-15 f32] corrupt negative unilateral impulse: seInconsistentState
+  [S74-15 f32] tendon-free reference traces matched=144/144
+  [OK] S74-15 snapshots and backward compatibility

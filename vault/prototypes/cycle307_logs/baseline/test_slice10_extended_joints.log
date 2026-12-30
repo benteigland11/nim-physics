@@ -1,0 +1,58 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 10 Extended Joint Suite (float32)
+  [JX-1 float32] maxSep=2.761002e-04 m maxAng=0.000e+00 rad spread=1.054e-07 tumble|dL|/|L0|=2.763e-05
+  [OK] JX-1: Weld 6x6 Schur cantilever (1/10/100 kg) + free tumbling pair
+  [JX-2 float32] maxPerp=9.3090e-04 late=5.960e-08 maxAng=1.5515e-03 | spec maxX=0.500000 minAfter=0.500000 finVx=0.000e+00
+  [OK] JX-2: Prismatic 5x5 Schur lateral kick + horizontal speculative limits
+  [JX-3 float32] motV=1.50000 srvX=0.40000 (max=0.40000) hingeAng=0.78540 (target=0.78540)
+  [OK] JX-3: Prismatic velocity motor, prismatic servo, hinge servo & clamping
+  [JX-4 float32] maxRecon=3.076e-07 fdTwRel=5.225e-06 fdSwRel=1.224e-05
+  [OK] JX-4: Swing-twist 10k random quats + central FD Jacobian check
+  [JX-5 float32 kick 45x45] sep=3.9870e-03 swExc=0.95deg twExc=0.55deg
+  [JX-5 float32 kick 60x25] sep=3.9870e-03 swExc=0.14deg twExc=0.66deg
+  [JX-5 float32 kick 80x20] sep=3.9870e-03 swExc=0.28deg twExc=0.65deg
+  [JX-5 float32 scGrav 80x20] sep=4.8878e-04 swExc=0.11deg twExc=0.00deg maxE=-0.01052 J
+  [OK] JX-5: Swing-twist 6 m/s kick (45x45, 60x25, 80x20) & scGrav 80x20
+  [JX-6 float32 170x170 14m/s] anyNan=false sep=1.8718e-02 swExc=0.53deg twExc=0.31deg
+  [OK] JX-6: Near-180 deg singularity (170x170 cone, 14 m/s kick + exact 180 deg)
+  [JX-7 float32 sub=2] static=9.8100 N impact=129.8100 N
+  [JX-7 float32 sub=4] static=9.8100 N impact=129.8100 N
+  [JX-7 float32 sub=8] static=9.8100 N impact=129.8100 N
+  [OK] JX-7: Breakable weld static & impact across substeps {2,4,8} + cantilever torque + wake/re-collide
+  [JX-8 float32] hashSerial=0xb5587f4640b5434f hashParallel=0xb5587f4640b5434f match=true
+  [OK] JX-8: Determinism (worldStateHash(step) == worldStateHash(stepParallel(4)))
+  [JX-9 float32] (compiled without -d:nimAllocStats; run with -d:nimAllocStats for hard alloc gate)
+  [OK] JX-9: Steady-state heap allocations (0.00 allocs/step after reserveScratch)
+  [OK] JX-10: Cartograph universal-swing-twist3d-nim direct integration
+
+[Suite] Slice 10 Extended Joint Suite (float64)
+  [JX-1 float64] maxSep=2.761002e-04 m maxAng=0.000e+00 rad spread=7.854e-16 tumble|dL|/|L0|=2.791e-05
+  [OK] JX-1: Weld 6x6 Schur cantilever (1/10/100 kg) + free tumbling pair
+  [JX-2 float64] maxPerp=9.3090e-04 late=2.220e-16 maxAng=1.5515e-03 | spec maxX=0.500000 minAfter=0.500000 finVx=0.000e+00
+  [OK] JX-2: Prismatic 5x5 Schur lateral kick + horizontal speculative limits
+  [JX-3 float64] motV=1.50000 srvX=0.40000 (max=0.40000) hingeAng=0.78540 (target=0.78540)
+  [OK] JX-3: Prismatic velocity motor, prismatic servo, hinge servo & clamping
+  [JX-4 float64] maxRecon=5.724e-16 fdTwRel=6.409e-11 fdSwRel=8.849e-11
+  [OK] JX-4: Swing-twist 10k random quats + central FD Jacobian check
+  [JX-5 float64 kick 45x45] sep=3.9870e-03 swExc=0.95deg twExc=0.55deg
+  [JX-5 float64 kick 60x25] sep=3.9870e-03 swExc=0.14deg twExc=0.66deg
+  [JX-5 float64 kick 80x20] sep=3.9870e-03 swExc=0.28deg twExc=0.65deg
+  [JX-5 float64 scGrav 80x20] sep=4.8879e-04 swExc=0.11deg twExc=0.00deg maxE=-0.01052 J
+  [OK] JX-5: Swing-twist 6 m/s kick (45x45, 60x25, 80x20) & scGrav 80x20
+  [JX-6 float64 170x170 14m/s] anyNan=false sep=1.8718e-02 swExc=0.53deg twExc=0.31deg
+  [OK] JX-6: Near-180 deg singularity (170x170 cone, 14 m/s kick + exact 180 deg)
+  [JX-7 float64 sub=2] static=9.8100 N impact=129.8100 N
+  [JX-7 float64 sub=4] static=9.8100 N impact=129.8100 N
+  [JX-7 float64 sub=8] static=9.8100 N impact=129.8100 N
+  [OK] JX-7: Breakable weld static & impact across substeps {2,4,8} + cantilever torque + wake/re-collide
+  [JX-8 float64] hashSerial=0xd42dd01c6452177c hashParallel=0xd42dd01c6452177c match=true
+  [OK] JX-8: Determinism (worldStateHash(step) == worldStateHash(stepParallel(4)))
+  [JX-9 float64] (compiled without -d:nimAllocStats; run with -d:nimAllocStats for hard alloc gate)
+  [OK] JX-9: Steady-state heap allocations (0.00 allocs/step after reserveScratch)
+  [OK] JX-10: Cartograph universal-swing-twist3d-nim direct integration
+
+[Suite] Slice 10 Cross-Precision Parity (float32 vs float64)
+  [JX-5 parity] |dSw|=0.0000deg |dTw|=0.0000deg
+  [OK] JX-5 f32/f64 scGrav 80x20 parity within 0.1 deg

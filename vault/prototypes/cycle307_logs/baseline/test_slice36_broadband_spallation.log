@@ -1,0 +1,21 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+
+[Suite] Build Slice 36: Broadband Acoustics, ISO 18405 Welch PSD & Wall-Cake Spallation
+  [f64] G1: Blake weight sumErr=1.110e-16
+  [f64] G2/G3: pass(1kHz)=-8.31 dB notch(15.85kHz)=-6155.06 dB maxTransErr=0.000e+00
+  [f64] G4: Parseval=4.034e-16 BandSum=2.690e-16 band0SEL=130.53 dB
+  [f64] G5/G6/G7: vIso/v0=0.8334 vRheo/v0=0.7946 volErr=1.471e-16 momErr=0.000e+00
+  [f64] G8: KS odeErr=0.000e+00 xiTh=225.000 thShockDv=1.500e-08
+  [f64] G9: G_eff ratio=2.39x refl=0.1573->0.6303 (dRefl=+0.4730)
+  [f64] G10/G11: (nimAllocStats disabled) memDelta=0 B S==T1==T4==T8=0x803d372ab9934e78
+  [f64] COMBINED_HASH=0xef919809419e00ea
+  [OK] All 11 numerical invariant gates pass for float64
+  [f32] G1: Blake weight sumErr=2.220e-16
+  [f32] G2/G3: pass(1kHz)=-8.31 dB notch(15.85kHz)=-6155.05 dB maxTransErr=0.000e+00
+  [f32] G4: Parseval=4.034e-16 BandSum=6.724e-16 band0SEL=130.53 dB
+  [f32] G5/G6/G7: vIso/v0=0.8334 vRheo/v0=0.7946 volErr=1.335e-09 momErr=1.251e-08
+  [f32] G8: KS odeErr=1.399e-08 xiTh=225.000 thShockDv=1.500e-08
+  [f32] G9: G_eff ratio=2.39x refl=0.1573->0.6303 (dRefl=+0.4730)
+  [f32] G10/G11: (nimAllocStats disabled) memDelta=0 B S==T1==T4==T8=0x28d6815604c612a6
+  [f32] COMBINED_HASH=0xea5fe3e58271b120
+  [OK] All 11 numerical invariant gates pass for float32

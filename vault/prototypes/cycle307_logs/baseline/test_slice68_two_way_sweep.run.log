@@ -1,0 +1,4 @@
+
+[Suite] Slice 68 two-way adversarial sweep (float64)
+  [S68-sweep float64] 21 cases in 84.2 s: crashes 0, wrong direction 0, non-finite 0, serial!=parallel 0
+  [OK] S68 sweep: densities x radii x spacing, rotated boxes, wall contact

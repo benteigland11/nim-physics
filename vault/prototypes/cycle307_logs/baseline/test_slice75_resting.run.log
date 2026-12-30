@@ -1,0 +1,12 @@
+
+[Suite] Slice 75 resting mode float64
+S75-1 T=float64 wide=false touch=21 max|w|=0.00113 maxFD=0.00150 minUpZ=1.0000000
+S75-1 T=float64 wide=true touch=20 max|w|=0.02642 maxFD=0.00291 minUpZ=1.0000000
+S75-1 T=float64 wide=true KNOWN UNMET frozen |w| gate 0.01: 0.02642 (OQ-S75-6); regression bound 0.06
+  [OK] S75-1 resting heavy cube
+S75-2 T=float64 dry maxFD=0.02734 minUpZ=1.0000000 clampHits(after 30)=0
+  [OK] S75-2 dry resting control
+S75-4 T=float64 axis=0 recovered COM=0.100000 clampHits=1
+S75-4 T=float64 axis=1 recovered COM=0.100000 clampHits=1
+S75-4 T=float64 axis=2 recovered COM=0.100000 clampHits=1
+  [OK] S75-4 forced escape recovery

@@ -1,0 +1,49 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 74 tendon runtime
+  [S74-11 f64] invalid definitions tested=19
+  [S74-11 f64] CoM maximum error=7.994e-15
+  [OK] S74-11 validation, lifecycle, CoM and rollback
+  [S74-12 f64] parallel variant=0, side-only=false, equal=true, max winch error=2.368e-16
+  [S74-12 f64] parallel variant=0, side-only=true, equal=true, max winch error=2.368e-16
+  [S74-12 f64] parallel variant=1, side-only=false, equal=true, max winch error=2.368e-16
+  [S74-12 f64] parallel variant=1, side-only=true, equal=true, max winch error=2.368e-16
+  [S74-12 f64] parallel variant=2, side-only=false, equal=true, max winch error=2.368e-16
+  [S74-12 f64] parallel variant=2, side-only=true, equal=true, max winch error=2.368e-16
+  [S74-12 f64] parallel variant=3, side-only=false, equal=true, max winch error=2.368e-16
+  [S74-12 f64] parallel variant=3, side-only=true, equal=true, max winch error=2.368e-16
+  [OK] S74-12 team and island dispatch
+  [S74-12 f64] wake trigger=0, slept=true, awake=true, active winch sleeping frames=0
+  [S74-12 f64] wake trigger=1, slept=true, awake=true, active winch sleeping frames=0
+  [S74-12 f64] wake trigger=2, slept=true, awake=true, active winch sleeping frames=0
+  [S74-12 f64] wake trigger=3, slept=true, awake=true, active winch sleeping frames=0
+  [OK] S74-12 sleeping and waking
+  [S74-13 f64] relaxation=false, iterations=1, tension=18.94736842, expected=18.94736842
+  [S74-13 f64] relaxation=false, iterations=2, tension=18.94736842, expected=18.94736842
+  [S74-13 f64] relaxation=false, iterations=8, tension=18.94736842, expected=18.94736842
+  [S74-13 f64] relaxation=true, iterations=1, tension=18.94736842, expected=18.94736842
+  [S74-13 f64] relaxation=true, iterations=2, tension=18.94736842, expected=18.94736842
+  [S74-13 f64] relaxation=true, iterations=8, tension=18.94736842, expected=18.94736842
+  [S74-13 f64] chain warm=false, relaxation=false: upper=39.133017, lower=29.339392
+  [S74-13 f64] chain warm=false, relaxation=true: upper=39.133772, lower=29.340016
+  [S74-13 f64] chain warm=true, relaxation=false: upper=39.133809, lower=29.340043
+  [S74-13 f64] chain warm=true, relaxation=true: upper=39.133832, lower=29.340062
+  [S74-13 f64] warm release frame=3, velocity change=0.000e+00, tension=0.000e+00
+  [S74-13 f64] tension after dt change=19.6200000
+  [OK] S74-13 warm start and relaxation
+  [S74-14 f64] memory manager=ORC, modes=7, frames=120, differing hashes=0, final hash=504679958695059550
+  [S74-14 f64] trajectory kind=0, transformed error=2.242e-14, f32/f64 error=1.748e-07
+  [S74-14 f64] trajectory kind=1, transformed error=2.780e-14, f32/f64 error=1.168e-06
+  [S74-14 f64] trajectory kind=2, transformed error=3.025e-14, f32/f64 error=1.327e-06
+  [OK] S74-14 determinism, transformation and precision
+  [S74-15 f64] active: continuation equal=true
+  [S74-15 f64] rupture and removal: continuation equal=true
+  [S74-15 f64] corrupt truncation: seTruncated
+  [S74-15 f64] corrupt bad count: seLimitExceeded
+  [S74-15 f64] corrupt invalid enum: seInvalidEnum
+  [S74-15 f64] corrupt NaN: seNonFiniteValue
+  [S74-15 f64] corrupt stale reference: seInconsistentState
+  [S74-15 f64] corrupt negative unilateral impulse: seInconsistentState
+  [S74-15 f64] tendon-free reference traces matched=144/144
+  [OK] S74-15 snapshots and backward compatibility

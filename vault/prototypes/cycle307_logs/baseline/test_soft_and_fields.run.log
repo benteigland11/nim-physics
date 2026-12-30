@@ -1,0 +1,50 @@
+
+[Suite] Layer 5 Soft Bodies & Force Fields (float32)
+  [OK] Mesh builders & validation (5-tet Kuhn, 6-tet Freudenthal, clothGrid)
+  [S-1 float32 S=10] elong=0.541582 expected=0.539550 relErr=3.7661e-03
+  [S-1 float32 S=20] elong=0.539333 expected=0.539550 relErr=4.0267e-04
+  [OK] S-1: XPBD compliance independence (10-seg hanging chain vs analytical sum i*m*g/k)
+  [S-2 float32] velDiff=0.000e+00 edgeErr=0.000e+00
+  [OK] S-2: Large-coordinate precision (pendulum at 1e6 m matches world origin)
+  [S-3 float32] SNH volRatio=0.999922 allFinite=true
+  [OK] S-3: Tet inversion recovery (Coupled 2x2 SNH & signed volume un-invert -2*6V0)
+  [S-4 float32] SNH unloaded 1s maxDrift=5.254e-11
+  [S-4 float32] Rigid-rotated cloth 1s maxDrift=0.000e+00
+  [OK] S-4: Rest-state & rigid-motion invariance (unloaded SNH cube 1s + rigid-rotated cloth)
+  [S-5 float32] maxFD=8.678e-05 symErr=0.000e+00 |L|=0.000e+00
+  [OK] S-5: Singularity-free dihedral bend (flat-angle FD + folded-quad symmetry & |L|)
+  [S-6 float32] Impulse |dP|=1.192e-07 |dL|=2.384e-07
+  [S-6 float32] Ramp 20deg mu=0.5: slideDist=0.0024 m
+  [S-6 float32] Ramp 20deg mu=0.2: slideDist=1.3634 m
+  [OK] S-6: Two-way rigid-soft impulse momentum conservation & 20-deg ramp friction
+  [S-7 float32] pairs=1654 brute=1654 exactMatch=true
+  [OK] S-7: Self-collision SpatialHash3D exactness vs O(N^2) brute-force
+  [S-8 float32] Yoshida4 dE=3.345e-05 dragRelErr=5.120e-07 buoyErr=6.909e-08
+  [OK] S-8: Force fields (Conservative Yoshida4 100s energy, quad drag terminal vel, buoyancy eq.)
+  [S-9 float32] digest=0x3d7e74578d8d4ec4 match=true
+  [OK] S-9: Bitwise determinism (StateHasher FNV-1a across repeated coupled runs)
+
+[Suite] Layer 5 Soft Bodies & Force Fields (float64)
+  [OK] Mesh builders & validation (5-tet Kuhn, 6-tet Freudenthal, clothGrid)
+  [S-1 float64 S=10] elong=0.540776 expected=0.539550 relErr=2.2728e-03
+  [S-1 float64 S=20] elong=0.539857 expected=0.539550 relErr=5.6827e-04
+  [OK] S-1: XPBD compliance independence (10-seg hanging chain vs analytical sum i*m*g/k)
+  [S-2 float64] velDiff=0.000e+00 edgeErr=1.110e-16
+  [OK] S-2: Large-coordinate precision (pendulum at 1e6 m matches world origin)
+  [S-3 float64] SNH volRatio=0.999918 allFinite=true
+  [OK] S-3: Tet inversion recovery (Coupled 2x2 SNH & signed volume un-invert -2*6V0)
+  [S-4 float64] SNH unloaded 1s maxDrift=6.490e-20
+  [S-4 float64] Rigid-rotated cloth 1s maxDrift=0.000e+00
+  [OK] S-4: Rest-state & rigid-motion invariance (unloaded SNH cube 1s + rigid-rotated cloth)
+  [S-5 float64] maxFD=2.437e-09 symErr=0.000e+00 |L|=0.000e+00
+  [OK] S-5: Singularity-free dihedral bend (flat-angle FD + folded-quad symmetry & |L|)
+  [S-6 float64] Impulse |dP|=2.289e-16 |dL|=6.661e-16
+  [S-6 float64] Ramp 20deg mu=0.5: slideDist=0.0024 m
+  [S-6 float64] Ramp 20deg mu=0.2: slideDist=1.3581 m
+  [OK] S-6: Two-way rigid-soft impulse momentum conservation & 20-deg ramp friction
+  [S-7 float64] pairs=1654 brute=1654 exactMatch=true
+  [OK] S-7: Self-collision SpatialHash3D exactness vs O(N^2) brute-force
+  [S-8 float64] Yoshida4 dE=7.577e-10 dragRelErr=5.404e-10 buoyErr=1.183e-10
+  [OK] S-8: Force fields (Conservative Yoshida4 100s energy, quad drag terminal vel, buoyancy eq.)
+  [S-9 float64] digest=0x16e814768ed8ef8e match=true
+  [OK] S-9: Bitwise determinism (StateHasher FNV-1a across repeated coupled runs)

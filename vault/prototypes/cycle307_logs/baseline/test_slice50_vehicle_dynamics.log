@@ -1,0 +1,8 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Build Slice 50: 3D Vehicle Dynamics, Pacejka Tires & Bekker-Wong-Reece Terramechanics
+  [Slice 50 float64] All 8 gates (S50-1..S50-8) PASSED
+  [OK] All 8 gates (S50-1..S50-8) in float64
+  [Slice 50 float32] All 8 gates (S50-1..S50-8) PASSED
+  [OK] All 8 gates (S50-1..S50-8) in float32

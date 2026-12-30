@@ -4,6 +4,7 @@
 ## so this file cannot recurse into the suite.
 import std/[unittest, os, osproc, strutils, tables, times, algorithm, streams]
 import cg/universal_parallel_test_runner_nim/src/parallel_test_runner_lib
+import ./runner_fixture
 when defined(posix):
   import std/posix
 
@@ -27,9 +28,10 @@ const slowSrc = "import std/[unittest, os]\nsuite \"s\":\n  test \"slow\":\n    
 const hangSrc = "import std/os\nwriteFile(paramStr(0) & \".pid\", $getCurrentProcessId())\nsleep(600000)\n"
 
 createDir(tmpRoot)
-let (ccOut, ccCode) = execCmdEx("nim c -d:release --hints:off --path:" & quoteShell(repoRoot) &
-  " --nimcache:" & quoteShell(tmpRoot / "nimcache_runner") & " -o:" & quoteShell(runner) & " " &
-  quoteShell(repoRoot / "tools" / "run_tests.nim"))
+let acquiredRunner = acquireTestRunner(repoRoot, tmpRoot)
+let ccOut = acquiredRunner.output
+let ccCode = acquiredRunner.code
+delEnv("NIM_PHYSICS_SHARED_RUNNER_DIR")
 if ccCode != 0: echo ccOut
 
 suite "Slice 59 parallel test runner":

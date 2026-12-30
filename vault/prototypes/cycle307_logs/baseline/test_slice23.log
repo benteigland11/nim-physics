@@ -1,0 +1,48 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f64)
+  [f64] WET-1: maxRelErr=0.877%, maxSlabCsrDiff=4.337e-19
+  [OK] WET-1: Jurin capillary lift accuracy (30..150 deg) & Slab == CSR parity
+  [f64] WET-2: r(30)=0.05853 > r(90)=0.05726 > r(150)=0.05593
+  [OK] WET-2: Dynamic PBF sessile droplet spreading/beading monotonicity (r(30) > r(90) > r(150))
+  [f64] WET-3: 1:1 err=0.877% bal=3.47e-18, 5:1 err=0.877% bal=3.47e-18
+  [OK] WET-3: Multi-phase liquid-liquid-solid TL-CSS density-ratio invariance (1:1 vs 5:1)
+  [f64] WET-4: |dP|=1.553e-17, |dL|=3.078e-19, |P_wall|=7.941e-07
+  [OK] WET-4: Floating dynamic wall linear & angular momentum conservation + capillary CFL
+  [f64] HTW-1: adiabLeak=0.000e+00, dE_Cu=831.02 J > dE_Cer=111.82 J
+  [OK] HTW-1: Heterogeneous composite wall (Cu / Ceramic / Adiabatic k_b = 0) conservation & zero-leak
+  [f64] HTW-2: maxRobinErr(Bi=0.1..1e4)=1.189%, fluxErr(dir)=0.000%, fluxErr(iso)=0.000%
+  [OK] HTW-2: Series Robin-Cleary across Bi in [0.1, 1e4] & calibrated imposed wall flux q''
+  [f64] HTW-3: adiab |dE|/E=3.239e-16, heated dE=190.92 J, mortonDiff=0.000e+00
+  [OK] HTW-3: Unified applyCoupledThermalImplicitPcg (fluid + solid + het walls) & Morton invariance
+  [f64] DPD-1: Jac |dP|=1.11e-16 maxdE=-2.729e-05, GS |dP|=9.22e-16 maxdE=-1.610e-04, Pin v0=0.00e+00 maxdE=-2.116e-03
+  [OK] DPD-1: Two-way porous SoftBody drag (Jacobi per-vertex-N_v, GS, pinned vertex, strict dE <= 0)
+  [f64] DPD-2: Jac |dP|=4.58e-16 |dL|=1.69e-16 maxdE=-1.223e-03, GS |dP|=1.11e-16 |dL|=1.11e-16 maxdE=-3.385e-04
+  [OK] DPD-2: Two-way porous Articulation drag (per-art-N_a Jacobi, GS, pre-flushed artLinkImp, strict dE <= 0)
+  [OK] REG-1: Backward compatibility & zero opt-in overhead when Slice 23 features are off
+  [f64] DET-1: hash=0x4fe538fcf9016f0e S==T1==T4==T8=true, allocs(S)=n/a, allocs(T4)=n/a
+  [OK] DET-1: Bitwise-exact S == T1 == T4 == T8 determinism & (0, 0) steady-state allocations
+
+[Suite] Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f32)
+  [f32] WET-1: maxRelErr=0.877%, maxSlabCsrDiff=0.000e+00
+  [OK] WET-1: Jurin capillary lift accuracy (30..150 deg) & Slab == CSR parity
+  [f32] WET-2: r(30)=0.05853 > r(90)=0.05726 > r(150)=0.05593
+  [OK] WET-2: Dynamic PBF sessile droplet spreading/beading monotonicity (r(30) > r(90) > r(150))
+  [f32] WET-3: 1:1 err=0.877% bal=2.56e-09, 5:1 err=0.877% bal=2.79e-09
+  [OK] WET-3: Multi-phase liquid-liquid-solid TL-CSS density-ratio invariance (1:1 vs 5:1)
+  [f32] WET-4: |dP|=4.462e-08, |dL|=1.385e-09, |P_wall|=7.940e-07
+  [OK] WET-4: Floating dynamic wall linear & angular momentum conservation + capillary CFL
+  [f32] HTW-1: adiabLeak=0.000e+00, dE_Cu=831.01 J > dE_Cer=111.80 J
+  [OK] HTW-1: Heterogeneous composite wall (Cu / Ceramic / Adiabatic k_b = 0) conservation & zero-leak
+  [f32] HTW-2: maxRobinErr(Bi=0.1..1e4)=1.202%, fluxErr(dir)=0.055%, fluxErr(iso)=0.055%
+  [OK] HTW-2: Series Robin-Cleary across Bi in [0.1, 1e4] & calibrated imposed wall flux q''
+  [f32] HTW-3: adiab |dE|/E=5.435e-09, heated dE=190.90 J, mortonDiff=0.000e+00
+  [OK] HTW-3: Unified applyCoupledThermalImplicitPcg (fluid + solid + het walls) & Morton invariance
+  [f32] DPD-1: Jac |dP|=5.96e-08 maxdE=-2.718e-05, GS |dP|=5.06e-07 maxdE=-1.612e-04, Pin v0=0.00e+00 maxdE=-2.117e-03
+  [OK] DPD-1: Two-way porous SoftBody drag (Jacobi per-vertex-N_v, GS, pinned vertex, strict dE <= 0)
+  [f32] DPD-2: Jac |dP|=1.33e-07 |dL|=3.34e-08 maxdE=-1.223e-03, GS |dP|=1.07e-07 |dL|=3.33e-08 maxdE=-3.383e-04
+  [OK] DPD-2: Two-way porous Articulation drag (per-art-N_a Jacobi, GS, pre-flushed artLinkImp, strict dE <= 0)
+  [OK] REG-1: Backward compatibility & zero opt-in overhead when Slice 23 features are off
+  [f32] DET-1: hash=0x47b8eb50eeff5309 S==T1==T4==T8=true, allocs(S)=n/a, allocs(T4)=n/a
+  [OK] DET-1: Bitwise-exact S == T1 == T4 == T8 determinism & (0, 0) steady-state allocations

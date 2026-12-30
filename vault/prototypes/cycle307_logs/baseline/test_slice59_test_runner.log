@@ -1,0 +1,9 @@
+
+[Suite] Slice 59 parallel test runner
+  [OK] S59-0: runner compiles
+  [OK] S59-1: LPT order and Graham bound (widget)
+  [OK] S59-2: log marker parsing (widget)
+  [OK] S59-3: verdict table (widget)
+  [OK] S59-4: end-to-end verdicts identical across -j 1/2/4/8 (adversarial)
+  [OK] S59-5: resume reruns only what is missing; a source change invalidates it
+  [OK] S59-6: timeout and Ctrl-C kill the test binary itself

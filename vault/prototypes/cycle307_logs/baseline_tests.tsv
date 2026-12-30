@@ -1,0 +1,1209 @@
+file	suite::test
+test_collision	Layer 2 Collision & Broadphase Invariants (float32)::C-1: Dynamic BVH completeness vs brute-force O(N^2) (200 bodies x 50 steps, teleports & removals)
+test_collision	Layer 2 Collision & Broadphase Invariants (float32)::C-2: Dynamic BVH SAH quality (rotations <= unrotated) & bitwise determinism
+test_collision	Layer 2 Collision & Broadphase Invariants (float32)::C-3: Analytic vs GJK distance across 100 separated/touching poses
+test_collision	Layer 2 Collision & Broadphase Invariants (float32)::C-4: GJK-EPA depth & normal vs exact SAT (overlapping boxes, thin slabs, 10,000 m offset)
+test_collision	Layer 2 Collision & Broadphase Invariants (float32)::C-5: Two-stage convex-radius fast-path avoids EPA for shallow margin overlap
+test_collision	Layer 2 Collision & Broadphase Invariants (float32)::C-6: Degenerate & extreme-scale robustness (coincident, grazing, parallel capsules, 1e-3..1e3)
+test_collision	Layer 2 Collision & Broadphase Invariants (float32)::C-7: Face clipping (aligned & 45-deg box stack) & 4-point octagon manifold reduction
+test_collision	Layer 2 Collision & Broadphase Invariants (float32)::C-8: Symmetry invariant (A, B) <-> (B, A)
+test_collision	Layer 2 Collision & Broadphase Invariants (float32)::C-9: Bitwise determinism (BVH + GJK/EPA + SAT hashed via StateHasher)
+test_collision	Layer 2 Collision & Broadphase Invariants (float64)::C-1: Dynamic BVH completeness vs brute-force O(N^2) (200 bodies x 50 steps, teleports & removals)
+test_collision	Layer 2 Collision & Broadphase Invariants (float64)::C-2: Dynamic BVH SAH quality (rotations <= unrotated) & bitwise determinism
+test_collision	Layer 2 Collision & Broadphase Invariants (float64)::C-3: Analytic vs GJK distance across 100 separated/touching poses
+test_collision	Layer 2 Collision & Broadphase Invariants (float64)::C-4: GJK-EPA depth & normal vs exact SAT (overlapping boxes, thin slabs, 10,000 m offset)
+test_collision	Layer 2 Collision & Broadphase Invariants (float64)::C-5: Two-stage convex-radius fast-path avoids EPA for shallow margin overlap
+test_collision	Layer 2 Collision & Broadphase Invariants (float64)::C-6: Degenerate & extreme-scale robustness (coincident, grazing, parallel capsules, 1e-3..1e3)
+test_collision	Layer 2 Collision & Broadphase Invariants (float64)::C-7: Face clipping (aligned & 45-deg box stack) & 4-point octagon manifold reduction
+test_collision	Layer 2 Collision & Broadphase Invariants (float64)::C-8: Symmetry invariant (A, B) <-> (B, A)
+test_collision	Layer 2 Collision & Broadphase Invariants (float64)::C-9: Bitwise determinism (BVH + GJK/EPA + SAT hashed via StateHasher)
+test_dynamics	Dynamics, Solver, Queries & Joints (float32)::DYN-10: Bitwise determinism across repeated runs
+test_dynamics	Dynamics, Solver, Queries & Joints (float32)::DYN-1: Generational arena stale handles, FIFO reuse & swap-remove
+test_dynamics	Dynamics, Solver, Queries & Joints (float32)::DYN-2: Canonical islands & greedy bitmask graph coloring (GC-1..GC-3)
+test_dynamics	Dynamics, Solver, Queries & Joints (float32)::DYN-3: 10-box 3D resting stack (5 s @ 60 Hz)
+test_dynamics	Dynamics, Solver, Queries & Joints (float32)::DYN-4: 100:1 heavy-on-light 3D stack (3 s @ 60 Hz)
+test_dynamics	Dynamics, Solver, Queries & Joints (float32)::DYN-5: Restitution e^2 bounce height (h0 = 5 m)
+test_dynamics	Dynamics, Solver, Queries & Joints (float32)::DYN-6: Isotropic 2D Coulomb disk friction (0, 22.5, 45 deg)
+test_dynamics	Dynamics, Solver, Queries & Joints (float32)::DYN-7: Free-space 3D off-center collision linear momentum conservation
+test_dynamics	Dynamics, Solver, Queries & Joints (float32)::DYN-8: 5-box stack sleeping & immediate island waking
+test_dynamics	Dynamics, Solver, Queries & Joints (float32)::DYN-9: Speculative anti-tunneling & opt-in Linear-Cast CCD (60 m/s vs 0.1 m wall)
+test_dynamics	Dynamics, Solver, Queries & Joints (float32)::J-1..J-3: Distance pendulum, 50:1 Ball-Socket chain & 5-DOF Hinge motor
+test_dynamics	Dynamics, Solver, Queries & Joints (float32)::Q-1..Q-3: Watertight ray-AABB, BVH vs brute-force, GJK-Raycast TOI
+test_dynamics	Dynamics, Solver, Queries & Joints (float64)::DYN-10: Bitwise determinism across repeated runs
+test_dynamics	Dynamics, Solver, Queries & Joints (float64)::DYN-1: Generational arena stale handles, FIFO reuse & swap-remove
+test_dynamics	Dynamics, Solver, Queries & Joints (float64)::DYN-2: Canonical islands & greedy bitmask graph coloring (GC-1..GC-3)
+test_dynamics	Dynamics, Solver, Queries & Joints (float64)::DYN-3: 10-box 3D resting stack (5 s @ 60 Hz)
+test_dynamics	Dynamics, Solver, Queries & Joints (float64)::DYN-4: 100:1 heavy-on-light 3D stack (3 s @ 60 Hz)
+test_dynamics	Dynamics, Solver, Queries & Joints (float64)::DYN-5: Restitution e^2 bounce height (h0 = 5 m)
+test_dynamics	Dynamics, Solver, Queries & Joints (float64)::DYN-6: Isotropic 2D Coulomb disk friction (0, 22.5, 45 deg)
+test_dynamics	Dynamics, Solver, Queries & Joints (float64)::DYN-7: Free-space 3D off-center collision linear momentum conservation
+test_dynamics	Dynamics, Solver, Queries & Joints (float64)::DYN-8: 5-box stack sleeping & immediate island waking
+test_dynamics	Dynamics, Solver, Queries & Joints (float64)::DYN-9: Speculative anti-tunneling & opt-in Linear-Cast CCD (60 m/s vs 0.1 m wall)
+test_dynamics	Dynamics, Solver, Queries & Joints (float64)::J-1..J-3: Distance pendulum, 50:1 Ball-Socket chain & 5-DOF Hinge motor
+test_dynamics	Dynamics, Solver, Queries & Joints (float64)::Q-1..Q-3: Watertight ray-AABB, BVH vs brute-force, GJK-Raycast TOI
+test_integrators_and_rotation	Build Slice 2 — Determinism & Cross-Precision (D-2, D-3)::D-2: StateHasher normalizes -0.0 to +0.0 for both f32 and f64
+test_integrators_and_rotation	Build Slice 2 — Determinism & Cross-Precision (D-2, D-3)::D-3: Cross-precision f32 vs f64 agreement on harmonic oscillator and axisymmetric top
+test_integrators_and_rotation	Build Slice 2 — Rotational Dynamics (R-1..R-7)::R-1: Euler RHS sign — finite difference of Lie-Poisson split matches L x w
+test_integrators_and_rotation	Build Slice 2 — Rotational Dynamics (R-1..R-7)::R-2: Splitting conserves |L| to rounding and bounds energy (f64 & f32)
+test_integrators_and_rotation	Build Slice 2 — Rotational Dynamics (R-1..R-7)::R-3: Implicit gyro is |L|-non-increasing & compare 1 vs 2 vs 3 Newton iterations
+test_integrators_and_rotation	Build Slice 2 — Rotational Dynamics (R-1..R-7)::R-4: Axisymmetric top analytic solution (I1 = I2) — O(h^2) convergence
+test_integrators_and_rotation	Build Slice 2 — Rotational Dynamics (R-1..R-7)::R-5: Dzhanibekov intermediate-axis flip vs stable axes 1 & 3 (both gyro modes)
+test_integrators_and_rotation	Build Slice 2 — Rotational Dynamics (R-1..R-7)::R-6: World-frame L conservation with orientation in splitting mode (f64 & f32)
+test_integrators_and_rotation	Build Slice 2 — Rotational Dynamics (R-1..R-7)::R-7 & D-1: Bitwise determinism via StateHasher across repeated runs (f64 & f32)
+test_integrators_and_rotation	Build Slice 2 — Translational Integrators (I-1..I-5)::I-1 (float32): Bounded error on harmonic oscillator
+test_integrators_and_rotation	Build Slice 2 — Translational Integrators (I-1..I-5)::I-1: Convergence order on harmonic oscillator (float64)
+test_integrators_and_rotation	Build Slice 2 — Translational Integrators (I-1..I-5)::I-2: Symplectic Euler exact modified invariant Q over 1e5 steps (f64 & f32)
+test_integrators_and_rotation	Build Slice 2 — Translational Integrators (I-1..I-5)::I-3: Long-run Kepler (e=0.5) energy conservation vs RK4 secular drift (planted control)
+test_integrators_and_rotation	Build Slice 2 — Translational Integrators (I-1..I-5)::I-4: Time reversibility of Verlet and Yoshida4 (f64 & f32)
+test_integrators_and_rotation	Build Slice 2 — Translational Integrators (I-1..I-5)::I-5: Angular momentum conservation in central-force orbit (f64 & f32)
+test_math_invariants	Math layer numerical invariants (float32)::M-A1: Tight bound from points (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-A2: Merge invariants (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-A3 & M-A4: Transformed AABB contains rotated corners and is tight (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-A5: Overlap symmetry, self-overlap, touching faces (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-A6: Surface area (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-D1: Determinism (bitwise identical across repeated runs with same seed) (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-I1, M-I2, M-I4: Inertia symmetry, similarity invariants, inverse consistency (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-I3: Rotation equivariance (box rotated 90 deg about z swaps Ixx and Iyy) (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-M1 & M-M2: Rotation matrices orthonormal and det = 1 (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-M3: Inverse rotation (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-M4: Composition and associativity (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-M5: Orthonormalize repairs drift (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-Q1, M-Q2, M-Q3: Unit norm, product norm, conjugate inverse (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-Q10: Axis-angle (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-Q11: Exponential map consistency & small-angle continuity (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-Q12: Orientation integration drift over 10,000 steps (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-Q13: Interpolation endpoints, unit norm, shortest path (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-Q4: Rotation preserves length and angles (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-Q5: toMat3 agrees with rotate (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-Q6: Double cover (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-Q7: Hamilton composition order (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-Q8 & M-Q9: Round trips quat->mat3->quat and mat3->quat->mat3 incl. near-180 deg (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-T1: Transform composition associativity (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-T2: Transform inverse (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-T3: Transform identity (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-V1: Cross anti-commutativity (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-V2: Jacobi identity (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-V3: Scalar triple product cyclic (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-V4: Lagrange identity (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-V5: Right-handed basis (float32)
+test_math_invariants	Math layer numerical invariants (float32)::M-V6: Safe normalize at extreme magnitudes (float32)
+test_math_invariants	Math layer numerical invariants (float64)::M-A1: Tight bound from points (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-A2: Merge invariants (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-A3 & M-A4: Transformed AABB contains rotated corners and is tight (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-A5: Overlap symmetry, self-overlap, touching faces (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-A6: Surface area (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-D1: Determinism (bitwise identical across repeated runs with same seed) (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-I1, M-I2, M-I4: Inertia symmetry, similarity invariants, inverse consistency (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-I3: Rotation equivariance (box rotated 90 deg about z swaps Ixx and Iyy) (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-M1 & M-M2: Rotation matrices orthonormal and det = 1 (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-M3: Inverse rotation (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-M4: Composition and associativity (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-M5: Orthonormalize repairs drift (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-Q1, M-Q2, M-Q3: Unit norm, product norm, conjugate inverse (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-Q10: Axis-angle (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-Q11: Exponential map consistency & small-angle continuity (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-Q12: Orientation integration drift over 10,000 steps (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-Q13: Interpolation endpoints, unit norm, shortest path (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-Q4: Rotation preserves length and angles (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-Q5: toMat3 agrees with rotate (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-Q6: Double cover (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-Q7: Hamilton composition order (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-Q8 & M-Q9: Round trips quat->mat3->quat and mat3->quat->mat3 incl. near-180 deg (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-T1: Transform composition associativity (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-T2: Transform inverse (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-T3: Transform identity (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-V1: Cross anti-commutativity (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-V2: Jacobi identity (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-V3: Scalar triple product cyclic (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-V4: Lagrange identity (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-V5: Right-handed basis (float64)
+test_math_invariants	Math layer numerical invariants (float64)::M-V6: Safe normalize at extreme magnitudes (float64)
+test_parallel_and_bench	Build Slice 6 — Parallelism, Hypergraph Coloring & Bench Stats::BENCH-1: universal-bench-stats-nim exactness & parseAllocStatsText
+test_parallel_and_bench	Build Slice 6 — Parallelism, Hypergraph Coloring & Bench Stats::PAR-2: Hypergraph coloring on Kuhn, Freudenthal, cloth hinges, static mask & 96-star
+test_parallel_and_bench	Build Slice 6 — Parallelism, Hypergraph Coloring & Bench Stats::PAR-4: ForkJoinPool stress test (100k exact sum, bmCond & bmSpinPark, edge counts)
+test_parallel_and_bench	Build Slice 6 — Precision Suite (float32)::ALLOC-1, ALLOC-2, ALLOC-3: Zero steady-state allocations
+test_parallel_and_bench	Build Slice 6 — Precision Suite (float32)::PAR-1: Rigid stepParallel == serial step exact 64-bit hash (Ragdolls-8x6 & Pyramids-8x6)
+test_parallel_and_bench	Build Slice 6 — Precision Suite (float32)::PAR-3: SoftBody stepSoftBodyParallel exact 64-bit hash across T=1,2,4,8
+test_parallel_and_bench	Build Slice 6 — Precision Suite (float64)::ALLOC-1, ALLOC-2, ALLOC-3: Zero steady-state allocations
+test_parallel_and_bench	Build Slice 6 — Precision Suite (float64)::PAR-1: Rigid stepParallel == serial step exact 64-bit hash (Ragdolls-8x6 & Pyramids-8x6)
+test_parallel_and_bench	Build Slice 6 — Precision Suite (float64)::PAR-3: SoftBody stepSoftBodyParallel exact 64-bit hash across T=1,2,4,8
+test_simd_and_thin_shell_ccd	Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float32)::CCD-1: Randomized 4,000-Query L2 Oracle Audit (FN=0, overshoot=0)
+test_simd_and_thin_shell_ccd	Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float32)::CCD-2: Analytical & Adversarial Thin-Shell Cases (T1..T4, ACCD + TI)
+test_simd_and_thin_shell_ccd	Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float32)::CCD-3: Cloth Anti-Tunneling & Linear Momentum Conservation
+test_simd_and_thin_shell_ccd	Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float32)::CCD-4: Swept CCD Friction & Rest Stability
+test_simd_and_thin_shell_ccd	Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float32)::SIMD-1: Bitwise Contact Identity (soColoredScalar == soColoredSimd)
+test_simd_and_thin_shell_ccd	Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float32)::SIMD-2: Bitwise SNH Identity (8,640-tet cube colored scalar == Wide-4 SIMD T=4)
+test_simd_and_thin_shell_ccd	Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float32)::SIMD-3: Intra-Island & Multi-Island Thread Invariance (T=1==2==4==8)
+test_simd_and_thin_shell_ccd	Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float64)::CCD-1: Randomized 4,000-Query L2 Oracle Audit (FN=0, overshoot=0)
+test_simd_and_thin_shell_ccd	Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float64)::CCD-2: Analytical & Adversarial Thin-Shell Cases (T1..T4, ACCD + TI)
+test_simd_and_thin_shell_ccd	Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float64)::CCD-3: Cloth Anti-Tunneling & Linear Momentum Conservation
+test_simd_and_thin_shell_ccd	Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float64)::CCD-4: Swept CCD Friction & Rest Stability
+test_simd_and_thin_shell_ccd	Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float64)::SIMD-1: Bitwise Contact Identity (soColoredScalar == soColoredSimd)
+test_simd_and_thin_shell_ccd	Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float64)::SIMD-2: Bitwise SNH Identity (8,640-tet cube colored scalar == Wide-4 SIMD T=4)
+test_simd_and_thin_shell_ccd	Build Slice 7 — Wide-4 SIMD & Swept Thin-Shell CCD (float64)::SIMD-3: Intra-Island & Multi-Island Thread Invariance (T=1==2==4==8)
+test_slice10_extended_joints	Slice 10 Cross-Precision Parity (float32 vs float64)::JX-5 f32/f64 scGrav 80x20 parity within 0.1 deg
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float32)::JX-10: Cartograph universal-swing-twist3d-nim direct integration
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float32)::JX-1: Weld 6x6 Schur cantilever (1/10/100 kg) + free tumbling pair
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float32)::JX-2: Prismatic 5x5 Schur lateral kick + horizontal speculative limits
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float32)::JX-3: Prismatic velocity motor, prismatic servo, hinge servo & clamping
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float32)::JX-4: Swing-twist 10k random quats + central FD Jacobian check
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float32)::JX-5: Swing-twist 6 m/s kick (45x45, 60x25, 80x20) & scGrav 80x20
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float32)::JX-6: Near-180 deg singularity (170x170 cone, 14 m/s kick + exact 180 deg)
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float32)::JX-7: Breakable weld static & impact across substeps {2,4,8} + cantilever torque + wake/re-collide
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float32)::JX-8: Determinism (worldStateHash(step) == worldStateHash(stepParallel(4)))
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float32)::JX-9: Steady-state heap allocations (0.00 allocs/step after reserveScratch)
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float64)::JX-10: Cartograph universal-swing-twist3d-nim direct integration
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float64)::JX-1: Weld 6x6 Schur cantilever (1/10/100 kg) + free tumbling pair
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float64)::JX-2: Prismatic 5x5 Schur lateral kick + horizontal speculative limits
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float64)::JX-3: Prismatic velocity motor, prismatic servo, hinge servo & clamping
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float64)::JX-4: Swing-twist 10k random quats + central FD Jacobian check
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float64)::JX-5: Swing-twist 6 m/s kick (45x45, 60x25, 80x20) & scGrav 80x20
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float64)::JX-6: Near-180 deg singularity (170x170 cone, 14 m/s kick + exact 180 deg)
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float64)::JX-7: Breakable weld static & impact across substeps {2,4,8} + cantilever torque + wake/re-collide
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float64)::JX-8: Determinism (worldStateHash(step) == worldStateHash(stepParallel(4)))
+test_slice10_extended_joints	Slice 10 Extended Joint Suite (float64)::JX-9: Steady-state heap allocations (0.00 allocs/step after reserveScratch)
+test_slice12_articulations	Slice 12 Articulations (float32)::ART-10: Bitwise determinism (step vs stepParallel T=1..8) & zero-art hash compatibility
+test_slice12_articulations	Slice 12 Articulations (float32)::ART-1: ABA <-> RNEA identity (fixed & floating branching trees)
+test_slice12_articulations	Slice 12 Articulations (float32)::ART-2: Double pendulum & free-floating space arm conservation (RK4)
+test_slice12_articulations	Slice 12 Articulations (float32)::ART-3: 10,000:1 mass-ratio 5-link chain zero stretch
+test_slice12_articulations	Slice 12 Articulations (float32)::ART-4: Implicit PD servo stability (kp=1e5, kd=1e3 at dt=1/60)
+test_slice12_articulations	Slice 12 Articulations (float32)::ART-5: O(d)/O(n) impulse propagation vs dense RNEA M^-1
+test_slice12_articulations	Slice 12 Articulations (float32)::ART-6: 1-DOF & 3-DOF spherical swing-twist limit Jacobians & bounds
+test_slice12_articulations	Slice 12 Articulations (float32)::ART-7: Elastic floating articulation <-> maximal rigid body collision conservation
+test_slice12_articulations	Slice 12 Articulations (float32)::ART-8: 7-link floating ragdoll drop + terrain (HeightField/TriMesh) & Compound coupling
+test_slice12_articulations	Slice 12 Articulations (float32)::ART-9: Implicit-PD contact sag resistance (< 10 mm penetration)
+test_slice12_articulations	Slice 12 Articulations (float64)::ART-10: Bitwise determinism (step vs stepParallel T=1..8) & zero-art hash compatibility
+test_slice12_articulations	Slice 12 Articulations (float64)::ART-1: ABA <-> RNEA identity (fixed & floating branching trees)
+test_slice12_articulations	Slice 12 Articulations (float64)::ART-2: Double pendulum & free-floating space arm conservation (RK4)
+test_slice12_articulations	Slice 12 Articulations (float64)::ART-3: 10,000:1 mass-ratio 5-link chain zero stretch
+test_slice12_articulations	Slice 12 Articulations (float64)::ART-4: Implicit PD servo stability (kp=1e5, kd=1e3 at dt=1/60)
+test_slice12_articulations	Slice 12 Articulations (float64)::ART-5: O(d)/O(n) impulse propagation vs dense RNEA M^-1
+test_slice12_articulations	Slice 12 Articulations (float64)::ART-6: 1-DOF & 3-DOF spherical swing-twist limit Jacobians & bounds
+test_slice12_articulations	Slice 12 Articulations (float64)::ART-7: Elastic floating articulation <-> maximal rigid body collision conservation
+test_slice12_articulations	Slice 12 Articulations (float64)::ART-8: 7-link floating ragdoll drop + terrain (HeightField/TriMesh) & Compound coupling
+test_slice12_articulations	Slice 12 Articulations (float64)::ART-9: Implicit-PD contact sag resistance (< 10 mm penetration)
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float32)::RCCD-10: Bitwise determinism (step == stepParallel T=1,2,4,8)
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float32)::RCCD-1: Scale-aware GJK coplanar-tet regression (20,000 tumbling separated pairs)
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float32)::RCCD-2: sweptRotationalAabb exact containment & tighter volume than bounding sphere
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float32)::RCCD-3: toiQApca accuracy vs N=10,000 ground truth & grazing non-stall
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float32)::RCCD-4: Fast-spinning thin blade vs thin static wall (0 tunneling, 0 post-clamp overlap)
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float32)::RCCD-5: Fast-spinning box vs zero-thickness ckTriMesh & ckHeightField (0 tunneling)
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float32)::RCCD-6: Resting-contact flat ckTriMesh & ckHeightField seam test (120 m/s, 0 ghost bounce)
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float32)::RCCD-7: Fast dynamic-dynamic bilateral head-on & compound-compound CCD + Pass 2 chain
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float32)::RCCD-8: Bilateral TOI impact conservation (P, L, KE) at TOI pose
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float32)::RCCD-9: Sleeping target wake-up & collideConnected == false joint exclusion
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float64)::RCCD-10: Bitwise determinism (step == stepParallel T=1,2,4,8)
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float64)::RCCD-1: Scale-aware GJK coplanar-tet regression (20,000 tumbling separated pairs)
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float64)::RCCD-2: sweptRotationalAabb exact containment & tighter volume than bounding sphere
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float64)::RCCD-3: toiQApca accuracy vs N=10,000 ground truth & grazing non-stall
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float64)::RCCD-4: Fast-spinning thin blade vs thin static wall (0 tunneling, 0 post-clamp overlap)
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float64)::RCCD-5: Fast-spinning box vs zero-thickness ckTriMesh & ckHeightField (0 tunneling)
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float64)::RCCD-6: Resting-contact flat ckTriMesh & ckHeightField seam test (120 m/s, 0 ghost bounce)
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float64)::RCCD-7: Fast dynamic-dynamic bilateral head-on & compound-compound CCD + Pass 2 chain
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float64)::RCCD-8: Bilateral TOI impact conservation (P, L, KE) at TOI pose
+test_slice13_rotational_ccd	Slice 13 Rotational Swept CCD (float64)::RCCD-9: Sleeping target wake-up & collideConnected == false joint exclusion
+test_slice14_pbf_fluid	Slice 14 — Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)::FLD-10: Steady-State Zero Heap Allocations (f32 & f64)
+test_slice14_pbf_fluid	Slice 14 — Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)::FLD-1: 3D Kernel Normalization & Analytic-vs-FD Gradient (f32 & f64)
+test_slice14_pbf_fluid	Slice 14 — Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)::FLD-2: Akinci Psi_b Partition of Unity & Zero Pairing Instability (f32 & f64)
+test_slice14_pbf_fluid	Slice 14 — Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)::FLD-3: Hydrostatic Stevin's Law (f32 & f64)
+test_slice14_pbf_fluid	Slice 14 — Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)::FLD-4: 3D Martin & Moyce Dam-Break Surge Front (f32 & f64)
+test_slice14_pbf_fluid	Slice 14 — Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)::FLD-5: XSPH Viscosity & Vorticity Confinement Stability (f32 & f64)
+test_slice14_pbf_fluid	Slice 14 — Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)::FLD-6: Zero-G Two-Way Fluid-Rigid Momentum Conservation (f32 & f64)
+test_slice14_pbf_fluid	Slice 14 — Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)::FLD-7: Archimedes Buoyancy Equilibrium (f32 & f64)
+test_slice14_pbf_fluid	Slice 14 — Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)::FLD-8: PhysicsWorld Integration (Wake-up, btKinematic, destroyBody, Zero Double-Gravity)
+test_slice14_pbf_fluid	Slice 14 — Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)::FLD-9: Bitwise Determinism Across T=1,2,4,8 (Pure Fluid & Two-Way Coupled)
+test_slice15_multiphysics_morton	Slice 15 — Part A: 3D Morton Z-Order Locality::MRT-1: 21-bit unsigned/signed round-trip & LUT8 == Magic
+test_slice15_multiphysics_morton	Slice 15 — Part A: 3D Morton Z-Order Locality::MRT-2: sortParticlesMorton preserves mass, momentum, and particleIds bijection (f64 & f32)
+test_slice15_multiphysics_morton	Slice 15 — Part A: 3D Morton Z-Order Locality::MRT-3: periodic Morton Z-sort bitwise-exact T=1,2,4,8 + serial & 0.00 allocs/step (f64 & f32)
+test_slice15_multiphysics_morton	Slice 15 — Part B & C2: Spatial Inv Inertia & Fluid-Articulation Coupling (FAC-1..4)::FAC-1: Exact 6x6 K_L & LxL K_{b,a} symmetry & impulse exactness (f64 & f32)
+test_slice15_multiphysics_morton	Slice 15 — Part B & C2: Spatial Inv Inertia & Fluid-Articulation Coupling (FAC-1..4)::FAC-2: Zero-G 3-link floating articulation fluid impact momentum (f64 & f32)
+test_slice15_multiphysics_morton	Slice 15 — Part B & C2: Spatial Inv Inertia & Fluid-Articulation Coupling (FAC-1..4)::FAC-3: Articulated chain Archimedes buoyancy equilibrium (f64 & f32)
+test_slice15_multiphysics_morton	Slice 15 — Part B & C2: Spatial Inv Inertia & Fluid-Articulation Coupling (FAC-1..4)::FAC-4: Fluid-Articulation bitwise-exact serial/T1/T2/T4/T8 & 0.00 allocs/step (f64 & f32)
+test_slice15_multiphysics_morton	Slice 15 — Part C1: Two-Way Fluid-Soft Coupling (FSC-1..5)::FSC-1 & FSC-2: Zero-G tet-cube impact linear & angular momentum (f64 & f32)
+test_slice15_multiphysics_morton	Slice 15 — Part C1: Two-Way Fluid-Soft Coupling (FSC-1..5)::FSC-3: Soft-body Archimedes buoyancy equilibrium (f64 & f32)
+test_slice15_multiphysics_morton	Slice 15 — Part C1: Two-Way Fluid-Soft Coupling (FSC-1..5)::FSC-4: Free cloth curtain struck by 3 m/s fluid jet (f64 & f32)
+test_slice15_multiphysics_morton	Slice 15 — Part C1: Two-Way Fluid-Soft Coupling (FSC-1..5)::FSC-5: Fluid-Soft bitwise-exact serial/T1/T2/T4/T8 & 0.00 allocs/step (f64 & f32)
+test_slice16_multiphysics_world	Build Slice 16 [float32]::HYD-1: Central Monaghan-Cleary boundary viscosity conserves P & L and is passive
+test_slice16_multiphysics_world	Build Slice 16 [float32]::HYD-2: Akinci (2013) cohesion C(r) + curvature rounds ellipsoid droplet & conserves P
+test_slice16_multiphysics_world	Build Slice 16 [float32]::HYD-3: Akinci (2013) adhesion A(r) pulls fluid & solid symmetrically with exact P & L
+test_slice16_multiphysics_world	Build Slice 16 [float32]::HYD-4: Opt-in off switch is bitwise-exact when nu_b = gamma = beta = 0
+test_slice16_multiphysics_world	Build Slice 16 [float32]::MPW-1: 4-paradigm zero-G linear momentum conservation
+test_slice16_multiphysics_world	Build Slice 16 [float32]::MPW-2: 4-paradigm gravity tank stability & buoyancy
+test_slice16_multiphysics_world	Build Slice 16 [float32]::MPW-3: Direct Rigid-Articulation 2-way contact restitution, P conservation & friction passivity
+test_slice16_multiphysics_world	Build Slice 16 [float32]::MPW-4: Direct Rigid-Soft + Fluid 3-way simultaneous coupling & zero-alloc SoftRigidScratch
+test_slice16_multiphysics_world	Build Slice 16 [float32]::MPW-5 & MPW-6: Parallel bitwise determinism (serial == T=1,2,4,8) & 0.00 allocs/step
+test_slice16_multiphysics_world	Build Slice 16 [float32]::MPW-7: Static immovability, sleeping wake & dead-handle safety
+test_slice16_multiphysics_world	Build Slice 16 [float32]::MPW-8: Turbulent Morton Z-order fluid locality determinism & zero-alloc
+test_slice16_multiphysics_world	Build Slice 16 [float32]::RK4-Z1: Zero-alloc ArtRk4Scratch bitwise-exact vs stepArticulationRk4
+test_slice16_multiphysics_world	Build Slice 16 [float64]::HYD-1: Central Monaghan-Cleary boundary viscosity conserves P & L and is passive
+test_slice16_multiphysics_world	Build Slice 16 [float64]::HYD-2: Akinci (2013) cohesion C(r) + curvature rounds ellipsoid droplet & conserves P
+test_slice16_multiphysics_world	Build Slice 16 [float64]::HYD-3: Akinci (2013) adhesion A(r) pulls fluid & solid symmetrically with exact P & L
+test_slice16_multiphysics_world	Build Slice 16 [float64]::HYD-4: Opt-in off switch is bitwise-exact when nu_b = gamma = beta = 0
+test_slice16_multiphysics_world	Build Slice 16 [float64]::MPW-1: 4-paradigm zero-G linear momentum conservation
+test_slice16_multiphysics_world	Build Slice 16 [float64]::MPW-2: 4-paradigm gravity tank stability & buoyancy
+test_slice16_multiphysics_world	Build Slice 16 [float64]::MPW-3: Direct Rigid-Articulation 2-way contact restitution, P conservation & friction passivity
+test_slice16_multiphysics_world	Build Slice 16 [float64]::MPW-4: Direct Rigid-Soft + Fluid 3-way simultaneous coupling & zero-alloc SoftRigidScratch
+test_slice16_multiphysics_world	Build Slice 16 [float64]::MPW-5 & MPW-6: Parallel bitwise determinism (serial == T=1,2,4,8) & 0.00 allocs/step
+test_slice16_multiphysics_world	Build Slice 16 [float64]::MPW-7: Static immovability, sleeping wake & dead-handle safety
+test_slice16_multiphysics_world	Build Slice 16 [float64]::MPW-8: Turbulent Morton Z-order fluid locality determinism & zero-alloc
+test_slice16_multiphysics_world	Build Slice 16 [float64]::RK4-Z1: Zero-alloc ArtRk4Scratch bitwise-exact vs stepArticulationRk4
+test_slice17_slab_simd_and_6way_coupling	Build Slice 17 [float32]::PBF-SLAB-1: Normal (96) & Forced-Overflow (16) Exactness for ffSlab & sbSlab
+test_slice17_slab_simd_and_6way_coupling	Build Slice 17 [float32]::PBF-SLAB-2: Physical Equivalence, Bitwise Determinism (serial==T=1,2,4,8) & Zero-Alloc
+test_slice17_slab_simd_and_6way_coupling	Build Slice 17 [float32]::RA-WS-1: Quadruped Standing Convergence (Warm iters=4 >= 10x Tilt Reduction & Beats Cold iters=16)
+test_slice17_slab_simd_and_6way_coupling	Build Slice 17 [float32]::RA-WS-2: Bounce Guard & Exact Restitution / Momentum Conservation
+test_slice17_slab_simd_and_6way_coupling	Build Slice 17 [float32]::SA-1: Zero-G Soft-Articulation Exact Linear & Angular Momentum Conservation
+test_slice17_slab_simd_and_6way_coupling	Build Slice 17 [float32]::SA-2: Gravity Soft-Articulation Arm Deflection & Penetration Bound
+test_slice17_slab_simd_and_6way_coupling	Build Slice 17 [float32]::SA-3: Unified 6/6 MultiPhysicsCoupler Zero-Alloc & Bitwise Determinism (serial==T=1,2,4,8)
+test_slice17_slab_simd_and_6way_coupling	Build Slice 17 [float64]::PBF-SLAB-1: Normal (96) & Forced-Overflow (16) Exactness for ffSlab & sbSlab
+test_slice17_slab_simd_and_6way_coupling	Build Slice 17 [float64]::PBF-SLAB-2: Physical Equivalence, Bitwise Determinism (serial==T=1,2,4,8) & Zero-Alloc
+test_slice17_slab_simd_and_6way_coupling	Build Slice 17 [float64]::RA-WS-1: Quadruped Standing Convergence (Warm iters=4 >= 10x Tilt Reduction & Beats Cold iters=16)
+test_slice17_slab_simd_and_6way_coupling	Build Slice 17 [float64]::RA-WS-2: Bounce Guard & Exact Restitution / Momentum Conservation
+test_slice17_slab_simd_and_6way_coupling	Build Slice 17 [float64]::SA-1: Zero-G Soft-Articulation Exact Linear & Angular Momentum Conservation
+test_slice17_slab_simd_and_6way_coupling	Build Slice 17 [float64]::SA-2: Gravity Soft-Articulation Arm Deflection & Penetration Bound
+test_slice17_slab_simd_and_6way_coupling	Build Slice 17 [float64]::SA-3: Unified 6/6 MultiPhysicsCoupler Zero-Alloc & Bitwise Determinism (serial==T=1,2,4,8)
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::CFL-1 (f32): 15 m/s fluid jet wall-impact containment (Design A & B vs fixed)
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::CFL-2 (f32): Calm-fluid CFL efficiency (lastSubsteps <= 2)
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::CFL-3 (f32): Bitwise determinism of CFL substepping (serial == T=1 == T=4 == T=8)
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::CFL-4 (f32): All-Paradigm CFL Design A+ on 12 m/s rigid plunge into quiescent fluid
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::MP-1 (f32): Zero-g density-contrast interface stability (2:1, 10:1, 50:1)
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::MP-2 (f32): 10:1 off-center droplet collision momentum conservation
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::MP-3 (f32): Rayleigh-Taylor 2:1 turnover (heavy over light under gravity)
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::MP-4 (f32): Submerged oil (500) in water (1000) buoyancy
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::MP-5 (f32): Single-phase equivalence (1-phase multiphase vs single-phase)
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::MP-6 (f32): Multiphase Morton sort accuracy + 0.00 allocs/step
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::MP-7 (f32): 2:1 oil-water Archimedes interface stratification in MultiPhysicsCoupler
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::MP-8 (f32): 10:1 multiphase fluid-rigid zero-g collision momentum conservation
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::MP-SLAB-1 (f32): Unified 4-paradigm ContigSlab + Simd4 parity vs legacy CSR
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::MP-SLAB-2 (f32): Forced-overflow dbSlab/ffSlab (maxSlab=16) bitwise determinism
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)::MP-SLAB-3 (f32): Unified MultiPhysicsCoupler 0.00 allocs/step steady-state
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::CFL-1 (f64): 15 m/s fluid jet wall-impact containment (Design A & B vs fixed)
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::CFL-2 (f64): Calm-fluid CFL efficiency (lastSubsteps <= 2)
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::CFL-3 (f64): Bitwise determinism of CFL substepping (serial == T=1 == T=4 == T=8)
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::CFL-4 (f64): All-Paradigm CFL Design A+ on 12 m/s rigid plunge into quiescent fluid
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::MP-1 (f64): Zero-g density-contrast interface stability (2:1, 10:1, 50:1)
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::MP-2 (f64): 10:1 off-center droplet collision momentum conservation
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::MP-3 (f64): Rayleigh-Taylor 2:1 turnover (heavy over light under gravity)
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::MP-4 (f64): Submerged oil (500) in water (1000) buoyancy
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::MP-5 (f64): Single-phase equivalence (1-phase multiphase vs single-phase)
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::MP-6 (f64): Multiphase Morton sort accuracy + 0.00 allocs/step
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::MP-7 (f64): 2:1 oil-water Archimedes interface stratification in MultiPhysicsCoupler
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::MP-8 (f64): 10:1 multiphase fluid-rigid zero-g collision momentum conservation
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::MP-SLAB-1 (f64): Unified 4-paradigm ContigSlab + Simd4 parity vs legacy CSR
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::MP-SLAB-2 (f64): Forced-overflow dbSlab/ffSlab (maxSlab=16) bitwise determinism
+test_slice18_multiphase_cfl_slab	Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)::MP-SLAB-3 (f64): Unified MultiPhysicsCoupler 0.00 allocs/step steady-state
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f32) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::MP-XSPH-1 (f32): 10:1 Multiphase Coupled Cleary XSPH + Cohesion Conservation (Slab & CSR)
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f32) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::MP-XSPH-2 (f32): Oil-Water + Rigid + Soft KE Damping & Buoyant Separation
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f32) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::MP-XSPH-3 (f32): Combined 4-Paradigm Determinism (Serial==T1==T4==T8) & Zero-Alloc
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f32) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::RHEO-1 (f32): 10:1 Multiphase Bingham + Newtonian Momentum Conservation
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f32) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::RHEO-2 (f32): Rigid-Body Rotation Invariance (Spinning Bingham Droplet)
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f32) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::RHEO-3 (f32): 3D Channel Poiseuille, Bingham Yield Blocking & Power-Law Ordering
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f32) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::RHEO-4 (f32): Granular Column Collapse (Water vs Cohesive DP vs Macklin Dry Sand)
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f32) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::RHEO-5 (f32): Slab+Simd4 vs CSR Fallback Parity (3:1 Bingham + Newtonian + XSPH + Cohesion)
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f32) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::RHEO-6 (f32): Parallel Determinism (Serial == T1 == T4 == T8) & Zero-Alloc
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f32) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::SA-WS-1 (f32): 2-Link Articulated Arm Warm-Start Convergence & Hit Rate
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f32) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::SA-WS-2 (f32): 20-deg Inclined Articulated Ramp Static Friction
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f32) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::SA-WS-3 (f32): Zero-G Conservation & Poisoned Bounce Guard
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f32) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::SA-WS-4 (f32): Variable-subDt CFL Jump Spike Elimination & Zero-Alloc
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f64) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::MP-XSPH-1 (f64): 10:1 Multiphase Coupled Cleary XSPH + Cohesion Conservation (Slab & CSR)
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f64) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::MP-XSPH-2 (f64): Oil-Water + Rigid + Soft KE Damping & Buoyant Separation
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f64) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::MP-XSPH-3 (f64): Combined 4-Paradigm Determinism (Serial==T1==T4==T8) & Zero-Alloc
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f64) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::RHEO-1 (f64): 10:1 Multiphase Bingham + Newtonian Momentum Conservation
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f64) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::RHEO-2 (f64): Rigid-Body Rotation Invariance (Spinning Bingham Droplet)
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f64) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::RHEO-3 (f64): 3D Channel Poiseuille, Bingham Yield Blocking & Power-Law Ordering
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f64) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::RHEO-4 (f64): Granular Column Collapse (Water vs Cohesive DP vs Macklin Dry Sand)
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f64) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::RHEO-5 (f64): Slab+Simd4 vs CSR Fallback Parity (3:1 Bingham + Newtonian + XSPH + Cohesion)
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f64) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::RHEO-6 (f64): Parallel Determinism (Serial == T1 == T4 == T8) & Zero-Alloc
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f64) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::SA-WS-1 (f64): 2-Link Articulated Arm Warm-Start Convergence & Hit Rate
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f64) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::SA-WS-2 (f64): 20-deg Inclined Articulated Ramp Static Friction
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f64) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::SA-WS-3 (f64): Zero-G Conservation & Poisoned Bounce Guard
+test_slice19_rheology_sawarm_mpxsph	Slice 19 (f64) — Viscoplastic/Granular Rheology, SaWarmCache & Unified Multiphase XSPH::SA-WS-4 (f64): Variable-subDt CFL Jump Spike Elimination & Zero-Alloc
+test_slice20	Slice 20 (f32) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::DG-1 (f32): Dynamic-Boundary Granular Momentum Conservation & KE Dissipation
+test_slice20	Slice 20 (f32) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::DG-2 (f32): Accelerating Tray Coulomb Transition (mu_s=0.7, mu_k=0.55)
+test_slice20	Slice 20 (f32) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::MV-1 (f32): Monolithic Stability & Strict KE Dissipation (mu=1e4, 100:1 Light Rigid)
+test_slice20	Slice 20 (f32) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::MV-2 (f32): Momentum Conservation & Rigid-Body Rotation Nullspace
+test_slice20	Slice 20 (f32) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::MV-3 (f32): CRBA Exact Assembly & >= 2.5x PCG Speedup on 8-Link Chain
+test_slice20	Slice 20 (f32) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::MV-4 (f32): Parallel Determinism (Serial==T1==T4==T8) & Zero-Alloc
+test_slice20	Slice 20 (f32) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::TH-1 (f32): High-Fo Cleary-Monaghan Delta-T PCG (DMP & Energy Conservation)
+test_slice20	Slice 20 (f32) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::TH-2 (f32): 1D Stefan Solidification Front (<5% err) & Enthalpy Conservation
+test_slice20	Slice 20 (f32) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::TH-3 (f32): Coupled Thermal-Viscous-Solid (>=1e4x Contrast, Conservation, Det, Zero-Alloc)
+test_slice20	Slice 20 (f64) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::DG-1 (f64): Dynamic-Boundary Granular Momentum Conservation & KE Dissipation
+test_slice20	Slice 20 (f64) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::DG-2 (f64): Accelerating Tray Coulomb Transition (mu_s=0.7, mu_k=0.55)
+test_slice20	Slice 20 (f64) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::MV-1 (f64): Monolithic Stability & Strict KE Dissipation (mu=1e4, 100:1 Light Rigid)
+test_slice20	Slice 20 (f64) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::MV-2 (f64): Momentum Conservation & Rigid-Body Rotation Nullspace
+test_slice20	Slice 20 (f64) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::MV-3 (f64): CRBA Exact Assembly & >= 2.5x PCG Speedup on 8-Link Chain
+test_slice20	Slice 20 (f64) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::MV-4 (f64): Parallel Determinism (Serial==T1==T4==T8) & Zero-Alloc
+test_slice20	Slice 20 (f64) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::TH-1 (f64): High-Fo Cleary-Monaghan Delta-T PCG (DMP & Energy Conservation)
+test_slice20	Slice 20 (f64) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::TH-2 (f64): 1D Stefan Solidification Front (<5% err) & Enthalpy Conservation
+test_slice20	Slice 20 (f64) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal::TH-3 (f64): Coupled Thermal-Viscous-Solid (>=1e4x Contrast, Conservation, Det, Zero-Alloc)
+test_slice21	Slice 21 (f32) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::MG-1 (f32): Single-Free-Surface CSS Marangoni Traction (-10 Pa, zero normal leak)
+test_slice21	Slice 21 (f32) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::MG-2 (f32): Free-Droplet CSS Marangoni Linear & Angular Momentum Conservation
+test_slice21	Slice 21 (f32) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::MG-3 (f32): Dynamic Marangoni Basin Eddy & f32/f64 Parity
+test_slice21	Slice 21 (f32) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::MG-4 (f32): Coupled Fluid-Rigid CSS Marangoni Conservation & Solid Masking
+test_slice21	Slice 21 (f32) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::TB-1 (f32): Natural Convection Circulation vs Stable Stratification
+test_slice21	Slice 21 (f32) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::TB-2 (f32): Non-Boussinesq Thermal Expansion Column (+10% +- 2.5%)
+test_slice21	Slice 21 (f32) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::TB-3 (f32): Non-Uniform Thermal-Expansion Momentum Conservation (Slab & CSR)
+test_slice21	Slice 21 (f32) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::TBC-1 (f32): Bierwisch §3.8 Robin Plate (<4% L2) & Wall Masking
+test_slice21	Slice 21 (f32) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::TBC-2 (f32): Bierwisch §3.9 Constant Heat Flux & Enthalpy Balance (<1%)
+test_slice21	Slice 21 (f32) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::TBC-3 (f32): Stiff Stefan-Boltzmann Radiation & Phase-Change Solidification
+test_slice21	Slice 21 (f32) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::TBC-4 (f32): Combined Buoyancy+Marangoni+Rad/Robin+Rigid Determinism & Zero-Alloc
+test_slice21	Slice 21 (f64) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::MG-1 (f64): Single-Free-Surface CSS Marangoni Traction (-10 Pa, zero normal leak)
+test_slice21	Slice 21 (f64) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::MG-2 (f64): Free-Droplet CSS Marangoni Linear & Angular Momentum Conservation
+test_slice21	Slice 21 (f64) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::MG-3 (f64): Dynamic Marangoni Basin Eddy & f32/f64 Parity
+test_slice21	Slice 21 (f64) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::MG-4 (f64): Coupled Fluid-Rigid CSS Marangoni Conservation & Solid Masking
+test_slice21	Slice 21 (f64) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::TB-1 (f64): Natural Convection Circulation vs Stable Stratification
+test_slice21	Slice 21 (f64) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::TB-2 (f64): Non-Boussinesq Thermal Expansion Column (+10% +- 2.5%)
+test_slice21	Slice 21 (f64) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::TB-3 (f64): Non-Uniform Thermal-Expansion Momentum Conservation (Slab & CSR)
+test_slice21	Slice 21 (f64) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::TBC-1 (f64): Bierwisch §3.8 Robin Plate (<4% L2) & Wall Masking
+test_slice21	Slice 21 (f64) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::TBC-2 (f64): Bierwisch §3.9 Constant Heat Flux & Enthalpy Balance (<1%)
+test_slice21	Slice 21 (f64) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::TBC-3 (f64): Stiff Stefan-Boltzmann Radiation & Phase-Change Solidification
+test_slice21	Slice 21 (f64) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs::TBC-4 (f64): Combined Buoyancy+Marangoni+Rad/Robin+Rigid Determinism & Zero-Alloc
+test_slice21	Slice 21 — Cross-Precision f32/f64 Parity::TB-2 & MG-3 f32/f64 Parity (<1%)
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float32)::CFL-1: Multi-physics CFL (capillary/Marangoni/buoyancy, f64==f32 nSub, Darcy inert, legacy bit-identical, Design A/B/A+)
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float32)::DB-1: Monolithic Darcy-Brinkman vs operator splitting (Da = 0.01 and 0.001) + live PCG diagonal check
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float32)::DB-2: Carman-Kozeny arrest, Darcy-only gating (Trap 14), Citardauq exactness & rest-density alpha_D (Trap 15)
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float32)::DB-3: Two-way porous rigid drag conservation (GS & per-body Jacobi, m_f = 5 M_B, dt*alpha = 100)
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float32)::DET-1: Combined real-PBF multi-phase mushy + interfacial + buoyancy + CFL determinism & zero allocs
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float32)::IM-1: Density-ratio-invariant interfacial CSS (immersed droplet rho=1 vs 10 + free two-phase droplet)
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float32)::IM-2: Interfacial Marangoni traction magnitude & YGB direction (cold-pole traction, hot-pole migration)
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float32)::IM-3: Coexistence (free-surface + liquid-liquid areas), immersed droplet free-surface-only == 0, 3-phase triple junction conservation
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float32)::MPT-1: Multi-phase composite slab (10:1 k, 5:1 rho, 8:1 cp) steady state
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float32)::MPT-2: Mixed latent-heat enthalpy conservation + T=1/4/8 determinism
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float64)::CFL-1: Multi-physics CFL (capillary/Marangoni/buoyancy, f64==f32 nSub, Darcy inert, legacy bit-identical, Design A/B/A+)
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float64)::DB-1: Monolithic Darcy-Brinkman vs operator splitting (Da = 0.01 and 0.001) + live PCG diagonal check
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float64)::DB-2: Carman-Kozeny arrest, Darcy-only gating (Trap 14), Citardauq exactness & rest-density alpha_D (Trap 15)
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float64)::DB-3: Two-way porous rigid drag conservation (GS & per-body Jacobi, m_f = 5 M_B, dt*alpha = 100)
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float64)::DET-1: Combined real-PBF multi-phase mushy + interfacial + buoyancy + CFL determinism & zero allocs
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float64)::IM-1: Density-ratio-invariant interfacial CSS (immersed droplet rho=1 vs 10 + free two-phase droplet)
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float64)::IM-2: Interfacial Marangoni traction magnitude & YGB direction (cold-pole traction, hot-pole migration)
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float64)::IM-3: Coexistence (free-surface + liquid-liquid areas), immersed droplet free-surface-only == 0, 3-phase triple junction conservation
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float64)::MPT-1: Multi-phase composite slab (10:1 k, 5:1 rho, 8:1 cp) steady state
+test_slice22	Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float64)::MPT-2: Mixed latent-heat enthalpy conservation + T=1/4/8 determinism
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f32)::DET-1: Bitwise-exact S == T1 == T4 == T8 determinism & (0, 0) steady-state allocations
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f32)::DPD-1: Two-way porous SoftBody drag (Jacobi per-vertex-N_v, GS, pinned vertex, strict dE <= 0)
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f32)::DPD-2: Two-way porous Articulation drag (per-art-N_a Jacobi, GS, pre-flushed artLinkImp, strict dE <= 0)
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f32)::HTW-1: Heterogeneous composite wall (Cu / Ceramic / Adiabatic k_b = 0) conservation & zero-leak
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f32)::HTW-2: Series Robin-Cleary across Bi in [0.1, 1e4] & calibrated imposed wall flux q''
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f32)::HTW-3: Unified applyCoupledThermalImplicitPcg (fluid + solid + het walls) & Morton invariance
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f32)::REG-1: Backward compatibility & zero opt-in overhead when Slice 23 features are off
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f32)::WET-1: Jurin capillary lift accuracy (30..150 deg) & Slab == CSR parity
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f32)::WET-2: Dynamic PBF sessile droplet spreading/beading monotonicity (r(30) > r(90) > r(150))
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f32)::WET-3: Multi-phase liquid-liquid-solid TL-CSS density-ratio invariance (1:1 vs 5:1)
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f32)::WET-4: Floating dynamic wall linear & angular momentum conservation + capillary CFL
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f64)::DET-1: Bitwise-exact S == T1 == T4 == T8 determinism & (0, 0) steady-state allocations
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f64)::DPD-1: Two-way porous SoftBody drag (Jacobi per-vertex-N_v, GS, pinned vertex, strict dE <= 0)
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f64)::DPD-2: Two-way porous Articulation drag (per-art-N_a Jacobi, GS, pre-flushed artLinkImp, strict dE <= 0)
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f64)::HTW-1: Heterogeneous composite wall (Cu / Ceramic / Adiabatic k_b = 0) conservation & zero-leak
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f64)::HTW-2: Series Robin-Cleary across Bi in [0.1, 1e4] & calibrated imposed wall flux q''
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f64)::HTW-3: Unified applyCoupledThermalImplicitPcg (fluid + solid + het walls) & Morton invariance
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f64)::REG-1: Backward compatibility & zero opt-in overhead when Slice 23 features are off
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f64)::WET-1: Jurin capillary lift accuracy (30..150 deg) & Slab == CSR parity
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f64)::WET-2: Dynamic PBF sessile droplet spreading/beading monotonicity (r(30) > r(90) > r(150))
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f64)::WET-3: Multi-phase liquid-liquid-solid TL-CSS density-ratio invariance (1:1 vs 5:1)
+test_slice23	Slice 23 — TL-CSS Wetting, Heterogeneous Thermal Walls & Deformable/Articulated Porous Drag (f64)::WET-4: Floating dynamic wall linear & angular momentum conservation + capillary CFL
+test_slice24	Slice 24 — 4-domain conduction, regression & determinism (f32)::DET-1 / ALLOC-1: bitwise S == T1 == T4 == T8 with dynamic wetting + contact conduction, zero steady-state allocs
+test_slice24	Slice 24 — 4-domain conduction, regression & determinism (f32)::REG-1: exact bit-identity with Slice 23 when Slice 24 features are off
+test_slice24	Slice 24 — 4-domain conduction, regression & determinism (f32)::SCC-3: 4-domain (Fluid + Rigid + Soft + Articulation) monolithic conjugate conduction
+test_slice24	Slice 24 — 4-domain conduction, regression & determinism (f64)::DET-1 / ALLOC-1: bitwise S == T1 == T4 == T8 with dynamic wetting + contact conduction, zero steady-state allocs
+test_slice24	Slice 24 — 4-domain conduction, regression & determinism (f64)::REG-1: exact bit-identity with Slice 23 when Slice 24 features are off
+test_slice24	Slice 24 — 4-domain conduction, regression & determinism (f64)::SCC-3: 4-domain (Fluid + Rigid + Soft + Articulation) monolithic conjugate conduction
+test_slice24	Slice 24 — Dynamic Wetting, Heterogeneous Dynamic Thermal Walls & Solid Contact Conduction (f32)::DWET-1: Furmidge hysteresis retention + stick-slip inclined plane
+test_slice24	Slice 24 — Dynamic Wetting, Heterogeneous Dynamic Thermal Walls & Solid Contact Conduction (f32)::DWET-2: Cox-Voinov cubic law, Landau-Levich clamp & secant passivity
+test_slice24	Slice 24 — Dynamic Wetting, Heterogeneous Dynamic Thermal Walls & Solid Contact Conduction (f32)::DWET-3: Thermocapillary wetting sigma(T), theta(T), combined & Brzoska threshold
+test_slice24	Slice 24 — Dynamic Wetting, Heterogeneous Dynamic Thermal Walls & Solid Contact Conduction (f64)::DWET-1: Furmidge hysteresis retention + stick-slip inclined plane
+test_slice24	Slice 24 — Dynamic Wetting, Heterogeneous Dynamic Thermal Walls & Solid Contact Conduction (f64)::DWET-2: Cox-Voinov cubic law, Landau-Levich clamp & secant passivity
+test_slice24	Slice 24 — Dynamic Wetting, Heterogeneous Dynamic Thermal Walls & Solid Contact Conduction (f64)::DWET-3: Thermocapillary wetting sigma(T), theta(T), combined & Brzoska threshold
+test_slice24	Slice 24 — dynamic walls, contact conduction & regression (f32)::DTW-1: heterogeneous dynamic boundary patches on rotated rigid wall
+test_slice24	Slice 24 — dynamic walls, contact conduction & regression (f32)::DTW-2: internal heat source heatSourceW on finite-capacity solids
+test_slice24	Slice 24 — dynamic walls, contact conduction & regression (f32)::DWET-4: dynamic-wall Galilean invariance & momentum conservation
+test_slice24	Slice 24 — dynamic walls, contact conduction & regression (f32)::SCC-1: dry-mode contact conduction across Rigid-Rigid, Rigid-Soft, Rigid-Art, Soft-Art
+test_slice24	Slice 24 — dynamic walls, contact conduction & regression (f32)::SCC-2: CMY & Hertz scaling laws and manifold-point-count invariance
+test_slice24	Slice 24 — dynamic walls, contact conduction & regression (f64)::DTW-1: heterogeneous dynamic boundary patches on rotated rigid wall
+test_slice24	Slice 24 — dynamic walls, contact conduction & regression (f64)::DTW-2: internal heat source heatSourceW on finite-capacity solids
+test_slice24	Slice 24 — dynamic walls, contact conduction & regression (f64)::DWET-4: dynamic-wall Galilean invariance & momentum conservation
+test_slice24	Slice 24 — dynamic walls, contact conduction & regression (f64)::SCC-1: dry-mode contact conduction across Rigid-Rigid, Rigid-Soft, Rigid-Art, Soft-Art
+test_slice24	Slice 24 — dynamic walls, contact conduction & regression (f64)::SCC-2: CMY & Hertz scaling laws and manifold-point-count invariance
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f32)::APOR-1: Darcy channeling refraction angle & SO(3) invariance (k1/k2 in [1, 1e6])
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f32)::APOR-2: Citardauq isotropic parity + live Rigid/Art momentum conservation & passivity
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f32)::APOR-3: Live SoftBody TetRest sampleTetIdx, Kozeny-Carman & Holmes-Mow K(J) + pore-collapse clamp
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f32)::APOR-4: Monolithic 3x3 anisotropic Darcy-Brinkman PCG in applyRheologyImplicitPcg & applyMonolithicViscousPcg
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f32)::FHEAT-1: Live PhysicsWorld Rigid-Rigid First-Law conservation (1-step, 10-step, 4-substep, 3D spin+slide, all solveOrders)
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f32)::FHEAT-2: Blok/Charron/Conductivity/Equal partitioning + dry & wet coupled BE solve parity
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f32)::FHEAT-3: Live SoftBody (static positional & dynamic two-way) & Articulation (Rigid-Art & Soft-Art) First-Law conservation
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f32)::REG-1 / ALLOC-1 / DET-1: bit-identity when off, 0.00 allocs/step & S == T1 == T4 == T8 determinism
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f64)::APOR-1: Darcy channeling refraction angle & SO(3) invariance (k1/k2 in [1, 1e6])
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f64)::APOR-2: Citardauq isotropic parity + live Rigid/Art momentum conservation & passivity
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f64)::APOR-3: Live SoftBody TetRest sampleTetIdx, Kozeny-Carman & Holmes-Mow K(J) + pore-collapse clamp
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f64)::APOR-4: Monolithic 3x3 anisotropic Darcy-Brinkman PCG in applyRheologyImplicitPcg & applyMonolithicViscousPcg
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f64)::FHEAT-1: Live PhysicsWorld Rigid-Rigid First-Law conservation (1-step, 10-step, 4-substep, 3D spin+slide, all solveOrders)
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f64)::FHEAT-2: Blok/Charron/Conductivity/Equal partitioning + dry & wet coupled BE solve parity
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f64)::FHEAT-3: Live SoftBody (static positional & dynamic two-way) & Articulation (Rigid-Art & Soft-Art) First-Law conservation
+test_slice25_aniso_porous_friction_heat	Slice 25 — Anisotropic Porous Media, Deformable K(J) & Frictional Heating (f64)::REG-1 / ALLOC-1 / DET-1: bit-identity when off, 0.00 allocs/step & S == T1 == T4 == T8 determinism
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f32)::COUP-1: Full simultaneous 4-feature coupled test (radiation + conduction + mu(T) + E(T) enthalpy + Archard wear)
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f32)::RAD-1: Analytical Gebhart-Oppenheim (parallel plates, spheres, eps=1, eps=0 mirror, 6-face cube)
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f32)::RAD-2: Howell C-41/C-11/C-14 reciprocity + Sinkhorn-Knopp zero-preservation + diffT4Factored
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f32)::RAD-3: Stiff hot-foil shock (2500 K vs 300 K) inside monolithic applyCoupledThermalImplicitPcg (dry & wet)
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f32)::RAD-4: 3-Plate Dirichlet radiation shield steady-state accuracy at dt = 1e6 s
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f32)::REG-1 / ALLOC-1 / DET-1: Disabled-path bit-identity, (0, 0) allocs & S == T1 == T4 == T8 determinism
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f32)::TF-1: All 3 ThermalFrictionModel laws finite/non-neg/monotone on [1 K, 5000 K] + effusivity T_int
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f32)::TF-2: Live MultiPhysicsCoupler brake-fade & warm-grip First-Law across all 4 contact paths
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f32)::TS-1: Live SoftBody cyclic heating/cooling enthalpy conservation inside applyCoupledThermalImplicitPcg
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f32)::TS-2: Live SoftBody 1000x softening stability (scalar & useSimdSnh=true) & f32 micro-tet determinant
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f32)::TW-1: Passive Archard wear monotonicity (increases with 1/phi(T), zero during sticking, zero geometry mutation)
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f64)::COUP-1: Full simultaneous 4-feature coupled test (radiation + conduction + mu(T) + E(T) enthalpy + Archard wear)
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f64)::RAD-1: Analytical Gebhart-Oppenheim (parallel plates, spheres, eps=1, eps=0 mirror, 6-face cube)
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f64)::RAD-2: Howell C-41/C-11/C-14 reciprocity + Sinkhorn-Knopp zero-preservation + diffT4Factored
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f64)::RAD-3: Stiff hot-foil shock (2500 K vs 300 K) inside monolithic applyCoupledThermalImplicitPcg (dry & wet)
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f64)::RAD-4: 3-Plate Dirichlet radiation shield steady-state accuracy at dt = 1e6 s
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f64)::REG-1 / ALLOC-1 / DET-1: Disabled-path bit-identity, (0, 0) allocs & S == T1 == T4 == T8 determinism
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f64)::TF-1: All 3 ThermalFrictionModel laws finite/non-neg/monotone on [1 K, 5000 K] + effusivity T_int
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f64)::TF-2: Live MultiPhysicsCoupler brake-fade & warm-grip First-Law across all 4 contact paths
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f64)::TS-1: Live SoftBody cyclic heating/cooling enthalpy conservation inside applyCoupledThermalImplicitPcg
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f64)::TS-2: Live SoftBody 1000x softening stability (scalar & useSimdSnh=true) & f32 micro-tet determinant
+test_slice26	Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f64)::TW-1: Passive Archard wear monotonicity (increases with 1/phi(T), zero during sticking, zero geometry mutation)
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f32)::COUP-27: Simultaneous dynamic BVH baffle + active F_th(T) soft cube expansion + Helmholtz thermal PCG
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f32)::DVF-1: Howell C-11, C-14, Concentric Spheres (R1/R2=0.5), 6-Face Cube (Halton4D & RobertsR4, N=1024), Discs
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f32)::DVF-2: Moving reflective baffle (eps=0.10, split-face sharing bulk DOF) 0% -> 100% occlusion
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f32)::DVF-3: Coupled dynamic-shutter transient inside live MultiPhysicsCoupler thermal PCG
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f32)::GJ-1: Adiabatic entropic rubber stretch heats (dT>0, U_el==0), constant-tension heating contracts (dL<0)
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f32)::KELV-1: Adiabatic Aluminum stretch cools (dT < 0, < 1% of Lord Kelvin analytical, First-Law)
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f32)::REG-1 / ALLOC-1 / DET-1: Disabled-path bit-identity, (0,0) steady-state allocs & S==T1==T4==T8
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f32)::THEXP-1: Free heating & cooling SNH cube volume == theta(T)^3 * V0 (scalar == Wide-4 SIMD)
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f32)::THEXP-2: Clamped-cube thermal stress vs nonlinear SNH PK1 & linearized -3*K_SNH*alpha_L*dT
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f32)::THEXP-3: High-eta_th = 2.5 Mayer-compensated coupled conduction + radiation inside monolithic PCG
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f64)::COUP-27: Simultaneous dynamic BVH baffle + active F_th(T) soft cube expansion + Helmholtz thermal PCG
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f64)::DVF-1: Howell C-11, C-14, Concentric Spheres (R1/R2=0.5), 6-Face Cube (Halton4D & RobertsR4, N=1024), Discs
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f64)::DVF-2: Moving reflective baffle (eps=0.10, split-face sharing bulk DOF) 0% -> 100% occlusion
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f64)::DVF-3: Coupled dynamic-shutter transient inside live MultiPhysicsCoupler thermal PCG
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f64)::GJ-1: Adiabatic entropic rubber stretch heats (dT>0, U_el==0), constant-tension heating contracts (dL<0)
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f64)::KELV-1: Adiabatic Aluminum stretch cools (dT < 0, < 1% of Lord Kelvin analytical, First-Law)
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f64)::REG-1 / ALLOC-1 / DET-1: Disabled-path bit-identity, (0,0) steady-state allocs & S==T1==T4==T8
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f64)::THEXP-1: Free heating & cooling SNH cube volume == theta(T)^3 * V0 (scalar == Wide-4 SIMD)
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f64)::THEXP-2: Clamped-cube thermal stress vs nonlinear SNH PK1 & linearized -3*K_SNH*alpha_L*dT
+test_slice27	Slice 27 — Dynamic BVH View Factors & Thermoelastic SNH Coupling (f64)::THEXP-3: High-eta_th = 2.5 Mayer-compensated coupled conduction + radiation inside monolithic PCG
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f32)::DMR-1: Woop-Benthin-Wald watertightness & 12-tri cube QMC RMS
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f32)::DMR-2: Degenerate zero-area triangle masking in Sinkhorn-Knopp & Hottel-Gebhart
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f32)::DMR-3: Concave V-groove hohlraum eps_eff & double-sided reflective cloth baffle
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f32)::DMR-4: Live SoftBody thermal expansion + participating fluid DDA enclosure
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f32)::PMR-1: Parallel gray plates, 20-zone P1 vs analytical Psi_P1 & asymmetric optically-thin equilibrium
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f32)::PMR-2: absorptanceSafe cancellation guard
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f32)::PMR-3: 3D QMC BVH + heterogeneous DDA telescoping, reciprocity, closure, sphere ratio
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f32)::PMR-4: Monolithic SPD PCG multi-scale (C_g/C_w = 1e-4, 100 steps) First & Second Law
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f32)::PMR-5 / PMR-6 / DMR-5: steady-state allocations & bitwise determinism (S == T1 == T4 == T8)
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f32)::REG-1: vacuum path (pmkNone, no rpkTriangle) bit-identical to Slice 27
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f64)::DMR-1: Woop-Benthin-Wald watertightness & 12-tri cube QMC RMS
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f64)::DMR-2: Degenerate zero-area triangle masking in Sinkhorn-Knopp & Hottel-Gebhart
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f64)::DMR-3: Concave V-groove hohlraum eps_eff & double-sided reflective cloth baffle
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f64)::DMR-4: Live SoftBody thermal expansion + participating fluid DDA enclosure
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f64)::PMR-1: Parallel gray plates, 20-zone P1 vs analytical Psi_P1 & asymmetric optically-thin equilibrium
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f64)::PMR-2: absorptanceSafe cancellation guard
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f64)::PMR-3: 3D QMC BVH + heterogeneous DDA telescoping, reciprocity, closure, sphere ratio
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f64)::PMR-4: Monolithic SPD PCG multi-scale (C_g/C_w = 1e-4, 100 steps) First & Second Law
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f64)::PMR-5 / PMR-6 / DMR-5: steady-state allocations & bitwise determinism (S == T1 == T4 == T8)
+test_slice28	Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f64)::REG-1: vacuum path (pmkNone, no rpkTriangle) bit-identical to Slice 27
+test_slice29	Build Slice 29: Conjugate Boiling, Vapor-Plume Buoyancy, Condensation & Optical Coupling::ALLOC-1 & DET-1: Steady-state (0, 0) allocs & S==T1==T4==T8 bitwise determinism (f64 & f32)
+test_slice29	Build Slice 29: Conjugate Boiling, Vapor-Plume Buoyancy, Condensation & Optical Coupling::BOIL-1: 3-phase enthalpy, 1D Neumann-Stefan front & C0 Nukiyama landmarks (f64 & f32)
+test_slice29	Build Slice 29: Conjugate Boiling, Vapor-Plume Buoyancy, Condensation & Optical Coupling::BOIL-2: Coupled solid-wall quench across Film->Transition->CHF->Nucleate (f64 & f32)
+test_slice29	Build Slice 29: Conjugate Boiling, Vapor-Plume Buoyancy, Condensation & Optical Coupling::COND-1: Symmetric Ranz-Marshall subcooled bulk condensation in SPD PCG (f64 & f32)
+test_slice29	Build Slice 29: Conjugate Boiling, Vapor-Plume Buoyancy, Condensation & Optical Coupling::OPT-1: Vapor-fraction voxel rasterization, kappaDirtyEps gating & flux-limited P1 (f64 & f32)
+test_slice29	Build Slice 29: Conjugate Boiling, Vapor-Plume Buoyancy, Condensation & Optical Coupling::PLUME-1 & PLUME-2: Void-fraction buoyancy, Harmathy/SN stiff drag & pairwise momentum (f64 & f32)
+test_slice29	Build Slice 29: Conjugate Boiling, Vapor-Plume Buoyancy, Condensation & Optical Coupling::REG-1: Slice 28 regression & 0-byte vaporFrac overhead when disabled (f64 & f32)
+test_slice30	Build Slice 30: WSGGM Non-Gray Radiation, Anisotropic Scattering & Specular-Diffuse Enclosures::COUPLED-1/ALLOC-1/DET-1: Coupled WSGGM+Specular+Scattering PCG, (0,0) allocs & S==T1==T4==T8 (f64 & f32)
+test_slice30	Build Slice 30: WSGGM Non-Gray Radiation, Anisotropic Scattering & Specular-Diffuse Enclosures::SCAT-1: Delta-Eddington, transport-corrected P1 & pure-scattering zero gas heating (f64 & f32)
+test_slice30	Build Slice 30: WSGGM Non-Gray Radiation, Anisotropic Scattering & Specular-Diffuse Enclosures::SPEC-1: Diffuse limit & mirror-sidewall box vs attenuated image method (f64 & f32)
+test_slice30	Build Slice 30: WSGGM Non-Gray Radiation, Anisotropic Scattering & Specular-Diffuse Enclosures::SPEC-2: Weighted Sinkhorn-Knopp & isothermal Hottel-Gebhart with perfect mirror (f64 & f32)
+test_slice30	Build Slice 30: WSGGM Non-Gray Radiation, Anisotropic Scattering & Specular-Diffuse Enclosures::WSGG-1: Smith (1982) 5 presets, partition of unity & RR interpolation (f64 & f32)
+test_slice30	Build Slice 30: WSGGM Non-Gray Radiation, Anisotropic Scattering & Specular-Diffuse Enclosures::WSGG-2: 4-band 1D slab analytical Hottel-Gebhart & wpkGrayExact reduction (f64 & f32)
+test_slice30	Build Slice 30: WSGGM Non-Gray Radiation, Anisotropic Scattering & Specular-Diffuse Enclosures::WSGG-3: Positive-Majorant SPD Picard under non-monotone band k=3 stress (f64 & f32)
+test_slice30	Build Slice 30: WSGGM Non-Gray Radiation, Anisotropic Scattering & Specular-Diffuse Enclosures::WSGG-4: Single-pass multi-band 3D DDA vs J independent gray passes & zero-alloc (f64 & f32)
+test_slice31_ncg_cavitation	Build Slice 31: Unified Multi-Species NCG + Pressure-Driven Cavitation::NCG-1..4, CAV-1..5, ALLOC-1 & gate DET-1 (f64 & f32)
+test_slice31_ncg_cavitation	Build Slice 31: Unified Multi-Species NCG + Pressure-Driven Cavitation::REG-1, live MultiPhysics NCG+cavitation coupling, ALLOC-1 & DET-1 (f64 & f32)
+test_slice32_soot_rough_radiation	Build Slice 32 — Soot/Particle-Cloud WSGGM Coupling & Rough-Specular Microfacet Enclosures::float32 all 8 gates + DET-1 (S == T1 == T4 == T8) + ALLOC-1
+test_slice32_soot_rough_radiation	Build Slice 32 — Soot/Particle-Cloud WSGGM Coupling & Rough-Specular Microfacet Enclosures::float64 all 8 gates + DET-1 (S == T1 == T4 == T8) + ALLOC-1
+test_slice33_cavitation_erosion_aniso_fresnel	Slice 33 — Anisotropic Rough-Specular Fresnel Microfacets & Covariance::FRES-1 exact Walsh/Stern dielectric, Schlick, conductor continuity & grazing
+test_slice33_cavitation_erosion_aniso_fresnel	Slice 33 — Anisotropic Rough-Specular Fresnel Microfacets & Covariance::FRES-2 anisotropic GGX & Beckmann 16:1 lobe stretching and zero cap hits
+test_slice33_cavitation_erosion_aniso_fresnel	Slice 33 — Anisotropic Rough-Specular Fresnel Microfacets & Covariance::FRES-3 steel roughness cavity-trapping emissivity boost > 35%
+test_slice33_cavitation_erosion_aniso_fresnel	Slice 33 — Anisotropic Rough-Specular Fresnel Microfacets & Covariance::FRES-4, COV-1, DET-1 participating WSGGM+soot mixed Fresnel enclosure (float64 & float32)
+test_slice33_cavitation_erosion_aniso_fresnel	Slice 33 — Anisotropic Rough-Specular Fresnel Microfacets & Covariance::REG-1 & ALLOC-1 Slice 30/32 default-field compatibility & zero steady-state allocs
+test_slice33_cavitation_erosion_aniso_fresnel	Slice 33 — Cavitation Acoustic Telemetry, Probes & Franc Erosion::ACO-1 retarded-time 1/r, ToF, coherence, overflow (float64 & float32)
+test_slice33_cavitation_erosion_aniso_fresnel	Slice 33 — Cavitation Acoustic Telemetry, Probes & Franc Erosion::CAV-AC-1 & CAV-AC-2 (float64 & float32)
+test_slice33_cavitation_erosion_aniso_fresnel	Slice 33 — Cavitation Acoustic Telemetry, Probes & Franc Erosion::EROS-1 & EROS-2 Schenke static/dynamic parity & Franc work conservation (float64 & float32)
+test_slice34_combustion_spectral	Build Slice 34: Multi-Step Combustion, Soot Thermophoresis & Spectral Fresnel Coatings::S34-1..S34-11 full invariant suite (float32)
+test_slice34_combustion_spectral	Build Slice 34: Multi-Step Combustion, Soot Thermophoresis & Spectral Fresnel Coatings::S34-1..S34-11 full invariant suite (float64)
+test_slice35_fouling_acoustics	Build Slice 35: Soot-Fouling Thermal/Burn-Off, Bubble-Cloud Acoustics & Secondary Bjerknes::Slice 35 full 10-gate invariant suite (float32)
+test_slice35_fouling_acoustics	Build Slice 35: Soot-Fouling Thermal/Burn-Off, Bubble-Cloud Acoustics & Secondary Bjerknes::Slice 35 full 10-gate invariant suite (float64)
+test_slice36_broadband_spallation	Build Slice 36: Broadband Acoustics, ISO 18405 Welch PSD & Wall-Cake Spallation::All 11 numerical invariant gates pass for float32
+test_slice36_broadband_spallation	Build Slice 36: Broadband Acoustics, ISO 18405 Welch PSD & Wall-Cake Spallation::All 11 numerical invariant gates pass for float64
+test_slice37_reverb_flake_transport	Build Slice 37: Reverberant Enclosure Acoustics & Spalled Flake Transport::float32 all 8 gates (REV-1..5, FLAKE-1..2, DET-1, 0B allocs)
+test_slice37_reverb_flake_transport	Build Slice 37: Reverberant Enclosure Acoustics & Spalled Flake Transport::float64 all 8 gates (REV-1..5, FLAKE-1..2, DET-1, 0B allocs)
+test_slice39_packaging_and_dedup	Slice 39 — Gate 1: Import Path Hygiene::zero relative ../cg/ imports anywhere under src/
+test_slice39_packaging_and_dedup	Slice 39 — Gate 2: Symlink, Manifest & Zero Checked-In Copy::config.nims configures src and . search paths
+test_slice39_packaging_and_dedup	Slice 39 — Gate 2: Symlink, Manifest & Zero Checked-In Copy::nim_physics.nimble has installDirs, installFiles, verify_pkg, and no install hooks
+test_slice39_packaging_and_dedup	Slice 39 — Gate 2: Symlink, Manifest & Zero Checked-In Copy::src/cg is a directory symlink pointing to ../cg
+test_slice39_packaging_and_dedup	Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps::End-to-end PhysicsWorld[T].step() determinism & stack stability (f32 & f64)
+test_slice39_packaging_and_dedup	Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps::StateHasher adversarial sweep (f32 & f64): signed zero, subnormals, Inf, Vec3/Quat parity
+test_slice39_packaging_and_dedup	Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps::UnionFind & buildIslands adversarial sweep: sizes, edge permutations, out-of-range, parity
+test_slice39_packaging_and_dedup	Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps::colorConstraints adversarial sweep: numColors, staticColorStart, star overflow, conflict-free & parity
+test_slice39_packaging_and_dedup	Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps::static zero-duplication check on determinism, islands, and graph_color
+test_slice39_packaging_and_dedup	Slice 39 — Gate 4: Cartograph Widget Coverage Ledger::all 60 cg/ widgets accounted for; 58 active src/ + 1 bench + 1 tools = 60 live-imported (100.0%), 0 deferred
+test_slice40_cosserat_rods	Slice 40 — 3D Lie-Theoretic XPBD Cosserat Rods (float64 & float32)::S40-1: Exact SO(3) Lie Jacobians (central FD) & rotational invariance
+test_slice40_cosserat_rods	Slice 40 — 3D Lie-Theoretic XPBD Cosserat Rods (float64 & float32)::S40-2: Timoshenko cantilever slenderness, Young's modulus & anisotropic ribbon sweeps
+test_slice40_cosserat_rods	Slice 40 — 3D Lie-Theoretic XPBD Cosserat Rods (float64 & float32)::S40-3: Saint-Venant torsion & double-cover smoothness through pi, 2*pi, 4*pi
+test_slice40_cosserat_rods	Slice 40 — 3D Lie-Theoretic XPBD Cosserat Rods (float64 & float32)::S40-4: Exact gravity catenary equilibrium via PhysicsWorld.step()
+test_slice40_cosserat_rods	Slice 40 — 3D Lie-Theoretic XPBD Cosserat Rods (float64 & float32)::S40-5: Michell twisted ring instability (n_crit=sqrt(3)) + self-contact
+test_slice40_cosserat_rods	Slice 40 — 3D Lie-Theoretic XPBD Cosserat Rods (float64 & float32)::S40-6: Two-way rigid-rod coupling (zero-G momentum, torsional pendulum, sphere/box/capsule impacts)
+test_slice40_cosserat_rods	Slice 40 — 3D Lie-Theoretic XPBD Cosserat Rods (float64 & float32)::S40-7: Adversarial mass-ratio sweep (1:1..1:1000) via PhysicsWorld.step()
+test_slice40_cosserat_rods	Slice 40 — 3D Lie-Theoretic XPBD Cosserat Rods (float64 & float32)::S40-8 & S40-9: Bitwise step() == stepParallel() parity & zero steady-state allocations
+test_slice41_public_api_events_overlaps	Slice 41 — Public Handle API, Contact/Sensor Events & Overlap Queries::API-1: Handle constructors, getters, setters, BVH coherence & stale safety (f64 & f32)
+test_slice41_public_api_events_overlaps	Slice 41 — Public Handle API, Contact/Sensor Events & Overlap Queries::EVT-1: Full contact lifecycle touchdown -> persist -> sleep -> wake -> liftoff (f64 & f32)
+test_slice41_public_api_events_overlaps	Slice 41 — Public Handle API, Contact/Sensor Events & Overlap Queries::EVT-2: Swap-remove mid-contact & destroy-while-asleep (f64 & f32)
+test_slice41_public_api_events_overlaps	Slice 41 — Public Handle API, Contact/Sensor Events & Overlap Queries::EVT-3: Sensor isolation & 32-bit layer/mask filtering (f64 & f32)
+test_slice41_public_api_events_overlaps	Slice 41 — Public Handle API, Contact/Sensor Events & Overlap Queries::EVT-4: Serial step() == parallel stepParallel() bitwise event parity (f64 & f32)
+test_slice41_public_api_events_overlaps	Slice 41 — Public Handle API, Contact/Sensor Events & Overlap Queries::EVT-5: Adversarial pair-event sweep (0, 1, 32, 33, 1024 + dedup)
+test_slice41_public_api_events_overlaps	Slice 41 — Public Handle API, Contact/Sensor Events & Overlap Queries::OVL-1: Exact overlap queries across all 4 ColliderKinds & QueryFilter (f64 & f32)
+test_slice41_public_api_events_overlaps	Slice 41 — Public Handle API, Contact/Sensor Events & Overlap Queries::OVL-2: Adversarial scale (0.02..5.0 m) & 3D rotation sweep + empty queries (f64 & f32)
+test_slice42_mls_mpm3d	Slice 42 (float32) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-10: Bit-Exact step() == stepParallel(T1/T4/T8) & Zero Steady-State Allocs
+test_slice42_mls_mpm3d	Slice 42 (float32) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-1: Exact Signed 3x3 SVD Adversarial Suite (1,000+ cases)
+test_slice42_mls_mpm3d	Slice 42 (float32) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-2: Free-Space APIC Linear & Angular Momentum Conservation
+test_slice42_mls_mpm3d	Slice 42 (float32) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-3: 1-SVD/step Post-G2P Yield-Surface Invariant
+test_slice42_mls_mpm3d	Slice 42 (float32) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-4: Two-Way Rigid Coupling Conservation & Sensor/Mask Isolation
+test_slice42_mls_mpm3d	Slice 42 (float32) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-5: Adversarial Mass-Ratio Sweep (0.1 .. 100.0)
+test_slice42_mls_mpm3d	Slice 42 (float32) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-6: Sleep Wake-on-Impulse & Gravity Elastic Bed Support
+test_slice42_mls_mpm3d	Slice 42 (float32) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-7: ckHeightField O(1) Sloped Terrain SDF Coupling
+test_slice42_mls_mpm3d	Slice 42 (float32) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-8: Snow Splat vs Elastic Rebound & Von Mises Ductile Flattening
+test_slice42_mls_mpm3d	Slice 42 (float32) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-9: 3D Drucker-Prager Granular Column Collapse Sweep (20, 30, 40 deg)
+test_slice42_mls_mpm3d	Slice 42 (float64) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-10: Bit-Exact step() == stepParallel(T1/T4/T8) & Zero Steady-State Allocs
+test_slice42_mls_mpm3d	Slice 42 (float64) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-1: Exact Signed 3x3 SVD Adversarial Suite (1,000+ cases)
+test_slice42_mls_mpm3d	Slice 42 (float64) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-2: Free-Space APIC Linear & Angular Momentum Conservation
+test_slice42_mls_mpm3d	Slice 42 (float64) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-3: 1-SVD/step Post-G2P Yield-Surface Invariant
+test_slice42_mls_mpm3d	Slice 42 (float64) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-4: Two-Way Rigid Coupling Conservation & Sensor/Mask Isolation
+test_slice42_mls_mpm3d	Slice 42 (float64) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-5: Adversarial Mass-Ratio Sweep (0.1 .. 100.0)
+test_slice42_mls_mpm3d	Slice 42 (float64) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-6: Sleep Wake-on-Impulse & Gravity Elastic Bed Support
+test_slice42_mls_mpm3d	Slice 42 (float64) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-7: ckHeightField O(1) Sloped Terrain SDF Coupling
+test_slice42_mls_mpm3d	Slice 42 (float64) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-8: Snow Splat vs Elastic Rebound & Von Mises Ductile Flattening
+test_slice42_mls_mpm3d	Slice 42 (float64) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling::S42-9: 3D Drucker-Prager Granular Column Collapse Sweep (20, 30, 40 deg)
+test_slice43_ccd_and_scaling	Slice 43 — ForkJoinPool v1.3.0 & 8-Thread Scaling Regression::SCALE-1: ForkJoinPool v1.3.0 bmSpinPark/bmCond, teamBarrier propagation, defaultPhysicsThreadCount, 0 B allocs
+test_slice43_ccd_and_scaling	Slice 43 — ForkJoinPool v1.3.0 & 8-Thread Scaling Regression::SCALE-2: 8-thread scaling regression gate (pool_micro, box pile, soft_snh_cube) + bitwise S==T1==T4==T6==T8
+test_slice43_ccd_and_scaling	Slice 43 — Small-Body CCD Hardening (float32)::CCD-1: Multi-radius/speed end-to-end step() sweep (0 tunneled, 0 deep pen > 2 cm)
+test_slice43_ccd_and_scaling	Slice 43 — Small-Body CCD Hardening (float32)::CCD-2: Shallow-overlap & grazing sep in [-1e-3, +1e-3] sweep (0 tunneled)
+test_slice43_ccd_and_scaling	Slice 43 — Small-Body CCD Hardening (float32)::CCD-3: Adversarial geometry (1 cm wall, 45 deg oblique, blade, dyn-dyn, terrain/compound) & sensor/layer filtering
+test_slice43_ccd_and_scaling	Slice 43 — Small-Body CCD Hardening (float32)::CCD-4: Bitwise determinism (S == T1 == T4 == T8) & 0 B steady-state allocs
+test_slice43_ccd_and_scaling	Slice 43 — Small-Body CCD Hardening (float64)::CCD-1: Multi-radius/speed end-to-end step() sweep (0 tunneled, 0 deep pen > 2 cm)
+test_slice43_ccd_and_scaling	Slice 43 — Small-Body CCD Hardening (float64)::CCD-2: Shallow-overlap & grazing sep in [-1e-3, +1e-3] sweep (0 tunneled)
+test_slice43_ccd_and_scaling	Slice 43 — Small-Body CCD Hardening (float64)::CCD-3: Adversarial geometry (1 cm wall, 45 deg oblique, blade, dyn-dyn, terrain/compound) & sensor/layer filtering
+test_slice43_ccd_and_scaling	Slice 43 — Small-Body CCD Hardening (float64)::CCD-4: Bitwise determinism (S == T1 == T4 == T8) & 0 B steady-state allocs
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float32]::S44-1 [f32]: AGM ellipticKE, circular loop Maxwell sweep & Helmholtz/Maxwell/Solenoid
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float32]::S44-10 [f32]: Steady-state 0 B heap allocations during coupled PhysicsWorld[T].step()
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float32]::S44-2 [f32]: Hanson-Hirshman segment B, J_B & closed square-loop curl cancellation
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float32]::S44-3 [f32]: Dipole-dipole J_B^T*m parity, energy & free-space step() momentum sweep
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float32]::S44-4 [f32]: Neodymium dipole snap onto GJK/EPA contact, resting sleep & setEmLoopCurrent wake
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float32]::S44-5 [f32]: Reitz-Saslow thin-sheet sweep (v/v0 in [0..500]) + magnet flight + dynamic plate Newton-III
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float32]::S44-6 [f32]: Landau-Lifshitz sec. 59 conducting sphere spin-down (accuracy + stiff stability)
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float32]::S44-7 [f32]: Dynamic Maxwell anti-Helmholtz coil launch + exact Newton-III chassis recoil
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float32]::S44-8 [f32]: Boris (10^4 steps) & Higuera-Cary (gamma in {1.01, 5, 50} + ExB drift) in PhysicsWorld
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float32]::S44-9 [f32]: Bitwise determinism S == T1 == T4 == T8 across solveOrders & Slice 1-43 hash invariance
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float64]::S44-1 [f64]: AGM ellipticKE, circular loop Maxwell sweep & Helmholtz/Maxwell/Solenoid
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float64]::S44-10 [f64]: Steady-state 0 B heap allocations during coupled PhysicsWorld[T].step()
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float64]::S44-2 [f64]: Hanson-Hirshman segment B, J_B & closed square-loop curl cancellation
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float64]::S44-3 [f64]: Dipole-dipole J_B^T*m parity, energy & free-space step() momentum sweep
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float64]::S44-4 [f64]: Neodymium dipole snap onto GJK/EPA contact, resting sleep & setEmLoopCurrent wake
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float64]::S44-5 [f64]: Reitz-Saslow thin-sheet sweep (v/v0 in [0..500]) + magnet flight + dynamic plate Newton-III
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float64]::S44-6 [f64]: Landau-Lifshitz sec. 59 conducting sphere spin-down (accuracy + stiff stability)
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float64]::S44-7 [f64]: Dynamic Maxwell anti-Helmholtz coil launch + exact Newton-III chassis recoil
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float64]::S44-8 [f64]: Boris (10^4 steps) & Higuera-Cary (gamma in {1.01, 5, 50} + ExB drift) in PhysicsWorld
+test_slice44_electromagnetics3d	Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float64]::S44-9 [f64]: Bitwise determinism S == T1 == T4 == T8 across solveOrders & Slice 1-43 hash invariance
+test_slice45_external_validation	Slice 45 — External Validation & Adversarial Suite [float32]::S45-1: universal-curve-validation-nim API, edge cases & zero-alloc
+test_slice45_external_validation	Slice 45 — External Validation & Adversarial Suite [float32]::S45-2: SimBenchmark Bowling Ball & Rolling Circular Friction Cone
+test_slice45_external_validation	Slice 45 — External Validation & Adversarial Suite [float32]::S45-3: SimBenchmark Elastic Bouncing & multi-dt convergence
+test_slice45_external_validation	Slice 45 — External Validation & Adversarial Suite [float32]::S45-4: External scipy DOP853 Double Pendulum (ABA RK4 & PhysicsWorld)
+test_slice45_external_validation	Slice 45 — External Validation & Adversarial Suite [float32]::S45-5: External scipy DOP853 Heavy Symmetric Lagrange Spinning Top
+test_slice45_external_validation	Slice 45 — External Validation & Adversarial Suite [float32]::S45-6: Martin & Moyce (1952) Dam Break & Hydrostatic Settling
+test_slice45_external_validation	Slice 45 — External Validation & Adversarial Suite [float32]::S45-7: Adversarial PBF multi-kernel, multi-supportScale & multi-scale sweep
+test_slice45_external_validation	Slice 45 — External Validation & Adversarial Suite [float64]::S45-1: universal-curve-validation-nim API, edge cases & zero-alloc
+test_slice45_external_validation	Slice 45 — External Validation & Adversarial Suite [float64]::S45-2: SimBenchmark Bowling Ball & Rolling Circular Friction Cone
+test_slice45_external_validation	Slice 45 — External Validation & Adversarial Suite [float64]::S45-3: SimBenchmark Elastic Bouncing & multi-dt convergence
+test_slice45_external_validation	Slice 45 — External Validation & Adversarial Suite [float64]::S45-4: External scipy DOP853 Double Pendulum (ABA RK4 & PhysicsWorld)
+test_slice45_external_validation	Slice 45 — External Validation & Adversarial Suite [float64]::S45-5: External scipy DOP853 Heavy Symmetric Lagrange Spinning Top
+test_slice45_external_validation	Slice 45 — External Validation & Adversarial Suite [float64]::S45-6: Martin & Moyce (1952) Dam Break & Hydrostatic Settling
+test_slice45_external_validation	Slice 45 — External Validation & Adversarial Suite [float64]::S45-7: Adversarial PBF multi-kernel, multi-supportScale & multi-scale sweep
+test_slice46_brittle_fracture	Slice 46 — 3D Brittle Fracture & Convex Voronoi Fragmentation::S46-10: bitwise determinism S == T1 == T4 == T8 across serial and parallel step (f64 & f32)
+test_slice46_brittle_fracture	Slice 46 — 3D Brittle Fracture & Convex Voronoi Fragmentation::S46-1: exact half-space clipping, Euler chi = 2, and degenerate cuts (f64 & f32)
+test_slice46_brittle_fracture	Slice 46 — 3D Brittle Fracture & Convex Voronoi Fragmentation::S46-2: bounded 3D Voronoi tessellation (K = 2, 8, 16, 32, 64) invariants (f64 & f32)
+test_slice46_brittle_fracture	Slice 46 — 3D Brittle Fracture & Convex Voronoi Fragmentation::S46-3: impact-radial seeding (>= 3x finer near impact) & plane-slice exact split
+test_slice46_brittle_fracture	Slice 46 — 3D Brittle Fracture & Convex Voronoi Fragmentation::S46-4: 6-DoF zero-momentum blast projection (f64 & f32)
+test_slice46_brittle_fracture	Slice 46 — 3D Brittle Fracture & Convex Voronoi Fragmentation::S46-5: E2E PhysicsWorld.step() projectile vs brittle block (substeps=4, e=0.3, exact M/P/L)
+test_slice46_brittle_fracture	Slice 46 — 3D Brittle Fracture & Convex Voronoi Fragmentation::S46-6: E2E static-to-dynamic anchored wall fracture (anchorPlaneNormal = +Y)
+test_slice46_brittle_fracture	Slice 46 — 3D Brittle Fracture & Convex Voronoi Fragmentation::S46-7: multi-generation recursive fracture (falling glass slab gen 0 -> 1 -> 2)
+test_slice46_brittle_fracture	Slice 46 — 3D Brittle Fracture & Convex Voronoi Fragmentation::S46-8: Griffith energy gating blocks weak impacts & 0.00 Allocs/step for skConvexHull
+test_slice46_brittle_fracture	Slice 46 — 3D Brittle Fracture & Convex Voronoi Fragmentation::S46-9: adversarial parameter sweep (scales 0.2..4.0m, speeds 2..60m/s, mass ratios 0.05..20x, K=4..32)
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-1: Static Zero-Duplication & Import Hygiene::Trap #6: constraints.nim hoists dmInv columns before constructing cgSnh.TetElement
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-1: Static Zero-Duplication & Import Hygiene::all 10 migrated src/ files import their widget via 'from cg/... as cg... import nil'
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-1: Static Zero-Duplication & Import Hygiene::removed shadow bodies do not reappear in src/
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-1: Static Zero-Duplication & Import Hygiene::zero '../cg/' imports anywhere under src/
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-2: Math Adversarial Sweep (aabb, quat, inertia)::f32 math sweep
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-2: Math Adversarial Sweep (aabb, quat, inertia)::f64 math sweep
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-3: Integrators & Rigid Rotation Adversarial Sweep::f32 integrators
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-3: Integrators & Rigid Rotation Adversarial Sweep::f32 rigid rotation
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-3: Integrators & Rigid Rotation Adversarial Sweep::f64 integrators
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-3: Integrators & Rigid Rotation Adversarial Sweep::f64 rigid rotation
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-4: GenSlotTable & BodyArena Adversarial Sweep::f32 arena sweep
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-4: GenSlotTable & BodyArena Adversarial Sweep::f64 arena sweep
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-5: SpatialHash3D Adversarial Sweep::f32 spatial hash
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-5: SpatialHash3D Adversarial Sweep::f64 spatial hash
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-6: Soft-Body SNH XPBD & Cloth Bending Adversarial Sweep::f32 soft sweep
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-6: Soft-Body SNH XPBD & Cloth Bending Adversarial Sweep::f64 soft sweep
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-7: End-to-End step() Determinism & Invariants::f32 end-to-end
+test_slice47_shadow_dedup_wave2	Slice 47 — S47-7: End-to-End step() Determinism & Invariants::f64 end-to-end
+test_slice48_aerodynamics	Slice 48 — S48-1..S48-5 Kernel Invariants (float32)::S48-1: ISA 1976 atmosphere, 360-deg polar continuity, reversed mirror & stripDrag
+test_slice48_aerodynamics	Slice 48 — S48-1..S48-5 Kernel Invariants (float32)::S48-2: Wagner step response, steady init, and large ds boundedness
+test_slice48_aerodynamics	Slice 48 — S48-1..S48-5 Kernel Invariants (float32)::S48-3: Morrison sphere drag (Stokes to 1e9) and Magnus antisymmetry
+test_slice48_aerodynamics	Slice 48 — S48-1..S48-5 Kernel Invariants (float32)::S48-4: Disk inflow hover, axial branches, VRS safety, and vx symmetry
+test_slice48_aerodynamics	Slice 48 — S48-1..S48-5 Kernel Invariants (float32)::S48-5: Rotor BEMT hover, 1188-case bounded bisection, spin reversal, IGE & azimuth conv
+test_slice48_aerodynamics	Slice 48 — S48-1..S48-5 Kernel Invariants (float64)::S48-1: ISA 1976 atmosphere, 360-deg polar continuity, reversed mirror & stripDrag
+test_slice48_aerodynamics	Slice 48 — S48-1..S48-5 Kernel Invariants (float64)::S48-2: Wagner step response, steady init, and large ds boundedness
+test_slice48_aerodynamics	Slice 48 — S48-1..S48-5 Kernel Invariants (float64)::S48-3: Morrison sphere drag (Stokes to 1e9) and Magnus antisymmetry
+test_slice48_aerodynamics	Slice 48 — S48-1..S48-5 Kernel Invariants (float64)::S48-4: Disk inflow hover, axial branches, VRS safety, and vx symmetry
+test_slice48_aerodynamics	Slice 48 — S48-1..S48-5 Kernel Invariants (float64)::S48-5: Rotor BEMT hover, 1188-case bounded bisection, spin reversal, IGE & azimuth conv
+test_slice48_aerodynamics	Slice 48 — S48-6..S48-8 End-to-End Flight & World Coupling (float32)::S48-6: Lifting surface roll damping Cl_p and zero-airspeed zero force
+test_slice48_aerodynamics	Slice 48 — S48-6..S48-8 End-to-End Flight & World Coupling (float32)::S48-7: Phugoid (a) constant-alpha Lanchester <1%, (b) free 6-DoF regression, (c) tailInc=0 finite
+test_slice48_aerodynamics	Slice 48 — S48-6..S48-8 End-to-End Flight & World Coupling (float32)::S48-8: End-to-end quadrotor hover/IGE/yaw, terminal velocity, substep invariance & sleep/destroy
+test_slice48_aerodynamics	Slice 48 — S48-6..S48-8 End-to-End Flight & World Coupling (float64)::S48-6: Lifting surface roll damping Cl_p and zero-airspeed zero force
+test_slice48_aerodynamics	Slice 48 — S48-6..S48-8 End-to-End Flight & World Coupling (float64)::S48-7: Phugoid (a) constant-alpha Lanchester <1%, (b) free 6-DoF regression, (c) tailInc=0 finite
+test_slice48_aerodynamics	Slice 48 — S48-6..S48-8 End-to-End Flight & World Coupling (float64)::S48-8: End-to-end quadrotor hover/IGE/yaw, terminal velocity, substep invariance & sleep/destroy
+test_slice48_aerodynamics	Slice 48 — S48-9..S48-10 Adversarial Sweeps & Determinism (float32)::S48-10: Bit-exact determinism S == T1 == T4 == T8 across solve orders & inactive hash invariance
+test_slice48_aerodynamics	Slice 48 — S48-9..S48-10 Adversarial Sweeps & Determinism (float32)::S48-9: Adversarial parameter sweeps stay finite
+test_slice48_aerodynamics	Slice 48 — S48-9..S48-10 Adversarial Sweeps & Determinism (float64)::S48-10: Bit-exact determinism S == T1 == T4 == T8 across solve orders & inactive hash invariance
+test_slice48_aerodynamics	Slice 48 — S48-9..S48-10 Adversarial Sweeps & Determinism (float64)::S48-9: Adversarial parameter sweeps stay finite
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-1: Static Zero-Duplication, Import Hygiene & Layout Guards::all 7 migrated src/ files use exact 'from cg/... as cg... import nil' and zero unqualified cg imports
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-1: Static Zero-Duplication, Import Hygiene & Layout Guards::compile-time static: doAssert sizeof/offsetOf layout guards present
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-1: Static Zero-Duplication, Import Hygiene & Layout Guards::removed shadow implementation markers do not reappear in migrated files
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-1: Static Zero-Duplication, Import Hygiene & Layout Guards::zero '../cg/' imports anywhere under src/
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-2: Static BVH & Heightfield Adversarial Sweep (float32)::anisotropic heightfield, 1e4 m far origin, active-edge masks, and toStaticTriMesh raycast parity
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-2: Static BVH & Heightfield Adversarial Sweep (float32)::degenerate, empty, single-tri, and random-soup meshes + truncated AABB buffers
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-2: Static BVH & Heightfield Adversarial Sweep (float64)::anisotropic heightfield, 1e4 m far origin, active-edge masks, and toStaticTriMesh raycast parity
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-2: Static BVH & Heightfield Adversarial Sweep (float64)::degenerate, empty, single-tri, and random-soup meshes + truncated AABB buffers
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-3: GJK/EPA Adversarial Sweep (float32)::all shape kinds, convex margins, 20:1 aspect ratios, 1e4 m offsets, gjkClosestShapes & closure compat
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-3: GJK/EPA Adversarial Sweep (float64)::all shape kinds, convex margins, 20:1 aspect ratios, 1e4 m offsets, gjkClosestShapes & closure compat
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-4: Rotational CCD Adversarial Sweep (float32)::hulls with localXf, TriShape both orders, and fast spheres vs thin walls (0 tunneling)
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-4: Rotational CCD Adversarial Sweep (float64)::hulls with localXf, TriShape both orders, and fast spheres vs thin walls (0 tunneling)
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-5: Dynamic BVH Broadphase Churn & Parallel queryLeafRange Parity (float32)::500-proxy insert/remove/update churn, queryAabbLeaves == queryAabb, and queryLeafRange == queryPairs
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-5: Dynamic BVH Broadphase Churn & Parallel queryLeafRange Parity (float64)::500-proxy insert/remove/update churn, queryAabbLeaves == queryAabb, and queryLeafRange == queryPairs
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-6: Featherstone Spatial Algebra & Articulation ABA/RNEA/Impulse (float32)::fixed & floating bases, branching ragdoll, all 4 joint kinds, dtImplicit, RNEA(ABA)==tau, impulse SPD
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-6: Featherstone Spatial Algebra & Articulation ABA/RNEA/Impulse (float64)::fixed & floating bases, branching ragdoll, all 4 joint kinds, dtImplicit, RNEA(ABA)==tau, impulse SPD
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-7: End-to-End PhysicsWorld[T].step() & stepParallel(T=1,4,8) Bitwise Parity (float32)::multi-feature world (TriMesh + HeightField + convex/compound + CCD + DynamicBvh + Featherstone + cloth)
+test_slice49_shadow_dedup_wave3	Slice 49 — S49-7: End-to-End PhysicsWorld[T].step() & stepParallel(T=1,4,8) Bitwise Parity (float64)::multi-feature world (TriMesh + HeightField + convex/compound + CCD + DynamicBvh + Featherstone + cloth)
+test_slice50_vehicle_dynamics	Build Slice 50: 3D Vehicle Dynamics, Pacejka Tires & Bekker-Wong-Reece Terramechanics::All 8 gates (S50-1..S50-8) in float32
+test_slice50_vehicle_dynamics	Build Slice 50: 3D Vehicle Dynamics, Pacejka Tires & Bekker-Wong-Reece Terramechanics::All 8 gates (S50-1..S50-8) in float64
+test_slice51_shadow_dedup_wave4	Slice 51 — S51-1: Static Zero-Duplication, Import Hygiene & Layout Guards::all 3 Wave 4 fluid files use exact hygiene imports and zero ../cg/ imports exist in src/
+test_slice51_shadow_dedup_wave4	Slice 51 — S51-1: Static Zero-Duplication, Import Hygiene & Layout Guards::anti-token-import & removed shadow body checks across Wave 4 fluid files
+test_slice51_shadow_dedup_wave4	Slice 51 — S51-2: rheology.nim Adversarial Sweep (f64 & f32)::float32 sweep & 0 B steady-state allocs
+test_slice51_shadow_dedup_wave4	Slice 51 — S51-2: rheology.nim Adversarial Sweep (f64 & f32)::float64 sweep & 0 B steady-state allocs
+test_slice51_shadow_dedup_wave4	Slice 51 — S51-3: pbf_solver.nim Grid/Slab Adversarial Sweep (f64 & f32)::float32 grid & slab sweep
+test_slice51_shadow_dedup_wave4	Slice 51 — S51-3: pbf_solver.nim Grid/Slab Adversarial Sweep (f64 & f32)::float64 grid & slab sweep
+test_slice51_shadow_dedup_wave4	Slice 51 — S51-4: multiphysics_world.nim Acoustic/Key Adversarial Sweep (f64 & f32)::float32 acoustic rasterization & attenuation sweep
+test_slice51_shadow_dedup_wave4	Slice 51 — S51-4: multiphysics_world.nim Acoustic/Key Adversarial Sweep (f64 & f32)::float64 acoustic rasterization & attenuation sweep
+test_slice51_shadow_dedup_wave4	Slice 51 — S51-4: multiphysics_world.nim Acoustic/Key Adversarial Sweep (f64 & f32)::packSaWarmKey collision-free packing across wide index ranges
+test_slice51_shadow_dedup_wave4	Slice 51 — S51-5: End-to-End PbfFluidSystem[T].step() & stepParallel(T=1,2,4,8)::float32 512-particle dam break S==T1==T2==T4==T8 & 0 B steady-state allocs
+test_slice51_shadow_dedup_wave4	Slice 51 — S51-5: End-to-End PbfFluidSystem[T].step() & stepParallel(T=1,2,4,8)::float64 512-particle dam break S==T1==T2==T4==T8 & 0 B steady-state allocs
+test_slice51_shadow_dedup_wave4	Slice 51 — S51-6: End-to-End MultiPhysicsWorld Coupled Determinism (f64 & f32)::float32 coupled fluid-rigid stepMultiPhysics() determinism & 0 B steady-state allocs
+test_slice51_shadow_dedup_wave4	Slice 51 — S51-6: End-to-End MultiPhysicsWorld Coupled Determinism (f64 & f32)::float64 coupled fluid-rigid stepMultiPhysics() determinism & 0 B steady-state allocs
+test_slice52_orbital_nbody	Slice 52 — S52-1: Universal Kepler Adversarial Sweep & Elements Round-Trip::13 eccentricities x 4 dt + 10,000-orbit period reduction (f64 & f32)
+test_slice52_orbital_nbody	Slice 52 — S52-1: Universal Kepler Adversarial Sweep & Elements Round-Trip::6-regime Classical Orbital Elements <-> Cartesian round-trip (f64 & f32)
+test_slice52_orbital_nbody	Slice 52 — S52-2: Izzo (2015) Lambert Adversarial Sweep::60 single-rev transfers (incl. 180 deg) + 4 multi-rev branches (f64 & f32)
+test_slice52_orbital_nbody	Slice 52 — S52-3: Symplectic N-Body Integrators::Lagrange L4 Trojan 100-orbit tadpole libration & 3-body Figure-8 choreography
+test_slice52_orbital_nbody	Slice 52 — S52-3: Symplectic N-Body Integrators::Sun-Jupiter-Saturn 100 yr (WHFast vs Verlet vs Yoshida4) & zero allocs
+test_slice52_orbital_nbody	Slice 52 — S52-4: 3D Barnes-Hut Octree Quadrupole Sweep::Plummer N=500 theta sweep, quadrupole > 2.5x gain, coincident guard & zero allocs (f64 & f32)
+test_slice52_orbital_nbody	Slice 52 — S52-5: Zonal Harmonics (J2/J3/J4)::-grad U == a FD check, Sun-sync LEO & 10-orbit Molniya critical inclination (f64 & f32)
+test_slice52_orbital_nbody	Slice 52 — S52-6: Clohessy-Wiltshire LVLH 2-Impulse Rendezvous::Quarter-orbit rendezvous linear residual, nonlinear Kepler miss & singularity guard (f64 & f32)
+test_slice52_orbital_nbody	Slice 52 — S52-7: End-to-End PhysicsWorld[T].step() Coupling::1. 6-DoF rigid satellite gravity-gradient pitch libration frequency within 2% (f64 & f32)
+test_slice52_orbital_nbody	Slice 52 — S52-7: End-to-End PhysicsWorld[T].step() Coupling::2. Variable-mass Tsiolkovsky finite burn (non-integer burnT/h) & dual invMass sync (f64 & f32)
+test_slice52_orbital_nbody	Slice 52 — S52-7: End-to-End PhysicsWorld[T].step() Coupling::3. Co-rotating exponential atmospheric drag monotonically decays semimajor axis (f64 & f32)
+test_slice52_orbital_nbody	Slice 52 — S52-7: End-to-End PhysicsWorld[T].step() Coupling::4. Mutual N-body Figure-8 inside PhysicsWorld[T].step() (onbDirect & onbBarnesHut, f64 & f32)
+test_slice52_orbital_nbody	Slice 52 — S52-8: Determinism S == T1 == T4 == T8 & Zero Steady-State Allocs::Active orbital world bit-exact parity across serial & 1/4/8 threads (f64 & f32)
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float32)::S53-1: API surface, empty + single body round trip, header bytes
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float32)::S53-2: pyramid + pendulum rollback parity (serial and 2-thread stepParallel)
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float32)::S53-3: body/joint recycling across checkpoint
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float32)::S53-4: sleeping stack, warm-start cache, contact events continuity
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float32)::S53-5: static mesh/heightfield/compound, no-static checkpoint, fresh load
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float32)::S53-6: save->restore->save identity, -0.0, precision mismatch
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float32)::S53-7: adversarial corruption
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float32)::S53-8: optional subsystem guards and allowPartial
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float32)::S53-9: steady-state allocation audit
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float64)::S53-1: API surface, empty + single body round trip, header bytes
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float64)::S53-2: pyramid + pendulum rollback parity (serial and 2-thread stepParallel)
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float64)::S53-3: body/joint recycling across checkpoint
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float64)::S53-4: sleeping stack, warm-start cache, contact events continuity
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float64)::S53-5: static mesh/heightfield/compound, no-static checkpoint, fresh load
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float64)::S53-6: save->restore->save identity, -0.0, precision mismatch
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float64)::S53-7: adversarial corruption
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float64)::S53-8: optional subsystem guards and allowPartial
+test_slice53_snapshot_rollback	Slice 53 snapshot & rollback (float64)::S53-9: steady-state allocation audit
+test_slice54_marine_hydro	Slice 54 — 3D Marine Hydrodynamics (S54-1..S54-9)::S54-1: CSR clip split, analytic sphere cap, box wall-sided GZ(phi), capsule, catamaran I_wp & T_phi
+test_slice54_marine_hydro	Slice 54 — 3D Marine Hydrodynamics (S54-1..S54-9)::S54-2: Airy dispersion, directional PM & JONSWAP Hs conservation, finite-depth du/dt, Wheeler continuity
+test_slice54_marine_hydro	Slice 54 — 3D Marine Hydrodynamics (S54-1..S54-9)::S54-3: Dunavant 7-pt Froude-Krylov vs analytic submerged box, long-wave diffraction, Morison scaling
+test_slice54_marine_hydro	Slice 54 — 3D Marine Hydrodynamics (S54-1..S54-9)::S54-4: 6x6 Cholesky SPD, Trap #1 & Trap #4 damped neutral buoyancy, Kirchhoff Munk & cork A/m=50
+test_slice54_marine_hydro	Slice 54 — 3D Marine Hydrodynamics (S54-1..S54-9)::S54-5: Complex-pole Prony Cummins radiation ZOH vs exact convolution & checkPronyPassivity
+test_slice54_marine_hydro	Slice 54 — 3D Marine Hydrodynamics (S54-1..S54-9)::S54-6: End-to-end PhysicsWorld.step() barge+deck crate, Trap #2 sleep/wake, snapshot guard
+test_slice54_marine_hydro	Slice 54 — 3D Marine Hydrodynamics (S54-1..S54-9)::S54-7: Adversarial parameter sweep (density, scale, wave steepness, A/m, substeps)
+test_slice54_marine_hydro	Slice 54 — 3D Marine Hydrodynamics (S54-1..S54-9)::S54-8: Bitwise determinism S == T1 == T4 == T8 (float64 and float32)
+test_slice54_marine_hydro	Slice 54 — 3D Marine Hydrodynamics (S54-1..S54-9)::S54-9: Zero steady-state heap allocations over 120 marine world steps
+test_slice55_world_substep_unification	Slice 55: world.nim substep unification::S55-1: 36-cell determinism matrix (S == T1 == T4 == T8)
+test_slice55_world_substep_unification	Slice 55: world.nim substep unification::S55-2: all-6-joint statelessness under enableWarmStarting = false
+test_slice55_world_substep_unification	Slice 55: world.nim substep unification::S55-3: breakable-joint frame impulse preservation
+test_slice55_world_substep_unification	Slice 55: world.nim substep unification::S55-4: overflow-color + restitutionTeamWorker parity
+test_slice55_world_substep_unification	Slice 55: world.nim substep unification::S55-5: multi-field single-barrier & coupled subsystem parity
+test_slice55_world_substep_unification	Slice 55: world.nim substep unification::S55-6: adversarial parameter sweep
+test_slice55_world_substep_unification	Slice 55: world.nim substep unification::S55-7: deterministic hashes & zero steady-state allocations
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-1 & S56-1t: suspended elastic catenary shape, convergence order & tension
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-10: determinism (S == T1 == T4 == T8, all solve orders, zero steady-state allocs)
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-11: substep invariance of static shape (substeps 1..16)
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-12: snapshot round-trip (Slice 57)
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-13: added mass transverse & axial periods (none / isotropic / anisotropic)
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-14: clump weight & inline buoy vertical support balance and kink
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-15: free line horizontal momentum conservation
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-2: seabed touchdown, Note 222 table & MIT recomputed values
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-3: tension-only slack (zero compressive multipliers)
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-4: vertical stretch, submerged weight, partial submergence & buoyant line
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-5: steady current drag equilibrium and deflection growth
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-6: wave-driven dynamics finite, Wheeler zone & sample time
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-7: seabed friction axial vs transverse split under uniform pull
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-8: moored marine buoy two-way coupling & elastic load-excursion
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-9: snap loads from static driver body
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float32]::S56-A: adversarial parameter sweep (EA, N, substeps, depth, current, mass ratios, mu, dt, waves)
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-1 & S56-1t: suspended elastic catenary shape, convergence order & tension
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-10: determinism (S == T1 == T4 == T8, all solve orders, zero steady-state allocs)
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-11: substep invariance of static shape (substeps 1..16)
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-12: snapshot round-trip (Slice 57)
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-13: added mass transverse & axial periods (none / isotropic / anisotropic)
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-14: clump weight & inline buoy vertical support balance and kink
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-15: free line horizontal momentum conservation
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-2: seabed touchdown, Note 222 table & MIT recomputed values
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-3: tension-only slack (zero compressive multipliers)
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-4: vertical stretch, submerged weight, partial submergence & buoyant line
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-5: steady current drag equilibrium and deflection growth
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-6: wave-driven dynamics finite, Wheeler zone & sample time
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-7: seabed friction axial vs transverse split under uniform pull
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-8: moored marine buoy two-way coupling & elastic load-excursion
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-9: snap loads from static driver body
+test_slice56_mooring_cables	Slice 56 Mooring & Subsea Cables [float64]::S56-A: adversarial parameter sweep (EA, N, substeps, depth, current, mass ratios, mu, dt, waves)
+test_slice57_snapshot_subsystems	Slice 57 snapshot subsystems (float32)::S57-1: round-trip bit-exactness (scenes A, B; step and stepParallel T1/T4/T8; Tier 1 and 2)
+test_slice57_snapshot_subsystems	Slice 57 snapshot subsystems (float32)::S57-2: rollback loop and steady-state allocations
+test_slice57_snapshot_subsystems	Slice 57 snapshot subsystems (float32)::S57-3: compatibility (v1 byte identity, versions, masks, layout, Trap T3, peek)
+test_slice57_snapshot_subsystems	Slice 57 snapshot subsystems (float32)::S57-4: adversarial corruption sweep (truncate / bit-flip in ROD1, MARN, MOOR)
+test_slice57_snapshot_subsystems	Slice 57 snapshot subsystems (float32)::S57-5: handle validation (stale generations)
+test_slice57_snapshot_subsystems	Slice 57 snapshot subsystems (float32)::S57-6: honest coverage and partial snapshots
+test_slice57_snapshot_subsystems	Slice 57 snapshot subsystems (float32)::S57-A: adversarial parameter sweep
+test_slice57_snapshot_subsystems	Slice 57 snapshot subsystems (float64)::S57-1: round-trip bit-exactness (scenes A, B; step and stepParallel T1/T4/T8; Tier 1 and 2)
+test_slice57_snapshot_subsystems	Slice 57 snapshot subsystems (float64)::S57-2: rollback loop and steady-state allocations
+test_slice57_snapshot_subsystems	Slice 57 snapshot subsystems (float64)::S57-3: compatibility (v1 byte identity, versions, masks, layout, Trap T3, peek)
+test_slice57_snapshot_subsystems	Slice 57 snapshot subsystems (float64)::S57-4: adversarial corruption sweep (truncate / bit-flip in ROD1, MARN, MOOR)
+test_slice57_snapshot_subsystems	Slice 57 snapshot subsystems (float64)::S57-5: handle validation (stale generations)
+test_slice57_snapshot_subsystems	Slice 57 snapshot subsystems (float64)::S57-6: honest coverage and partial snapshots
+test_slice57_snapshot_subsystems	Slice 57 snapshot subsystems (float64)::S57-A: adversarial parameter sweep
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f32]::S58-10: unified slipstream equals MMG uR in Q1; straight-line acceleration
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f32]::S58-1: widget B4-70 bollard coefficients and thrust
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f32]::S58-2: bollard pull, hull held by weld joint
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f32]::S58-3: self-propulsion convergence (MMG R0)
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f32]::S58-4: KVLCC2 L7 35 deg turning circle vs 3-DOF reference
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f32]::S58-5: KVLCC2 10/10 zig-zag overshoot angles
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f32]::S58-6: crash stop with shaft lag
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f32]::S58-7: propeller against mooring line
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f32]::S58-8: determinism serial == stepParallel 1/4/8, snapshot mid-crash-stop
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f32]::S58-9: constant-thrust propeller on submerged sphere (added-mass coupling)
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f32]::S58-A: adversarial sweep
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f64]::S58-10: unified slipstream equals MMG uR in Q1; straight-line acceleration
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f64]::S58-1: widget B4-70 bollard coefficients and thrust
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f64]::S58-2: bollard pull, hull held by weld joint
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f64]::S58-3: self-propulsion convergence (MMG R0)
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f64]::S58-4: KVLCC2 L7 35 deg turning circle vs 3-DOF reference
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f64]::S58-5: KVLCC2 10/10 zig-zag overshoot angles
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f64]::S58-6: crash stop with shaft lag
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f64]::S58-7: propeller against mooring line
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f64]::S58-8: determinism serial == stepParallel 1/4/8, snapshot mid-crash-stop
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f64]::S58-9: constant-thrust propeller on submerged sphere (added-mass coupling)
+test_slice58_marine_propulsion	Slice 58 Marine Propulsion [f64]::S58-A: adversarial sweep
+test_slice59_test_runner	Slice 59 parallel test runner::S59-0: runner compiles
+test_slice59_test_runner	Slice 59 parallel test runner::S59-1: LPT order and Graham bound (widget)
+test_slice59_test_runner	Slice 59 parallel test runner::S59-2: log marker parsing (widget)
+test_slice59_test_runner	Slice 59 parallel test runner::S59-3: verdict table (widget)
+test_slice59_test_runner	Slice 59 parallel test runner::S59-4: end-to-end verdicts identical across -j 1/2/4/8 (adversarial)
+test_slice59_test_runner	Slice 59 parallel test runner::S59-5: resume reruns only what is missing; a source change invalidates it
+test_slice59_test_runner	Slice 59 parallel test runner::S59-6: timeout and Ctrl-C kill the test binary itself
+test_slice60_steep_waves	Slice 60 — S60-1: Airy Limit Convergence::Stokes-5 eta, u, c converge to Airy at order >= 1.9 as eps halves
+test_slice60_steep_waves	Slice 60 — S60-2: Free-Surface Boundary Condition Residuals::kinematic & Bernoulli residuals converge at order >= 5.7 across kd in {0.8, 1.5, 3, 10}
+test_slice60_steep_waves	Slice 60 — S60-3: Field Equations (Laplace & Bed Impermeability)::FD Laplacian of phi converges at order >= 1.8 as h halves; |w(bed)| <= 1e-12
+test_slice60_steep_waves	Slice 60 — S60-4: Deep-Water Dispersion::(c/sqrt(g/k) - 1)/eps^2 -> 0.5 at kd = 10 within O(eps^2)
+test_slice60_steep_waves	Slice 60 — S60-5: Crest Asymmetry & Wave Height::eta(crest) - eta(trough) = H to 1e-9*H and crest - d > H/2 for eps >= 0.05
+test_slice60_steep_waves	Slice 60 — S60-6: External raschii 2.0.0 Fixture (7 rows, f64 & f32)::relative error <= 1e-10 in f64 and <= 1e-4 in f32
+test_slice60_steep_waves	Slice 60 — S60-7: Gerstner Exactness::dyn BC, Jacobian, 100T orbit, mean eta, damped inversion (<=12 iters), pressure grad
+test_slice60_steep_waves	Slice 60 — S60-8: End-to-End step(), Stokes Drift vs Gerstner, Linear Limit, Parallel & Snapshot::Morison-dominated submerged tracer: Stokes-5 drifts at ~U_s, Gerstner has |drift| <= 15% U_s
+test_slice60_steep_waves	Slice 60 — S60-8: End-to-End step(), Stokes Drift vs Gerstner, Linear Limit, Parallel & Snapshot::floating box heave & FK wrench with Stokes-5 at eps=0.01 match linear Airy within 2%
+test_slice60_steep_waves	Slice 60 — S60-8: End-to-End step(), Stokes Drift vs Gerstner, Linear Limit, Parallel & Snapshot::serial vs stepParallel T1/T4/T8 hash equality, f32 & f64, and WAVE snapshot 200-step bit-identicality
+test_slice60_steep_waves	Slice 60 — S60-9: Adversarial Sweep (No NaN/Inf, Bounds, Air, Deep, Cusp)::eps, kd, unnormalized/(0,0) dirs, H=0, T=1e4, out-of-range, air, deep, cusp-adjacent
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float32)::S61-1: save/restore parity through step() (vehicle, orbital, fracture)
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float32)::S61-2: adversarial sweep matrix
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float32)::S61-3: combined vehicle + fracture + PROP/MARN scene
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float32)::S61-4: fuzz and corruption
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float32)::S61-5: hashOrbitalSystem covers n-body membership and central config
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float32)::S61-6: articulation, MPM, EM and aero scenes still fail loud
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float32)::S61-7: back-compat (v1 identity, wave-1 bits 0..4 reset wave-2 subsystems)
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float32)::S61-8: allocation audit and save/restore cost
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float64)::S61-1: save/restore parity through step() (vehicle, orbital, fracture)
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float64)::S61-2: adversarial sweep matrix
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float64)::S61-3: combined vehicle + fracture + PROP/MARN scene
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float64)::S61-4: fuzz and corruption
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float64)::S61-5: hashOrbitalSystem covers n-body membership and central config
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float64)::S61-6: articulation, MPM, EM and aero scenes still fail loud
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float64)::S61-7: back-compat (v1 identity, wave-1 bits 0..4 reset wave-2 subsystems)
+test_slice61_snapshot_wave2	Slice 61 snapshot wave 2 (float64)::S61-8: allocation audit and save/restore cost
+test_slice62_stream_function_waves	Slice 62 — S62-1: Fenton 1988 Table 3 (deep, d = 50 L, H/L = 0.09762055, N = 10)::solution, elevations, coefficients, integrals
+test_slice62_stream_function_waves	Slice 62 — S62-2: raschii 2.0.0 fixtures (c_E = 0, L/d <= 31)::c, crest, trough, u_mid, u_q, w_q within 2e-7 rel or 2e-9 abs
+test_slice62_stream_function_waves	Slice 62 — S62-3: Limits::(a) H -> 0: c -> linear dispersion at order >= 1.9
+test_slice62_stream_function_waves	Slice 62 — S62-3: Limits::(b) agreement with Slice 60 Stokes-5 at kd in {1, 1.5, 3}, eps = 0.02
+test_slice62_stream_function_waves	Slice 62 — S62-3: Limits::(c) Le Mehaute Fig. 9 (period input, c_S = 0)
+test_slice62_stream_function_waves	Slice 62 — S62-4: Single-crest branch guard::L/d = 50, H/d = 0.3: auto picks the physical branch; forced N=32 M=4 without retry is rejected
+test_slice62_stream_function_waves	Slice 62 — S62-5: Residuals between nodes, Laplace, bed, mean level::BC residuals, FD Laplacian order >= 1.8, bed w = 0, mean eta = d
+test_slice62_stream_function_waves	Slice 62 — S62-6: End-to-end world.step()::(a) shallow floating box d=4 m, T=9 s, H=1.2 m over 20 T: finite, periodic, heave vs surface
+test_slice62_stream_function_waves	Slice 62 — S62-6: End-to-end world.step()::(b) FK wrench at kd = 1.5, eps = 0.01 within 2% of Stokes-5
+test_slice62_stream_function_waves	Slice 62 — S62-6: End-to-end world.step()::(c) neutrally buoyant Morison tracer at mid-depth drifts within 30% of c_S - c_E
+test_slice62_stream_function_waves	Slice 62 — S62-6: End-to-end world.step()::(d) serial == stepParallel T1/T4/T8 hashes, f32 and f64
+test_slice62_stream_function_waves	Slice 62 — S62-7: WAVE kind 3 snapshot::save -> restore -> 200 steps bit-identical (f64, f32); rejections; legacy payloads
+test_slice62_stream_function_waves	Slice 62 — S62-8: Adversarial sweep::48-case sweep + N variants, period input, currents, H=0, T=1e4, kd=30
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float32)::S63-1: ARTI rollback parity
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float32)::S63-1b: hash gap closed (tau, fExt, link stiffness)
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float32)::S63-2: EMAG rollback parity
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float32)::S63-3: AERO rollback parity with registered wind
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float32)::S63-4: wind registry errors
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float32)::S63-5: adversarial sweep and decode fuzz
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float32)::S63-6: mask, legacy and destroyed articulations
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float32)::S63-7: mixed scene rollback through step()
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float32)::S63-8: allocation audit and save/restore cost
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float64)::S63-1: ARTI rollback parity
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float64)::S63-1b: hash gap closed (tau, fExt, link stiffness)
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float64)::S63-2: EMAG rollback parity
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float64)::S63-3: AERO rollback parity with registered wind
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float64)::S63-4: wind registry errors
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float64)::S63-5: adversarial sweep and decode fuzz
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float64)::S63-6: mask, legacy and destroyed articulations
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float64)::S63-7: mixed scene rollback through step()
+test_slice63_snapshot_wave3	Slice 63 snapshot wave 3 (float64)::S63-8: allocation audit and save/restore cost
+test_slice64_granular_dem	Slice 64 granular DEM f32::S64-1: Hertz contact duration (wall and pair)
+test_slice64_granular_dem	Slice 64 granular DEM f32::S64-2: damping round trip and speed-independent restitution
+test_slice64_granular_dem	Slice 64 granular DEM f32::S64-3a/b: oblique sliding impact matches gross-slip theory
+test_slice64_granular_dem	Slice 64 granular DEM f32::S64-4: frictionless elastic gas conserves momentum and energy
+test_slice64_granular_dem	Slice 64 granular DEM f32::S64-5: rolling resistance stops a rolling sphere at the analytic distance
+test_slice64_granular_dem	Slice 64 granular DEM f32::S64-6a: silo filling follows Janssen saturation
+test_slice64_granular_dem	Slice 64 granular DEM f32::S64-6b: rolling friction steepens a collapsed column
+test_slice64_granular_dem	Slice 64 granular DEM f32::S64-7: adversarial sweep
+test_slice64_granular_dem	Slice 64 granular DEM f32::S64-8: world step(): parity, two-way momentum, snapshot round-trip, supported box
+test_slice64_granular_dem	Slice 64 granular DEM f32::S64-9: Verlet neighbor list never misses a brute-force contact
+test_slice64_granular_dem	Slice 64 granular DEM f64::S64-1: Hertz contact duration (wall and pair)
+test_slice64_granular_dem	Slice 64 granular DEM f64::S64-2: damping round trip and speed-independent restitution
+test_slice64_granular_dem	Slice 64 granular DEM f64::S64-3a/b: oblique sliding impact matches gross-slip theory
+test_slice64_granular_dem	Slice 64 granular DEM f64::S64-4: frictionless elastic gas conserves momentum and energy
+test_slice64_granular_dem	Slice 64 granular DEM f64::S64-5: rolling resistance stops a rolling sphere at the analytic distance
+test_slice64_granular_dem	Slice 64 granular DEM f64::S64-6a: silo filling follows Janssen saturation
+test_slice64_granular_dem	Slice 64 granular DEM f64::S64-6b: rolling friction steepens a collapsed column
+test_slice64_granular_dem	Slice 64 granular DEM f64::S64-7: adversarial sweep
+test_slice64_granular_dem	Slice 64 granular DEM f64::S64-8: world step(): parity, two-way momentum, snapshot round-trip, supported box
+test_slice64_granular_dem	Slice 64 granular DEM f64::S64-9: Verlet neighbor list never misses a brute-force contact
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f32::S65-10: topology-change history fix
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f32::S65-1: round trip (4 MPM materials, GRAN, mixed, empty systems)
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f32::S65-2: end-to-end replay through step() (fresh world and in place)
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f32::S65-3: divergent in-place rollback
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f32::S65-4: plastic tau restored into a fresh world
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f32::S65-5: hash gap closed (particleTau, stepStamp)
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f32::S65-6: GRAN cadence, stats and pair list
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f32::S65-7: adversarial sweep
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f32::S65-8: corruption fuzz (MPMS / GRAN)
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f32::S65-9: coverage and mask bits
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f64::S65-10: topology-change history fix
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f64::S65-1: round trip (4 MPM materials, GRAN, mixed, empty systems)
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f64::S65-2: end-to-end replay through step() (fresh world and in place)
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f64::S65-3: divergent in-place rollback
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f64::S65-4: plastic tau restored into a fresh world
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f64::S65-5: hash gap closed (particleTau, stepStamp)
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f64::S65-6: GRAN cadence, stats and pair list
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f64::S65-7: adversarial sweep
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f64::S65-8: corruption fuzz (MPMS / GRAN)
+test_slice65_snapshot_wave4	Slice 65 snapshot wave 4 f64::S65-9: coverage and mask bits
+test_slice66_eulerian_flows	Slice 66 Eulerian MAC grid (float32)::S66-3 Ghia 1982 lid-driven cavity Re=100 (explicit viscosity)
+test_slice66_eulerian_flows	Slice 66 Eulerian MAC grid (float32)::S66-3b Ghia cavity with implicit viscosity (dt = 0.5h)
+test_slice66_eulerian_flows	Slice 66 Eulerian MAC grid (float32)::S66-6 buoyant smoke plume through PhysicsWorld.step()
+test_slice66_eulerian_flows	Slice 66 Eulerian MAC grid (float64)::S66-3 Ghia 1982 lid-driven cavity Re=100 (explicit viscosity)
+test_slice66_eulerian_flows	Slice 66 Eulerian MAC grid (float64)::S66-3b Ghia cavity with implicit viscosity (dt = 0.5h)
+test_slice66_eulerian_flows	Slice 66 Eulerian MAC grid (float64)::S66-6 buoyant smoke plume through PhysicsWorld.step()
+test_slice66_eulerian_grid	Slice 66 Eulerian MAC grid (float32)::S66-1 projection: periodic, interior solid, open face
+test_slice66_eulerian_grid	Slice 66 Eulerian MAC grid (float32)::S66-10 zero allocations per step (standalone and world)
+test_slice66_eulerian_grid	Slice 66 Eulerian MAC grid (float32)::S66-2 Taylor-Green decay (32x32x4, nu=0.05, t=1, CFL 0.25)
+test_slice66_eulerian_grid	Slice 66 Eulerian MAC grid (float32)::S66-4 hydrostatic rest (16^3, gravity body force, 200 steps)
+test_slice66_eulerian_grid	Slice 66 Eulerian MAC grid (float32)::S66-5 smoke density stays within its initial bounds
+test_slice66_eulerian_grid	Slice 66 Eulerian MAC grid (float32)::S66-7 kinematic rigid box via step(): Galilean, no-penetration, wake
+test_slice66_eulerian_grid	Slice 66 Eulerian MAC grid (float32)::S66-9 determinism, stepParallel equality, snapshot refusal, 1-ULP sensitivity
+test_slice66_eulerian_grid	Slice 66 Eulerian MAC grid (float64)::S66-1 projection: periodic, interior solid, open face
+test_slice66_eulerian_grid	Slice 66 Eulerian MAC grid (float64)::S66-10 zero allocations per step (standalone and world)
+test_slice66_eulerian_grid	Slice 66 Eulerian MAC grid (float64)::S66-2 Taylor-Green decay (32x32x4, nu=0.05, t=1, CFL 0.25)
+test_slice66_eulerian_grid	Slice 66 Eulerian MAC grid (float64)::S66-4 hydrostatic rest (16^3, gravity body force, 200 steps)
+test_slice66_eulerian_grid	Slice 66 Eulerian MAC grid (float64)::S66-5 smoke density stays within its initial bounds
+test_slice66_eulerian_grid	Slice 66 Eulerian MAC grid (float64)::S66-7 kinematic rigid box via step(): Galilean, no-penetration, wake
+test_slice66_eulerian_grid	Slice 66 Eulerian MAC grid (float64)::S66-9 determinism, stepParallel equality, snapshot refusal, 1-ULP sensitivity
+test_slice66_eulerian_grid	Slice 66 config validation (float32)::invalid configs raise ValueError
+test_slice66_eulerian_grid	Slice 66 config validation (float64)::invalid configs raise ValueError
+test_slice66_eulerian_sweep32	Slice 66 Eulerian MAC grid (float32)::S66-8 adversarial sweep (n, CFL, nu, advection)
+test_slice66_eulerian_sweep64	Slice 66 Eulerian MAC grid (float64)::S66-8 adversarial sweep (n, CFL, nu, advection)
+test_slice67_nonfinite_sweep32	Slice 67 adversarial sweep (float32)::S67-4 266 isolated subsystem injections
+test_slice67_nonfinite_sweep32	Slice 67 adversarial sweep (float32)::S67-4 extreme time steps
+test_slice67_nonfinite_sweep32	Slice 67 adversarial sweep (float32)::S67-4 rigid scale matrix
+test_slice67_nonfinite_sweep64	Slice 67 adversarial sweep (float64)::S67-4 266 isolated subsystem injections
+test_slice67_nonfinite_sweep64	Slice 67 adversarial sweep (float64)::S67-4 extreme time steps
+test_slice67_nonfinite_sweep64	Slice 67 adversarial sweep (float64)::S67-4 rigid scale matrix
+test_slice67_nonfinite_validation	Slice 67 numerical validation (float64)::S67-1 pre-step rejection through all four entry points
+test_slice67_nonfinite_validation	Slice 67 numerical validation (float64)::S67-10 no steady-state allocations
+test_slice67_nonfinite_validation	Slice 67 numerical validation (float64)::S67-2 retry after repair and finite non-positive time steps
+test_slice67_nonfinite_validation	Slice 67 numerical validation (float64)::S67-3 original defects, collision fallback and spatial hash
+test_slice67_nonfinite_validation	Slice 67 numerical validation (float64)::S67-5 post-step faults, latching, clearing and rollback
+test_slice67_nonfinite_validation	Slice 67 numerical validation (float64)::S67-6 atomic body, force, setter and joint APIs
+test_slice67_nonfinite_validation	Slice 67 numerical validation (float64)::S67-7 wind and friction callbacks and parallel determinism
+test_slice67_nonfinite_validation	Slice 67 numerical validation (float64)::S67-8 static geometry registration and later edits
+test_slice67_nonfinite_validation	Slice 67 numerical validation (float64)::S67-9 compatibility, snapshots and determinism
+test_slice67_nonfinite_validation32	Slice 67 numerical validation (float32)::S67-1 pre-step rejection through all four entry points
+test_slice67_nonfinite_validation32	Slice 67 numerical validation (float32)::S67-10 no steady-state allocations
+test_slice67_nonfinite_validation32	Slice 67 numerical validation (float32)::S67-2 retry after repair and finite non-positive time steps
+test_slice67_nonfinite_validation32	Slice 67 numerical validation (float32)::S67-3 original defects, collision fallback and spatial hash
+test_slice67_nonfinite_validation32	Slice 67 numerical validation (float32)::S67-5 post-step faults, latching, clearing and rollback
+test_slice67_nonfinite_validation32	Slice 67 numerical validation (float32)::S67-6 atomic body, force, setter and joint APIs
+test_slice67_nonfinite_validation32	Slice 67 numerical validation (float32)::S67-7 wind and friction callbacks and parallel determinism
+test_slice67_nonfinite_validation32	Slice 67 numerical validation (float32)::S67-8 static geometry registration and later edits
+test_slice67_nonfinite_validation32	Slice 67 numerical validation (float32)::S67-9 compatibility, snapshots and determinism
+test_slice68_two_way_coupling	Slice 68 two-way coupling core (float64)::S68-1 neutral buoyancy: exact rest
+test_slice68_two_way_coupling	Slice 68 two-way coupling core (float64)::S68-10 allocations and per-step cost
+test_slice68_two_way_coupling	Slice 68 two-way coupling core (float64)::S68-2 probe parity and added mass
+test_slice68_two_way_coupling	Slice 68 two-way coupling core (float64)::S68-3 momentum (single projection exact, 60-step drift) and S68-4 energy
+test_slice68_two_way_coupling	Slice 68 two-way coupling core (float64)::S68-6 symmetry: sphere sinking on the centreline
+test_slice68_two_way_coupling	Slice 68 two-way coupling core (float64)::S68-8 compatibility: Slice 66 scenes, golden scenes and the no-op operator path
+test_slice68_two_way_coupling	Slice 68 two-way coupling core (float64)::S68-9 validation and errors
+test_slice68_two_way_coupling32	Slice 68 two-way coupling core (float32)::S68-1 neutral buoyancy: exact rest
+test_slice68_two_way_coupling32	Slice 68 two-way coupling core (float32)::S68-10 allocations and per-step cost
+test_slice68_two_way_coupling32	Slice 68 two-way coupling core (float32)::S68-2 probe parity and added mass
+test_slice68_two_way_coupling32	Slice 68 two-way coupling core (float32)::S68-3 momentum (single projection exact, 60-step drift) and S68-4 energy
+test_slice68_two_way_coupling32	Slice 68 two-way coupling core (float32)::S68-6 symmetry: sphere sinking on the centreline
+test_slice68_two_way_coupling32	Slice 68 two-way coupling core (float32)::S68-8 compatibility: Slice 66 scenes, golden scenes and the no-op operator path
+test_slice68_two_way_coupling32	Slice 68 two-way coupling core (float32)::S68-9 validation and errors
+test_slice68_two_way_stability	Slice 68 two-way coupling stability (float64)::S68-5 stability matrix
+test_slice68_two_way_stability32	Slice 68 two-way coupling stability (float32)::S68-5 stability matrix
+test_slice68_two_way_sweep	Slice 68 two-way adversarial sweep (float64)::S68 sweep: densities x radii x spacing, rotated boxes, wall contact
+test_slice68_two_way_sweep32	Slice 68 two-way adversarial sweep (float32)::S68 sweep: densities x radii x spacing, rotated boxes, wall contact
+test_slice68_two_way_world	Slice 68 two-way coupling world (float64)::S68-7 end-to-end world: settle, rise, determinism, wrench, wake
+test_slice68_two_way_world32	Slice 68 two-way coupling world (float32)::S68-7 end-to-end world: settle, rise, determinism, wrench, wake
+test_slice69_test_budget	Slice 69 granular cache::T69-9: exact granular cache and world step
+test_slice69_test_budget	Slice 69 test-suite wall-time budget::T69-0: repository configuration
+test_slice69_test_budget	Slice 69 test-suite wall-time budget::T69-1: manifest inventory
+test_slice69_test_budget	Slice 69 test-suite wall-time budget::T69-2: invalid manifests
+test_slice69_test_budget	Slice 69 test-suite wall-time budget::T69-3: end-to-end sharding across workers
+test_slice69_test_budget	Slice 69 test-suite wall-time budget::T69-4: injected failures
+test_slice69_test_budget	Slice 69 test-suite wall-time budget::T69-5: resume invalidation
+test_slice69_test_budget	Slice 69 test-suite wall-time budget::T69-6: interrupted run
+test_slice69_test_budget	Slice 69 test-suite wall-time budget::T69-7: checks remain enabled
+test_slice69_test_budget	Slice 69 test-suite wall-time budget::T69-8: budget and normalization
+test_slice70_free_surface	Slice 70 free surface float64::S70-1 transport and conservation
+test_slice70_free_surface	Slice 70 free surface float64::S70-2 hydrostatics
+test_slice70_free_surface	Slice 70 free surface float64::S70-3 standing waves
+test_slice70_free_surface	Slice 70 free surface float64::S70-4 dam break
+test_slice70_free_surface	Slice 70 free surface float64::S70-5 floating and sinking
+test_slice70_free_surface	Slice 70 free surface float64::S70-6 entry, displacement and wave push
+test_slice70_free_surface	Slice 70 free surface float64::S70-7 coupled exchange
+test_slice70_free_surface32	Slice 70 free surface float32::S70-1 transport and conservation
+test_slice70_free_surface32	Slice 70 free surface float32::S70-2 hydrostatics
+test_slice70_free_surface32	Slice 70 free surface float32::S70-3 standing waves
+test_slice70_free_surface32	Slice 70 free surface float32::S70-4 dam break
+test_slice70_free_surface32	Slice 70 free surface float32::S70-5 floating and sinking
+test_slice70_free_surface32	Slice 70 free surface float32::S70-6 entry, displacement and wave push
+test_slice70_free_surface32	Slice 70 free surface float32::S70-7 coupled exchange
+test_slice70_free_surface_sweep	Slice 70 adversarial sweep::S70-9 dedicated failures float32
+test_slice70_free_surface_sweep	Slice 70 adversarial sweep::S70-9 dedicated failures float64
+test_slice70_free_surface_sweep	Slice 70 adversarial sweep::S70-9 sweep float32
+test_slice70_free_surface_sweep	Slice 70 adversarial sweep::S70-9 sweep float64
+test_slice70_free_surface_world	Slice 70 world::S70-10 legacy compatibility and snapshot refusal
+test_slice70_free_surface_world	Slice 70 world::S70-8 serial, parallel and repeated world runs
+test_slice70_free_surface_world	Slice 70 world::S70-8 zero allocations after warm-up
+test_slice71_test_throughput	Slice 71 verified binary reuse and exact kernels::T71-1: world-step and kernel traces match the baseline
+test_slice71_test_throughput	Slice 71 verified binary reuse and exact kernels::T71-2: parallel, transactional, snapshot and allocation checks
+test_slice71_test_throughput	Slice 71 verified binary reuse and exact kernels::T71-3: real-engine and independent tests execute on every cached run
+test_slice71_test_throughput	Slice 71 verified binary reuse and exact kernels::T71-4: source, widget, toolchain, configuration and environment invalidation
+test_slice71_test_throughput	Slice 71 verified binary reuse and exact kernels::T71-5: corruption, publication, interruption, failures and locks
+test_slice71_test_throughput	Slice 71 verified binary reuse and exact kernels::T71-6: modes, shards and budget classification
+test_slice72_variable_mass	Slice 72 variable-mass rigid bodies (f64)::S72-1 Tsiolkovsky sweep and burnout inside one substep
+test_slice72_variable_mass	Slice 72 variable-mass rigid bodies (f64)::S72-2 momentum ledger (gimballed off-axis nozzles, off-centre tanks, 2,000 substeps)
+test_slice72_variable_mass	Slice 72 variable-mass rigid bodies (f64)::S72-3 CoM migration and compound vertex invariance
+test_slice72_variable_mass	Slice 72 variable-mass rigid bodies (f64)::S72-4 jet damping closed form and first-order convergence
+test_slice72_variable_mass	Slice 72 variable-mass rigid bodies (f64)::S72-5 hover feed-forward (frozen gate UNMET, OQ-S72-9)
+test_slice72_variable_mass	Slice 72 variable-mass rigid bodies (f64)::S72-6 TVC rate limit, saturation and angular impulse
+test_slice72_variable_mass	Slice 72 variable-mass rigid bodies (f64)::S72-7 slosh frequency sweep, Note 286 table and S72-8a hinge reaction
+test_slice72_variable_mass	Slice 72 variable-mass rigid bodies (f64)::S72-8 slosh coupling: momentum, model CoM identity, damping
+test_slice72_variable_mass	Slice 72 variable-mass rigid bodies (f64)::S72-A adversarial sweep (planar, slosh on)
+test_slice72_variable_mass32	Slice 72 variable-mass rigid bodies (f32)::S72-1 Tsiolkovsky sweep and burnout inside one substep
+test_slice72_variable_mass32	Slice 72 variable-mass rigid bodies (f32)::S72-2 momentum ledger (gimballed off-axis nozzles, off-centre tanks, 2,000 substeps)
+test_slice72_variable_mass32	Slice 72 variable-mass rigid bodies (f32)::S72-3 CoM migration and compound vertex invariance
+test_slice72_variable_mass32	Slice 72 variable-mass rigid bodies (f32)::S72-4 jet damping closed form and first-order convergence
+test_slice72_variable_mass32	Slice 72 variable-mass rigid bodies (f32)::S72-5 hover feed-forward (frozen gate UNMET, OQ-S72-9)
+test_slice72_variable_mass32	Slice 72 variable-mass rigid bodies (f32)::S72-6 TVC rate limit, saturation and angular impulse
+test_slice72_variable_mass32	Slice 72 variable-mass rigid bodies (f32)::S72-7 slosh frequency sweep, Note 286 table and S72-8a hinge reaction
+test_slice72_variable_mass32	Slice 72 variable-mass rigid bodies (f32)::S72-8 slosh coupling: momentum, model CoM identity, damping
+test_slice72_variable_mass32	Slice 72 variable-mass rigid bodies (f32)::S72-A adversarial sweep (planar, slosh on)
+test_slice72_variable_mass_world	Slice 72 variable-mass world::S72-10 determinism S == T1 == T4 == T8 (8 burning landers)
+test_slice72_variable_mass_world	Slice 72 variable-mass world::S72-9 lander end-to-end (f64 and f32)
+test_slice72_variable_mass_world	Slice 72 variable-mass world::S72-9 snapshot VMAS bit 13 round-trips bit-exactly mid-burn; no-component worlds unchanged
+test_slice72_variable_mass_world	Slice 72 variable-mass world::attach errors (every VmError) and detach
+test_slice73_capsize	Slice 73 capsizing float64::S73-3 capsizing (Gilbert 1991)
+test_slice73_capsize32	Slice 73 capsizing float32::S73-3 capsizing (Gilbert 1991)
+test_slice73_walls	Slice 73 tank walls float64::S73-2 resting heavy cube
+test_slice73_walls	Slice 73 tank walls float64::S73-4 adversarial wall sweep
+test_slice73_walls	Slice 73 tank walls float64::wall bodies lifecycle
+test_slice73_walls32	Slice 73 tank walls float32::S73-2 resting heavy cube
+test_slice73_walls32	Slice 73 tank walls float32::S73-4 adversarial wall sweep
+test_slice73_walls32	Slice 73 tank walls float32::wall bodies lifecycle
+test_slice74_arc	Slice 74 tendon ARC determinism::S74-14 float32 ARC
+test_slice74_arc	Slice 74 tendon ARC determinism::S74-14 float64 ARC
+test_slice74_dynamics	Slice 74 tendon dynamics::S74-10 adversarial sweep
+test_slice74_dynamics	Slice 74 tendon dynamics::S74-6 winch and muscle actuation
+test_slice74_dynamics	Slice 74 tendon dynamics::S74-7 slack damping and combined limits
+test_slice74_dynamics	Slice 74 tendon dynamics::S74-8 energy and momentum invariants
+test_slice74_dynamics	Slice 74 tendon dynamics::S74-9 contacts, rupture and restitution
+test_slice74_dynamics32	Slice 74 tendon dynamics::S74-10 adversarial sweep
+test_slice74_dynamics32	Slice 74 tendon dynamics::S74-6 winch and muscle actuation
+test_slice74_dynamics32	Slice 74 tendon dynamics::S74-7 slack damping and combined limits
+test_slice74_dynamics32	Slice 74 tendon dynamics::S74-8 energy and momentum invariants
+test_slice74_dynamics32	Slice 74 tendon dynamics::S74-9 contacts, rupture and restitution
+test_slice74_mechanics	Slice 74 tendon mechanics::S74-1 geometry and Jacobians
+test_slice74_mechanics	Slice 74 tendon mechanics::S74-2 side selection and degeneracies
+test_slice74_mechanics	Slice 74 tendon mechanics::S74-3 elastic equilibrium and oscillation
+test_slice74_mechanics	Slice 74 tendon mechanics::S74-4 hard cables and analytical pulleys
+test_slice74_mechanics	Slice 74 tendon mechanics::S74-5 fixed tendons
+test_slice74_mechanics32	Slice 74 tendon mechanics::S74-1 geometry and Jacobians
+test_slice74_mechanics32	Slice 74 tendon mechanics::S74-2 side selection and degeneracies
+test_slice74_mechanics32	Slice 74 tendon mechanics::S74-3 elastic equilibrium and oscillation
+test_slice74_mechanics32	Slice 74 tendon mechanics::S74-4 hard cables and analytical pulleys
+test_slice74_mechanics32	Slice 74 tendon mechanics::S74-5 fixed tendons
+test_slice74_packaging	Slice 74 tendon packaging::S74-16 float32 crane, benchmark allocations and determinism
+test_slice74_packaging	Slice 74 tendon packaging::S74-16 float64 crane, benchmark allocations and determinism
+test_slice74_runtime	Slice 74 tendon runtime::S74-11 validation, lifecycle, CoM and rollback
+test_slice74_runtime	Slice 74 tendon runtime::S74-12 sleeping and waking
+test_slice74_runtime	Slice 74 tendon runtime::S74-12 team and island dispatch
+test_slice74_runtime	Slice 74 tendon runtime::S74-13 warm start and relaxation
+test_slice74_runtime	Slice 74 tendon runtime::S74-14 determinism, transformation and precision
+test_slice74_runtime	Slice 74 tendon runtime::S74-15 snapshots and backward compatibility
+test_slice74_runtime32	Slice 74 tendon runtime::S74-11 validation, lifecycle, CoM and rollback
+test_slice74_runtime32	Slice 74 tendon runtime::S74-12 sleeping and waking
+test_slice74_runtime32	Slice 74 tendon runtime::S74-12 team and island dispatch
+test_slice74_runtime32	Slice 74 tendon runtime::S74-13 warm start and relaxation
+test_slice74_runtime32	Slice 74 tendon runtime::S74-14 determinism, transformation and precision
+test_slice74_runtime32	Slice 74 tendon runtime::S74-15 snapshots and backward compatibility
+test_slice75_arc	Slice 75 legacy default and ARC determinism::S75-7 default config reproduces Slice 73 (float32)
+test_slice75_arc	Slice 75 legacy default and ARC determinism::S75-7 default config reproduces Slice 73 (float64)
+test_slice75_arc	Slice 75 legacy default and ARC determinism::S75-8 ARC float32 digest
+test_slice75_arc	Slice 75 legacy default and ARC determinism::S75-8 ARC float64 digest
+test_slice75_arc	Slice 75 legacy default and ARC determinism::memory manager is ARC
+test_slice75_resting	Slice 75 resting mode float64::S75-1 resting heavy cube
+test_slice75_resting	Slice 75 resting mode float64::S75-2 dry resting control
+test_slice75_resting	Slice 75 resting mode float64::S75-4 forced escape recovery
+test_slice75_resting32	Slice 75 resting mode float32::S75-1 resting heavy cube
+test_slice75_resting32	Slice 75 resting mode float32::S75-2 dry resting control
+test_slice75_resting32	Slice 75 resting mode float32::S75-4 forced escape recovery
+test_slice75_runtime	Slice 75 runtime float64::S75-6 light floating bodies (F2 guard)
+test_slice75_runtime	Slice 75 runtime float64::S75-8 serial == parallel
+test_slice75_runtime32	Slice 75 runtime float32::S75-6 light floating bodies (F2 guard)
+test_slice75_runtime32	Slice 75 runtime float32::S75-8 serial == parallel
+test_slice75_sweep	Slice 75 adversarial sweep float64::S75-5 h = 1/16 grid
+test_slice75_sweep	Slice 75 adversarial sweep float64::S75-5 h = 1/32 subset
+test_slice75_sweep32	Slice 75 adversarial sweep float32::S75-5 h = 1/16 grid
+test_slice75_sweep32	Slice 75 adversarial sweep float32::S75-5 h = 1/32 subset
+test_slice75_walls	Slice 75 wall sweep::S75-3 float32
+test_slice75_walls	Slice 75 wall sweep::S75-3 float64
+test_slice76_arc	Slice 76 ARC determinism::S76-7 ARC float32 digest
+test_slice76_arc	Slice 76 ARC determinism::S76-7 ARC float64 digest
+test_slice76_arc	Slice 76 ARC determinism::memory manager is ARC
+test_slice76_kernel	Slice 76 kernel float64::S76-1 face-down box
+test_slice76_kernel	Slice 76 kernel float64::S76-1 sphere pairs
+test_slice76_kernel	Slice 76 kernel float64::S76-1 sphere rho rule
+test_slice76_kernel	Slice 76 kernel float64::S76-1 tilted box
+test_slice76_kernel	Slice 76 kernel float64::S76-4 kernel tilt sweep
+test_slice76_kernel32	Slice 76 kernel float32::S76-1 face-down box
+test_slice76_kernel32	Slice 76 kernel float32::S76-1 sphere pairs
+test_slice76_kernel32	Slice 76 kernel float32::S76-1 sphere rho rule
+test_slice76_kernel32	Slice 76 kernel float32::S76-1 tilted box
+test_slice76_kernel32	Slice 76 kernel float32::S76-4 kernel tilt sweep
+test_slice76_runtime	Slice 76 runtime float64::S76-7 serial == parallel
+test_slice76_runtime32	Slice 76 runtime float32::S76-7 serial == parallel
+test_slice76_sweep	Slice 76 sweeps float64::S76-2 box rest depth
+test_slice76_sweep	Slice 76 sweeps float64::S76-2 sphere rest depth
+test_slice76_sweep	Slice 76 sweeps float64::S76-8 adversarial
+test_slice76_sweep32	Slice 76 sweeps float32::S76-2 box rest depth
+test_slice76_sweep32	Slice 76 sweeps float32::S76-2 sphere rest depth
+test_slice76_sweep32	Slice 76 sweeps float32::S76-8 adversarial
+test_slice76_world	Slice 76 world float64::S76-3 energy and COR
+test_slice76_world	Slice 76 world float64::S76-4 resting box
+test_slice76_world	Slice 76 world float64::S76-5 Newton III and momentum
+test_slice76_world	Slice 76 world float64::S76-6 incline friction
+test_slice76_world	Slice 76 world float64::S76-7 snapshot round trip
+test_slice76_world32	Slice 76 world float32::S76-3 energy and COR
+test_slice76_world32	Slice 76 world float32::S76-4 resting box
+test_slice76_world32	Slice 76 world float32::S76-5 Newton III and momentum
+test_slice76_world32	Slice 76 world float32::S76-6 incline friction
+test_slice76_world32	Slice 76 world float32::S76-7 snapshot round trip
+test_slice8_parallel_and_stack_epa	Build Slice 8 — Parallelism & Stack EPA (float32)::S8-2: Parallel DynamicBvh broadphase + LSD radix merge exactness (1,000-body pile)
+test_slice8_parallel_and_stack_epa	Build Slice 8 — Parallelism & Stack EPA (float32)::S8-3 & S8-4: Substep SenseBarrier + Read-Only ContactCache parity (5x5x5 stack, 30 frames)
+test_slice8_parallel_and_stack_epa	Build Slice 8 — Parallelism & Stack EPA (float32)::S8-5: Stack-buffered epaPenetration accuracy & 0-alloc (boxes, 20:1 slabs, icosahedra, tets)
+test_slice8_parallel_and_stack_epa	Build Slice 8 — Parallelism & Stack EPA (float32)::S8-6: Parallel swept thin-shell / cloth CCD determinism & 0 tunneling (T=1, 2, 4, 8)
+test_slice8_parallel_and_stack_epa	Build Slice 8 — Parallelism & Stack EPA (float32)::S8-7: useWide4Kernel auto-dispatch & 0-bit hash delta
+test_slice8_parallel_and_stack_epa	Build Slice 8 — Parallelism & Stack EPA (float64)::S8-2: Parallel DynamicBvh broadphase + LSD radix merge exactness (1,000-body pile)
+test_slice8_parallel_and_stack_epa	Build Slice 8 — Parallelism & Stack EPA (float64)::S8-3 & S8-4: Substep SenseBarrier + Read-Only ContactCache parity (5x5x5 stack, 30 frames)
+test_slice8_parallel_and_stack_epa	Build Slice 8 — Parallelism & Stack EPA (float64)::S8-5: Stack-buffered epaPenetration accuracy & 0-alloc (boxes, 20:1 slabs, icosahedra, tets)
+test_slice8_parallel_and_stack_epa	Build Slice 8 — Parallelism & Stack EPA (float64)::S8-6: Parallel swept thin-shell / cloth CCD determinism & 0 tunneling (T=1, 2, 4, 8)
+test_slice8_parallel_and_stack_epa	Build Slice 8 — Parallelism & Stack EPA (float64)::S8-7: useWide4Kernel auto-dispatch & 0-bit hash delta
+test_slice8_parallel_and_stack_epa	Build Slice 8 — Radix Sort & Barrier Stress::S8-1: universal-radix-sort64-nim correctness, stability, skip-pass & 0-alloc
+test_slice8_parallel_and_stack_epa	Build Slice 8 — Radix Sort & Barrier Stress::S8-3 (stress): 200 back-to-back parallelTeam + SenseBarrier epochs (odd wait count, T=1,2,4,8)
+test_slice9_terrain_and_narrowphase	Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float32)::S9-1: StaticBvh node size & 500-query AABB exact parity vs brute force
+test_slice9_terrain_and_narrowphase	Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float32)::S9-2: Woop (2013) watertight 0/100,000 seam leaks & 500-ray BVH parity
+test_slice9_terrain_and_narrowphase	Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float32)::S9-3: Active-edge ghost-collision elimination (sphere/box/capsule) & 90-deg ledge preservation
+test_slice9_terrain_and_narrowphase	Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float32)::S9-4: HeightField parity vs StaticTriMesh (AABB, DDA raycast, seam leaks, activeEdgeMaskAt)
+test_slice9_terrain_and_narrowphase	Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float32)::S9-5: Convex-Triangle narrowphase (capsule 2-pt, box 4-pt, hull GJK+EPA, 15-deg clustering)
+test_slice9_terrain_and_narrowphase	Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float32)::S9-6: PhysicsWorld terrain dynamics, queries, destroyBody AABB, & bitwise parallel determinism
+test_slice9_terrain_and_narrowphase	Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float32)::S9-8: Parallel cloth_swept_ccd bitwise FNV-1a determinism across T=1, 2, 4, 8
+test_slice9_terrain_and_narrowphase	Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float64)::S9-1: StaticBvh node size & 500-query AABB exact parity vs brute force
+test_slice9_terrain_and_narrowphase	Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float64)::S9-2: Woop (2013) watertight 0/100,000 seam leaks & 500-ray BVH parity
+test_slice9_terrain_and_narrowphase	Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float64)::S9-3: Active-edge ghost-collision elimination (sphere/box/capsule) & 90-deg ledge preservation
+test_slice9_terrain_and_narrowphase	Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float64)::S9-4: HeightField parity vs StaticTriMesh (AABB, DDA raycast, seam leaks, activeEdgeMaskAt)
+test_slice9_terrain_and_narrowphase	Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float64)::S9-5: Convex-Triangle narrowphase (capsule 2-pt, box 4-pt, hull GJK+EPA, 15-deg clustering)
+test_slice9_terrain_and_narrowphase	Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float64)::S9-6: PhysicsWorld terrain dynamics, queries, destroyBody AABB, & bitwise parallel determinism
+test_slice9_terrain_and_narrowphase	Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float64)::S9-8: Parallel cloth_swept_ccd bitwise FNV-1a determinism across T=1, 2, 4, 8
+test_smoke	Vec3 smoke tests and invariants::addition, subtraction, and negation (float32)
+test_smoke	Vec3 smoke tests and invariants::addition, subtraction, and negation (float64)
+test_smoke	Vec3 smoke tests and invariants::cross product anticommutativity and orthogonality (float32)
+test_smoke	Vec3 smoke tests and invariants::cross product anticommutativity and orthogonality (float64)
+test_smoke	Vec3 smoke tests and invariants::dot product commutativity and lengthSq identity (float32)
+test_smoke	Vec3 smoke tests and invariants::dot product commutativity and lengthSq identity (float64)
+test_smoke	Vec3 smoke tests and invariants::normalize produces unit length and handles zero safely (float32)
+test_smoke	Vec3 smoke tests and invariants::normalize produces unit length and handles zero safely (float64)
+test_smoke	Vec3 smoke tests and invariants::scalar multiplication and division (float32)
+test_smoke	Vec3 smoke tests and invariants::scalar multiplication and division (float64)
+test_smoke	Vec3 smoke tests and invariants::triangle inequality invariant (float32)
+test_smoke	Vec3 smoke tests and invariants::triangle inequality invariant (float64)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float32)::Mesh builders & validation (5-tet Kuhn, 6-tet Freudenthal, clothGrid)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float32)::S-1: XPBD compliance independence (10-seg hanging chain vs analytical sum i*m*g/k)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float32)::S-2: Large-coordinate precision (pendulum at 1e6 m matches world origin)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float32)::S-3: Tet inversion recovery (Coupled 2x2 SNH & signed volume un-invert -2*6V0)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float32)::S-4: Rest-state & rigid-motion invariance (unloaded SNH cube 1s + rigid-rotated cloth)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float32)::S-5: Singularity-free dihedral bend (flat-angle FD + folded-quad symmetry & |L|)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float32)::S-6: Two-way rigid-soft impulse momentum conservation & 20-deg ramp friction
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float32)::S-7: Self-collision SpatialHash3D exactness vs O(N^2) brute-force
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float32)::S-8: Force fields (Conservative Yoshida4 100s energy, quad drag terminal vel, buoyancy eq.)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float32)::S-9: Bitwise determinism (StateHasher FNV-1a across repeated coupled runs)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float64)::Mesh builders & validation (5-tet Kuhn, 6-tet Freudenthal, clothGrid)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float64)::S-1: XPBD compliance independence (10-seg hanging chain vs analytical sum i*m*g/k)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float64)::S-2: Large-coordinate precision (pendulum at 1e6 m matches world origin)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float64)::S-3: Tet inversion recovery (Coupled 2x2 SNH & signed volume un-invert -2*6V0)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float64)::S-4: Rest-state & rigid-motion invariance (unloaded SNH cube 1s + rigid-rotated cloth)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float64)::S-5: Singularity-free dihedral bend (flat-angle FD + folded-quad symmetry & |L|)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float64)::S-6: Two-way rigid-soft impulse momentum conservation & 20-deg ramp friction
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float64)::S-7: Self-collision SpatialHash3D exactness vs O(N^2) brute-force
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float64)::S-8: Force fields (Conservative Yoshida4 100s energy, quad drag terminal vel, buoyancy eq.)
+test_soft_and_fields	Layer 5 Soft Bodies & Force Fields (float64)::S-9: Bitwise determinism (StateHasher FNV-1a across repeated coupled runs)

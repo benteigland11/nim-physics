@@ -1,0 +1,74 @@
+
+[Suite] Slice 58 Marine Propulsion [f64]
+  [S58-1 f64] KT(0)=0.445085 KQ(0)=0.066598 KT_rev=-0.347085 KQ_rev=-0.062804 bollard=490.811 kN
+  [OK] S58-1: widget B4-70 bollard coefficients and thrust
+  [S58-2 f64] thrust=490.811 kN reaction=392.649 kN (1-tP)T=392.649 kN relErr=0.000e+00
+  [OK] S58-2: bollard pull, hull held by weld joint
+  [S58-3 f64] u=1.785672 T=148.4161 (1-tP)T=115.7646 R=115.7646 residual/T=2.026e-12 tol=0.001
+  [OK] S58-3: self-propulsion convergence (MMG R0)
+  [S58-4 f64] +35 AD/L=2.5200 (-1.50%) TD/L=2.7021 (-0.00%) roll=0.000 pitch=0.000
+  [S58-4 f64] -35 AD/L=2.3950 (-1.58%) TD/L=2.4604 (-0.00%) roll=0.000 pitch=0.000
+  [S58-4 f64] symmetric gamma: +AD/L=2.447438546 -AD/L=2.447438546 relAD=3.629e-16; +TD/L=2.560987882 -TD/L=2.560987882 relTD=0.000e+00
+  [OK] S58-4: KVLCC2 L7 35 deg turning circle vs 3-DOF reference
+  [S58-5 f64] starboard-first OSA1=4.6719 OSA2=12.1412; port-first OSA1=6.2687 OSA2=8.4233
+  [OK] S58-5: KVLCC2 10/10 zig-zag overshoot angles
+  [S58-6 f64] widget bollard uR ahead=5.22866 reverse=-3.76254
+  [S58-6 f64] tau=0.740s bollardT=319.971 N maxJump=3.9126 N (1.223% of bollard) stopped=true tStop=32.20s finite=true
+  [OK] S58-6: crash stop with shaft lag
+  [S58-7 f64] thrust=490.858 kN tension=392.633 kN (1-tP)T=392.686 kN relErr=1.345e-04 u=-2.2263e-05
+  [OK] S58-7: propeller against mooring line
+  [S58-8 f64] serial=743894C4EBA98BE9 T1=743894C4EBA98BE9 T4=743894C4EBA98BE9 T8=743894C4EBA98BE9
+  [S58-8 f64] snapshot bytes=2204 hSnap=DD8F29C0792FBCC5 hRef+600=F6C8FE427F1F9469 restored+600=F6C8FE427F1F9469
+  [OK] S58-8: determinism serial == stepParallel 1/4/8, snapshot mid-crash-stop
+  [S58-9 f64] addedMass=true substeps=1 dv=1.242185 thrust=1000.0000
+  [S58-9 f64] addedMass=true substeps=2 dv=1.242185 thrust=1000.0000
+  [S58-9 f64] addedMass=true substeps=4 dv=1.242185 thrust=1000.0000
+  [S58-9 f64] addedMass=true substeps=8 dv=1.242185 thrust=1000.0000
+  [S58-9 f64] addedMass=false substeps=1 dv=1.863276 thrust=1000.0000
+  [S58-9 f64] addedMass=false substeps=2 dv=1.863276 thrust=1000.0000
+  [S58-9 f64] addedMass=false substeps=4 dv=1.863276 thrust=1000.0000
+  [S58-9 f64] addedMass=false substeps=8 dv=1.863276 thrust=1000.0000
+  [S58-9 f64] user applyForce dv without prop=1.242185 with zero-thrust prop=1.242185
+  [OK] S58-9: constant-thrust propeller on submerged sphere (added-mass coupling)
+  [S58-10 f64] max rel diff unified vs original MMG uR in Q1: 4.080e-16
+  [S58-10 f64] straight-line du/dt at t=0: 0.023056 m/s^2 (ref +0.02306, rel -0.018%)
+  [OK] S58-10: unified slipstream equals MMG uR in Q1; straight-line acceleration
+  [S58-A f64] cases=24 nonFinite=0 maxSpeed=5.9953 m/s max |duR| across n=0 (dn=1e-4)=8.047e-06
+  [OK] S58-A: adversarial sweep
+
+[Suite] Slice 58 Marine Propulsion [f32]
+  [S58-1 f32] KT(0)=0.445085 KQ(0)=0.066598 KT_rev=-0.347085 KQ_rev=-0.062804 bollard=490.811 kN
+  [OK] S58-1: widget B4-70 bollard coefficients and thrust
+  [S58-2 f32] thrust=490.811 kN reaction=392.649 kN (1-tP)T=392.649 kN relErr=3.725e-09
+  [OK] S58-2: bollard pull, hull held by weld joint
+  [S58-3 f32] u=1.785538 T=148.4214 (1-tP)T=115.7687 R=115.7472 residual/T=1.449e-04 tol=0.01
+  [OK] S58-3: self-propulsion convergence (MMG R0)
+  [S58-4 f32] +35 AD/L=2.5199 (-1.50%) TD/L=2.7021 (-0.00%) roll=0.000 pitch=0.000
+  [S58-4 f32] -35 AD/L=2.3950 (-1.58%) TD/L=2.4604 (-0.00%) roll=0.000 pitch=0.000
+  [S58-4 f32] symmetric gamma: +AD/L=2.447418338 -AD/L=2.447418066 relAD=1.113e-07; +TD/L=2.560980582 -TD/L=2.560980582 relTD=0.000e+00
+  [OK] S58-4: KVLCC2 L7 35 deg turning circle vs 3-DOF reference
+  [S58-5 f32] starboard-first OSA1=4.6720 OSA2=12.1403; port-first OSA1=6.2689 OSA2=8.4222
+  [OK] S58-5: KVLCC2 10/10 zig-zag overshoot angles
+  [S58-6 f32] widget bollard uR ahead=5.22866 reverse=-3.76254
+  [S58-6 f32] tau=0.740s bollardT=319.971 N maxJump=3.9124 N (1.223% of bollard) stopped=true tStop=32.20s finite=true
+  [OK] S58-6: crash stop with shaft lag
+  [S58-7 f32] thrust=490.858 kN tension=392.640 kN (1-tP)T=392.687 kN relErr=1.191e-04 u=-2.3968e-05
+  [OK] S58-7: propeller against mooring line
+  [S58-8 f32] serial=67D0E2E272D93273 T1=67D0E2E272D93273 T4=67D0E2E272D93273 T8=67D0E2E272D93273
+  [S58-8 f32] snapshot bytes=1288 hSnap=20FFFB8264A5DFB5 hRef+600=B478BEF2F1BA6685 restored+600=B478BEF2F1BA6685
+  [OK] S58-8: determinism serial == stepParallel 1/4/8, snapshot mid-crash-stop
+  [S58-9 f32] addedMass=true substeps=1 dv=1.242185 thrust=1000.0000
+  [S58-9 f32] addedMass=true substeps=2 dv=1.242185 thrust=1000.0000
+  [S58-9 f32] addedMass=true substeps=4 dv=1.242182 thrust=1000.0000
+  [S58-9 f32] addedMass=true substeps=8 dv=1.242182 thrust=1000.0000
+  [S58-9 f32] addedMass=false substeps=1 dv=1.863277 thrust=1000.0000
+  [S58-9 f32] addedMass=false substeps=2 dv=1.863274 thrust=1000.0000
+  [S58-9 f32] addedMass=false substeps=4 dv=1.863272 thrust=1000.0000
+  [S58-9 f32] addedMass=false substeps=8 dv=1.863271 thrust=1000.0000
+  [S58-9 f32] user applyForce dv without prop=1.242185 with zero-thrust prop=1.242185
+  [OK] S58-9: constant-thrust propeller on submerged sphere (added-mass coupling)
+  [S58-10 f32] max rel diff unified vs original MMG uR in Q1: 4.080e-16
+  [S58-10 f32] straight-line du/dt at t=0: 0.023055 m/s^2 (ref +0.02306, rel -0.021%)
+  [OK] S58-10: unified slipstream equals MMG uR in Q1; straight-line acceleration
+  [S58-A f32] cases=24 nonFinite=0 maxSpeed=5.9953 m/s max |duR| across n=0 (dn=1e-4)=8.047e-06
+  [OK] S58-A: adversarial sweep

@@ -1,0 +1,36 @@
+
+[Suite] Slice 14 — Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)
+  [FLD-1 f32] All 3 kernels normalized & FD-verified (PASS)
+  [FLD-1 f64] All 3 kernels normalized & FD-verified (PASS)
+  [OK] FLD-1: 3D Kernel Normalization & Analytic-vs-FD Gradient (f32 & f64)
+  [FLD-2 f32] rho/rho0=[1.0230,1.0230], dMin/dx=0.614, H_surf=0.3097m (err=3.23%)
+  [FLD-2 f64] rho/rho0=[1.0230,1.0230], dMin/dx=0.545, H_surf=0.3082m (err=2.74%)
+  [OK] FLD-2: Akinci Psi_b Partition of Unity & Zero Pairing Instability (f32 & f64)
+  [FLD-3 f32] Stevin layers 3..6: meanRelErr=8.51%, dP/dy=-9769.8 Pa/m (ref -9810.0, err=0.41%)
+  [FLD-3 f64] Stevin layers 3..6: meanRelErr=9.15%, dP/dy=-9830.1 Pa/m (ref -9810.0, err=0.20%)
+  [OK] FLD-3: Hydrostatic Stevin's Law (f32 & f64)
+  [FLD-4 f32] Martin & Moyce dam break (4 checkpoints): maxRelErr=4.66%, final Z95/a=3.40
+  [FLD-4 f64] Martin & Moyce dam break (4 checkpoints): maxRelErr=4.66%, final Z95/a=3.40
+  [OK] FLD-4: 3D Martin & Moyce Dam-Break Surge Front (f32 & f64)
+  [FLD-5 f32] vortEps=0: E=129.306J, Enst=1311.73 | vortEps=0.01: E=129.331J, Enst=1397.04
+  [FLD-5 f64] vortEps=0: E=129.307J, Enst=1311.48 | vortEps=0.01: E=129.331J, Enst=1397.56
+  [OK] FLD-5: XSPH Viscosity & Vorticity Confinement Stability (f32 & f64)
+  [FLD-6 f32] max|dP|=1.075e-05 (tol 1.e-04), max|dL|=8.812e-03, rigid v.x=0.233, |w|=1.497
+  [FLD-6 f64] max|dP|=1.422e-14 (tol 1.e-11), max|dL|=8.810e-03, rigid v.x=0.233, |w|=1.497
+  [OK] FLD-6: Zero-G Two-Way Fluid-Rigid Momentum Conservation (f32 & f64)
+  [FLD-7 f32] rho_b/rho_0=0.50 | subFrac=43.1% (ref 50.0%, err=6.9%)
+  [FLD-7 f32] rho_b/rho_0=0.75 | subFrac=71.4% (ref 75.0%, err=3.6%)
+  [FLD-7 f32] rho_b/rho_0=1.50 | subFrac=100.0% (ref 100.0%, err=0.0%)
+  [FLD-7 f64] rho_b/rho_0=0.50 | subFrac=42.5% (ref 50.0%, err=7.5%)
+  [FLD-7 f64] rho_b/rho_0=0.75 | subFrac=71.7% (ref 75.0%, err=3.3%)
+  [FLD-7 f64] rho_b/rho_0=1.50 | subFrac=100.0% (ref 100.0%, err=0.0%)
+  [OK] FLD-7: Archimedes Buoyancy Equilibrium (f32 & f64)
+  [FLD-8 f32] Sleeping wake-up, btKinematic, destroyBody safety, zero double-gravity (vFreeY=-2.452 vs -2.453) PASS
+  [FLD-8 f64] Sleeping wake-up, btKinematic, destroyBody safety, zero double-gravity (vFreeY=-2.453 vs -2.453) PASS
+  [OK] FLD-8: PhysicsWorld Integration (Wake-up, btKinematic, destroyBody, Zero Double-Gravity)
+  [FLD-9 f32] Bitwise exact T=1,2,4,8: pure=0x52582B3BB3B2F0E9, coupledF=0x3A6FACE691074F93, coupledW=0x66DE8E3598ABA9A1
+  [FLD-9 f64] Bitwise exact T=1,2,4,8: pure=0x5EF959D1815EDA5B, coupledF=0xC23F179AA45A5025, coupledW=0x0210B094D411B523
+  [OK] FLD-9: Bitwise Determinism Across T=1,2,4,8 (Pure Fluid & Two-Way Coupled)
+  [FLD-10 f32] Steady-state loop completed (alloc count audited in -d:nimAllocStats / bench_allocs)
+  [FLD-10 f64] Steady-state loop completed (alloc count audited in -d:nimAllocStats / bench_allocs)
+  [OK] FLD-10: Steady-State Zero Heap Allocations (f32 & f64)

@@ -1,0 +1,19 @@
+
+[Suite] Slice 76 kernel float32
+S76-1 T=float32 sphere rho-rule N=16 max rel err=4.882e-04 (bound 2.e-03) inBand=4/4
+  [OK] S76-1 sphere rho rule
+S76-1 T=float32 face-down box partition worst rel err=2.726e-07 (bound 1.e-05)
+  [OK] S76-1 face-down box
+S76-1 T=float32 tilted 5. deg patch=1717.381714 oracle=1717.391478 rel=5.685e-06
+S76-1 T=float32 tilted 15. deg patch=529.516724 oracle=529.518838 rel=3.993e-06
+S76-1 T=float32 tilted 30. deg patch=274.891235 oracle=274.892171 rel=3.405e-06
+  [OK] S76-1 tilted box
+S76-1 T=float32 equal pair worst rel=3.925e-04 (1e-3); unequal pair worst rel vs oracle=4.506e-04 (2e-3)
+S76-1 T=float32 trend r1=0.05 r2=0.05 R*=0.02500 patch/series-model=0.9871
+S76-1 T=float32 trend r1=0.05 r2=0.02 R*=0.01429 patch/series-model=0.9773
+S76-1 T=float32 trend r1=0.1 r2=0.03 R*=0.02308 patch/series-model=0.9688
+S76-1 T=float32 trend r1=0.05 r2=0.02 R*=0.01429 patch/series-model=0.9722
+  [OK] S76-1 sphere pairs
+S76-4 T=float32 tilt sweep: max moment jump=1.1512e+00 median=2.4632e-02 ratio=46.736 (bound 5); local ratio=1.123
+S76-4 T=float32 KNOWN UNMET global jump ratio 46.736 > 5 (smooth but front-loaded dM/dtheta; OQ-S76-11)
+  [OK] S76-4 kernel tilt sweep

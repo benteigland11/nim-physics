@@ -1,0 +1,44 @@
+
+[Suite] Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f64)
+  [f64] RAD-1: cubeFsum=1.000000000000, maxClosErr=2.220e-16
+  [OK] RAD-1: Analytical Gebhart-Oppenheim (parallel plates, spheres, eps=1, eps=0 mirror, 6-face cube)
+  [f64] RAD-2: C41_recip=2.124e-16, C14_recip=0.000e+00, SK_clos=9.803e-14
+  [OK] RAD-2: Howell C-41/C-11/C-14 reciprocity + Sinkhorn-Knopp zero-preservation + diffT4Factored
+  [f64] RAD-3 (dry): T=(502.36, 499.76) K, relE=0.000e+00, Sgen=34.9881 J/K
+  [OK] RAD-3: Stiff hot-foil shock (2500 K vs 300 K) inside monolithic applyCoupledThermalImplicitPcg (dry & wet)
+  [f64] RAD-4: T_shield=877.357108 K (exact=877.357150 K, relErr=4.791e-08)
+  [OK] RAD-4: 3-Plate Dirichlet radiation shield steady-state accuracy at dt = 1e6 s
+  [OK] TF-1: All 3 ThermalFrictionModel laws finite/non-neg/monotone on [1 K, 5000 K] + effusivity T_int
+  [f64] TF-2 (RR): vCold=6.570, vHotFade=7.820, vHotGrip=5.713, relE=1.617e-16
+  [OK] TF-2: Live MultiPhysicsCoupler brake-fade & warm-grip First-Law across all 4 contact paths
+  [f64] TS-1: W0=2222.22 J, T_end=300.000000 K, relEnthalpyErr=2.269e-16
+  [OK] TS-1: Live SoftBody cyclic heating/cooling enthalpy conservation inside applyCoupledThermalImplicitPcg
+  [OK] TS-2: Live SoftBody 1000x softening stability (scalar & useSimdSnh=true) & f32 micro-tet determinant
+  [f64] TW-1: stick=0.000e+00, cold=1.423e-10, hot=1.399e-09 m^3
+  [OK] TW-1: Passive Archard wear monotonicity (increases with 1/phi(T), zero during sticking, zero geometry mutation)
+  [f64] COUP-1: relFirstLaw=4.431e-16, Tsoft=385.19 K, wear=4.808e-10 m^3
+  [OK] COUP-1: Full simultaneous 4-feature coupled test (radiation + conduction + mu(T) + E(T) enthalpy + Archard wear)
+  [f64] DET-1/ALLOC-1: hash=0x7fa202b78a7cc0b8 S==T1==T4==T8=true
+  [OK] REG-1 / ALLOC-1 / DET-1: Disabled-path bit-identity, (0, 0) allocs & S == T1 == T4 == T8 determinism
+
+[Suite] Slice 26 — Gray-Body Radiation, mu(T), Thermal Softening E(T) & Archard Wear (f32)
+  [f32] RAD-1: cubeFsum=1.000000000000, maxClosErr=5.960e-08
+  [OK] RAD-1: Analytical Gebhart-Oppenheim (parallel plates, spheres, eps=1, eps=0 mirror, 6-face cube)
+  [f32] RAD-2: C41_recip=0.000e+00, C14_recip=0.000e+00, SK_clos=9.803e-14
+  [OK] RAD-2: Howell C-41/C-11/C-14 reciprocity + Sinkhorn-Knopp zero-preservation + diffT4Factored
+  [f32] RAD-3 (dry): T=(502.36, 499.76) K, relE=1.420e-07, Sgen=34.9880 J/K
+  [OK] RAD-3: Stiff hot-foil shock (2500 K vs 300 K) inside monolithic applyCoupledThermalImplicitPcg (dry & wet)
+  [f32] RAD-4: T_shield=877.357117 K (exact=877.357149 K, relErr=3.734e-08)
+  [OK] RAD-4: 3-Plate Dirichlet radiation shield steady-state accuracy at dt = 1e6 s
+  [OK] TF-1: All 3 ThermalFrictionModel laws finite/non-neg/monotone on [1 K, 5000 K] + effusivity T_int
+  [f32] TF-2 (RR): vCold=6.570, vHotFade=7.820, vHotGrip=5.713, relE=8.679e-08
+  [OK] TF-2: Live MultiPhysicsCoupler brake-fade & warm-grip First-Law across all 4 contact paths
+  [f32] TS-1: W0=2222.22 J, T_end=299.999847 K, relEnthalpyErr=3.654e-07
+  [OK] TS-1: Live SoftBody cyclic heating/cooling enthalpy conservation inside applyCoupledThermalImplicitPcg
+  [OK] TS-2: Live SoftBody 1000x softening stability (scalar & useSimdSnh=true) & f32 micro-tet determinant
+  [f32] TW-1: stick=0.000e+00, cold=1.423e-10, hot=1.399e-09 m^3
+  [OK] TW-1: Passive Archard wear monotonicity (increases with 1/phi(T), zero during sticking, zero geometry mutation)
+  [f32] COUP-1: relFirstLaw=3.569e-07, Tsoft=385.19 K, wear=4.808e-10 m^3
+  [OK] COUP-1: Full simultaneous 4-feature coupled test (radiation + conduction + mu(T) + E(T) enthalpy + Archard wear)
+  [f32] DET-1/ALLOC-1: hash=0xc40ac386fe8aaaa3 S==T1==T4==T8=true
+  [OK] REG-1 / ALLOC-1 / DET-1: Disabled-path bit-identity, (0, 0) allocs & S == T1 == T4 == T8 determinism

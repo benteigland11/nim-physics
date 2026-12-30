@@ -1,0 +1,68 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float64)
+  [MP-1 f64] ratio= 2.0:1 max|v|=0.1082 m/s
+  [MP-1 f64] ratio=10.0:1 max|v|=0.1161 m/s
+  [MP-1 f64] ratio=50.0:1 max|v|=0.1479 m/s
+[OK] MP-1 (f64): Zero-g density-contrast interface stability (2:1, 10:1, 50:1)
+  [MP-2 f64] 10:1 droplet |dP|=7.022e-14
+[OK] MP-2 (f64): 10:1 off-center droplet collision momentum conservation
+  [MP-3 f64] RT turnover: yHeavy 0.1750->0.0309, yLight 0.0750->0.0826
+[OK] MP-3 (f64): Rayleigh-Taylor 2:1 turnover (heavy over light under gravity)
+  [MP-4 f64] Oil buoyancy: yOil 0.0750->0.1333, yWater 0.1626->0.0623
+[OK] MP-4 (f64): Submerged oil (500) in water (1000) buoyancy
+  [MP-5 f64] maxPosDiff=7.850e-16, maxPressDiff=0.000e+00
+[OK] MP-5 (f64): Single-phase equivalence (1-phase multiphase vs single-phase)
+[OK] MP-6 (f64): Multiphase Morton sort accuracy + 0.00 allocs/step
+  [MP-7 f64] yHeavy=0.0803 < yWater=0.0833 < yMed=0.1904 < yOil=0.2455
+[OK] MP-7 (f64): 2:1 oil-water Archimedes interface stratification in MultiPhysicsCoupler
+  [MP-8 f64] 10:1 fluid-rigid |dP|=3.693e-14
+[OK] MP-8 (f64): 10:1 multiphase fluid-rigid zero-g collision momentum conservation
+  [CFL-1 f64] fixed(sub=2) escaped=27, DesignA escaped=0 (maxSub=12), DesignB escaped=0 (maxSub=12)
+[OK] CFL-1 (f64): 15 m/s fluid jet wall-impact containment (Design A & B vs fixed)
+  [CFL-2 f64] calm hydrostatic lastSubsteps=1
+[OK] CFL-2 (f64): Calm-fluid CFL efficiency (lastSubsteps <= 2)
+  [CFL-3 f64 pcmFrameLevel] hash=3E0535763278F096 sub=5
+  [CFL-3 f64 pcmMidFrame] hash=4B74F131A32FC9CC sub=5
+[OK] CFL-3 (f64): Bitwise determinism of CFL substepping (serial == T=1 == T=4 == T=8)
+  [CFL-4 f64] fixed(sub=2) maxC=0.0973, CFL-A+(sub=10) maxC=0.0030 (reduction=32.06x)
+[OK] CFL-4 (f64): All-Paradigm CFL Design A+ on 12 m/s rigid plunge into quiescent fluid
+  [MP-SLAB-1 f64] 4-paradigm Slab+Simd4 vs CSR maxDiff=2.127e-15
+[OK] MP-SLAB-1 (f64): Unified 4-paradigm ContigSlab + Simd4 parity vs legacy CSR
+  [MP-SLAB-2 f64] forced-ov(16) hash=67C9F749805551E7 ffOv=true dbOv=true
+[OK] MP-SLAB-2 (f64): Forced-overflow dbSlab/ffSlab (maxSlab=16) bitwise determinism
+[OK] MP-SLAB-3 (f64): Unified MultiPhysicsCoupler 0.00 allocs/step steady-state
+
+[Suite] Slice 18: Multiphase XPBD-PBF, Deterministic CFL & Unified Slab+Simd4 (float32)
+  [MP-1 f32] ratio= 2.0:1 max|v|=0.1082 m/s
+  [MP-1 f32] ratio=10.0:1 max|v|=0.1161 m/s
+  [MP-1 f32] ratio=50.0:1 max|v|=0.1479 m/s
+[OK] MP-1 (f32): Zero-g density-contrast interface stability (2:1, 10:1, 50:1)
+  [MP-2 f32] 10:1 droplet |dP|=2.459e-05
+[OK] MP-2 (f32): 10:1 off-center droplet collision momentum conservation
+  [MP-3 f32] RT turnover: yHeavy 0.1750->0.0305, yLight 0.0750->0.0825
+[OK] MP-3 (f32): Rayleigh-Taylor 2:1 turnover (heavy over light under gravity)
+  [MP-4 f32] Oil buoyancy: yOil 0.0750->0.1267, yWater 0.1626->0.0628
+[OK] MP-4 (f32): Submerged oil (500) in water (1000) buoyancy
+  [MP-5 f32] maxPosDiff=4.215e-07, maxPressDiff=0.000e+00
+[OK] MP-5 (f32): Single-phase equivalence (1-phase multiphase vs single-phase)
+[OK] MP-6 (f32): Multiphase Morton sort accuracy + 0.00 allocs/step
+  [MP-7 f32] yHeavy=0.0803 < yWater=0.0833 < yMed=0.1845 < yOil=0.2456
+[OK] MP-7 (f32): 2:1 oil-water Archimedes interface stratification in MultiPhysicsCoupler
+  [MP-8 f32] 10:1 fluid-rigid |dP|=4.199e-06
+[OK] MP-8 (f32): 10:1 multiphase fluid-rigid zero-g collision momentum conservation
+  [CFL-1 f32] fixed(sub=2) escaped=27, DesignA escaped=0 (maxSub=12), DesignB escaped=0 (maxSub=12)
+[OK] CFL-1 (f32): 15 m/s fluid jet wall-impact containment (Design A & B vs fixed)
+  [CFL-2 f32] calm hydrostatic lastSubsteps=1
+[OK] CFL-2 (f32): Calm-fluid CFL efficiency (lastSubsteps <= 2)
+  [CFL-3 f32 pcmFrameLevel] hash=1DDB807CA9F02923 sub=5
+  [CFL-3 f32 pcmMidFrame] hash=6BF70E6769CDD068 sub=5
+[OK] CFL-3 (f32): Bitwise determinism of CFL substepping (serial == T=1 == T=4 == T=8)
+  [CFL-4 f32] fixed(sub=2) maxC=0.0973, CFL-A+(sub=10) maxC=0.0030 (reduction=32.06x)
+[OK] CFL-4 (f32): All-Paradigm CFL Design A+ on 12 m/s rigid plunge into quiescent fluid
+  [MP-SLAB-1 f32] 4-paradigm Slab+Simd4 vs CSR maxDiff=1.431e-06
+[OK] MP-SLAB-1 (f32): Unified 4-paradigm ContigSlab + Simd4 parity vs legacy CSR
+  [MP-SLAB-2 f32] forced-ov(16) hash=B1970E7F23B9E23F ffOv=true dbOv=true
+[OK] MP-SLAB-2 (f32): Forced-overflow dbSlab/ffSlab (maxSlab=16) bitwise determinism
+[OK] MP-SLAB-3 (f32): Unified MultiPhysicsCoupler 0.00 allocs/step steady-state

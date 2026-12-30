@@ -1,0 +1,40 @@
+
+[Suite] Slice 66 Eulerian MAC grid (float64)
+  [S66-1 float64] max|div|h periodic 8.30e-13 solid 1.32e-12 open 1.20e-12 (gate 1.e-09)
+  [OK] S66-1 projection: periodic, interior solid, open face
+  [S66-2 float64] KE-rate rel err MacCormack 0.1065 semi-Lagrangian 0.7786 (ratio 7.31); rel L2 velocity err MacCormack 0.0109 semi-Lagrangian 0.0750
+  [OK] S66-2 Taylor-Green decay (32x32x4, nu=0.05, t=1, CFL 0.25)
+  [S66-4 float64] max|u| after 200 steps 4.72e-14 (gate 1.e-10); last-step CG iterations 1
+  [OK] S66-4 hydrostatic rest (16^3, gravity body force, 200 steps)
+  [S66-5 float64] density range [0.000e+00, 1.000000] (initial max 1.000000); mass drift +55.409% (report only)
+  [OK] S66-5 smoke density stays within its initial bounds
+  [S66-7 float64] Galilean max|u - V| 0.00e+00 over 50 steps (2800 solid cell-steps)
+  [S66-7 float64] no-penetration residual 0.00e+00; box x=0.908; wake max|u| 0.5347 m/s; KE 5.389e-03; max|div|h 3.7e-13
+  [OK] S66-7 kinematic rigid box via step(): Galilean, no-penetration, wake
+  [S66-9 float64] serial 0x1f20dff162397d6c repeat 0x1f20dff162397d6c parallel(T4) 0x1f20dff162397d6c; save=seUnsupportedActiveSubsystem, allowPartial=seOk sfPartial=true
+  [OK] S66-9 determinism, stepParallel equality, snapshot refusal, 1-ULP sensitivity
+  [S66-10 float64] allocations over 20 steps (32^3): standalone 0, world 0
+  [OK] S66-10 zero allocations per step (standalone and world)
+
+[Suite] Slice 66 config validation (float64)
+  [OK] invalid configs raise ValueError
+
+[Suite] Slice 66 Eulerian MAC grid (float32)
+  [S66-1 float32] max|div|h periodic 5.28e-06 solid 1.56e-05 open 2.09e-05 (gate 1.e-04)
+  [OK] S66-1 projection: periodic, interior solid, open face
+  [S66-2 float32] KE-rate rel err MacCormack 0.1065 semi-Lagrangian 0.7786 (ratio 7.31); rel L2 velocity err MacCormack 0.0109 semi-Lagrangian 0.0750
+  [OK] S66-2 Taylor-Green decay (32x32x4, nu=0.05, t=1, CFL 0.25)
+  [S66-4 float32] max|u| after 200 steps 4.77e-07 (gate 1.e-04); last-step CG iterations 1
+  [OK] S66-4 hydrostatic rest (16^3, gravity body force, 200 steps)
+  [S66-5 float32] density range [0.000e+00, 1.000000] (initial max 1.000000); mass drift +55.331% (report only)
+  [OK] S66-5 smoke density stays within its initial bounds
+  [S66-7 float32] Galilean max|u - V| 0.00e+00 over 50 steps (2800 solid cell-steps)
+  [S66-7 float32] no-penetration residual 0.00e+00; box x=0.908; wake max|u| 0.5347 m/s; KE 5.389e-03; max|div|h 6.0e-08
+  [OK] S66-7 kinematic rigid box via step(): Galilean, no-penetration, wake
+  [S66-9 float32] serial 0xfec1056c634ddcf5 repeat 0xfec1056c634ddcf5 parallel(T4) 0xfec1056c634ddcf5; save=seUnsupportedActiveSubsystem, allowPartial=seOk sfPartial=true
+  [OK] S66-9 determinism, stepParallel equality, snapshot refusal, 1-ULP sensitivity
+  [S66-10 float32] allocations over 20 steps (32^3): standalone 0, world 0
+  [OK] S66-10 zero allocations per step (standalone and world)
+
+[Suite] Slice 66 config validation (float32)
+  [OK] invalid configs raise ValueError

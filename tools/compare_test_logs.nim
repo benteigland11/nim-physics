@@ -48,6 +48,50 @@ proc rulesFor*(name: string): seq[TimingRule] =
       lit(" steps in "), num(), lit(" s;"), anyText()])
   else: discard
 
+func normalizeN10*(name, text: string): string =
+  ## N10: only the final wall-clock field of the four Slice 70 test logs.
+  if name notin ["test_slice70_free_surface", "test_slice70_free_surface32",
+                 "test_slice70_free_surface_sweep", "test_slice70_free_surface_world"]:
+    return text
+  for line in rawLines(text):
+    let body = lineBody(line)
+    var start = -1
+    if body.endsWith("s"):
+      let at = body.rfind("retries=")
+      if at >= 0 and (at == 0 or body[at - 1] in {' ', '\t'}):
+        var i = at + "retries=".len
+        let d = i
+        while i < body.len and body[i] in Digits: inc i
+        if i > d and body.continuesWith(" time=", i):
+          i += " time=".len
+          let n = i
+          while i < body.len and body[i] in Digits: inc i
+          var valid = i > n
+          if valid and i < body.len and body[i] == '.':
+            inc i
+            let f = i
+            while i < body.len and body[i] in Digits: inc i
+            valid = i > f
+          if valid and i == body.len - 1 and body[i] == 's':
+            start = n
+    if start >= 0:
+      result.add body[0 ..< start] & "<TIME>s"
+      result.add line[body.len .. ^1]
+    else:
+      result.add line
+
+proc compareNamedLogs*(name, before, current: string; sharded = false;
+                       compiled = ""): LogComparison =
+  result = compareTestLogs(before, current, rulesFor(name), sharded, compiled)
+  if result.status == "DIFF":
+    let nb = normalizeN10(name, before)
+    let nc = normalizeN10(name, current)
+    if nb != before or nc != current:
+      # Compiler output itself is never normalized by N10.
+      let c = compareTestLogs(nb, nc, rulesFor(name), sharded, compiled)
+      if c.status in ["identical", "timing-only"]:
+        result = LogComparison(status: "timing-only")
+
 proc optionalRead(path: string): string =
   if fileExists(path): readFile(path) else: ""
 
@@ -85,7 +129,7 @@ proc main() =
       let current = readFile(ap)
       let compiled = optionalRead(after / (n & ".compile.log"))
       let sharded = fileExists(after / (n & "__shard0.log"))
-      let c = compareTestLogs(old, current, rulesFor(n), sharded, compiled)
+      let c = compareNamedLogs(n, old, current, sharded, compiled)
       echo n, " ", c.status
       case c.status
       of "identical": inc identical

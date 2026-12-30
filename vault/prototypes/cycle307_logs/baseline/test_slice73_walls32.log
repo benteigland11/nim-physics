@@ -1,0 +1,19 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(346, 61) Warning: Number of spaces around '&' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(499, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(500, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(501, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(2, 47) Warning: imported and not used: 'unittest' [UnusedImport]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(2, 19) Warning: imported and not used: 'strutils' [UnusedImport]
+/workspace/nim-physics/tests/slice73_wall_gates.nim(2, 30) Warning: imported and not used: 'unittest' [UnusedImport]
+
+[Suite] Slice 73 tank walls float32
+S73-walls T=float32 6 static walls on the domain faces, periodic faces skipped, removed on disable, none in clamp-only mode
+  [OK] wall bodies lifecycle
+S73-2 T=float32 wide=false touch=21 minUpZ=0.9892723 max|w| after settle=0.6699 rad/s (frozen |w| gate 1e-2: UNMET, OQ-S73-5)
+S73-2 T=float32 KNOWN UNMET frozen gate: minUpZ=0.98927 < 0.999 (OQ-S73-5)
+S73-2 T=float32 wide=true touch=20 minUpZ=0.9999786 max|w| after settle=0.5309 rad/s (frozen |w| gate 1e-2: UNMET, OQ-S73-5)
+  [OK] S73-2 resting heavy cube
+S73-4 T=float32 cases=72 worst sphere penetration=3.576e-08 m (5.722e-07 h) case=37
+  [OK] S73-4 adversarial wall sweep

@@ -1,0 +1,8 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 67 adversarial sweep (float64)
+  [S67-4 float64] 266 serial cases, 112 parallel cases, 0 failures
+  [OK] S67-4 266 isolated subsystem injections
+  [OK] S67-4 rigid scale matrix
+  [OK] S67-4 extreme time steps

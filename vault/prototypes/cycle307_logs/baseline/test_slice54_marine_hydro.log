@@ -1,0 +1,15 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 54 — 3D Marine Hydrodynamics (S54-1..S54-9)
+  [OK] S54-1: CSR clip split, analytic sphere cap, box wall-sided GZ(phi), capsule, catamaran I_wp & T_phi
+  [OK] S54-2: Airy dispersion, directional PM & JONSWAP Hs conservation, finite-depth du/dt, Wheeler continuity
+  [OK] S54-3: Dunavant 7-pt Froude-Krylov vs analytic submerged box, long-wave diffraction, Morison scaling
+  [OK] S54-4: 6x6 Cholesky SPD, Trap #1 & Trap #4 damped neutral buoyancy, Kirchhoff Munk & cork A/m=50
+  [OK] S54-5: Complex-pole Prony Cummins radiation ZOH vs exact convolution & checkPronyPassivity
+  [OK] S54-6: End-to-end PhysicsWorld.step() barge+deck crate, Trap #2 sleep/wake, snapshot guard
+  [OK] S54-7: Adversarial parameter sweep (density, scale, wave steepness, A/m, substeps)
+  [S54-8 f64] S==T1==T4==T8 hash = 0xA427975C255E4D45
+  [S54-8 f32] S==T1==T4==T8 hash = 0xC9B21B1669B9D01B
+  [OK] S54-8: Bitwise determinism S == T1 == T4 == T8 (float64 and float32)
+  [OK] S54-9: Zero steady-state heap allocations over 120 marine world steps

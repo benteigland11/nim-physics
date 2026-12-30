@@ -1,0 +1,28 @@
+
+[Suite] Slice 42 (float64) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling
+  [OK] S42-1: Exact Signed 3x3 SVD Adversarial Suite (1,000+ cases)
+  [OK] S42-2: Free-Space APIC Linear & Angular Momentum Conservation
+  [OK] S42-3: 1-SVD/step Post-G2P Yield-Surface Invariant
+  [OK] S42-4: Two-Way Rigid Coupling Conservation & Sensor/Mask Isolation
+  [OK] S42-5: Adversarial Mass-Ratio Sweep (0.1 .. 100.0)
+  [OK] S42-6: Sleep Wake-on-Impulse & Gravity Elastic Bed Support
+  [OK] S42-7: ckHeightField O(1) Sloped Terrain SDF Coupling
+  [OK] S42-8: Snow Splat vs Elastic Rebound & Von Mises Ductile Flattening
+  [S42-9 float64] phi=20: runout=0.888 H95=0.0373 th=11.2 | phi=30: runout=0.704 H95=0.0514 th=16.8 | phi=40: runout=0.555 H95=0.0667 th=23.2
+  [OK] S42-9: 3D Drucker-Prager Granular Column Collapse Sweep (20, 30, 40 deg)
+  [S42-10 float64] hash=0xbb20b7f2218df03f
+  [OK] S42-10: Bit-Exact step() == stepParallel(T1/T4/T8) & Zero Steady-State Allocs
+
+[Suite] Slice 42 (float32) — 3D MLS-MPM Elastoplasticity & Two-Way Coupling
+  [OK] S42-1: Exact Signed 3x3 SVD Adversarial Suite (1,000+ cases)
+  [OK] S42-2: Free-Space APIC Linear & Angular Momentum Conservation
+  [OK] S42-3: 1-SVD/step Post-G2P Yield-Surface Invariant
+  [OK] S42-4: Two-Way Rigid Coupling Conservation & Sensor/Mask Isolation
+  [OK] S42-5: Adversarial Mass-Ratio Sweep (0.1 .. 100.0)
+  [OK] S42-6: Sleep Wake-on-Impulse & Gravity Elastic Bed Support
+  [OK] S42-7: ckHeightField O(1) Sloped Terrain SDF Coupling
+  [OK] S42-8: Snow Splat vs Elastic Rebound & Von Mises Ductile Flattening
+  [S42-9 float32] phi=20: runout=0.888 H95=0.0373 th=11.2 | phi=30: runout=0.704 H95=0.0514 th=16.8 | phi=40: runout=0.555 H95=0.0667 th=23.2
+  [OK] S42-9: 3D Drucker-Prager Granular Column Collapse Sweep (20, 30, 40 deg)
+  [S42-10 float32] hash=0x3b2a5bbef054582c
+  [OK] S42-10: Bit-Exact step() == stepParallel(T1/T4/T8) & Zero Steady-State Allocs

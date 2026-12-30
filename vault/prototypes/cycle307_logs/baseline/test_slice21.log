@@ -1,0 +1,56 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 21 (f64) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs
+  [TB-1 f64] conv Lz=-9.0563e-02 (ctrl=-6.774e-15, ratio=1.34e+13x) vHotY=+0.0535 vColdY=-0.0372 | strat Lz=8.149e-15 vMax=0.2539
+  [OK] TB-1 (f64): Natural Convection Circulation vs Stable Stratification
+  [TB-2 f64] yMean: 0.13027m -> 0.14497m, expansion=+11.28% (target +10.0% +- 2.5%)
+  [OK] TB-2 (f64): Non-Boussinesq Thermal Expansion Column (+10% +- 2.5%)
+  [TB-3 f64 Slab] |dP|=1.207e-15 |dL|=4.735e-17
+  [TB-3 f64 CSR] |dP|=1.428e-15 |dL|=5.131e-17
+  [OK] TB-3 (f64): Non-Uniform Thermal-Expansion Momentum Conservation (Slab & CSR)
+  [MG-1 f64] tau_x=-10.8721 Pa (exact -10.0 Pa, err=8.72%), max|a_y|=4.590e-16
+  [OK] MG-1 (f64): Single-Free-Surface CSS Marangoni Traction (-10 Pa, zero normal leak)
+  [MG-2 f64] |sum F|=2.025e-18 N, |sum T|=8.877e-21 N*m (max|Fi|=2.667e-03 N)
+  [OK] MG-2 (f64): Free-Droplet CSS Marangoni Linear & Angular Momentum Conservation
+  [MG-3 f64] vTopX=+0.01298 m/s (hot->cold), vBotX=-0.01089 m/s (return eddy)
+  [OK] MG-3 (f64): Dynamic Marangoni Basin Eddy & f32/f64 Parity
+  [MG-4 f64] |sum F_coupled|=2.914e-16 N, beadSpd=3.1139e-04 m/s
+  [OK] MG-4 (f64): Coupled Fluid-Rigid CSS Marangoni Conservation & Solid Masking
+  [TBC-1 f64] Robin L2 err=0.74% (<4%), botDelta=0.000e+00
+  [OK] TBC-1 (f64): Bierwisch §3.8 Robin Plate (<4% L2) & Wall Masking
+  [TBC-2 f64] ConstFlux L2=1.34%, globalH err=0.239%
+  [OK] TBC-2 (f64): Bierwisch §3.9 Constant Heat Flux & Enthalpy Balance (<1%)
+  [TBC-3 f64] RadErr=0.011% (<0.5%), Stiff(50s) T=1140.55 K (>300K) | Solidif maxNewt=4 (<=6), relH=6.725e-16, minFl=0.793
+  [OK] TBC-3 (f64): Stiff Stefan-Boltzmann Radiation & Phase-Change Solidification
+  [TBC-4 f64] hash=0x74562ac7455644b4 ser==T1:true ser==T4:true allocs(ser/T4)=(n/a)/(n/a)
+  [OK] TBC-4 (f64): Combined Buoyancy+Marangoni+Rad/Robin+Rigid Determinism & Zero-Alloc
+
+[Suite] Slice 21 (f32) — Thermal Buoyancy, CSS Marangoni & Free-Surface Thermal BCs
+  [TB-1 f32] conv Lz=-9.0561e-02 (ctrl=2.272e-06, ratio=3.99e+04x) vHotY=+0.0535 vColdY=-0.0372 | strat Lz=-2.639e-06 vMax=0.2539
+  [OK] TB-1 (f32): Natural Convection Circulation vs Stable Stratification
+  [TB-2 f32] yMean: 0.13027m -> 0.14394m, expansion=+10.49% (target +10.0% +- 2.5%)
+  [OK] TB-2 (f32): Non-Boussinesq Thermal Expansion Column (+10% +- 2.5%)
+  [TB-3 f32 Slab] |dP|=8.567e-07 |dL|=8.349e-09
+  [TB-3 f32 CSR] |dP|=8.871e-07 |dL|=4.279e-08
+  [OK] TB-3 (f32): Non-Uniform Thermal-Expansion Momentum Conservation (Slab & CSR)
+  [MG-1 f32] tau_x=-10.8721 Pa (exact -10.0 Pa, err=8.72%), max|a_y|=8.580e-07
+  [OK] MG-1 (f32): Single-Free-Surface CSS Marangoni Traction (-10 Pa, zero normal leak)
+  [MG-2 f32] |sum F|=8.314e-10 N, |sum T|=1.859e-11 N*m (max|Fi|=2.667e-03 N)
+  [OK] MG-2 (f32): Free-Droplet CSS Marangoni Linear & Angular Momentum Conservation
+  [MG-3 f32] vTopX=+0.01298 m/s (hot->cold), vBotX=-0.00985 m/s (return eddy)
+  [OK] MG-3 (f32): Dynamic Marangoni Basin Eddy & f32/f64 Parity
+  [MG-4 f32] |sum F_coupled|=6.041e-07 N, beadSpd=3.1139e-04 m/s
+  [OK] MG-4 (f32): Coupled Fluid-Rigid CSS Marangoni Conservation & Solid Masking
+  [TBC-1 f32] Robin L2 err=0.74% (<4%), botDelta=0.000e+00
+  [OK] TBC-1 (f32): Bierwisch §3.8 Robin Plate (<4% L2) & Wall Masking
+  [TBC-2 f32] ConstFlux L2=1.34%, globalH err=0.238%
+  [OK] TBC-2 (f32): Bierwisch §3.9 Constant Heat Flux & Enthalpy Balance (<1%)
+  [TBC-3 f32] RadErr=0.011% (<0.5%), Stiff(50s) T=1140.55 K (>300K) | Solidif maxNewt=3 (<=6), relH=4.102e-07, minFl=0.793
+  [OK] TBC-3 (f32): Stiff Stefan-Boltzmann Radiation & Phase-Change Solidification
+  [TBC-4 f32] hash=0xa80d88f4595f8896 ser==T1:true ser==T4:true allocs(ser/T4)=(n/a)/(n/a)
+  [OK] TBC-4 (f32): Combined Buoyancy+Marangoni+Rad/Robin+Rigid Determinism & Zero-Alloc
+
+[Suite] Slice 21 — Cross-Precision f32/f64 Parity
+  [Parity] TB-2 |f64-f32|=0.7910 pp | MG-3 relDiff=0.0259% (<1%)
+  [OK] TB-2 & MG-3 f32/f64 Parity (<1%)

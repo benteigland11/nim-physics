@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-parallel-test-runner-nim",
     "name": "Parallel Test Runner",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "domain": "universal",
     "tags": [
       "testing",
@@ -12,7 +12,7 @@
       "ci"
     ]
   },
-  "description": "Pure-Nim, I/O-free logic for running a suite of independent test programs in parallel: longest-processing-time-first ordering (with a Graham-bound makespan simulator), unittest log marker parsing, per-file verdicts against a baseline OK count (pass, fail, crash, timeout, missing, regressed, new), a stable FNV-1a resume key, and TSV encode/decode for results, timings and baselines.",
+  "description": "Pure-Nim, I/O-free logic for running a suite of independent test programs in parallel: longest-processing-time-first ordering (with a Graham-bound makespan simulator), unittest log marker parsing, per-file verdicts against a baseline OK count (pass, fail, crash, timeout, missing, regressed, new), a stable FNV-1a resume key, and TSV encode/decode for results, timings and baselines. Optional dynamically loaded SHA-256 acceleration, cache invalidation diagnostics and compile-group planning.",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -20,7 +20,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-29T20:06:39.068191+00:00",
+    "validated_at": "2026-12-30T18:58:52.573986+00:00",
     "runtime": "nim 2.4.4"
   }
 }

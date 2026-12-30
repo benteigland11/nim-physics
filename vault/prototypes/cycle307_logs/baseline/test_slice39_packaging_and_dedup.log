@@ -1,0 +1,21 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 39 — Gate 1: Import Path Hygiene
+  [OK] zero relative ../cg/ imports anywhere under src/
+
+[Suite] Slice 39 — Gate 2: Symlink, Manifest & Zero Checked-In Copy
+  [OK] src/cg is a directory symlink pointing to ../cg
+  [OK] nim_physics.nimble has installDirs, installFiles, verify_pkg, and no install hooks
+  [OK] config.nims configures src and . search paths
+
+[Suite] Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps
+  [OK] static zero-duplication check on determinism, islands, and graph_color
+  [OK] StateHasher adversarial sweep (f32 & f64): signed zero, subnormals, Inf, Vec3/Quat parity
+  [OK] UnionFind & buildIslands adversarial sweep: sizes, edge permutations, out-of-range, parity
+  [OK] colorConstraints adversarial sweep: numColors, staticColorStart, star overflow, conflict-free & parity
+  [OK] End-to-end PhysicsWorld[T].step() determinism & stack stability (f32 & f64)
+
+[Suite] Slice 39 — Gate 4: Cartograph Widget Coverage Ledger
+Cartograph ledger: 60 total = 58 active src/ + 1 bench + 1 tools = 60 live-imported (100.0%), 0 deferred shadow widgets
+  [OK] all 60 cg/ widgets accounted for; 58 active src/ + 1 bench + 1 tools = 60 live-imported (100.0%), 0 deferred

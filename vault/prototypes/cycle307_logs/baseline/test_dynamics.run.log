@@ -1,0 +1,56 @@
+
+[Suite] Dynamics, Solver, Queries & Joints (float32)
+  [OK] DYN-1: Generational arena stale handles, FIFO reuse & swap-remove
+  [OK] DYN-2: Canonical islands & greedy bitmask graph coloring (GC-1..GC-3)
+  [float32] DYN-3 10-box: maxYErr=2.802e-02 topDriftXZ=2.878e-02 KE=4.890e-05
+  [OK] DYN-3: 10-box 3D resting stack (5 s @ 60 Hz)
+  [float32] DYN-4 100:1: lightYErr=7.969e-03 heavyYErr=1.353e-02
+  [OK] DYN-4: 100:1 heavy-on-light 3D stack (3 s @ 60 Hz)
+  [float32] DYN-5 e=0.0: peakH=0.0000 expected=0.0000
+  [float32] DYN-5 e=0.5: peakH=1.1988 expected=1.2500
+  [float32] DYN-5 e=0.8: peakH=3.1698 expected=3.2000
+  [float32] DYN-5 e=1.0: peakH=4.9909 expected=5.0000
+  [OK] DYN-5: Restitution e^2 bounce height (h0 = 5 m)
+  [float32] DYN-6 isotropic friction: spread=0.000255% maxAngErr=0.000020 deg
+  [OK] DYN-6: Isotropic 2D Coulomb disk friction (0, 22.5, 45 deg)
+  [float32] DYN-7 free-space |ΔP|=4.298e-07
+  [OK] DYN-7: Free-space 3D off-center collision linear momentum conservation
+  [float32] DYN-8 5-box slept at step 31 (0.52 s)
+  [OK] DYN-8: 5-box stack sleeping & immediate island waking
+  [float32] DYN-9 60 m/s vs thin wall: finalX=0.6999 (expected ~0.7000)
+  [OK] DYN-9: Speculative anti-tunneling & opt-in Linear-Cast CCD (60 m/s vs 0.1 m wall)
+  [float32] DYN-10 hash=0xB1CA543EB10E0FB8
+  [OK] DYN-10: Bitwise determinism across repeated runs
+  [OK] Q-1..Q-3: Watertight ray-AABB, BVH vs brute-force, GJK-Raycast TOI
+  [float32] J-1 pendulum maxLenErr=5.250e-04 m
+  [float32] J-2 50:1 chain tipDrift=5.956e-02 m
+  [float32] J-3 hinge: posErr=1.197e-04 axisErr=0.000e+00 omegaErr=0.000e+00
+  [OK] J-1..J-3: Distance pendulum, 50:1 Ball-Socket chain & 5-DOF Hinge motor
+
+[Suite] Dynamics, Solver, Queries & Joints (float64)
+  [OK] DYN-1: Generational arena stale handles, FIFO reuse & swap-remove
+  [OK] DYN-2: Canonical islands & greedy bitmask graph coloring (GC-1..GC-3)
+  [float64] DYN-3 10-box: maxYErr=2.775e-02 topDriftXZ=1.327e-02 KE=4.411e-04
+  [OK] DYN-3: 10-box 3D resting stack (5 s @ 60 Hz)
+  [float64] DYN-4 100:1: lightYErr=4.730e-03 heavyYErr=1.237e-02
+  [OK] DYN-4: 100:1 heavy-on-light 3D stack (3 s @ 60 Hz)
+  [float64] DYN-5 e=0.0: peakH=0.0000 expected=0.0000
+  [float64] DYN-5 e=0.5: peakH=1.1988 expected=1.2500
+  [float64] DYN-5 e=0.8: peakH=3.1698 expected=3.2000
+  [float64] DYN-5 e=1.0: peakH=4.9909 expected=5.0000
+  [OK] DYN-5: Restitution e^2 bounce height (h0 = 5 m)
+  [float64] DYN-6 isotropic friction: spread=0.000000% maxAngErr=0.000000 deg
+  [OK] DYN-6: Isotropic 2D Coulomb disk friction (0, 22.5, 45 deg)
+  [float64] DYN-7 free-space |ΔP|=3.389e-15
+  [OK] DYN-7: Free-space 3D off-center collision linear momentum conservation
+  [float64] DYN-8 5-box slept at step 32 (0.53 s)
+  [OK] DYN-8: 5-box stack sleeping & immediate island waking
+  [float64] DYN-9 60 m/s vs thin wall: finalX=0.6999 (expected ~0.7000)
+  [OK] DYN-9: Speculative anti-tunneling & opt-in Linear-Cast CCD (60 m/s vs 0.1 m wall)
+  [float64] DYN-10 hash=0xEAC4EAB35B647AFD
+  [OK] DYN-10: Bitwise determinism across repeated runs
+  [OK] Q-1..Q-3: Watertight ray-AABB, BVH vs brute-force, GJK-Raycast TOI
+  [float64] J-1 pendulum maxLenErr=5.248e-04 m
+  [float64] J-2 50:1 chain tipDrift=5.956e-02 m
+  [float64] J-3 hinge: posErr=1.198e-04 axisErr=0.000e+00 omegaErr=0.000e+00
+  [OK] J-1..J-3: Distance pendulum, 50:1 Ball-Socket chain & 5-DOF Hinge motor

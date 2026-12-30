@@ -1,0 +1,11 @@
+
+[Suite] Slice 70 free surface float32
+S70-5 T=float32 free rotation ratio=0.25 initialZ=0.5925 final=(0.29381,0.18716,0.58219) upZ=0.8938 submerged=0.26398 range/h=0.56724 bottom/h=13.26004 wallFailureStep=0 heavePeriod=0.0000 addedMass=0.0000
+S70-5 T=float32 free rotation ratio=0.5 initialZ=0.5300 final=(0.26319,0.18012,0.53934) upZ=0.7131 submerged=0.50748 range/h=0.39141 bottom/h=10.58684 wallFailureStep=0 heavePeriod=0.6333 addedMass=-1.5830
+S70-5 T=float32 free rotation ratio=0.75 initialZ=0.4675 final=(0.28170,0.19377,0.48770) upZ=0.6761 submerged=0.75819 range/h=0.59705 bottom/h=8.80125 wallFailureStep=0 heavePeriod=0.0000 addedMass=0.0000
+S70-5 T=float32 free rotation ratio=2.0 initialZ=0.3000 final=(0.30788,0.18576,0.14244) upZ=0.9893 submerged=1.00000 range/h=0.07848 bottom/h=0.00000 wallFailureStep=0 heavePeriod=0.0000 addedMass=0.0000
+S70-5 T=float32 rotation-suppressed supplement ratio=0.5 initialZ=0.5300 final=(0.27383,0.17189,0.52961) upZ=1.0000 submerged=0.49647 range/h=0.23975 bottom/h=12.94750 wallFailureStep=0 heavePeriod=0.0000 addedMass=0.0000
+S70-5 T=float32 rotation-suppressed supplement ratio=2.0 initialZ=0.3000 final=(0.31269,0.18760,0.12500) upZ=1.0000 submerged=1.00000 range/h=0.00000 bottom/h=0.00000 wallFailureStep=0 heavePeriod=0.0000 addedMass=0.0000
+S70-5 T=float32 impulse added mass=7.60203 kg
+S70-5 T=float32 steps=721 maxVolErr=1.378e-07 maxDiv=4.584e-04 retries=0 time=46.312s
+  [OK] S70-5 floating and sinking

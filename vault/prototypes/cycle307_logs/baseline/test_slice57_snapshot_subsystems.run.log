@@ -1,0 +1,94 @@
+
+[Suite] Slice 57 snapshot subsystems (float64)
+  [S57-1 float64] scene A snap@60 serial bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=32E9C00BDF396831 hRef@+60=D6F1CE71793386CA OK
+  [S57-1 float64] scene A snap@60 stepParallel T1 bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=32E9C00BDF396831 hRef@+60=D6F1CE71793386CA OK
+  [S57-1 float64] scene A snap@60 stepParallel T4 bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=32E9C00BDF396831 hRef@+60=D6F1CE71793386CA OK
+  [S57-1 float64] scene A snap@60 stepParallel T8 bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=32E9C00BDF396831 hRef@+60=D6F1CE71793386CA OK
+  [S57-1 float64] scene A snap@137 serial bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=2ECE699C003584F4 hRef@+60=30BD8E99A3993522 OK
+  [S57-1 float64] scene A snap@137 stepParallel T1 bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=2ECE699C003584F4 hRef@+60=30BD8E99A3993522 OK
+  [S57-1 float64] scene A snap@137 stepParallel T4 bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=2ECE699C003584F4 hRef@+60=30BD8E99A3993522 OK
+  [S57-1 float64] scene A snap@137 stepParallel T8 bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=2ECE699C003584F4 hRef@+60=30BD8E99A3993522 OK
+  [S57-1 float64] scene B snap@60 serial bytes=10103 mask={ssCosseratRods} hSnap=154E428737FD397C hRef@+60=DFEB24ABC643A623 OK
+  [S57-1 float64] scene B snap@60 stepParallel T1 bytes=10103 mask={ssCosseratRods} hSnap=154E428737FD397C hRef@+60=DFEB24ABC643A623 OK
+  [S57-1 float64] scene B snap@60 stepParallel T4 bytes=10103 mask={ssCosseratRods} hSnap=154E428737FD397C hRef@+60=DFEB24ABC643A623 OK
+  [S57-1 float64] scene B snap@60 stepParallel T8 bytes=10103 mask={ssCosseratRods} hSnap=154E428737FD397C hRef@+60=DFEB24ABC643A623 OK
+  [S57-1 float64] scene B snap@137 serial bytes=10103 mask={ssCosseratRods} hSnap=A1F7DF8658745EF1 hRef@+60=E1DC5764CC4DE111 OK
+  [S57-1 float64] scene B snap@137 stepParallel T1 bytes=10103 mask={ssCosseratRods} hSnap=A1F7DF8658745EF1 hRef@+60=E1DC5764CC4DE111 OK
+  [S57-1 float64] scene B snap@137 stepParallel T4 bytes=10103 mask={ssCosseratRods} hSnap=A1F7DF8658745EF1 hRef@+60=E1DC5764CC4DE111 OK
+  [S57-1 float64] scene B snap@137 stepParallel T8 bytes=10103 mask={ssCosseratRods} hSnap=A1F7DF8658745EF1 hRef@+60=E1DC5764CC4DE111 OK
+  [S57-1 float64] configurations checked: 16
+  [OK] S57-1: round-trip bit-exactness (scenes A, B; step and stepParallel T1/T4/T8; Tier 1 and 2)
+  [S57-2 float64] 10 rollback cycles final hash 63BA47B6EE1A976C == straight run 63BA47B6EE1A976C: true
+  [S57-2 float64] nimAllocStats not defined; allocation audit skipped in this build
+  [OK] S57-2: rollback loop and steady-state allocations
+  [S57-3a float64] pyramid bytes=25057 crc32c=0x4C4C0294 fnv1a64=0x2C13043257CE0BAF version=1
+  [S57-3d float64] MOOR chunk without mask bit -> seBadChunkLayout
+  [S57-3d float64] MOOR mask bit without chunk -> seBadChunkLayout
+  [S57-3d float64] v1 stream carrying ROD1 -> seBadChunkLayout
+  [S57-3e float64] legacy v1 sfPartial restore keeps moorings=4 rods=2 marine=1
+  [S57-3e float64] v1 non-partial restore resets moorings=0 rods=0 marine=0
+  [S57-3f float64] snapshotSubsystems ocean={ssCosseratRods, ssMarine, ssMooring} rods={ssCosseratRods} marine={ssMarine}
+  [OK] S57-3: compatibility (v1 byte identity, versions, masks, layout, Trap T3, peek)
+  [S57-4 float64] ROD1: default numerical reports=0
+  [S57-4 float64] ROD1: chunk bytes=9000 truncations=9000 (errors 9000, accepted 0); bitflips=18000 (errors 131, accepted 17869, stepped 10x 64) error kinds=@[seBadChunkLayout, seTruncated, seLimitExceeded, seInconsistentState, seInvalidBool, seInvalidEnum]
+  [S57-4 float64] MARN: default numerical reports=0
+  [S57-4 float64] MARN: chunk bytes=3184 truncations=3184 (errors 3184, accepted 0); bitflips=6368 (errors 184, accepted 6184, stepped 10x 63) error kinds=@[seBadChunkLayout, seChunkLengthMismatch, seLimitExceeded, seInconsistentState, seTruncated, seInvalidBool, seInvalidEnum]
+  [S57-4 float64] MOOR: default numerical reports=0
+  [S57-4 float64] MOOR: chunk bytes=11702 truncations=11702 (errors 11702, accepted 0); bitflips=23404 (errors 175, accepted 23229, stepped 10x 64) error kinds=@[seBadChunkLayout, seInvalidBool, seLimitExceeded, seTruncated, seInvalidEnum, seInconsistentState]
+  [OK] S57-4: adversarial corruption sweep (truncate / bit-flip in ROD1, MARN, MOOR)
+  [S57-5 float64] restore of pre-destroy snapshot into post-destroy world: hash equal true
+  [S57-5 float64] stale generation in ROD1 (2 handle occurrence(s)) -> seInconsistentState, world untouched true
+  [S57-5 float64] stale generation in MARN (1 handle occurrence(s)) -> seInconsistentState, world untouched true
+  [S57-5 float64] stale generation in MOOR (4 handle occurrence(s)) -> seInconsistentState, world untouched true
+  [OK] S57-5: handle validation (stale generations)
+  [S57-6 float64] partial v2 bytes=24685 mask={ssCosseratRods, ssMarine, ssMooring, ssAero} sfPartial=true activeOptional=@["aeroSystem(anonymous wind)"]
+  [OK] S57-6: honest coverage and partial snapshots
+  [S57-A float64] cases=22, all immediate+60-step hashes equal: true, elapsed 66.43 s
+  [OK] S57-A: adversarial parameter sweep
+
+[Suite] Slice 57 snapshot subsystems (float32)
+  [S57-1 float32] scene A snap@60 serial bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=BB34A89C8EE67714 hRef@+60=96A01F838FF2651D OK
+  [S57-1 float32] scene A snap@60 stepParallel T1 bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=BB34A89C8EE67714 hRef@+60=96A01F838FF2651D OK
+  [S57-1 float32] scene A snap@60 stepParallel T4 bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=BB34A89C8EE67714 hRef@+60=96A01F838FF2651D OK
+  [S57-1 float32] scene A snap@60 stepParallel T8 bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=BB34A89C8EE67714 hRef@+60=96A01F838FF2651D OK
+  [S57-1 float32] scene A snap@137 serial bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=6E9EC555DF35383B hRef@+60=CBA5650EECA9CF2C OK
+  [S57-1 float32] scene A snap@137 stepParallel T1 bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=6E9EC555DF35383B hRef@+60=CBA5650EECA9CF2C OK
+  [S57-1 float32] scene A snap@137 stepParallel T4 bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=6E9EC555DF35383B hRef@+60=CBA5650EECA9CF2C OK
+  [S57-1 float32] scene A snap@137 stepParallel T8 bytes=12587 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=6E9EC555DF35383B hRef@+60=CBA5650EECA9CF2C OK
+  [S57-1 float32] scene B snap@60 serial bytes=5151 mask={ssCosseratRods} hSnap=1DA88695F5913F3A hRef@+60=8D26A7D0CA77F41C OK
+  [S57-1 float32] scene B snap@60 stepParallel T1 bytes=5151 mask={ssCosseratRods} hSnap=1DA88695F5913F3A hRef@+60=8D26A7D0CA77F41C OK
+  [S57-1 float32] scene B snap@60 stepParallel T4 bytes=5151 mask={ssCosseratRods} hSnap=1DA88695F5913F3A hRef@+60=8D26A7D0CA77F41C OK
+  [S57-1 float32] scene B snap@60 stepParallel T8 bytes=5151 mask={ssCosseratRods} hSnap=1DA88695F5913F3A hRef@+60=8D26A7D0CA77F41C OK
+  [S57-1 float32] scene B snap@137 serial bytes=5151 mask={ssCosseratRods} hSnap=078AC4D0AF197384 hRef@+60=A5FCEEC14C7C346B OK
+  [S57-1 float32] scene B snap@137 stepParallel T1 bytes=5151 mask={ssCosseratRods} hSnap=078AC4D0AF197384 hRef@+60=A5FCEEC14C7C346B OK
+  [S57-1 float32] scene B snap@137 stepParallel T4 bytes=5151 mask={ssCosseratRods} hSnap=078AC4D0AF197384 hRef@+60=A5FCEEC14C7C346B OK
+  [S57-1 float32] scene B snap@137 stepParallel T8 bytes=5151 mask={ssCosseratRods} hSnap=078AC4D0AF197384 hRef@+60=A5FCEEC14C7C346B OK
+  [S57-1 float32] configurations checked: 16
+  [OK] S57-1: round-trip bit-exactness (scenes A, B; step and stepParallel T1/T4/T8; Tier 1 and 2)
+  [S57-2 float32] 10 rollback cycles final hash 97D4E014473A1B3F == straight run 97D4E014473A1B3F: true
+  [S57-2 float32] nimAllocStats not defined; allocation audit skipped in this build
+  [OK] S57-2: rollback loop and steady-state allocations
+  [S57-3a float32] pyramid bytes=14605 crc32c=0x68511DC5 fnv1a64=0xF10DBD28E97F9A33 version=1
+  [S57-3d float32] MOOR chunk without mask bit -> seBadChunkLayout
+  [S57-3d float32] MOOR mask bit without chunk -> seBadChunkLayout
+  [S57-3d float32] v1 stream carrying ROD1 -> seBadChunkLayout
+  [S57-3e float32] legacy v1 sfPartial restore keeps moorings=4 rods=2 marine=1
+  [S57-3e float32] v1 non-partial restore resets moorings=0 rods=0 marine=0
+  [S57-3f float32] snapshotSubsystems ocean={ssCosseratRods, ssMarine, ssMooring} rods={ssCosseratRods} marine={ssMarine}
+  [OK] S57-3: compatibility (v1 byte identity, versions, masks, layout, Trap T3, peek)
+  [S57-4 float32] ROD1: default numerical reports=0
+  [S57-4 float32] ROD1: chunk bytes=4536 truncations=4536 (errors 4536, accepted 0); bitflips=9072 (errors 131, accepted 8941, stepped 10x 64) error kinds=@[seBadChunkLayout, seTruncated, seLimitExceeded, seInconsistentState, seInvalidBool, seInvalidEnum]
+  [S57-4 float32] MARN: default numerical reports=0
+  [S57-4 float32] MARN: chunk bytes=1648 truncations=1648 (errors 1648, accepted 0); bitflips=3296 (errors 184, accepted 3112, stepped 10x 62) error kinds=@[seBadChunkLayout, seChunkLengthMismatch, seLimitExceeded, seInconsistentState, seTruncated, seInvalidBool, seInvalidEnum]
+  [S57-4 float32] MOOR: default numerical reports=3
+  [S57-4 float32] MOOR: chunk bytes=5922 truncations=5922 (errors 5922, accepted 0); bitflips=11844 (errors 175, accepted 11669, stepped 10x 64) error kinds=@[seBadChunkLayout, seInvalidBool, seLimitExceeded, seTruncated, seInvalidEnum, seInconsistentState]
+  [OK] S57-4: adversarial corruption sweep (truncate / bit-flip in ROD1, MARN, MOOR)
+  [S57-5 float32] restore of pre-destroy snapshot into post-destroy world: hash equal true
+  [S57-5 float32] stale generation in ROD1 (2 handle occurrence(s)) -> seInconsistentState, world untouched true
+  [S57-5 float32] stale generation in MARN (1 handle occurrence(s)) -> seInconsistentState, world untouched true
+  [S57-5 float32] stale generation in MOOR (4 handle occurrence(s)) -> seInconsistentState, world untouched true
+  [OK] S57-5: handle validation (stale generations)
+  [S57-6 float32] partial v2 bytes=12617 mask={ssCosseratRods, ssMarine, ssMooring, ssAero} sfPartial=true activeOptional=@["aeroSystem(anonymous wind)"]
+  [OK] S57-6: honest coverage and partial snapshots
+  [S57-A float32] cases=20, all immediate+60-step hashes equal: true, elapsed 36.20 s
+  [OK] S57-A: adversarial parameter sweep

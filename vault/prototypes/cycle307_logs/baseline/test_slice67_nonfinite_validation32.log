@@ -1,0 +1,24 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 67 numerical validation (float32)
+  [S67-1 float32] 696 rejections checked, 0 failures
+  [OK] S67-1 pre-step rejection through all four entry points
+  [S67-2 float32] 58 fields retried for 21 steps
+  [OK] S67-2 retry after repair and finite non-positive time steps
+  [S67-3 float32] chain 16 fault at step 38: npPostStep nfNonFinite nsArticulation[0].basePos.x
+  [S67-3 float32] chain 32 fault at step 21: npPostStep nfNonFinite nsArticulation[0].basePos.x
+  [S67-3 float32] chain 64 fault at step 17: npPostStep nfNonFinite nsArticulation[0].basePos.x
+  [OK] S67-3 original defects, collision fallback and spatial hash
+  [OK] S67-5 post-step faults, latching, clearing and rollback
+  [S67-6 float32] 204 invalid API calls checked, 0 failures
+  [OK] S67-6 atomic body, force, setter and joint APIs
+  [OK] S67-7 wind and friction callbacks and parallel determinism
+  [OK] S67-8 static geometry registration and later edits
+  [OK] S67-9 compatibility, snapshots and determinism
+  [S67-10 float32] empty strict=0 legacy=0 scans=0
+  [S67-10 float32] spheres1000 strict=0 legacy=0 scans=0
+  [S67-10 float32] contacts256 strict=0 legacy=0 scans=0
+  [S67-10 float32] mpm216 strict=0 legacy=0 scans=0
+  [S67-10 float32] euler strict=0 legacy=0 scans=0
+  [OK] S67-10 no steady-state allocations

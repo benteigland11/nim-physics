@@ -1,0 +1,46 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float64]
+  [S44-1 f64] maxDivB=4.036e-16, maxCurlB=0.000e+00, blendJump=2.494e-13
+[OK] S44-1 [f64]: AGM ellipticKE, circular loop Maxwell sweep & Helmholtz/Maxwell/Solenoid
+  [S44-2 f64] sqLoopErr=6.239e-16, divB=7.512e-16, curlB=8.389e-16, fdErr=3.934e-10
+[OK] S44-2 [f64]: Hanson-Hirshman segment B, J_B & closed square-loop curl cancellation
+  [S44-3 f64] maxLinErr=4.730e-16, maxAngErr=1.409e-15, relEnergyDrift=1.147e-04
+[OK] S44-3 [f64]: Dipole-dipole J_B^T*m parity, energy & free-space step() momentum sweep
+  [S44-4 f64] distSnapped=0.0500 (2R=0.0500), slept=true, wakeDx=2.3695e-02
+[OK] S44-4 [f64]: Neodymium dipole snap onto GJK/EPA contact, resting sleep & setEmLoopCurrent wake
+  [S44-5 f64] maxPower=0.000e+00, ratioErr=4.441e-16, dynPlateLinErr=5.851e-16, angErr=1.142e-15
+[OK] S44-5 [f64]: Reitz-Saslow thin-sheet sweep (v/v0 in [0..500]) + magnet flight + dynamic plate Newton-III
+  [S44-6 f64] tau=4.9393e-03s, relErr@3tau=5.463e-15, maxStiffErr=1.392e-35
+[OK] S44-6 [f64]: Landau-Lifshitz sec. 59 conducting sphere spin-down (accuracy + stiff stability)
+  [S44-7 f64] vProjZ=7.4228e-02, vChasZ=-3.7114e-03, linErr=2.319e-16, angErr=7.289e-16
+[OK] S44-7 [f64]: Dynamic Maxwell anti-Helmholtz coil launch + exact Newton-III chassis recoil
+  [S44-8 f64] borisRelE=0.000e+00, maxHcGammaErr=4.107e-14, driftErr=1.057e-11
+[OK] S44-8 [f64]: Boris (10^4 steps) & Higuera-Cary (gamma in {1.01, 5, 50} + ExB drift) in PhysicsWorld
+  [S44-9 f64] coupledHash=0x450754570d07c32e (S==T1==T4==T8 all 3 orders), plainHash=0xec29858435d9fe36
+[OK] S44-9 [f64]: Bitwise determinism S == T1 == T4 == T8 across solveOrders & Slice 1-43 hash invariance
+  [S44-10 f64] ran 20 coupled steady-state steps (compile with -d:nimAllocStats to assert 0 B)
+[OK] S44-10 [f64]: Steady-state 0 B heap allocations during coupled PhysicsWorld[T].step()
+
+[Suite] Slice 44 — 3D Electromagnetics & Magneto-Mechanics [float32]
+  [S44-1 f32] maxDivB=8.342e-08, maxCurlB=0.000e+00, blendJump=3.906e-06
+[OK] S44-1 [f32]: AGM ellipticKE, circular loop Maxwell sweep & Helmholtz/Maxwell/Solenoid
+  [S44-2 f32] sqLoopErr=2.680e-07, divB=4.033e-07, curlB=1.818e-07, fdErr=2.976e-04
+[OK] S44-2 [f32]: Hanson-Hirshman segment B, J_B & closed square-loop curl cancellation
+  [S44-3 f32] maxLinErr=1.764e-07, maxAngErr=8.828e-07, relEnergyDrift=1.151e-04
+[OK] S44-3 [f32]: Dipole-dipole J_B^T*m parity, energy & free-space step() momentum sweep
+  [S44-4 f32] distSnapped=0.0500 (2R=0.0500), slept=true, wakeDx=2.3709e-02
+[OK] S44-4 [f32]: Neodymium dipole snap onto GJK/EPA contact, resting sleep & setEmLoopCurrent wake
+  [S44-5 f32] maxPower=0.000e+00, ratioErr=1.526e-07, dynPlateLinErr=5.579e-07, angErr=2.347e-06
+[OK] S44-5 [f32]: Reitz-Saslow thin-sheet sweep (v/v0 in [0..500]) + magnet flight + dynamic plate Newton-III
+  [S44-6 f32] tau=4.9393e-03s, relErr@3tau=7.782e-07, maxStiffErr=7.472e-27
+[OK] S44-6 [f32]: Landau-Lifshitz sec. 59 conducting sphere spin-down (accuracy + stiff stability)
+  [S44-7 f32] vProjZ=7.4228e-02, vChasZ=-3.7114e-03, linErr=3.293e-08, angErr=2.027e-06
+[OK] S44-7 [f32]: Dynamic Maxwell anti-Helmholtz coil launch + exact Newton-III chassis recoil
+  [S44-8 f32] borisRelE=1.541e-06, maxHcGammaErr=2.670e-06, driftErr=1.091e-06
+[OK] S44-8 [f32]: Boris (10^4 steps) & Higuera-Cary (gamma in {1.01, 5, 50} + ExB drift) in PhysicsWorld
+  [S44-9 f32] coupledHash=0x9d97ca3d3f1bb100 (S==T1==T4==T8 all 3 orders), plainHash=0x173057881de428c0
+[OK] S44-9 [f32]: Bitwise determinism S == T1 == T4 == T8 across solveOrders & Slice 1-43 hash invariance
+  [S44-10 f32] ran 20 coupled steady-state steps (compile with -d:nimAllocStats to assert 0 B)
+[OK] S44-10 [f32]: Steady-state 0 B heap allocations during coupled PhysicsWorld[T].step()

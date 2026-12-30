@@ -1,0 +1,126 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 63 snapshot wave 3 (float64)
+  [S63-1 float64] articulations: bytes=10504 mask={ssArticulations} ARTI=5999 EMAG=0 AERO=0 restore=seOk immHash=true crossRestore=seOk crossImmHash=true mismatchSame=0 mismatchCross60=0 -> PASS
+  [OK] S63-1: ARTI rollback parity
+  [S63-1b float64] tau differs=true fExt differs=true stiffness differs=true
+  [OK] S63-1b: hash gap closed (tau, fExt, link stiffness)
+  [S63-2 float64] electromagnetics: bytes=3035 mask={ssElectromagnetics} ARTI=0 EMAG=1262 AERO=0 restore=seOk immHash=true crossRestore=seOk crossImmHash=true mismatchSame=0 mismatchCross60=0 -> PASS
+  [OK] S63-2: EMAG rollback parity
+  [S63-3 float64] aerodynamics: bytes=3130 mask={ssAero} ARTI=0 EMAG=0 AERO=1325 restore=seOk immHash=true crossRestore=seOk crossImmHash=true mismatchSame=0 mismatchCross60=0 -> PASS
+  [OK] S63-3: AERO rollback parity with registered wind
+  [S63-4 float64] unregistered wind -> seWindNotRegistered, hash unchanged=true, bytes unchanged=true
+  [S63-4 float64] anonymous wind: strict=seUnsupportedActiveSubsystem partial sfPartial=true restore=seOk wind nil=true
+  [S63-4 float64] collision raises=true empty raises=true unknown name raises=true
+  [S63-4 float64] re-register rebinds active wind=true; clearWind ok
+  [OK] S63-4: wind registry errors
+  [S63-5 float64] chain links=1 dt=1/60: bytes=8955 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] chain links=1 dt=1/240: bytes=9821 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] chain links=4 dt=1/60: bytes=10558 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] chain links=4 dt=1/240: bytes=11424 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] chain links=16 dt=1/60: bytes=16858 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] chain links=16 dt=1/240: bytes=17724 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] chain links=64 dt=1/60 (no link colliders): bytes=42058 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] chain links=64 dt=1/240 (no link colliders): bytes=42924 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] chain massRatio=1.0: bytes=12658 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] chain massRatio=100.0: bytes=12658 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] chain massRatio=10000.0: bytes=12658 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] EM particles=0: bytes=2107 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] EM particles=1: bytes=2165 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] EM particles=1024: bytes=61499 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] aero attachments=1: bytes=1928 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] aero attachments=8: bytes=7415 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] aero attachments=32: bytes=27983 restore=seOk mismatches=0 -> PASS
+  [S63-5 float64] ARTI fuzz: chunk bytes=5999 truncations=14347 bitflips=512 accepted=497 rejected=15 bad=0
+  [S63-5 float64] EMAG fuzz: chunk bytes=1262 truncations=4297 bitflips=512 accepted=473 rejected=39 bad=0
+  [S63-5 float64] AERO fuzz: chunk bytes=1325 truncations=4455 bitflips=512 accepted=483 rejected=29 bad=0
+  [S63-5 float64] ARTI parent >= idx -> seInconsistentState (want seInconsistentState)
+  [S63-5 float64] ARTI nQ/nV mismatch (spherical -> revolute) -> seInconsistentState (want seInconsistentState)
+  [S63-5 float64] ARTI gen >= artGenCounter -> seInconsistentState (want seInconsistentState)
+  [S63-5 float64] ARTI NaN q -> seNonFiniteValue (want seNonFiniteValue)
+  [S63-5 float64] ARTI bad jointKind -> seInvalidEnum (want seInvalidEnum)
+  [S63-5 float64] EMAG bad pusher -> seInvalidEnum (want seInvalidEnum)
+  [S63-5 float64] ARTI over-limit nLinks -> seLimitExceeded (want seLimitExceeded)
+  [S63-5 float64] AERO rotor nRadial = 0 -> seInconsistentState (want seInconsistentState)
+  [S63-5 float64] AERO nWag=0 with wagner -> seInconsistentState
+  [OK] S63-5: adversarial sweep and decode fuzz
+  [S63-6 float64] rigid-only bytes=7727 version=1
+  [S63-6 float64] ROD1 stream into wave-3 world: articulations=0 emActive=false hash equal=true
+  [S63-6 float64] bit12/bit31/bit11 -> seBadFlags; ARTI bit without chunk -> seBadChunkLayout; ARTI chunk without bit -> seBadChunkLayout
+  [S63-6 float64] destroyed round trip: old handle idx=-1 new gen restored=4 original=4
+  [OK] S63-6: mask, legacy and destroyed articulations
+  [S63-7 float64] serial: rollbacks=20 mismatches=0 final mask={ssCosseratRods, ssVehicle, ssArticulations, ssElectromagnetics, ssAero} bytes=21110 -> PASS
+  [S63-7 float64] stepParallel T4: rollbacks=20 mismatches=0 final mask={ssCosseratRods, ssVehicle, ssArticulations, ssElectromagnetics, ssAero} bytes=21110 -> PASS
+  [OK] S63-7: mixed scene rollback through step()
+  [S63-8 float64] articulations: bytes=10504 step_median_us=872.51 save_median_us=59.10 (6.77% of step) restore_median_us=65.40 (7.50% of step)
+  [S63-8 float64] articulations: nimAllocStats not defined; allocation audit skipped in this build
+  [S63-8 float64] electromagnetics: bytes=3035 step_median_us=107.03 save_median_us=16.84 (15.74% of step) restore_median_us=16.05 (14.99% of step)
+  [S63-8 float64] electromagnetics: nimAllocStats not defined; allocation audit skipped in this build
+  [S63-8 float64] aerodynamics: bytes=3130 step_median_us=3525.62 save_median_us=17.34 (0.49% of step) restore_median_us=16.66 (0.47% of step)
+  [S63-8 float64] aerodynamics: nimAllocStats not defined; allocation audit skipped in this build
+  [S63-8 float64] mixed: bytes=17646 step_median_us=5077.10 save_median_us=100.67 (1.98% of step) restore_median_us=96.03 (1.89% of step)
+  [S63-8 float64] mixed: nimAllocStats not defined; allocation audit skipped in this build
+  [OK] S63-8: allocation audit and save/restore cost
+
+[Suite] Slice 63 snapshot wave 3 (float32)
+  [S63-1 float32] articulations: bytes=5796 mask={ssArticulations} ARTI=3083 EMAG=0 AERO=0 restore=seOk immHash=true crossRestore=seOk crossImmHash=true mismatchSame=0 mismatchCross60=0 -> PASS
+  [OK] S63-1: ARTI rollback parity
+  [S63-1b float32] tau differs=true fExt differs=true stiffness differs=true
+  [OK] S63-1b: hash gap closed (tau, fExt, link stiffness)
+  [S63-2 float32] electromagnetics: bytes=1735 mask={ssElectromagnetics} ARTI=0 EMAG=678 AERO=0 restore=seOk immHash=true crossRestore=seOk crossImmHash=true mismatchSame=0 mismatchCross60=0 -> PASS
+  [OK] S63-2: EMAG rollback parity
+  [S63-3 float32] aerodynamics: bytes=1790 mask={ssAero} ARTI=0 EMAG=0 AERO=717 restore=seOk immHash=true crossRestore=seOk crossImmHash=true mismatchSame=0 mismatchCross60=0 -> PASS
+  [OK] S63-3: AERO rollback parity with registered wind
+  [S63-4 float32] unregistered wind -> seWindNotRegistered, hash unchanged=true, bytes unchanged=true
+  [S63-4 float32] anonymous wind: strict=seUnsupportedActiveSubsystem partial sfPartial=true restore=seOk wind nil=true
+  [S63-4 float32] collision raises=true empty raises=true unknown name raises=true
+  [S63-4 float32] re-register rebinds active wind=true; clearWind ok
+  [OK] S63-4: wind registry errors
+  [S63-5 float32] chain links=1 dt=1/60: bytes=4783 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] chain links=1 dt=1/240: bytes=5265 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] chain links=4 dt=1/60: bytes=5598 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] chain links=4 dt=1/240: bytes=6080 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] chain links=16 dt=1/60: bytes=8802 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] chain links=16 dt=1/240: bytes=9284 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] chain links=64 dt=1/60 (no link colliders): bytes=21618 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] chain links=64 dt=1/240 (no link colliders): bytes=22100 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] chain massRatio=1.0: bytes=6666 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] chain massRatio=100.0: bytes=6666 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] chain massRatio=10000.0: bytes=6666 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] EM particles=0: bytes=1255 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] EM particles=1: bytes=1285 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] EM particles=1024: bytes=31975 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] aero attachments=1: bytes=1124 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] aero attachments=8: bytes=4175 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] aero attachments=32: bytes=15623 restore=seOk mismatches=0 -> PASS
+  [S63-5 float32] ARTI fuzz: chunk bytes=3083 truncations=7543 bitflips=512 accepted=485 rejected=27 bad=0
+  [S63-5 float32] EMAG fuzz: chunk bytes=678 truncations=2413 bitflips=512 accepted=446 rejected=66 bad=0
+  [S63-5 float32] AERO fuzz: chunk bytes=717 truncations=2507 bitflips=512 accepted=460 rejected=52 bad=0
+  [S63-5 float32] ARTI parent >= idx -> seInconsistentState (want seInconsistentState)
+  [S63-5 float32] ARTI nQ/nV mismatch (spherical -> revolute) -> seInconsistentState (want seInconsistentState)
+  [S63-5 float32] ARTI gen >= artGenCounter -> seInconsistentState (want seInconsistentState)
+  [S63-5 float32] ARTI NaN q -> seNonFiniteValue (want seNonFiniteValue)
+  [S63-5 float32] ARTI bad jointKind -> seInvalidEnum (want seInvalidEnum)
+  [S63-5 float32] EMAG bad pusher -> seInvalidEnum (want seInvalidEnum)
+  [S63-5 float32] ARTI over-limit nLinks -> seLimitExceeded (want seLimitExceeded)
+  [S63-5 float32] AERO rotor nRadial = 0 -> seInconsistentState (want seInconsistentState)
+  [S63-5 float32] AERO nWag=0 with wagner -> seInconsistentState
+  [OK] S63-5: adversarial sweep and decode fuzz
+  [S63-6 float32] rigid-only bytes=4371 version=1
+  [S63-6 float32] ROD1 stream into wave-3 world: articulations=0 emActive=false hash equal=true
+  [S63-6 float32] bit12/bit31/bit11 -> seBadFlags; ARTI bit without chunk -> seBadChunkLayout; ARTI chunk without bit -> seBadChunkLayout
+  [S63-6 float32] destroyed round trip: old handle idx=-1 new gen restored=4 original=4
+  [OK] S63-6: mask, legacy and destroyed articulations
+  [S63-7 float32] serial: rollbacks=20 mismatches=0 final mask={ssCosseratRods, ssVehicle, ssArticulations, ssElectromagnetics, ssAero} bytes=11378 -> PASS
+  [S63-7 float32] stepParallel T4: rollbacks=20 mismatches=0 final mask={ssCosseratRods, ssVehicle, ssArticulations, ssElectromagnetics, ssAero} bytes=11378 -> PASS
+  [OK] S63-7: mixed scene rollback through step()
+  [S63-8 float32] articulations: bytes=5796 step_median_us=695.01 save_median_us=38.66 (5.56% of step) restore_median_us=58.19 (8.37% of step)
+  [S63-8 float32] articulations: nimAllocStats not defined; allocation audit skipped in this build
+  [S63-8 float32] electromagnetics: bytes=1735 step_median_us=102.68 save_median_us=11.25 (10.96% of step) restore_median_us=14.18 (13.81% of step)
+  [S63-8 float32] electromagnetics: nimAllocStats not defined; allocation audit skipped in this build
+  [S63-8 float32] aerodynamics: bytes=1790 step_median_us=1686.03 save_median_us=11.67 (0.69% of step) restore_median_us=14.76 (0.88% of step)
+  [S63-8 float32] aerodynamics: nimAllocStats not defined; allocation audit skipped in this build
+  [S63-8 float32] mixed: bytes=9450 step_median_us=3078.48 save_median_us=64.01 (2.08% of step) restore_median_us=85.02 (2.76% of step)
+  [S63-8 float32] mixed: nimAllocStats not defined; allocation audit skipped in this build
+  [OK] S63-8: allocation audit and save/restore cost

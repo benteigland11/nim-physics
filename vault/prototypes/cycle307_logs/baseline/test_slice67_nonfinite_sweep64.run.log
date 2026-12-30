@@ -1,0 +1,6 @@
+
+[Suite] Slice 67 adversarial sweep (float64)
+  [S67-4 float64] 266 serial cases, 112 parallel cases, 0 failures
+  [OK] S67-4 266 isolated subsystem injections
+  [OK] S67-4 rigid scale matrix
+  [OK] S67-4 extreme time steps

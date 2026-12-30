@@ -1,0 +1,7 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 68 two-way coupling world (float64)
+  [S68-7 float64] 2 x 240 steps in 67.4 s; hash 38DC84D41C255E6F serial=parallel=repeat; light top gap -0.0007 m, heavy sphere penetration 0.0004 m (bound 0.5 r = 0.0625), box z 0.2285
+  [S68-7 float64] sleeping heavy sphere slept=true, woken by jet=true
+  [OK] S68-7 end-to-end world: settle, rise, determinism, wrench, wake

@@ -1,0 +1,31 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 52 — S52-1: Universal Kepler Adversarial Sweep & Elements Round-Trip
+  [OK] 13 eccentricities x 4 dt + 10,000-orbit period reduction (f64 & f32)
+  [OK] 6-regime Classical Orbital Elements <-> Cartesian round-trip (f64 & f32)
+
+[Suite] Slice 52 — S52-2: Izzo (2015) Lambert Adversarial Sweep
+  [OK] 60 single-rev transfers (incl. 180 deg) + 4 multi-rev branches (f64 & f32)
+
+[Suite] Slice 52 — S52-3: Symplectic N-Body Integrators
+  [OK] Sun-Jupiter-Saturn 100 yr (WHFast vs Verlet vs Yoshida4) & zero allocs
+  [OK] Lagrange L4 Trojan 100-orbit tadpole libration & 3-body Figure-8 choreography
+
+[Suite] Slice 52 — S52-4: 3D Barnes-Hut Octree Quadrupole Sweep
+  [OK] Plummer N=500 theta sweep, quadrupole > 2.5x gain, coincident guard & zero allocs (f64 & f32)
+
+[Suite] Slice 52 — S52-5: Zonal Harmonics (J2/J3/J4)
+  [OK] -grad U == a FD check, Sun-sync LEO & 10-orbit Molniya critical inclination (f64 & f32)
+
+[Suite] Slice 52 — S52-6: Clohessy-Wiltshire LVLH 2-Impulse Rendezvous
+  [OK] Quarter-orbit rendezvous linear residual, nonlinear Kepler miss & singularity guard (f64 & f32)
+
+[Suite] Slice 52 — S52-7: End-to-End PhysicsWorld[T].step() Coupling
+  [OK] 1. 6-DoF rigid satellite gravity-gradient pitch libration frequency within 2% (f64 & f32)
+  [OK] 2. Variable-mass Tsiolkovsky finite burn (non-integer burnT/h) & dual invMass sync (f64 & f32)
+  [OK] 3. Co-rotating exponential atmospheric drag monotonically decays semimajor axis (f64 & f32)
+  [OK] 4. Mutual N-body Figure-8 inside PhysicsWorld[T].step() (onbDirect & onbBarnesHut, f64 & f32)
+
+[Suite] Slice 52 — S52-8: Determinism S == T1 == T4 == T8 & Zero Steady-State Allocs
+  [OK] Active orbital world bit-exact parity across serial & 1/4/8 threads (f64 & f32)

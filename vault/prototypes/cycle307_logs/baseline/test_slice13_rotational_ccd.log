@@ -1,0 +1,48 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 13 Rotational Swept CCD (float32)
+  [float32] RCCD-1 falseDirect=0/20000 falseShapes=0/4000
+  [OK] RCCD-1: Scale-aware GJK coplanar-tet regression (20,000 tumbling separated pairs)
+  [float32] RCCD-2 violations=0/1000 avgVolRatioVsSphere=0.604
+  [OK] RCCD-2: sweptRotationalAabb exact containment & tighter volume than bounding sphere
+  [float32] RCCD-3 longErr=2.49e-05 tumbleErr=7.06e-05 graze=tsSeparated(5 iters)
+  [OK] RCCD-3: toiQApca accuracy vs N=10,000 ground truth & grazing non-stall
+  [float32] RCCD-4 blade post-5-step pos.x=0.4800 (< 1.48)
+  [OK] RCCD-4: Fast-spinning thin blade vs thin static wall (0 tunneling, 0 post-clamp overlap)
+  [OK] RCCD-5: Fast-spinning box vs zero-thickness ckTriMesh & ckHeightField (0 tunneling)
+  [float32] RCCD-6a TriMesh 120 m/s seam: vx=120.0000 vy=-0.0000 pos.x=5.000
+  [float32] RCCD-6b HeightField 120 m/s seam: vx=120.0000 vy=0.0004
+  [OK] RCCD-6: Resting-contact flat ckTriMesh & ckHeightField seam test (120 m/s, 0 ghost bounce)
+  [float32] RCCD-7c Pass-2 chain: xC=0.6565 < xB=0.8565 < 1.00
+  [OK] RCCD-7: Fast dynamic-dynamic bilateral head-on & compound-compound CCD + Pass 2 chain
+  [float32] RCCD-8 e=1.0: |dP|=1.97e-06 |dL|=2.09e-06 dKE=-4.88e-04
+  [float32] RCCD-8 e=0.5: |dP|=2.38e-07 |dL|=4.77e-07 dKE=-1.04e+03
+  [float32] RCCD-8 e=0.0: |dP|=0.00e+00 |dL|=5.96e-07 dKE=-1.38e+03
+  [OK] RCCD-8: Bilateral TOI impact conservation (P, L, KE) at TOI pose
+  [OK] RCCD-9: Sleeping target wake-up & collideConnected == false joint exclusion
+  [float32] RCCD-10 bitwise hash parity (serial == T=1,2,4,8): 0x15f6c589323579bb
+  [OK] RCCD-10: Bitwise determinism (step == stepParallel T=1,2,4,8)
+
+[Suite] Slice 13 Rotational Swept CCD (float64)
+  [float64] RCCD-1 falseDirect=0/20000 falseShapes=0/4000
+  [OK] RCCD-1: Scale-aware GJK coplanar-tet regression (20,000 tumbling separated pairs)
+  [float64] RCCD-2 violations=0/1000 avgVolRatioVsSphere=0.604
+  [OK] RCCD-2: sweptRotationalAabb exact containment & tighter volume than bounding sphere
+  [float64] RCCD-3 longErr=2.50e-05 tumbleErr=7.07e-05 graze=tsSeparated(5 iters)
+  [OK] RCCD-3: toiQApca accuracy vs N=10,000 ground truth & grazing non-stall
+  [float64] RCCD-4 blade post-5-step pos.x=0.4800 (< 1.48)
+  [OK] RCCD-4: Fast-spinning thin blade vs thin static wall (0 tunneling, 0 post-clamp overlap)
+  [OK] RCCD-5: Fast-spinning box vs zero-thickness ckTriMesh & ckHeightField (0 tunneling)
+  [float64] RCCD-6a TriMesh 120 m/s seam: vx=120.0000 vy=0.0000 pos.x=5.000
+  [float64] RCCD-6b HeightField 120 m/s seam: vx=120.0000 vy=0.0001
+  [OK] RCCD-6: Resting-contact flat ckTriMesh & ckHeightField seam test (120 m/s, 0 ghost bounce)
+  [float64] RCCD-7c Pass-2 chain: xC=0.6565 < xB=0.8565 < 1.00
+  [OK] RCCD-7: Fast dynamic-dynamic bilateral head-on & compound-compound CCD + Pass 2 chain
+  [float64] RCCD-8 e=1.0: |dP|=7.11e-15 |dL|=5.44e-15 dKE=-4.55e-13
+  [float64] RCCD-8 e=0.5: |dP|=3.58e-15 |dL|=4.16e-15 dKE=-1.04e+03
+  [float64] RCCD-8 e=0.0: |dP|=7.16e-15 |dL|=3.58e-15 dKE=-1.38e+03
+  [OK] RCCD-8: Bilateral TOI impact conservation (P, L, KE) at TOI pose
+  [OK] RCCD-9: Sleeping target wake-up & collideConnected == false joint exclusion
+  [float64] RCCD-10 bitwise hash parity (serial == T=1,2,4,8): 0x101778ededee1a2e
+  [OK] RCCD-10: Bitwise determinism (step == stepParallel T=1,2,4,8)

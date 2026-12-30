@@ -1,0 +1,5 @@
+
+[Suite] Slice 76 runtime float64
+S76-7 T=float64 scene stats patches=9 rows=849 fallbacks=12
+S76-7 T=float64 serial=17040241326431820534 parallel1=17040241326431820534 parallel4=17040241326431820534
+  [OK] S76-7 serial == parallel

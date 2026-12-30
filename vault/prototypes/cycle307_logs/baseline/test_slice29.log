@@ -1,0 +1,25 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Build Slice 29: Conjugate Boiling, Vapor-Plume Buoyancy, Condensation & Optical Coupling
+  [f64] BOIL-1: StefanErr=0.057% | CHF=1.1078 MW/m^2 @ 19.90K | Leid=19.016 kW/m^2 @ 85.94K | C0 jumps=1.11e-11/2.35e-11
+  [f32] BOIL-1: StefanErr=0.057% | CHF=1.1078 MW/m^2 @ 19.90K | Leid=19.016 kW/m^2 @ 85.94K | C0 jumps=7.90e-07/2.16e-06
+  [OK] BOIL-1: 3-phase enthalpy, 1D Neumann-Stefan front & C0 Nukiyama landmarks (f64 & f32)
+  [f64] BOIL-2: regimes=3/3 (Film->Trans->Nuc) | Tw_end=377.02K | maxFv=0.00092 | maxRelFL=5.345e-16
+  [f32] BOIL-2: regimes=3/3 (Film->Trans->Nuc) | Tw_end=377.02K | maxFv=0.00092 | maxRelFL=1.688e-08
+  [OK] BOIL-2: Coupled solid-wall quench across Film->Transition->CHF->Nucleate (f64 & f32)
+  [f64] PLUME-1/2: maxBuoy=1.9963g | vHarm=0.239708 m/s | stiffEqErr=1.81e-16 | pairMomErr=0.00e+00
+  [f32] PLUME-1/2: maxBuoy=1.9963g | vHarm=0.239708 m/s | stiffEqErr=5.43e-08 | pairMomErr=0.00e+00
+  [OK] PLUME-1 & PLUME-2: Void-fraction buoyancy, Harmathy/SN stiff drag & pairwise momentum (f64 & f32)
+  [f64] COND-1: fv 0.02 -> 0.000000 (monotone=true) | T=(362.69,361.18) vs Teq=361.93 | maxRelFL=0.000e+00
+  [f32] COND-1: fv 0.02 -> 0.000000 (monotone=true) | T=(362.69,361.18) vs Teq=361.93 | maxRelFL=0.000e+00
+  [OK] COND-1: Symmetric Ranz-Marshall subcooled bulk condensation in SPD PCG (f64 & f32)
+  [f64] OPT-1: wLim/Aface=1.0000 (<=1.0) | voxRefreshes=10/40 hits=30/40 (75.0%)
+  [f32] OPT-1: wLim/Aface=1.0000 (<=1.0) | voxRefreshes=10/40 hits=30/40 (75.0%)
+  [OK] OPT-1: Vapor-fraction voxel rasterization, kappaDirtyEps gating & flux-limited P1 (f64 & f32)
+  [f64] REG-1: vaporFrac.len=0 | hash=0xC71C7486920C1CD1
+  [f32] REG-1: vaporFrac.len=0 | hash=0x308AB982D92D752A
+  [OK] REG-1: Slice 28 regression & 0-byte vaporFrac overhead when disabled (f64 & f32)
+  [f64] ALLOC-1/DET-1: S=n/a T4=n/a | hash S=0x0D6EE7A2D841A3B3 T1=0x0D6EE7A2D841A3B3 T4=0x0D6EE7A2D841A3B3 T8=0x0D6EE7A2D841A3B3
+  [f32] ALLOC-1/DET-1: S=n/a T4=n/a | hash S=0x804F1F5613DC4C9E T1=0x804F1F5613DC4C9E T4=0x804F1F5613DC4C9E T8=0x804F1F5613DC4C9E
+  [OK] ALLOC-1 & DET-1: Steady-state (0, 0) allocs & S==T1==T4==T8 bitwise determinism (f64 & f32)

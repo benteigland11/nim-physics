@@ -1,0 +1,69 @@
+command: /workspace/nim-physics-publish/publish.sh run-locked -- nimble test -j:8 --budget:strict
+      Info: using /home/box/.local/nim/bin/nim for compilation
+  Executing task test in /workspace/nim-physics/nim_physics.nimble
+/workspace/nim-physics/tools/run_tests.nim(21, 8) Warning: imported and not used: 'test_sha256_backend' [UnusedImport]
+run_tests: 121 files (0 reused by --resume), 121 to run, 8 workers, parallelBuild 1
+PASS test_slice73_walls 239.3s ok=3 failed=0 [1/121]
+PASS test_slice68_two_way_sweep 278.1s ok=1 failed=0 [2/121]
+NOTE test_slice77_suite_throughput: binary not cached: /workspace/nim-physics/tests/runner_fixture.nim: foreign header
+PASS test_slice48_aerodynamics 426.6s ok=20 failed=0 [3/121]
+PASS test_slice66_eulerian_sweep32 428.9s ok=1 failed=0 [4/121]
+NOTE test_slice71_test_throughput: binary not cached: /workspace/nim-physics/tests/runner_fixture.nim: foreign header
+PASS test_slice68_two_way_world 236.9s ok=1 failed=0 [5/121]
+PASS test_slice75_runtime 287.6s ok=2 failed=0 [6/121]
+PASS test_slice70_free_surface_sweep 21.7s ok=4 failed=0 [7/121]
+NOTE test_slice69_test_budget: binary not cached: /workspace/nim-physics/tests/runner_fixture.nim: foreign header
+PASS test_slice75_resting 212.6s ok=3 failed=0 [8/121]
+PASS test_slice66_eulerian_sweep64 146.1s ok=1 failed=0 [9/121]
+PASS test_slice70_free_surface_world 246.3s ok=3 failed=0 [10/121]
+FAIL test_slice69_test_budget 131.9s ok=9 failed=1 [11/121]
+FAIL test_slice71_test_throughput 398.8s ok=5 failed=1 [12/121]
+PASS test_slice56_mooring_cables 430.0s ok=32 failed=0 [13/121]
+PASS test_slice77_suite_throughput 729.4s ok=6 failed=0 [14/121]
+PASS test_slice16_multiphysics_world 91.0s ok=24 failed=0 [15/121]
+PASS test_slice66_eulerian_flows 78.1s ok=6 failed=0 [16/121]
+PASS test_slice66_eulerian_grid 65.5s ok=16 failed=0 [17/121]
+PASS test_slice73_capsize 53.9s ok=1 failed=0 [18/121]
+PASS test_slice75_sweep 43.5s ok=2 failed=0 [19/121]
+PASS test_slice73_walls32 56.1s ok=3 failed=0 [20/121]
+NOTE test_slice59_test_runner: binary not cached: /workspace/nim-physics/tests/runner_fixture.nim: foreign header
+PASS test_slice22 83.1s ok=20 failed=0 [21/121]
+PASS test_slice75_walls 59.1s ok=2 failed=0 [22/121]
+PASS test_slice68_two_way_coupling 57.1s ok=7 failed=0 [23/121]
+PASS test_slice12_articulations 66.9s ok=20 failed=0 [24/121]
+PASS test_slice59_test_runner 81.9s ok=7 failed=0 [25/121]
+PASS test_slice73_capsize32 45.2s ok=1 failed=0 [26/121]
+PASS test_slice17_slab_simd_and_6way_coupling 30.6s ok=14 failed=0 [27/121]
+PASS test_slice62_stream_function_waves 60.1s ok=13 failed=0 [28/121]
+PASS test_slice57_snapshot_subsystems 615.7s ok=14 failed=0 [29/121]
+PASS test_slice68_two_way_coupling32 45.2s ok=7 failed=0 [30/121]
+PASS test_slice75_arc 231.2s ok=5 failed=0 [31/121]
+PASS test_slice68_two_way_sweep32 45.7s ok=1 failed=0 [32/121]
+PASS test_slice75_runtime32 44.4s ok=2 failed=0 [33/121]
+PASS test_slice40_cosserat_rods 61.6s ok=8 failed=0 [34/121]
+PASS test_slice51_shadow_dedup_wave4 30.4s ok=13 failed=0 [35/121]
+PASS test_slice68_two_way_world32 44.6s ok=1 failed=0 [36/121]
+PASS test_slice50_vehicle_dynamics 81.0s ok=2 failed=0 [37/121]
+PASS test_slice75_sweep32 39.2s ok=2 failed=0 [38/121]
+PASS test_slice68_two_way_stability 36.1s ok=1 failed=0 [39/121]
+PASS test_slice68_two_way_stability32 35.0s ok=1 failed=0 [40/121]
+PASS test_slice24 36.6s ok=22 failed=0 [41/121]
+PASS test_slice65_snapshot_wave4 576.9s ok=20 failed=0 [42/121]
+PASS test_slice75_resting32 29.6s ok=3 failed=0 [43/121]
+PASS test_slice76_sweep32 52.9s ok=3 failed=0 [44/121]
+PASS test_slice70_free_surface 75.3s ok=7 failed=0 [45/121]
+PASS test_slice45_external_validation 43.5s ok=14 failed=0 [46/121]
+PASS test_slice46_brittle_fracture 54.7s ok=10 failed=0 [47/121]
+PASS test_slice44_electromagnetics3d 84.3s ok=20 failed=0 [48/121]
+PASS test_slice76_sweep 39.0s ok=3 failed=0 [49/121]
+PASS test_slice8_parallel_and_stack_epa 373.6s ok=12 failed=0 [50/121]
+PASS test_slice70_free_surface32 59.2s ok=7 failed=0 [51/121]
+PASS test_slice63_snapshot_wave3 228.6s ok=18 failed=0 [52/121]
+
+run_tests: interrupted; completed results kept in build/test_runs/current/results.tsv; rerun with: nimble test --resume
+stack trace: (most recent call last)
+/home/box/.nimble/nimblecache/nimscriptapi_1345578008404002009.nim(234, 16)
+/workspace/nim-physics/nim_physics.nimble(33, 16) testTask
+/workspace/nim-physics/nim_physics.nimble(30, 3) runTestRunner
+/home/box/.local/nim/lib/system/nimscript.nim(264, 7) exec
+[1m/home/box/.local/nim/lib/system/nimscript.nim(264, 7) [0m[31mError: [0munhandled exception: FAILED: build/tools/run_tests -j:8 --budget:strict [OSError][36m[0m[0m

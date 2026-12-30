@@ -1,0 +1,23 @@
+
+[Suite] Slice 43 — ForkJoinPool v1.3.0 & 8-Thread Scaling Regression
+  [OK] SCALE-1: ForkJoinPool v1.3.0 bmSpinPark/bmCond, teamBarrier propagation, defaultPhysicsThreadCount, 0 B allocs
+  [SCALE-2] pool_micro: T4=15.65us T8=36.89us ratio=2.36x
+  [SCALE-2] box_pile: T4=45.87ms T8=48.26ms ratio=1.05x hash=0x335ef5a298f742ed
+  [SCALE-2] soft_snh_cube(n=8): T4=44.02ms T8=45.72ms ratio=1.04x hash=0x6ef3dadbe245c25a
+  [OK] SCALE-2: 8-thread scaling regression gate (pool_micro, box pile, soft_snh_cube) + bitwise S==T1==T4==T6==T8
+
+[Suite] Slice 43 — Small-Body CCD Hardening (float32)
+  [float32] CCD-1: cases=256 tunneled=0 deepPen=0 worstPen=0.000026m
+  [OK] CCD-1: Multi-radius/speed end-to-end step() sweep (0 tunneled, 0 deep pen > 2 cm)
+  [float32] CCD-2: cases=144 tunneled=0
+  [OK] CCD-2: Shallow-overlap & grazing sep in [-1e-3, +1e-3] sweep (0 tunneled)
+  [OK] CCD-3: Adversarial geometry (1 cm wall, 45 deg oblique, blade, dyn-dyn, terrain/compound) & sensor/layer filtering
+  [OK] CCD-4: Bitwise determinism (S == T1 == T4 == T8) & 0 B steady-state allocs
+
+[Suite] Slice 43 — Small-Body CCD Hardening (float64)
+  [float64] CCD-1: cases=256 tunneled=0 deepPen=0 worstPen=0.000000m
+  [OK] CCD-1: Multi-radius/speed end-to-end step() sweep (0 tunneled, 0 deep pen > 2 cm)
+  [float64] CCD-2: cases=144 tunneled=0
+  [OK] CCD-2: Shallow-overlap & grazing sep in [-1e-3, +1e-3] sweep (0 tunneled)
+  [OK] CCD-3: Adversarial geometry (1 cm wall, 45 deg oblique, blade, dyn-dyn, terrain/compound) & sensor/layer filtering
+  [OK] CCD-4: Bitwise determinism (S == T1 == T4 == T8) & 0 B steady-state allocs

@@ -1,0 +1,41 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 15 — Part A: 3D Morton Z-Order Locality
+  [OK] MRT-1: 21-bit unsigned/signed round-trip & LUT8 == Magic
+  [MRT-2 f64] |dP|=8.092e-17 |dL|=4.443e-16 dPsi=1.364e-12
+  [MRT-2 f32] |dP|=1.908e-06 |dL|=3.725e-09 dPsi=3.510e-04
+  [OK] MRT-2: sortParticlesMorton preserves mass, momentum, and particleIds bijection (f64 & f32)
+  [MRT-3 f64] bitwise-exact serial/T1/T2/T4/T8 hash=0xBB3AC8DDAF767F69
+  [MRT-3 f32] bitwise-exact serial/T1/T2/T4/T8 hash=0x34FDA5870E53B589
+  [OK] MRT-3: periodic Morton Z-sort bitwise-exact T=1,2,4,8 + serial & 0.00 allocs/step (f64 & f32)
+
+[Suite] Slice 15 — Part C1: Two-Way Fluid-Soft Coupling (FSC-1..5)
+  [FSC-1/2 f64] |dP|=1.161e-13 |dL|=3.560e-03 |v_soft|=1.5582 m/s
+  [FSC-1/2 f32] |dP|=1.304e-04 |dL|=3.558e-03 |v_soft|=1.5582 m/s
+  [OK] FSC-1 & FSC-2: Zero-G tet-cube impact linear & angular momentum (f64 & f32)
+  [FSC-3 f64 rho=0.5] submerged=0.490 (target=0.50, err=0.010)
+  [FSC-3 f64 rho=0.8] submerged=0.866 (target=0.80, err=0.066)
+  [FSC-3 f32 rho=0.5] submerged=0.498 (target=0.50, err=0.002)
+  [FSC-3 f32 rho=0.8] submerged=0.886 (target=0.80, err=0.086)
+  [OK] FSC-3: Soft-body Archimedes buoyancy equilibrium (f64 & f32)
+  [FSC-4 f64] deflectX=1.2507 m |dP|=9.463e-15 |dL|=1.588e-04
+  [FSC-4 f32] deflectX=1.2507 m |dP|=1.743e-04 |dL|=1.563e-04
+  [OK] FSC-4: Free cloth curtain struck by 3 m/s fluid jet (f64 & f32)
+  [FSC-5 f64] bitwise-exact serial/T1/T2/T4/T8 hash=0x6A2D30D1D4668A5A
+  [FSC-5 f32] bitwise-exact serial/T1/T2/T4/T8 hash=0xA992A5BB45F3400A
+  [OK] FSC-5: Fluid-Soft bitwise-exact serial/T1/T2/T4/T8 & 0.00 allocs/step (f64 & f32)
+
+[Suite] Slice 15 — Part B & C2: Spatial Inv Inertia & Fluid-Articulation Coupling (FAC-1..4)
+  [FAC-1 f64] maxDiagErr=3.841e-14 maxSymErr=3.892e-14 maxCrossErr=3.841e-14
+  [FAC-1 f32] maxDiagErr=8.646e-06 maxSymErr=3.052e-05 maxCrossErr=2.007e-05
+  [OK] FAC-1: Exact 6x6 K_L & LxL K_{b,a} symmetry & impulse exactness (f64 & f32)
+  [FAC-2 f64] |dP|/|P0|=1.318e-04 |dL|=1.681e-02 artMoved=1.2398 m/s
+  [FAC-2 f32] |dP|/|P0|=1.302e-04 |dL|=1.681e-02 artMoved=1.2398 m/s
+  [OK] FAC-2: Zero-G 3-link floating articulation fluid impact momentum (f64 & f32)
+  [FAC-3 f64] avgCenterY=0.4307 surfY=0.4116 submerged=0.373
+  [FAC-3 f32] avgCenterY=0.4302 surfY=0.4104 submerged=0.368
+  [OK] FAC-3: Articulated chain Archimedes buoyancy equilibrium (f64 & f32)
+  [FAC-4 f64] bitwise-exact serial/T1/T2/T4/T8 hash=0xF67B2C5F3EE590DD
+  [FAC-4 f32] bitwise-exact serial/T1/T2/T4/T8 hash=0x5D298F9F2B671D36
+  [OK] FAC-4: Fluid-Articulation bitwise-exact serial/T1/T2/T4/T8 & 0.00 allocs/step (f64 & f32)

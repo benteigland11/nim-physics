@@ -1,0 +1,30 @@
+
+[Suite] Slice 72 variable-mass rigid bodies (f64)
+  [S72-1 f64] worst dv rel=3.479e-13 mass rel=4.511e-13; burnout massErr=0.000e+00 prop=0.0 dv rel=3.970e-16 coast dv=0.000e+00
+  [OK] S72-1 Tsiolkovsky sweep and burnout inside one substep
+  [S72-2 f64 slosh=false] lin rel=7.388e-15 ang rel=3.314e-15 feed/exhaust=0.0220 burned=0.372
+  [S72-2 f64 slosh=true] lin rel=1.004e-14 ang rel=5.608e-15 feed/exhaust=0.0220 burned=0.372
+  [OK] S72-2 momentum ledger (gimballed off-axis nozzles, off-centre tanks, 2,000 substeps)
+  [S72-3 f64] com err=2.359e-16 m vertex err=8.504e-14 m (max shift/step 4.416e-04 m)
+  [OK] S72-3 CoM migration and compound vertex invariance
+  [S72-4 f64 le2/kp2=4.0] rel(1/240)=1.221e-03 rel(1/480)=6.108e-04 ratio=2.000 omega/omega0=0.0179
+  [S72-4 f64 le2/kp2=1.0] rel(1/240)=2.638e-13 rel(1/480)=4.838e-13 ratio=0.545 omega/omega0=1.0000
+  [S72-4 f64 le2/kp2=0.25] rel(1/240)=1.909e-05 rel(1/480)=9.545e-06 ratio=2.000 omega/omega0=2.7344
+  [OK] S72-4 jet damping closed form and first-order convergence
+  [S72-5 f64] drift=1.2532e-02 m (frozen gate 1e-3: UNMET), analytic log-term drift=1.2531e-02 m, mass drop=0.388
+  [OK] S72-5 hover feed-forward (frozen gate UNMET, OQ-S72-9)
+  [S72-6 f64] angle err=6.939e-18 rad sat err=0.000e+00 impulse rel=2.388e-14
+  [OK] S72-6 TVC rate limit, saturation and angular impulse
+  [S72-7 f64 r=0.5 h/r=0.25] f=0.62736 Hz f11=0.62745 Hz err=1.321e-04 table rel=1.945e-16 reaction/(m1 g th0)=0.9848
+  [S72-7 f64 r=0.5 h/r=0.5] f=0.81498 Hz f11=0.81509 Hz err=1.391e-04 table rel=2.092e-16 reaction/(m1 g th0)=0.9901
+  [S72-7 f64 r=0.5 h/r=1.0] f=0.93261 Hz f11=0.93274 Hz err=1.422e-04 table rel=3.932e-16 reaction/(m1 g th0)=0.9927
+  [S72-7 f64 r=0.5 h/r=2.0] f=0.95578 Hz f11=0.95592 Hz err=1.431e-04 table rel=2.173e-16 reaction/(m1 g th0)=0.9930
+  [S72-7 f64 r=2.0 h/r=0.25] f=0.31368 Hz f11=0.31372 Hz err=1.460e-04 table rel=1.945e-16 reaction/(m1 g th0)=0.9941
+  [S72-7 f64 r=2.0 h/r=0.5] f=0.40748 Hz f11=0.40754 Hz err=1.493e-04 table rel=2.092e-16 reaction/(m1 g th0)=0.9960
+  [S72-7 f64 r=2.0 h/r=1.0] f=0.46630 Hz f11=0.46637 Hz err=1.506e-04 table rel=3.932e-16 reaction/(m1 g th0)=0.9966
+  [S72-7 f64 r=2.0 h/r=2.0] f=0.47789 Hz f11=0.47796 Hz err=1.511e-04 table rel=2.173e-16 reaction/(m1 g th0)=0.9969
+  [OK] S72-7 slosh frequency sweep, Note 286 table and S72-8a hinge reaction
+  [S72-8 f64] (b) lin rel=4.425e-15 ang rel=1.702e-15 (re-seat fix max 1.894e-04 N s) (c) identity=1.767e-17 (d) gamma meas=0.02411 model=0.02410
+  [OK] S72-8 slosh coupling: momentum, model CoM identity, damping
+  [S72-A f64] cases=32 failures=0 lin rel=3.281e-14 ang rel=3.370e-14 bob length dev (diag)=1.795e-01
+  [OK] S72-A adversarial sweep (planar, slosh on)

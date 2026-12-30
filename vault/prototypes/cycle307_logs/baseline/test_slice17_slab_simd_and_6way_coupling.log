@@ -1,0 +1,32 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Build Slice 17 [float32]
+  [OK] PBF-SLAB-1: Normal (96) & Forced-Overflow (16) Exactness for ffSlab & sbSlab
+  [PBF-SLAB-2 float32] maxPosDiff=5.960e-08 | hash=E44155B57D79272A
+  [OK] PBF-SLAB-2: Physical Equivalence, Bitwise Determinism (serial==T=1,2,4,8) & Zero-Alloc
+  [RA-WS-1 float32] tiltCold4=0.0560deg | tiltCold16=0.0000deg | tiltWarm4=0.0000deg | wsHits=3756
+  [OK] RA-WS-1: Quadruped Standing Convergence (Warm iters=4 >= 10x Tilt Reduction & Beats Cold iters=16)
+  [RA-WS-2 float32] wsHits=0 | eMeas=0.7500000000 | dP=0.000e+00 | dL=4.839e-09
+  [OK] RA-WS-2: Bounce Guard & Exact Restitution / Momentum Conservation
+  [SA-1 float32] |dP_transfer|=2.4662 | |dP|=1.066e-06 | |dL|=1.192e-07
+  [OK] SA-1: Zero-G Soft-Articulation Exact Linear & Angular Momentum Conservation
+  [SA-2 float32] qMeas=-0.02731 rad | qAnalytic=-0.02738 rad (err=0.27%) | maxPen=0.00296 m
+  [OK] SA-2: Gravity Soft-Articulation Arm Deflection & Penetration Bound
+  [SA-3 float32] 6/6 hash=49BEF5E14D6E12F4 (serial==T=1,2,4,8 exact)
+  [OK] SA-3: Unified 6/6 MultiPhysicsCoupler Zero-Alloc & Bitwise Determinism (serial==T=1,2,4,8)
+
+[Suite] Build Slice 17 [float64]
+  [OK] PBF-SLAB-1: Normal (96) & Forced-Overflow (16) Exactness for ffSlab & sbSlab
+  [PBF-SLAB-2 float64] maxPosDiff=1.144e-16 | hash=D3B63739D18DC43A
+  [OK] PBF-SLAB-2: Physical Equivalence, Bitwise Determinism (serial==T=1,2,4,8) & Zero-Alloc
+  [RA-WS-1 float64] tiltCold4=0.0550deg | tiltCold16=0.0051deg | tiltWarm4=0.0028deg | wsHits=3756
+  [OK] RA-WS-1: Quadruped Standing Convergence (Warm iters=4 >= 10x Tilt Reduction & Beats Cold iters=16)
+  [RA-WS-2 float64] wsHits=0 | eMeas=0.7500000000 | dP=8.882e-16 | dL=2.260e-17
+  [OK] RA-WS-2: Bounce Guard & Exact Restitution / Momentum Conservation
+  [SA-1 float64] |dP_transfer|=2.4509 | |dP|=2.035e-15 | |dL|=9.155e-16
+  [OK] SA-1: Zero-G Soft-Articulation Exact Linear & Angular Momentum Conservation
+  [SA-2 float64] qMeas=-0.02731 rad | qAnalytic=-0.02738 rad (err=0.27%) | maxPen=0.00296 m
+  [OK] SA-2: Gravity Soft-Articulation Arm Deflection & Penetration Bound
+  [SA-3 float64] 6/6 hash=35A62ADE20268DBC (serial==T=1,2,4,8 exact)
+  [OK] SA-3: Unified 6/6 MultiPhysicsCoupler Zero-Alloc & Bitwise Determinism (serial==T=1,2,4,8)

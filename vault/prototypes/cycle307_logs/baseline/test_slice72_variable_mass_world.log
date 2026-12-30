@@ -1,0 +1,16 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 72 variable-mass world
+  [S72-9 f64] contacts start=4 min during standing burn=4 (CoM-shift steps 240); lift=6.114 m touchdown step=491 max pen=3.51 mm rest |v| 3 s after touchdown=4.358e-06 m/s
+  [S72-9 f32] contacts start=4 min during standing burn=4 (CoM-shift steps 240); lift=6.110 m touchdown step=491 max pen=5.37 mm rest |v| 3 s after touchdown=4.026e-06 m/s
+  [OK] S72-9 lander end-to-end (f64 and f32)
+  [S72-9 snapshot f64] ok=true mask bit 13=true re-save bytes equal=true continued hash equal=true
+  [S72-9 snapshot f32] ok=true mask bit 13=true re-save bytes equal=true continued hash equal=true
+  [OK] S72-9 snapshot VMAS bit 13 round-trips bit-exactly mid-burn; no-component worlds unchanged
+  [S72-10 f64] S == T1 == T4 == T8 over 240 steps: true
+  [S72-10 f32] S == T1 == T4 == T8 over 240 steps: true
+  [OK] S72-10 determinism S == T1 == T4 == T8 (8 burning landers)
+  [attach f64] 18 cases
+  [attach f32] 18 cases
+  [OK] attach errors (every VmError) and detach

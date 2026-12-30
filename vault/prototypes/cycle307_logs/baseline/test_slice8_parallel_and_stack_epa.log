@@ -1,0 +1,33 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+
+[Suite] Build Slice 8 — Radix Sort & Barrier Stress
+  [S8-1] radixSortU64 & sortBodyPairsRadix verified (n=0..10k, stable, allocs=0)
+  [OK] S8-1: universal-radix-sort64-nim correctness, stability, skip-pass & 0-alloc
+  [S8-3 stress] 200 epochs x T=1,2,4,8 (odd SenseBarrier waits + caller spin-park) passed
+  [OK] S8-3 (stress): 200 back-to-back parallelTeam + SenseBarrier epochs (odd wait count, T=1,2,4,8)
+
+[Suite] Build Slice 8 — Parallelism & Stack EPA (float32)
+  [S8-2 float32] leaves=1000 pairs=10027 T=1,2,4,8 exactMatch=true
+  [OK] S8-2: Parallel DynamicBvh broadphase + LSD radix merge exactness (1,000-body pile)
+  [S8-3/S8-4 float32] 5x5x5 stack 30 frames serial==parallel T=1,2,4,8 exactMatch=true
+  [OK] S8-3 & S8-4: Substep SenseBarrier + Read-Only ContactCache parity (5x5x5 stack, 30 frames)
+  [S8-5 float32] boxes/20:1-slabs/icosahedra/tets converged=4/4 allocs=0
+  [OK] S8-5: Stack-buffered epaPenetration accuracy & 0-alloc (boxes, 20:1 slabs, icosahedra, tets)
+  [S8-6 float32] 2x(8x8) cloth CCD 15 frames hash=0x714D62A69AA9847F minTopY=-0.0056 T=1,2,4,8 exactMatch=true
+  [OK] S8-6: Parallel swept thin-shell / cloth CCD determinism & 0 tunneling (T=1, 2, 4, 8)
+  [S8-7 float32] useWide4Kernel=true scalar==simd hash=0xDE3F32B007CCDC36
+  [OK] S8-7: useWide4Kernel auto-dispatch & 0-bit hash delta
+
+[Suite] Build Slice 8 — Parallelism & Stack EPA (float64)
+  [S8-2 float64] leaves=1000 pairs=10027 T=1,2,4,8 exactMatch=true
+  [OK] S8-2: Parallel DynamicBvh broadphase + LSD radix merge exactness (1,000-body pile)
+  [S8-3/S8-4 float64] 5x5x5 stack 30 frames serial==parallel T=1,2,4,8 exactMatch=true
+  [OK] S8-3 & S8-4: Substep SenseBarrier + Read-Only ContactCache parity (5x5x5 stack, 30 frames)
+  [S8-5 float64] boxes/20:1-slabs/icosahedra/tets converged=4/4 allocs=0
+  [OK] S8-5: Stack-buffered epaPenetration accuracy & 0-alloc (boxes, 20:1 slabs, icosahedra, tets)
+  [S8-6 float64] 2x(8x8) cloth CCD 15 frames hash=0x60C0012A29C79FC6 minTopY=-0.0056 T=1,2,4,8 exactMatch=true
+  [OK] S8-6: Parallel swept thin-shell / cloth CCD determinism & 0 tunneling (T=1, 2, 4, 8)
+  [S8-7 float64] useWide4Kernel=false scalar==simd hash=0xECBBF45572DB77AA
+  [OK] S8-7: useWide4Kernel auto-dispatch & 0-bit hash delta
+
+All Build Slice 8 gates passed!

@@ -1,0 +1,230 @@
+{
+  "schema": 1,
+  "groups": [
+    {
+      "id": "slice66_eulerian_sweep32",
+      "members": [
+        "test_slice66_eulerian_sweep32",
+        "test_slice66_eulerian_sweep64",
+        "test_slice66_eulerian_flows",
+        "test_slice66_eulerian_grid"
+      ]
+    },
+    {
+      "id": "slice65_snapshot_wave4",
+      "members": [
+        "test_slice65_snapshot_wave4",
+        "test_slice70_free_surface",
+        "test_slice70_free_surface32",
+        "test_slice14_pbf_fluid"
+      ]
+    },
+    {
+      "id": "slice73_walls",
+      "members": [
+        "test_slice73_walls",
+        "test_slice73_walls32",
+        "test_slice73_capsize",
+        "test_slice73_capsize32"
+      ]
+    },
+    {
+      "id": "slice28",
+      "members": [
+        "test_slice28",
+        "test_slice75_walls",
+        "test_slice75_sweep",
+        "test_slice75_sweep32"
+      ]
+    },
+    {
+      "id": "slice68_two_way_sweep",
+      "members": [
+        "test_slice68_two_way_sweep",
+        "test_slice68_two_way_sweep32",
+        "test_slice68_two_way_coupling",
+        "test_slice68_two_way_coupling32"
+      ]
+    },
+    {
+      "id": "slice75_runtime",
+      "members": [
+        "test_slice75_runtime",
+        "test_slice75_runtime32",
+        "test_slice62_stream_function_waves",
+        "test_slice40_cosserat_rods"
+      ]
+    },
+    {
+      "id": "slice68_two_way_world",
+      "members": [
+        "test_slice68_two_way_world",
+        "test_slice68_two_way_world32",
+        "test_slice68_two_way_stability",
+        "test_slice68_two_way_stability32"
+      ]
+    },
+    {
+      "id": "slice75_resting",
+      "members": [
+        "test_slice75_resting",
+        "test_slice75_resting32",
+        "test_slice76_sweep",
+        "test_slice76_sweep32"
+      ]
+    },
+    {
+      "id": "slice48_aerodynamics",
+      "members": [
+        "test_slice48_aerodynamics",
+        "test_slice45_external_validation",
+        "test_slice24",
+        "test_slice70_free_surface_sweep"
+      ]
+    },
+    {
+      "id": "simd_and_thin_shell_ccd",
+      "members": [
+        "test_simd_and_thin_shell_ccd",
+        "test_slice58_marine_propulsion",
+        "test_slice55_world_substep_unification",
+        "test_slice20"
+      ]
+    },
+    {
+      "id": "slice75_arc",
+      "members": [
+        "test_slice75_arc",
+        "test_slice76_arc"
+      ]
+    },
+    {
+      "id": "slice16_multiphysics_world",
+      "members": [
+        "test_slice16_multiphysics_world",
+        "test_slice36_broadband_spallation",
+        "test_smoke",
+        "test_slice31_ncg_cavitation"
+      ]
+    },
+    {
+      "id": "slice8_parallel_and_stack_epa",
+      "members": [
+        "test_slice8_parallel_and_stack_epa",
+        "test_slice18_multiphase_cfl_slab",
+        "test_slice25_aniso_porous_friction_heat",
+        "test_slice21"
+      ]
+    },
+    {
+      "id": "slice42_mls_mpm3d",
+      "members": [
+        "test_slice42_mls_mpm3d",
+        "test_slice30",
+        "test_slice19_rheology_sawarm_mpxsph",
+        "test_slice72_variable_mass_world"
+      ]
+    },
+    {
+      "id": "slice22",
+      "members": [
+        "test_slice22",
+        "test_slice60_steep_waves",
+        "test_slice23",
+        "test_slice26"
+      ]
+    },
+    {
+      "id": "slice12_articulations",
+      "members": [
+        "test_slice12_articulations",
+        "test_slice43_ccd_and_scaling",
+        "test_slice53_snapshot_rollback",
+        "test_slice9_terrain_and_narrowphase"
+      ]
+    },
+    {
+      "id": "slice70_free_surface_world",
+      "members": [
+        "test_slice70_free_surface_world",
+        "test_slice74_packaging"
+      ]
+    },
+    {
+      "id": "slice50_vehicle_dynamics",
+      "members": [
+        "test_slice50_vehicle_dynamics",
+        "test_slice13_rotational_ccd",
+        "test_slice33_cavitation_erosion_aniso_fresnel",
+        "test_slice52_orbital_nbody"
+      ]
+    },
+    {
+      "id": "slice46_brittle_fracture",
+      "members": [
+        "test_slice46_brittle_fracture",
+        "test_soft_and_fields",
+        "test_dynamics",
+        "test_slice10_extended_joints"
+      ]
+    },
+    {
+      "id": "slice34_combustion_spectral",
+      "members": [
+        "test_slice34_combustion_spectral",
+        "test_slice41_public_api_events_overlaps"
+      ]
+    },
+    {
+      "id": "slice27",
+      "members": [
+        "test_slice27",
+        "test_slice72_variable_mass",
+        "test_slice72_variable_mass32",
+        "test_slice32_soot_rough_radiation"
+      ]
+    },
+    {
+      "id": "slice44_electromagnetics3d",
+      "members": [
+        "test_slice44_electromagnetics3d",
+        "test_collision",
+        "test_slice29",
+        "test_integrators_and_rotation"
+      ]
+    },
+    {
+      "id": "slice76_runtime",
+      "members": [
+        "test_slice76_runtime",
+        "test_slice76_runtime32",
+        "test_slice76_world",
+        "test_slice76_world32"
+      ]
+    },
+    {
+      "id": "slice74_mechanics",
+      "members": [
+        "test_slice74_mechanics",
+        "test_slice74_mechanics32",
+        "test_slice74_dynamics",
+        "test_slice74_dynamics32"
+      ]
+    },
+    {
+      "id": "slice37_reverb_flake_transport",
+      "members": [
+        "test_slice37_reverb_flake_transport",
+        "test_math_invariants",
+        "test_slice35_fouling_acoustics"
+      ]
+    },
+    {
+      "id": "slice76_kernel",
+      "members": [
+        "test_slice76_kernel",
+        "test_slice76_kernel32"
+      ]
+    }
+  ]
+}

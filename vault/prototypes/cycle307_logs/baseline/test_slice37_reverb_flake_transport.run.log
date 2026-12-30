@@ -1,0 +1,6 @@
+
+[Suite] Build Slice 37: Reverberant Enclosure Acoustics & Spalled Flake Transport
+[f64] REV-2 Lloyd=20.75dB (exact 20.76dB, Parseval=1.43e-15) | REV-3 opt12=2254.837 | REV-5 RT60=0.3671s T20=0.3671s R2=1.000000 tankErr=2.98e-15 | FLAKE-1 vFlk=8.305mm/s | FLAKE-2 consErr=2.64e-15 foul=3.201e-08 bias=2.490mm | allocs=(rev:0B, flk:0B) | DET-1 S==T1==T4==T8=0x2ba0b69c849303ef | suite=0x126a8a9fe554b592
+  [OK] float64 all 8 gates (REV-1..5, FLAKE-1..2, DET-1, 0B allocs)
+[f32] REV-2 Lloyd=20.75dB (exact 20.76dB, Parseval=1.59e-16) | REV-3 opt12=2254.836 | REV-5 RT60=0.3671s T20=0.3671s R2=1.000000 tankErr=2.42e-15 | FLAKE-1 vFlk=8.305mm/s | FLAKE-2 consErr=6.25e-08 foul=3.201e-08 bias=2.490mm | allocs=(rev:0B, flk:0B) | DET-1 S==T1==T4==T8=0xbd7571301b230cb3 | suite=0x2be5a0bb5a79c7f6
+  [OK] float32 all 8 gates (REV-1..5, FLAKE-1..2, DET-1, 0B allocs)

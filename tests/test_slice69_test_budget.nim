@@ -4,6 +4,7 @@
 import std/[unittest, os, osproc, strutils, tables, json, algorithm, streams, math, times]
 import nim_physics
 import cg/universal_parallel_test_runner_nim/src/parallel_test_runner_lib
+import ./runner_fixture
 import cg/universal_hertz_mindlin_contact_nim/src/hertz_mindlin_contact_lib
 import tools/compare_test_logs
 when defined(posix):
@@ -204,9 +205,8 @@ proc simpleProject(name: string): Project =
 
 createDir(tmpRoot)
 createDir(controlDir)
-let buildRunner = runProc("nim", ["c", "-d:release", "--hints:off", "--path:" & repoRoot,
-  "--nimcache:" & (tmpRoot / "nimcache_runner"), "-o:" & runner,
-  repoRoot / "tools" / "run_tests.nim"])
+let buildRunner = acquireTestRunner(repoRoot, tmpRoot)
+delEnv("NIM_PHYSICS_SHARED_RUNNER_DIR")
 if buildRunner.code != 0: echo buildRunner.output
 
 proc forbiddenConfig(text: string): seq[string] =
@@ -301,7 +301,7 @@ suite "Slice 69 test-suite wall-time budget":
           tracked.add extractFilename(line)
       tracked.sort()
       check configs == tracked
-      check tracked.len == 82  # Slice 72 adds three .nims configs; Slice 73 adds four; Slice 74 adds eight; Slice 75 adds eight; Slice 76 adds nine
+      check tracked.len == 83  # Slice 72 adds three .nims configs; Slice 73 adds four; Slice 74 adds eight; Slice 75 adds eight; Slice 76 adds nine
 
   test "T69-1: manifest inventory":
     let m = parseShardManifest(readFile(repoRoot / "tests" / "shards.json"))

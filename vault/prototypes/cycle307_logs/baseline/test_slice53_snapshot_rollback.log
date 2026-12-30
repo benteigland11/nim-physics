@@ -1,0 +1,50 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 53 snapshot & rollback (float64)
+  [OK] S53-1: API surface, empty + single body round trip, header bytes
+  [S53-2 float64] ref hash F8719BB31391C7B5 bytes 25057
+  [OK] S53-2: pyramid + pendulum rollback parity (serial and 2-thread stepParallel)
+  [OK] S53-3: body/joint recycling across checkpoint
+  [S53-4 float64] sleeping=true cachePrev=0 persist=0 active=4
+  [OK] S53-4: sleeping stack, warm-start cache, contact events continuity
+  [OK] S53-5: static mesh/heightfield/compound, no-static checkpoint, fresh load
+  [OK] S53-6: save->restore->save identity, -0.0, precision mismatch
+  [S53-7 float64] snapshot bytes 25057, truncation lengths checked 25057
+  [OK] S53-7: adversarial corruption
+  [S53-8 float64] covered vehicleSystem (ssVehicle): save=seOk, restore=seInconsistentState
+  [S53-8 float64] covered vehicleSystem (ssVehicle): save=seOk, restore=seInconsistentState
+  [S53-8 float64] covered orbitalSystem (ssOrbital): save=seOk, restore=seInconsistentState
+  [S53-8 float64] covered fractureSystem (ssFracture): save=seOk, restore=seOk
+  [S53-8 float64] covered articulations (ssArticulations): save=seOk, restore=seOk
+  [S53-8 float64] covered emSystem (ssElectromagnetics): save=seOk, restore=seOk
+  [S53-8 float64] covered aeroSystem (ssAero): save=seOk, restore=seInconsistentState
+  [S53-8 float64] covered mpmSystems (ssMpm): save=seOk, restore=seInconsistentState
+  [S53-8 float64] anonymous wind: partial mask={ssAero} restored wind nil=true
+  [OK] S53-8: optional subsystem guards and allowPartial
+  [S53-9 float64] nimAllocStats not defined; allocation audit skipped in this build
+  [OK] S53-9: steady-state allocation audit
+
+[Suite] Slice 53 snapshot & rollback (float32)
+  [OK] S53-1: API surface, empty + single body round trip, header bytes
+  [S53-2 float32] ref hash C69FA1B5C40E8954 bytes 14605
+  [OK] S53-2: pyramid + pendulum rollback parity (serial and 2-thread stepParallel)
+  [OK] S53-3: body/joint recycling across checkpoint
+  [S53-4 float32] sleeping=true cachePrev=0 persist=0 active=4
+  [OK] S53-4: sleeping stack, warm-start cache, contact events continuity
+  [OK] S53-5: static mesh/heightfield/compound, no-static checkpoint, fresh load
+  [OK] S53-6: save->restore->save identity, -0.0, precision mismatch
+  [S53-7 float32] snapshot bytes 14605, truncation lengths checked 14605
+  [OK] S53-7: adversarial corruption
+  [S53-8 float32] covered vehicleSystem (ssVehicle): save=seOk, restore=seInconsistentState
+  [S53-8 float32] covered vehicleSystem (ssVehicle): save=seOk, restore=seInconsistentState
+  [S53-8 float32] covered orbitalSystem (ssOrbital): save=seOk, restore=seInconsistentState
+  [S53-8 float32] covered fractureSystem (ssFracture): save=seOk, restore=seOk
+  [S53-8 float32] covered articulations (ssArticulations): save=seOk, restore=seOk
+  [S53-8 float32] covered emSystem (ssElectromagnetics): save=seOk, restore=seOk
+  [S53-8 float32] covered aeroSystem (ssAero): save=seOk, restore=seInconsistentState
+  [S53-8 float32] covered mpmSystems (ssMpm): save=seOk, restore=seInconsistentState
+  [S53-8 float32] anonymous wind: partial mask={ssAero} restored wind nil=true
+  [OK] S53-8: optional subsystem guards and allowPartial
+  [S53-9 float32] nimAllocStats not defined; allocation audit skipped in this build
+  [OK] S53-9: steady-state allocation audit

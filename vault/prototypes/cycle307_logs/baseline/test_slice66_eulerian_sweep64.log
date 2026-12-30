@@ -1,0 +1,6 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 66 Eulerian MAC grid (float64)
+  [S66-8 float64] 54 runs, 0 failures; worst KE growth vs KE0 -1.50e-03 (gate 1.e-06); inviscid MacCormack worst +1.69e-03 (gate 5e-03); max substeps 5
+  [OK] S66-8 adversarial sweep (n, CFL, nu, advection)

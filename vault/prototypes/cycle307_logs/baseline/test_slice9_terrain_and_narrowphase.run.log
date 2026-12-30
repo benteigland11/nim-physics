@@ -1,0 +1,18 @@
+
+[Suite] Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float32)
+  [OK] S9-1: StaticBvh node size & 500-query AABB exact parity vs brute force
+  [OK] S9-2: Woop (2013) watertight 0/100,000 seam leaks & 500-ray BVH parity
+  [OK] S9-3: Active-edge ghost-collision elimination (sphere/box/capsule) & 90-deg ledge preservation
+  [OK] S9-4: HeightField parity vs StaticTriMesh (AABB, DDA raycast, seam leaks, activeEdgeMaskAt)
+  [OK] S9-5: Convex-Triangle narrowphase (capsule 2-pt, box 4-pt, hull GJK+EPA, 15-deg clustering)
+  [OK] S9-6: PhysicsWorld terrain dynamics, queries, destroyBody AABB, & bitwise parallel determinism
+  [OK] S9-8: Parallel cloth_swept_ccd bitwise FNV-1a determinism across T=1, 2, 4, 8
+
+[Suite] Build Slice 9 — Static TriMesh BVH, HeightField & Terrain Narrowphase (float64)
+  [OK] S9-1: StaticBvh node size & 500-query AABB exact parity vs brute force
+  [OK] S9-2: Woop (2013) watertight 0/100,000 seam leaks & 500-ray BVH parity
+  [OK] S9-3: Active-edge ghost-collision elimination (sphere/box/capsule) & 90-deg ledge preservation
+  [OK] S9-4: HeightField parity vs StaticTriMesh (AABB, DDA raycast, seam leaks, activeEdgeMaskAt)
+  [OK] S9-5: Convex-Triangle narrowphase (capsule 2-pt, box 4-pt, hull GJK+EPA, 15-deg clustering)
+  [OK] S9-6: PhysicsWorld terrain dynamics, queries, destroyBody AABB, & bitwise parallel determinism
+  [OK] S9-8: Parallel cloth_swept_ccd bitwise FNV-1a determinism across T=1, 2, 4, 8

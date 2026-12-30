@@ -50,3 +50,14 @@ proc runExample() =
   doAssert line.compressiveCount == 0
 
 runExample()
+
+# Recompute cable tangents after moving a node.
+block:
+  var lt = defaultMoorLineType[float64]()
+  lt.diameter = 0.1
+  lt.massPerLen = 5.0
+  lt.ea = 1.0e5
+  let env = defaultMoorEnv[float64]()
+  var line = initMoorLine(lt, 3, 3.0, moorVec3(0.0, 0.0, 0.0), moorVec3(3.0, 0.0, 0.0), env)
+  updateMoorTangents(line)
+  doAssert line.tangent[1] == moorVec3(1.0, 0.0, 0.0)

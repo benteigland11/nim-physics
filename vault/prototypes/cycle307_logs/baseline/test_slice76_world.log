@@ -1,0 +1,21 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 76 world float64
+S76-3 T=float64 undamped apex ratio E=1e5 substeps 4: 0.7316; substeps 16: 0.9253 (frozen band [0.95, 1.01])
+S76-3 T=float64 KNOWN UNMET undamped apex ratio 0.7316 < 0.95 (OQ-S76-9)
+S76-3 T=float64 damped d=20 COR at 0.5/1/2/4 m/s: 0.0965 0.0490 0.0247 0.0124
+S76-3 T=float64 informational d=0.2 COR at 0.5/1/2/4 m/s: 0.7601 0.6890 0.5969 0.4836
+  [OK] S76-3 energy and COR
+S76-4 T=float64 resting box E=1.e+05 max FD rate after 1 s=1.404e-15 rad/s (bound 1.e-03)
+S76-4 T=float64 resting box E=1.e+06 max FD rate after 1 s=1.163e-17 rad/s (bound 1.e-03)
+S76-4 T=float64 resting box E=1.e+08 max FD rate after 1 s=7.343e-18 rad/s (bound 1.e-03)
+  [OK] S76-4 resting box
+S76-5 T=float64 Newton III |F1+F2|/|F|=1.714e-15 (bound 1.e-12) patches=1
+S76-5 T=float64 head-on momentum relative drift=8.882e-16 (bound 1.e-10) contact=true va=-0.3960 vb=-0.2013
+  [OK] S76-5 Newton III and momentum
+S76-6 T=float64 20 deg stick displacement over 2 s=9.350e-13 m (bound 1e-3)
+S76-6 T=float64 35 deg slide a=1.60884 ref=1.60884 rel=9.219e-14 (bound 0.02)
+  [OK] S76-6 incline friction
+S76-7 T=float64 snapshot round-trip bit-exact over 60 steps; HYDR bytes=12629
+  [OK] S76-7 snapshot round trip

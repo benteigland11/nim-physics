@@ -1,0 +1,9 @@
+
+[Suite] Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f64)
+  [f64] PMR-5/6: allocs n/a (nimAllocStats off) refreshes=10 hits=10; hash S=0xffe6c7dc1b1b16ae T1=0xffe6c7dc1b1b16ae T4=0xffe6c7dc1b1b16ae T8=0xffe6c7dc1b1b16ae equal=true
+  [f64] DMR-5: allocs n/a (nimAllocStats off) refreshes=20 hits=0; hash S=0xa61868a752e93bd5 T1=0xa61868a752e93bd5 T4=0xa61868a752e93bd5 T8=0xa61868a752e93bd5 equal=true
+  [OK] PMR-5 / PMR-6 / DMR-5: steady-state allocations & bitwise determinism (S == T1 == T4 == T8)
+
+[Suite] Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f32)
+  [f32] DMR-4: softTris=48 A 1.5000->1.6829 Wws 0.3273->0.3556 Wgs 0.7968->0.9056 mono=(true,true,true) Tsoft=361.12 relFL=6.185e-08 minSGen=2.2445e+02 refreshes=19 hits=1
+  [OK] DMR-4: Live SoftBody thermal expansion + participating fluid DDA enclosure

@@ -1,0 +1,50 @@
+
+[Suite] Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float64)
+  [float64] MPT-1: L2_rel=1.3662e-05, T_if=390.9084 K (exact 390.9091 K), iters=2482
+  [OK] MPT-1: Multi-phase composite slab (10:1 k, 5:1 rho, 8:1 cp) steady state
+  [float64] MPT-2: |dH|/H=8.615e-16, maxPicard=2, hash=0xb0748dc7aa54a005
+  [OK] MPT-2: Mixed latent-heat enthalpy conservation + T=1/4/8 determinism
+  [float64] IM-1: immersed rad1=-2.17494e-01 rad10=-2.17494e-01 (err=3.85%, |sumF|=4.67e-17), free rad1=2.37102e-01 rad10=2.37102e-01 (relDiff=1.17e-16)
+  [OK] IM-1: Density-ratio-invariant interfacial CSS (immersed droplet rho=1 vs 10 + free two-phase droplet)
+  [float64] IM-2: tang_x=-2.54480e-02 (exact -2.71434e-02, err=6.25%), drop_x=5.18974e-08, shell_x=-8.20938e-07
+  [OK] IM-2: Interfacial Marangoni traction magnitude & YGB direction (cold-pole traction, hot-pole migration)
+  [float64] IM-3a: areaFs=0.2496 (exact 0.2500, err=0.17%), areaLl=0.2079 (exact 0.2036, err=2.12%)
+  [float64] IM-3b 3-phase triple junction: |sum F*dt|=7.017e-20
+  [OK] IM-3: Coexistence (free-surface + liquid-liquid areas), immersed droplet free-surface-only == 0, 3-phase triple junction conservation
+  [float64] DB-1 Da=0.010: monolithic L2=0.067%, split L2=33.618%
+  [float64] DB-1 Da=0.001: monolithic L2=0.310%, split L2=42.577%
+  [OK] DB-1: Monolithic Darcy-Brinkman vs operator splitting (Da = 0.01 and 0.001) + live PCG diagonal check
+  [float64] DB-2: gallium fl=0 |v1|=3.8067e-04 m/s, Citardauq resid=0.000e+00, ext_finite=true
+  [OK] DB-2: Carman-Kozeny arrest, Darcy-only gating (Trap 14), Citardauq exactness & rest-density alpha_D (Trap 15)
+  [float64] DB-3 (GS): |dP|=9.421e-16, |dL|=1.670e-16, max_dE=-3.464e-05, E1/E0=0.8658
+  [float64] DB-3 (Jacobi): |dP|=1.256e-15, |dL|=5.791e-17, max_dE=-1.324e-04, E1/E0=0.8662
+  [OK] DB-3: Two-way porous rigid drag conservation (GS & per-body Jacobi, m_f = 5 M_B, dt*alpha = 100)
+  [float64] CFL-1: nSub5=@[3, 2, 4, 2, 1], legacy=2, capA=4, capB=4, capA+=4
+  [OK] CFL-1: Multi-physics CFL (capillary/Marangoni/buoyancy, f64==f32 nSub, Darcy inert, legacy bit-identical, Design A/B/A+)
+  [float64] DET-1: hash=0x4a9c682c69f9f361, nSubMax=2, maxV=1.6266e+00, |dH|/H=2.297e-16, allocs=
+  [OK] DET-1: Combined real-PBF multi-phase mushy + interfacial + buoyancy + CFL determinism & zero allocs
+
+[Suite] Slice 22 — Multi-Phase Thermal, Interfacial CSS, Darcy-Brinkman & Multi-Physics CFL (float32)
+  [float32] MPT-1: L2_rel=4.4658e-04, T_if=390.9222 K (exact 390.9091 K), iters=1932
+  [OK] MPT-1: Multi-phase composite slab (10:1 k, 5:1 rho, 8:1 cp) steady state
+  [float32] MPT-2: |dH|/H=4.119e-08, maxPicard=2, hash=0x1c038231b4fea4b5
+  [OK] MPT-2: Mixed latent-heat enthalpy conservation + T=1/4/8 determinism
+  [float32] IM-1: immersed rad1=-2.17494e-01 rad10=-2.17494e-01 (err=3.85%, |sumF|=7.07e-09), free rad1=2.37103e-01 rad10=2.37103e-01 (relDiff=3.77e-09)
+  [OK] IM-1: Density-ratio-invariant interfacial CSS (immersed droplet rho=1 vs 10 + free two-phase droplet)
+  [float32] IM-2: tang_x=-2.54480e-02 (exact -2.71434e-02, err=6.25%), drop_x=5.43105e-08, shell_x=-8.22533e-07
+  [OK] IM-2: Interfacial Marangoni traction magnitude & YGB direction (cold-pole traction, hot-pole migration)
+  [float32] IM-3a: areaFs=0.2496 (exact 0.2500, err=0.17%), areaLl=0.2079 (exact 0.2036, err=2.12%)
+  [float32] IM-3b 3-phase triple junction: |sum F*dt|=3.372e-11
+  [OK] IM-3: Coexistence (free-surface + liquid-liquid areas), immersed droplet free-surface-only == 0, 3-phase triple junction conservation
+  [float32] DB-1 Da=0.010: monolithic L2=0.067%, split L2=33.618%
+  [float32] DB-1 Da=0.001: monolithic L2=0.310%, split L2=42.577%
+  [OK] DB-1: Monolithic Darcy-Brinkman vs operator splitting (Da = 0.01 and 0.001) + live PCG diagonal check
+  [float32] DB-2: gallium fl=0 |v1|=3.8067e-04 m/s, Citardauq resid=9.537e-08, ext_finite=true
+  [OK] DB-2: Carman-Kozeny arrest, Darcy-only gating (Trap 14), Citardauq exactness & rest-density alpha_D (Trap 15)
+  [float32] DB-3 (GS): |dP|=5.331e-07, |dL|=4.219e-08, max_dE=-3.457e-05, E1/E0=0.8658
+  [float32] DB-3 (Jacobi): |dP|=3.576e-07, |dL|=4.227e-08, max_dE=-1.321e-04, E1/E0=0.8662
+  [OK] DB-3: Two-way porous rigid drag conservation (GS & per-body Jacobi, m_f = 5 M_B, dt*alpha = 100)
+  [float32] CFL-1: nSub5=@[3, 2, 4, 2, 1], legacy=2, capA=4, capB=4, capA+=4
+  [OK] CFL-1: Multi-physics CFL (capillary/Marangoni/buoyancy, f64==f32 nSub, Darcy inert, legacy bit-identical, Design A/B/A+)
+  [float32] DET-1: hash=0x36cf2bade9d0c33a, nSubMax=2, maxV=1.6266e+00, |dH|/H=2.562e-08, allocs=
+  [OK] DET-1: Combined real-PBF multi-phase mushy + interfacial + buoyancy + CFL determinism & zero allocs

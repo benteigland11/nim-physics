@@ -1,0 +1,40 @@
+
+[Suite] Slice 20 (f64) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal
+  [MV-1 f64] KE:1.81558->1.75205 iters=128 post5FrameMaxV=0.3746
+  [OK] MV-1 (f64): Monolithic Stability & Strict KE Dissipation (mu=1e4, 100:1 Light Rigid)
+  [MV-2 f64] |dP|=3.100e-14 |dL|=1.613e-15 (it=118) | rotNull max|dv|=0.000e+00 (it=0)
+  [OK] MV-2 (f64): Momentum Conservation & Rigid-Body Rotation Nullspace
+  [MV-3 f64] CRBA maxErr=3.469e-18 | PCG iters: CRBA-Chol=21 vs Diag=61 (speedup=2.90x)
+  [OK] MV-3 (f64): CRBA Exact Assembly & >= 2.5x PCG Speedup on 8-Link Chain
+  [MV-4 f64] hash=B6722D1242EE6304 ser==T1:true ser==T4:true ser==T8:true allocs(ser/T4)=(n/a)/(n/a)
+  [OK] MV-4 (f64): Parallel Determinism (Serial==T1==T4==T8) & Zero-Alloc
+  [DG-1 f64] |dP|=4.751e-16 dKE=-9.44564e-01 (KE:5.8388->4.8942)
+  [OK] DG-1 (f64): Dynamic-Boundary Granular Momentum Conservation & KE Dissipation
+  [DG-2 f64] stick(0.5g) slip=0.000e+00 | slide(0.9g) vP=1.3489 exp=1.3489 relErr=0.000%
+  [OK] DG-2 (f64): Accelerating Tray Coulomb Transition (mu_s=0.7, mu_k=0.55)
+  [TH-1 f64] Fo=6.00 T_range=[1002.4134, 1007.5866] relE=0.000e+00 iters=9
+  [OK] TH-1 (f64): High-Fo Cleary-Monaghan Delta-T PCG (DMP & Energy Conservation)
+  [TH-2 f64] Stefan front=0.09475m exact=0.09494m err=0.20% | isoRelH=5.821e-16
+  [OK] TH-2 (f64): 1D Stefan Solidification Front (<5% err) & Enthalpy Conservation
+  [TH-3 f64] viscContrast=5.46e+04x relE=1.240e-16 |dP|=1.039e-13 |dL|=1.631e-14 ser==T1:true ser==T4:true allocs=(n/a)/(n/a)
+  [OK] TH-3 (f64): Coupled Thermal-Viscous-Solid (>=1e4x Contrast, Conservation, Det, Zero-Alloc)
+
+[Suite] Slice 20 (f32) — Monolithic Viscosity + CRBA, Dynamic Granular & Thermal
+  [MV-1 f32] KE:1.81558->1.75199 iters=118 post5FrameMaxV=0.3746
+  [OK] MV-1 (f32): Monolithic Stability & Strict KE Dissipation (mu=1e4, 100:1 Light Rigid)
+  [MV-2 f32] |dP|=1.888e-05 |dL|=3.024e-06 (it=71) | rotNull max|dv|=0.000e+00 (it=0)
+  [OK] MV-2 (f32): Momentum Conservation & Rigid-Body Rotation Nullspace
+  [MV-3 f32] CRBA maxErr=1.863e-09 | PCG iters: CRBA-Chol=11 vs Diag=73 (speedup=6.64x)
+  [OK] MV-3 (f32): CRBA Exact Assembly & >= 2.5x PCG Speedup on 8-Link Chain
+  [MV-4 f32] hash=96150D9B7B0C138E ser==T1:true ser==T4:true ser==T8:true allocs(ser/T4)=(n/a)/(n/a)
+  [OK] MV-4 (f32): Parallel Determinism (Serial==T1==T4==T8) & Zero-Alloc
+  [DG-1 f32] |dP|=1.075e-07 dKE=-9.44564e-01 (KE:5.8387->4.8942)
+  [OK] DG-1 (f32): Dynamic-Boundary Granular Momentum Conservation & KE Dissipation
+  [DG-2 f32] stick(0.5g) slip=0.000e+00 | slide(0.9g) vP=1.3489 exp=1.3489 relErr=0.001%
+  [OK] DG-2 (f32): Accelerating Tray Coulomb Transition (mu_s=0.7, mu_k=0.55)
+  [TH-1 f32] Fo=6.00 T_range=[1002.4133, 1007.5867] relE=3.109e-07 iters=9
+  [OK] TH-1 (f32): High-Fo Cleary-Monaghan Delta-T PCG (DMP & Energy Conservation)
+  [TH-2 f32] Stefan front=0.09475m exact=0.09494m err=0.20% | isoRelH=1.042e-07
+  [OK] TH-2 (f32): 1D Stefan Solidification Front (<5% err) & Enthalpy Conservation
+  [TH-3 f32] viscContrast=5.46e+04x relE=6.657e-08 |dP|=1.435e-06 |dL|=1.409e-07 ser==T1:true ser==T4:true allocs=(n/a)/(n/a)
+  [OK] TH-3 (f32): Coupled Thermal-Viscous-Solid (>=1e4x Contrast, Conservation, Det, Zero-Alloc)

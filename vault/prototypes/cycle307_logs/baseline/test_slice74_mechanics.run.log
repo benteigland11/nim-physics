@@ -1,0 +1,32 @@
+
+[Suite] Slice 74 tendon mechanics
+  [S74-1 f64] B4 tension=18.947327
+  [S74-1 f64] B5 guide force=26.795625, tension=18.947368
+  [S74-1 f64] random retained=555/600 wrapped=173, max length error=8.882e-16, max Jacobian error=9.503e-10
+  [OK] S74-1 geometry and Jacobians
+  [S74-2 f64] lift-off muscle=false: max length change=0.00000199, transitions=2, switches=0
+  [S74-2 f64] lift-off muscle=true: max length change=0.00004442, transitions=2, switches=0
+  [S74-2 f64] antipodal max gradient change=0.00000, fallback=true
+  [S74-2 f64] aligned=false orbit jumps=1, angle=315.0, switches=1
+  [S74-2 f64] aligned=true orbit jumps=1, angle=315.0, switches=1
+  [OK] S74-2 side selection and degeneracies
+  [S74-3 f64] equilibrium extension=0.0981000, tension=19.6200000
+  [S74-3 f64] free=false substeps=4 frequency=1.5906506 Hz, relative error=5.6450e-04
+  [S74-3 f64] free=false substeps=16 frequency=1.5915065 Hz, relative error=2.6729e-05
+  [S74-3 f64] free=true substeps=4 frequency=2.0527470 Hz, relative error=9.4128e-04
+  [S74-3 f64] free=true substeps=16 frequency=2.0545893 Hz, relative error=4.4626e-05
+  [OK] S74-3 elastic equilibrium and oscillation
+  [S74-4 f64] Atwood sliding=false: velocity=1.9620000, opposite=1.9620000, tension=23.5440000, max violation=8.882e-16
+  [S74-4 f64] Atwood sliding=true: velocity=1.9620000, opposite=1.9620000, tension=23.5440000, max violation=8.882e-16
+  [S74-4 f64] B7 counterweight=1.4014286, load=0.7007143, max violation=0.000e+00
+  [S74-4 f64] static pulley tension=19.6200000, displacement=0.000e+00
+  [S74-4 f64] catch impulse=9.8100000, final speed=0.000e+00, max violation=0.000e+00
+  [S74-4 f64] initial violation after 1 s=0.000e+00
+  [OK] S74-4 hard cables and analytical pulleys
+  [S74-5 f64] drum acceleration=0.3773077, tension=18.8653846, max violation=4.441e-16
+  [S74-5 f64] antagonistic frequency=0.2516424 Hz, minimum tension=9.75011
+  [S74-5 f64] motor direction=1, unwrapped angle=8.00000000
+  [S74-5 f64] motor direction=-1, unwrapped angle=-8.00000000
+  [S74-5 f64] prismatic Jacobian max error=2.676e-11
+  [S74-5 f64] free hinge angular momentum drift=1.388e-17, max angle=0.76503
+  [OK] S74-5 fixed tendons

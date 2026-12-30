@@ -1,0 +1,7 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 76 runtime float32
+S76-7 T=float32 scene stats patches=9 rows=843 fallbacks=12
+S76-7 T=float32 serial=11299681789951204387 parallel1=11299681789951204387 parallel4=11299681789951204387
+  [OK] S76-7 serial == parallel

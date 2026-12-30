@@ -1,0 +1,17 @@
+{
+  "command": [
+    "/workspace/nim-physics-publish/publish.sh",
+    "run-locked",
+    "--",
+    "nimble",
+    "test",
+    "-j:8",
+    "--budget:strict"
+  ],
+  "start": "2026-12-30T14:35:19.987429-06:00",
+  "end": "2026-12-30T14:51:58.074201-06:00",
+  "elapsed_s": 998.087,
+  "exit": 1,
+  "temporary_world_edit": true,
+  "world_restored": true
+}

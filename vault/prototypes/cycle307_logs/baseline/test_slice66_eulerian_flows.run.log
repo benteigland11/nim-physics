@@ -1,0 +1,16 @@
+
+[Suite] Slice 66 Eulerian MAC grid (float64)
+  [S66-3 float64] t=21.48 steps=1375 dU/dt=9.9e-07; u-line max err 0.0074 v-line max err 0.0042 u_min -0.2053 (Ghia -0.21090) 22.4s
+  [OK] S66-3 Ghia 1982 lid-driven cavity Re=100 (explicit viscosity)
+  [S66-3b float64] t=21.83 steps=1397; u-line max err 0.0086 v-line max err 0.0048 u_min -0.2041
+  [OK] S66-3b Ghia cavity with implicit viscosity (dt = 0.5h)
+  [S66-6 float64] centroid y 0.3483 -> 0.3835 at step 10, min per-step rise after step 10 9.18e-03; enstrophy at step 60: eps=0 3.2717e+00, eps=0.3 3.6758e+00
+  [OK] S66-6 buoyant smoke plume through PhysicsWorld.step()
+
+[Suite] Slice 66 Eulerian MAC grid (float32)
+  [S66-3 float32] skipped without -d:slowTests (f32 never reaches the 1e-6 steadiness stop; ~40 s)
+  [OK] S66-3 Ghia 1982 lid-driven cavity Re=100 (explicit viscosity)
+  [S66-3b float32] f64 only
+  [OK] S66-3b Ghia cavity with implicit viscosity (dt = 0.5h)
+  [S66-6 float32] centroid y 0.3483 -> 0.3835 at step 10, min per-step rise after step 10 9.18e-03; enstrophy at step 60: eps=0 3.2716e+00, eps=0.3 3.6758e+00
+  [OK] S66-6 buoyant smoke plume through PhysicsWorld.step()

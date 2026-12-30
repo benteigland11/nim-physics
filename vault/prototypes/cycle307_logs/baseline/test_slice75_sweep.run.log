@@ -1,0 +1,6 @@
+
+[Suite] Slice 75 adversarial sweep float64
+S75-5 T=float64 h=0.0625 cases=32 worst cube FD=0.00682 min cube upZ=0.9999999 worst sphere FD (rolling allowed, recorded)=0.17213
+  [OK] S75-5 h = 1/16 grid
+S75-5 T=float64 h=0.03125 cases=2 worst cube FD=0.00318 min cube upZ=0.9999999 worst sphere FD (rolling allowed, recorded)=0.00000
+  [OK] S75-5 h = 1/32 subset

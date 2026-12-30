@@ -1,0 +1,25 @@
+
+[Suite] Slice 51 — S51-1: Static Zero-Duplication, Import Hygiene & Layout Guards
+  [OK] all 3 Wave 4 fluid files use exact hygiene imports and zero ../cg/ imports exist in src/
+  [OK] anti-token-import & removed shadow body checks across Wave 4 fluid files
+
+[Suite] Slice 51 — S51-2: rheology.nim Adversarial Sweep (f64 & f32)
+  [OK] float64 sweep & 0 B steady-state allocs
+  [OK] float32 sweep & 0 B steady-state allocs
+
+[Suite] Slice 51 — S51-3: pbf_solver.nim Grid/Slab Adversarial Sweep (f64 & f32)
+  [OK] float64 grid & slab sweep
+  [OK] float32 grid & slab sweep
+
+[Suite] Slice 51 — S51-4: multiphysics_world.nim Acoustic/Key Adversarial Sweep (f64 & f32)
+  [OK] packSaWarmKey collision-free packing across wide index ranges
+  [OK] float64 acoustic rasterization & attenuation sweep
+  [OK] float32 acoustic rasterization & attenuation sweep
+
+[Suite] Slice 51 — S51-5: End-to-End PbfFluidSystem[T].step() & stepParallel(T=1,2,4,8)
+  [OK] float64 512-particle dam break S==T1==T2==T4==T8 & 0 B steady-state allocs
+  [OK] float32 512-particle dam break S==T1==T2==T4==T8 & 0 B steady-state allocs
+
+[Suite] Slice 51 — S51-6: End-to-End MultiPhysicsWorld Coupled Determinism (f64 & f32)
+  [OK] float64 coupled fluid-rigid stepMultiPhysics() determinism & 0 B steady-state allocs
+  [OK] float32 coupled fluid-rigid stepMultiPhysics() determinism & 0 B steady-state allocs

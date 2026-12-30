@@ -1,0 +1,19 @@
+
+[Suite] Slice 76 world float32
+S76-3 T=float32 undamped apex ratio E=1e5 substeps 4: 0.7316; substeps 16: 0.9253 (frozen band [0.95, 1.01])
+S76-3 T=float32 KNOWN UNMET undamped apex ratio 0.7316 < 0.95 (OQ-S76-9)
+S76-3 T=float32 damped d=20 COR at 0.5/1/2/4 m/s: 0.0965 0.0490 0.0247 0.0124
+S76-3 T=float32 informational d=0.2 COR at 0.5/1/2/4 m/s: 0.7601 0.6890 0.5969 0.4836
+  [OK] S76-3 energy and COR
+S76-4 T=float32 resting box E=1.e+05 max FD rate after 1 s=2.019e-06 rad/s (bound 5.e-03)
+S76-4 T=float32 resting box E=1.e+06 max FD rate after 1 s=1.057e-08 rad/s (bound 5.e-03)
+S76-4 T=float32 resting box E=1.e+08 max FD rate after 1 s=1.848e-09 rad/s (bound 5.e-03)
+  [OK] S76-4 resting box
+S76-5 T=float32 Newton III |F1+F2|/|F|=1.104e-06 (bound 1.e-05) patches=1
+S76-5 T=float32 head-on momentum relative drift=1.192e-06 (bound 1.e-05) contact=true va=-0.3960 vb=-0.2013
+  [OK] S76-5 Newton III and momentum
+S76-6 T=float32 20 deg stick displacement over 2 s=2.235e-08 m (bound 1e-3)
+S76-6 T=float32 35 deg slide a=1.60881 ref=1.60884 rel=2.209e-05 (bound 0.03)
+  [OK] S76-6 incline friction
+S76-7 T=float32 snapshot round-trip bit-exact over 60 steps; HYDR bytes=7057
+  [OK] S76-7 snapshot round trip

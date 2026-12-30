@@ -1,0 +1,15 @@
+
+[Suite] Slice 71 verified binary reuse and exact kernels
+/workspace/nim-physics/tests/test_slice71_test_throughput.nim(383) test_slice71_test_throughput
+/workspace/nim-physics/tests/test_slice71_test_throughput.nim(76) cachedOperators
+/home/box/.local/nim/lib/std/assertions.nim(45) failedAssertImpl
+/home/box/.local/nim/lib/std/assertions.nim(40) raiseAssert
+/home/box/.local/nim/lib/system/fatal.nim(62) sysFatal
+
+    Unhandled exception: /workspace/nim-physics/tests/test_slice71_test_throughput.nim(76, 5) `parseInt(lazyText[la + 12 ..< lazyText.find(",", la)]) == 0`  [AssertionDefect]
+  [FAILED] T71-1: world-step and kernel traces match the baseline
+  [OK] T71-2: parallel, transactional, snapshot and allocation checks
+  [OK] T71-3: real-engine and independent tests execute on every cached run
+  [OK] T71-4: source, widget, toolchain, configuration and environment invalidation
+  [OK] T71-5: corruption, publication, interruption, failures and locks
+  [OK] T71-6: modes, shards and budget classification

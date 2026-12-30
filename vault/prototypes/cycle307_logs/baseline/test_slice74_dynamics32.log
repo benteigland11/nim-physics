@@ -1,0 +1,32 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 74 tendon dynamics
+  [S74-6 f32] tlHard lift height change=0.5000000, y=-1.5000000, tension=19.620001, work=10.309855
+  [S74-6 f32] tlElastic lift height change=0.5000023, y=-1.5490477, tension=19.620163, work=19.476505
+  [S74-6 f32] limited winch first excess=0, first stall=1, peak=21.732063, payout=0.125000
+  [S74-6 f32] maximum hard-limit gap change=1.431e-06
+  [S74-6 f32] activation=0.63212055, deactivation=0.23254415
+  [S74-6 f32] muscle max shortening speed=2.00000000, final=2.00000000
+  [S74-6 f32] finger closed=0.502501, opened=0.037693, penetration=1.162019e-03
+  [OK] S74-6 winch and muscle actuation
+  [S74-7 f32] cases=42, worst relative energy gain=6.947412e-04
+  [S74-7 f32] combined maximum violation=-3.477335e-04, hard active=true
+  [OK] S74-7 slack damping and combined limits
+  [S74-8 f32] elastic sphere: linear=1.020e-07, angular=3.051e-07, energy=0.000e+00, wrapped=120, winch work=0.00000, muscle work=0.00000
+  [S74-8 f32] elastic cylinder: linear=5.926e-07, angular=6.790e-07, energy=0.000e+00, wrapped=120, winch work=0.00000, muscle work=0.00000
+  [S74-8 f32] hard sphere: linear=1.844e-07, angular=2.165e-07, energy=0.000e+00, wrapped=120, winch work=0.00000, muscle work=0.00000
+  [S74-8 f32] slack-to-taut cylinder: linear=6.406e-07, angular=4.335e-07, energy=0.000e+00, wrapped=120, winch work=0.00000, muscle work=0.00000
+  [S74-8 f32] winch: linear=8.670e-07, angular=9.588e-07, energy=0.000e+00, wrapped=0, winch work=0.76775, muscle work=0.00000
+  [S74-8 f32] muscle: linear=1.434e-06, angular=2.993e-07, energy=3.965e-07, wrapped=0, winch work=0.00000, muscle work=0.17438
+  [OK] S74-8 energy and momentum invariants
+  [S74-9 f32] tlElastic crane lifted=1.180380, floor=0.249724, final=1.180380, floor tension=0.000e+00, floor speed=2.783e-13, penetration=2.761e-04
+  [S74-9 f32] tlHard crane lifted=1.200000, floor=0.249724, final=1.200000, floor tension=0.000e+00, floor speed=9.739e-12, penetration=2.761e-04
+  [S74-9 f32] rupture threshold=5.0: events=1, released position error=2.608e-08
+  [S74-9 f32] rupture threshold=50.0: events=0, released position error=0.000e+00
+  [S74-9 f32] restitution first limit frame=4, residual outward speed=0.000000, following=0.000000, max violation=1.907e-07
+  [OK] S74-9 contacts, rupture and restitution
+  [S74-10 f32] cartesian=180, additional=10, non-finite=0, max normalized momentum drift=1.344e-06, max relative energy gain=0.000e+00, max hard violation=1.526e-05
+  [S74-10 f32] inside endpoint fault=true
+  [S74-10 f32] corner cases=10
+  [OK] S74-10 adversarial sweep

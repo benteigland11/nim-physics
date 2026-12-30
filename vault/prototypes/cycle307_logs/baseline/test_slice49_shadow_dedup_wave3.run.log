@@ -1,0 +1,44 @@
+
+[Suite] Slice 49 — S49-1: Static Zero-Duplication, Import Hygiene & Layout Guards
+  [OK] all 7 migrated src/ files use exact 'from cg/... as cg... import nil' and zero unqualified cg imports
+  [OK] zero '../cg/' imports anywhere under src/
+  [OK] compile-time static: doAssert sizeof/offsetOf layout guards present
+  [OK] removed shadow implementation markers do not reappear in migrated files
+
+[Suite] Slice 49 — S49-2: Static BVH & Heightfield Adversarial Sweep (float32)
+  [OK] degenerate, empty, single-tri, and random-soup meshes + truncated AABB buffers
+  [OK] anisotropic heightfield, 1e4 m far origin, active-edge masks, and toStaticTriMesh raycast parity
+
+[Suite] Slice 49 — S49-3: GJK/EPA Adversarial Sweep (float32)
+  [OK] all shape kinds, convex margins, 20:1 aspect ratios, 1e4 m offsets, gjkClosestShapes & closure compat
+
+[Suite] Slice 49 — S49-4: Rotational CCD Adversarial Sweep (float32)
+  [OK] hulls with localXf, TriShape both orders, and fast spheres vs thin walls (0 tunneling)
+
+[Suite] Slice 49 — S49-5: Dynamic BVH Broadphase Churn & Parallel queryLeafRange Parity (float32)
+  [OK] 500-proxy insert/remove/update churn, queryAabbLeaves == queryAabb, and queryLeafRange == queryPairs
+
+[Suite] Slice 49 — S49-6: Featherstone Spatial Algebra & Articulation ABA/RNEA/Impulse (float32)
+  [OK] fixed & floating bases, branching ragdoll, all 4 joint kinds, dtImplicit, RNEA(ABA)==tau, impulse SPD
+
+[Suite] Slice 49 — S49-7: End-to-End PhysicsWorld[T].step() & stepParallel(T=1,4,8) Bitwise Parity (float32)
+  [OK] multi-feature world (TriMesh + HeightField + convex/compound + CCD + DynamicBvh + Featherstone + cloth)
+
+[Suite] Slice 49 — S49-2: Static BVH & Heightfield Adversarial Sweep (float64)
+  [OK] degenerate, empty, single-tri, and random-soup meshes + truncated AABB buffers
+  [OK] anisotropic heightfield, 1e4 m far origin, active-edge masks, and toStaticTriMesh raycast parity
+
+[Suite] Slice 49 — S49-3: GJK/EPA Adversarial Sweep (float64)
+  [OK] all shape kinds, convex margins, 20:1 aspect ratios, 1e4 m offsets, gjkClosestShapes & closure compat
+
+[Suite] Slice 49 — S49-4: Rotational CCD Adversarial Sweep (float64)
+  [OK] hulls with localXf, TriShape both orders, and fast spheres vs thin walls (0 tunneling)
+
+[Suite] Slice 49 — S49-5: Dynamic BVH Broadphase Churn & Parallel queryLeafRange Parity (float64)
+  [OK] 500-proxy insert/remove/update churn, queryAabbLeaves == queryAabb, and queryLeafRange == queryPairs
+
+[Suite] Slice 49 — S49-6: Featherstone Spatial Algebra & Articulation ABA/RNEA/Impulse (float64)
+  [OK] fixed & floating bases, branching ragdoll, all 4 joint kinds, dtImplicit, RNEA(ABA)==tau, impulse SPD
+
+[Suite] Slice 49 — S49-7: End-to-End PhysicsWorld[T].step() & stepParallel(T=1,4,8) Bitwise Parity (float64)
+  [OK] multi-feature world (TriMesh + HeightField + convex/compound + CCD + DynamicBvh + Featherstone + cloth)

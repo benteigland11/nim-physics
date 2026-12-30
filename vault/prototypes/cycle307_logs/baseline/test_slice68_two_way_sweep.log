@@ -1,0 +1,6 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 68 two-way adversarial sweep (float64)
+  [S68-sweep float64] 21 cases in 84.2 s: crashes 0, wrong direction 0, non-finite 0, serial!=parallel 0
+  [OK] S68 sweep: densities x radii x spacing, rotated boxes, wall contact

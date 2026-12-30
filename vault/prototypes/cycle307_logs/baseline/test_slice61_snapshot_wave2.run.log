@@ -1,0 +1,170 @@
+
+[Suite] Slice 61 snapshot wave 2 (float64)
+  [S61 float64] vehicle: K=90 bytes=3833 mask={ssVehicle} ORBT=0 VEHI=2540 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float64] orbital: K=90 bytes=2928 mask={ssOrbital} ORBT=289 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float64] fracture: K=30 bytes=25378 mask={ssFracture} ORBT=0 VEHI=0 FRAC=9335 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [OK] S61-1: save/restore parity through step() (vehicle, orbital, fracture)
+  [S61 float64] VEHI mid-air (0.5 m drop): K=1 bytes=3833 mask={ssVehicle} ORBT=0 VEHI=2540 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61-2 float64] VEHI touchdown at step 17
+  [S61 float64] VEHI touchdown edge: K=17 bytes=3833 mask={ssVehicle} ORBT=0 VEHI=2540 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61-2 float64] VEHI hard braking 25 m/s + handbrake: bytes=3833 mismatches=0
+  [S61-2 float64] VEHI soft soil: step 31, max sinkage=0.10844267272586403
+  [S61 float64] VEHI soft soil: K=31 bytes=3913 mask={ssVehicle} ORBT=0 VEHI=2620 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float64] VEHI two cars: K=80 bytes=6885 mask={ssVehicle} ORBT=0 VEHI=5064 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float64] ORBT mid-burn 100%: K=0 bytes=2062 mask={ssOrbital} ORBT=289 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61-2 float64] ORBT burn: 50% propellant at step 61, final burn step 121, remaining=0.0
+  [S61 float64] ORBT mid-burn 50%: K=61 bytes=2062 mask={ssOrbital} ORBT=289 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float64] ORBT final burn step: K=121 bytes=2928 mask={ssOrbital} ORBT=289 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float64] ORBT J2-J4 on: K=45 bytes=2062 mask={ssOrbital} ORBT=289 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float64] ORBT direct: K=70 bytes=2062 mask={ssOrbital} ORBT=289 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float64] ORBT Barnes-Hut: K=70 bytes=2062 mask={ssOrbital} ORBT=289 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float64] ORBT drag on: K=50 bytes=2062 mask={ssOrbital} ORBT=289 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61-2 float64] FRAC first fracture event at step index 6
+  [S61 float64] FRAC before impact: K=5 bytes=1796 mask={ssFracture} ORBT=0 VEHI=0 FRAC=519 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float64] FRAC impact step: K=7 bytes=25046 mask={ssFracture} ORBT=0 VEHI=0 FRAC=9527 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61-2 float64] FRAC cooldown after impact: max cooldownRemaining=30, entries=13
+  [S61 float64] FRAC during cooldown: K=8 bytes=61912 mask={ssFracture} ORBT=0 VEHI=0 FRAC=9335 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61-2 float64] FRAC gen-2 cascade: first gen>=2 event at step 25, max entry generation=1, entries=3, totalEvents=2
+  [S61 float64] FRAC after gen-2 cascade: K=26 bytes=17906 mask={ssFracture} ORBT=0 VEHI=0 FRAC=1955 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61-2 float64] FRAC anchored wall fracture at step index 1
+  [S61 float64] FRAC anchored wall (after fracture): K=4 bytes=39670 mask={ssFracture} ORBT=0 VEHI=0 FRAC=519 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float64] FRAC anchored wall (before fracture): K=1 bytes=2324 mask={ssFracture} ORBT=0 VEHI=0 FRAC=519 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [OK] S61-2: adversarial sweep matrix
+  [S61-3 float64] combined mask={ssMarine, ssPropulsion, ssVehicle, ssFracture} bytes=8249 version=2
+  [S61 float64] combined: K=60 bytes=8249 mask={ssMarine, ssPropulsion, ssVehicle, ssFracture} ORBT=0 VEHI=2620 FRAC=519 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [OK] S61-3: combined vehicle + fracture + PROP/MARN scene
+  [S61-4 float64] truncation prefixes rejected: stream=34405, chunk-payload=14768
+  [S61-4 float64] FRAC walk: nB=13 nVert=8 nFace=6 firstFaceK=4
+  [S61-4 float64] FRAC face index out of range -> seInconsistentState
+  [S61-4 float64] FRAC face index -1 -> seInconsistentState
+  [S61-4 float64] FRAC face k=2 -> seInconsistentState
+  [S61-4 float64] FRAC face k=1000 (> maxFaceVerts) -> seLimitExceeded
+  [S61-4 float64] FRAC nVert over cap -> seLimitExceeded
+  [S61-4 float64] FRAC nFace over cap -> seLimitExceeded
+  [S61-4 float64] FRAC nB over cap -> seLimitExceeded
+  [S61-4 float64] FRAC negative generation -> seInconsistentState
+  [S61-4 float64] FRAC negative fragmentCount -> seInconsistentState
+  [S61-4 float64] FRAC bad seedMode enum -> seInvalidEnum
+  [S61-4 float64] FRAC NaN vertex -> seNonFiniteValue
+  [S61-4 float64] FRAC bad enabled bool -> seInvalidBool
+  [S61-4 float64] mask bit 16 -> seBadFlags
+  [S61-4 float64] mask bit 31 -> seBadFlags
+  [S61-4 float64] FRAC chunk without mask bit -> seBadChunkLayout
+  [S61-4 float64] FRAC mask bit without chunk -> seBadChunkLayout
+  [S61-4 float64] VEHI walk: nV=2 nW=4 nA=2
+  [S61-4 float64] VEHI axle leftWheel == nW -> seInconsistentState
+  [S61-4 float64] VEHI axle rightWheel == -1 -> seInconsistentState
+  [S61-4 float64] VEHI nW over cap -> seLimitExceeded
+  [S61-4 float64] VEHI nV over cap -> seLimitExceeded
+  [S61-4 float64] VEHI NaN wheelbase -> seNonFiniteValue
+  [S61-4 float64] VEHI stale chassis generation -> seInconsistentState
+  [S61-4 float64] VEHI chunk without mask bit -> seBadChunkLayout
+  [S61-4 float64] VEHI mask bit without chunk -> seBadChunkLayout
+  [S61-4 float64] ORBT bad nbodyMode enum -> seInvalidEnum
+  [S61-4 float64] ORBT nC over cap -> seLimitExceeded
+  [S61-4 float64] ORBT NaN central pos -> seNonFiniteValue
+  [S61-4 float64] ORBT stale spacecraft generation -> seInconsistentState
+  [S61-4 float64] ORBT chunk without mask bit -> seBadChunkLayout
+  [S61-4 float64] ORBT mask bit without chunk -> seBadChunkLayout
+  [OK] S61-4: fuzz and corruption
+  [S61-5 float64] t0 hash=0x22AFDFACC732A7C8 unchanged=0x22AFDFACC732A7C8 replaceMember=0xAFA38386F026544B atmoRho0x2=0xE2EDA609FD687018 centralBody=0xDD2A4F3350505579 scaleInertia=0xC74334504F8D741D scaleHeight=0x1C9B7762FB4434BE
+  [OK] S61-5: hashOrbitalSystem covers n-body membership and central config
+  [S61-6 float64] aeroSystem(anonymous wind): partial mask={ssVehicle, ssFracture, ssAero} restore=seOk
+  [S61-6 float64] covered articulations + emSystem: save=seOk mask={ssVehicle, ssFracture, ssArticulations, ssElectromagnetics}
+  [OK] S61-6: articulation, MPM, EM and aero scenes still fail loud
+  [S61-7 float64] rigid-only stack bytes=7727 version=1
+  [S61-7 float64] wave-1 MARN stream loaded into a VEHI+ORBT+FRAC world: wave-2 subsystems reset, hash equal=true
+  [S61-7 float64] v1 sfPartial keeps vehicleSystem (vehicles=1)
+  [OK] S61-7: back-compat (v1 identity, wave-1 bits 0..4 reset wave-2 subsystems)
+  [S61-8 float64] vehicle: bytes=3833 step_median_us=18.04 save_median_us=20.81 (115.39% of step) restore_median_us=18.63 (103.31% of step)
+  [S61-8 float64] vehicle: nimAllocStats not defined; allocation audit skipped in this build
+  [S61-8 float64] orbital: bytes=2928 step_median_us=11.78 save_median_us=16.12 (136.81% of step) restore_median_us=15.99 (135.74% of step)
+  [S61-8 float64] orbital: nimAllocStats not defined; allocation audit skipped in this build
+  [S61-8 float64] fracture: bytes=23908 step_median_us=81.29 save_median_us=124.47 (153.12% of step) restore_median_us=118.90 (146.27% of step)
+  [S61-8 float64] fracture: nimAllocStats not defined; allocation audit skipped in this build
+  [OK] S61-8: allocation audit and save/restore cost
+
+[Suite] Slice 61 snapshot wave 2 (float32)
+  [S61 float32] vehicle: K=90 bytes=2097 mask={ssVehicle} ORBT=0 VEHI=1312 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float32] orbital: K=90 bytes=1712 mask={ssOrbital} ORBT=173 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float32] fracture: K=30 bytes=16698 mask={ssFracture} ORBT=0 VEHI=0 FRAC=6291 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [OK] S61-1: save/restore parity through step() (vehicle, orbital, fracture)
+  [S61 float32] VEHI mid-air (0.5 m drop): K=1 bytes=2097 mask={ssVehicle} ORBT=0 VEHI=1312 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61-2 float32] VEHI touchdown at step 17
+  [S61 float32] VEHI touchdown edge: K=17 bytes=2097 mask={ssVehicle} ORBT=0 VEHI=1312 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61-2 float32] VEHI hard braking 25 m/s + handbrake: bytes=2097 mismatches=0
+  [S61-2 float32] VEHI soft soil: step 31, max sinkage=0.10844329
+  [S61 float32] VEHI soft soil: K=31 bytes=2141 mask={ssVehicle} ORBT=0 VEHI=1356 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float32] VEHI two cars: K=80 bytes=3693 mask={ssVehicle} ORBT=0 VEHI=2612 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float32] ORBT mid-burn 100%: K=0 bytes=1230 mask={ssOrbital} ORBT=173 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61-2 float32] ORBT burn: 50% propellant at step 61, final burn step 121, remaining=0.0
+  [S61 float32] ORBT mid-burn 50%: K=61 bytes=1230 mask={ssOrbital} ORBT=173 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float32] ORBT final burn step: K=121 bytes=1712 mask={ssOrbital} ORBT=173 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float32] ORBT J2-J4 on: K=45 bytes=1230 mask={ssOrbital} ORBT=173 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float32] ORBT direct: K=70 bytes=1230 mask={ssOrbital} ORBT=173 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float32] ORBT Barnes-Hut: K=70 bytes=1230 mask={ssOrbital} ORBT=173 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float32] ORBT drag on: K=50 bytes=1230 mask={ssOrbital} ORBT=173 VEHI=0 FRAC=0 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61-2 float32] FRAC first fracture event at step index 6
+  [S61 float32] FRAC before impact: K=5 bytes=1132 mask={ssFracture} ORBT=0 VEHI=0 FRAC=355 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float32] FRAC impact step: K=7 bytes=16574 mask={ssFracture} ORBT=0 VEHI=0 FRAC=6443 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61-2 float32] FRAC cooldown after impact: max cooldownRemaining=30, entries=13
+  [S61 float32] FRAC during cooldown: K=8 bytes=37000 mask={ssFracture} ORBT=0 VEHI=0 FRAC=6291 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61-2 float32] FRAC gen-2 cascade: first gen>=2 event at step 25, max entry generation=1, entries=3, totalEvents=2
+  [S61 float32] FRAC after gen-2 cascade: K=26 bytes=11086 mask={ssFracture} ORBT=0 VEHI=0 FRAC=1327 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61-2 float32] FRAC anchored wall fracture at step index 1
+  [S61 float32] FRAC anchored wall (after fracture): K=4 bytes=23230 mask={ssFracture} ORBT=0 VEHI=0 FRAC=355 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [S61 float32] FRAC anchored wall (before fracture): K=1 bytes=1428 mask={ssFracture} ORBT=0 VEHI=0 FRAC=355 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [OK] S61-2: adversarial sweep matrix
+  [S61-3 float32] combined mask={ssMarine, ssPropulsion, ssVehicle, ssFracture} bytes=4641 version=2
+  [S61 float32] combined: K=60 bytes=4641 mask={ssMarine, ssPropulsion, ssVehicle, ssFracture} ORBT=0 VEHI=1356 FRAC=355 restoreSame=seOk immHashSame=true freshLoad=seOk immHashFresh=true mismatchSame=0 mismatchFresh=0 eventMismatch=0 -> PASS
+  [OK] S61-3: combined vehicle + fracture + PROP/MARN scene
+  [S61-4 float32] truncation prefixes rejected: stream=21665, chunk-payload=9120
+  [S61-4 float32] FRAC walk: nB=13 nVert=8 nFace=6 firstFaceK=4
+  [S61-4 float32] FRAC face index out of range -> seInconsistentState
+  [S61-4 float32] FRAC face index -1 -> seInconsistentState
+  [S61-4 float32] FRAC face k=2 -> seInconsistentState
+  [S61-4 float32] FRAC face k=1000 (> maxFaceVerts) -> seLimitExceeded
+  [S61-4 float32] FRAC nVert over cap -> seLimitExceeded
+  [S61-4 float32] FRAC nFace over cap -> seLimitExceeded
+  [S61-4 float32] FRAC nB over cap -> seLimitExceeded
+  [S61-4 float32] FRAC negative generation -> seInconsistentState
+  [S61-4 float32] FRAC negative fragmentCount -> seInconsistentState
+  [S61-4 float32] FRAC bad seedMode enum -> seInvalidEnum
+  [S61-4 float32] FRAC NaN vertex -> seNonFiniteValue
+  [S61-4 float32] FRAC bad enabled bool -> seInvalidBool
+  [S61-4 float32] mask bit 16 -> seBadFlags
+  [S61-4 float32] mask bit 31 -> seBadFlags
+  [S61-4 float32] FRAC chunk without mask bit -> seBadChunkLayout
+  [S61-4 float32] FRAC mask bit without chunk -> seBadChunkLayout
+  [S61-4 float32] VEHI walk: nV=2 nW=4 nA=2
+  [S61-4 float32] VEHI axle leftWheel == nW -> seInconsistentState
+  [S61-4 float32] VEHI axle rightWheel == -1 -> seInconsistentState
+  [S61-4 float32] VEHI nW over cap -> seLimitExceeded
+  [S61-4 float32] VEHI nV over cap -> seLimitExceeded
+  [S61-4 float32] VEHI NaN wheelbase -> seNonFiniteValue
+  [S61-4 float32] VEHI stale chassis generation -> seInconsistentState
+  [S61-4 float32] VEHI chunk without mask bit -> seBadChunkLayout
+  [S61-4 float32] VEHI mask bit without chunk -> seBadChunkLayout
+  [S61-4 float32] ORBT bad nbodyMode enum -> seInvalidEnum
+  [S61-4 float32] ORBT nC over cap -> seLimitExceeded
+  [S61-4 float32] ORBT NaN central pos -> seNonFiniteValue
+  [S61-4 float32] ORBT stale spacecraft generation -> seInconsistentState
+  [S61-4 float32] ORBT chunk without mask bit -> seBadChunkLayout
+  [S61-4 float32] ORBT mask bit without chunk -> seBadChunkLayout
+  [OK] S61-4: fuzz and corruption
+  [S61-5 float32] t0 hash=0x23791E7AA9E858C9 unchanged=0x23791E7AA9E858C9 replaceMember=0xD27DD1C0CD490D4A atmoRho0x2=0x555AD13D7CC7AC26 centralBody=0xA84AEB4569845310 scaleInertia=0xB53D29390EE71734 scaleHeight=0x250FC6960A16E7F9
+  [OK] S61-5: hashOrbitalSystem covers n-body membership and central config
+  [S61-6 float32] aeroSystem(anonymous wind): partial mask={ssVehicle, ssFracture, ssAero} restore=seOk
+  [S61-6 float32] covered articulations + emSystem: save=seOk mask={ssVehicle, ssFracture, ssArticulations, ssElectromagnetics}
+  [OK] S61-6: articulation, MPM, EM and aero scenes still fail loud
+  [S61-7 float32] rigid-only stack bytes=4371 version=1
+  [S61-7 float32] wave-1 MARN stream loaded into a VEHI+ORBT+FRAC world: wave-2 subsystems reset, hash equal=true
+  [S61-7 float32] v1 sfPartial keeps vehicleSystem (vehicles=1)
+  [OK] S61-7: back-compat (v1 identity, wave-1 bits 0..4 reset wave-2 subsystems)
+  [S61-8 float32] vehicle: bytes=2097 step_median_us=18.09 save_median_us=13.65 (75.48% of step) restore_median_us=16.25 (89.85% of step)
+  [S61-8 float32] vehicle: nimAllocStats not defined; allocation audit skipped in this build
+  [S61-8 float32] orbital: bytes=1712 step_median_us=11.77 save_median_us=11.05 (93.86% of step) restore_median_us=14.14 (120.16% of step)
+  [S61-8 float32] orbital: nimAllocStats not defined; allocation audit skipped in this build
+  [S61-8 float32] fracture: bytes=15892 step_median_us=76.42 save_median_us=91.89 (120.24% of step) restore_median_us=109.08 (142.74% of step)
+  [S61-8 float32] fracture: nimAllocStats not defined; allocation audit skipped in this build
+  [OK] S61-8: allocation audit and save/restore cost

@@ -31,3 +31,7 @@ var directResult = newSeq[float](g.cellCount)
 applyPoisson(g, mask, p, directResult)
 doAssert cachedResult == directResult
 echo "cached Poisson operator matches the direct operator"
+
+echo "periodic neighbor of cell 0: ", cellNeighborAt(g, 0, 0, 0, 0, 0, -1)
+doAssert cellNeighborAt(g, 0, 0, 0, 0, 0, -1) == 15
+doAssert faceNeighborAt(g, 0, [0, 0, 0], 1, 1) == g.uIndex(0, 1, 0)

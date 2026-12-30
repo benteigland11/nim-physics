@@ -1,0 +1,162 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 55: world.nim substep unification
+  [S55-1 f64] warm=true  order=soCanonical     regime=singleSmall  S==T1==T4==T8 0x3DC04A2FA3F5E196
+  [S55-1 f64] warm=true  order=soCanonical     regime=singleLarge  S==T1==T4==T8 0x4AA0A7003B65841D
+  [S55-1 f64] warm=true  order=soCanonical     regime=multiIsland  S==T1==T4==T8 0x36ED7BD123A3F1C5
+  [S55-1 f64] warm=true  order=soColoredScalar regime=singleSmall  S==T1==T4==T8 0x500BF6EED2C12381
+  [S55-1 f64] warm=true  order=soColoredScalar regime=singleLarge  S==T1==T4==T8 0xAD0810A9DCA74F1C
+  [S55-1 f64] warm=true  order=soColoredScalar regime=multiIsland  S==T1==T4==T8 0x804BDD6D240C1FC5
+  [S55-1 f64] warm=true  order=soColoredSimd   regime=singleSmall  S==T1==T4==T8 0x500BF6EED2C12381
+  [S55-1 f64] warm=true  order=soColoredSimd   regime=singleLarge  S==T1==T4==T8 0xAD0810A9DCA74F1C
+  [S55-1 f64] warm=true  order=soColoredSimd   regime=multiIsland  S==T1==T4==T8 0x804BDD6D240C1FC5
+  [S55-1 f64] warm=false order=soCanonical     regime=singleSmall  S==T1==T4==T8 0xE7689AAB7DAB2E11
+  [S55-1 f64] warm=false order=soCanonical     regime=singleLarge  S==T1==T4==T8 0x14E20E576B785D05
+  [S55-1 f64] warm=false order=soCanonical     regime=multiIsland  S==T1==T4==T8 0xED9355EA7DC2C9EF
+  [S55-1 f64] warm=false order=soColoredScalar regime=singleSmall  S==T1==T4==T8 0x7A8BB6FA18DA451B
+  [S55-1 f64] warm=false order=soColoredScalar regime=singleLarge  S==T1==T4==T8 0xD312B9D1C552822B
+  [S55-1 f64] warm=false order=soColoredScalar regime=multiIsland  S==T1==T4==T8 0x0B72C0B199F56A7F
+  [S55-1 f64] warm=false order=soColoredSimd   regime=singleSmall  S==T1==T4==T8 0x7A8BB6FA18DA451B
+  [S55-1 f64] warm=false order=soColoredSimd   regime=singleLarge  S==T1==T4==T8 0xD312B9D1C552822B
+  [S55-1 f64] warm=false order=soColoredSimd   regime=multiIsland  S==T1==T4==T8 0x0B72C0B199F56A7F
+  [S55-1 f64] cells=18 mismatches=0
+  [S55-1 f64] soColoredScalar == soColoredSimd (scalar f64 fallback) mismatches=0/6
+  [S55-1 f32] warm=true  order=soCanonical     regime=singleSmall  S==T1==T4==T8 0x57EFC93D3BFDC8BD
+  [S55-1 f32] warm=true  order=soCanonical     regime=singleLarge  S==T1==T4==T8 0x792915B97F374D17
+  [S55-1 f32] warm=true  order=soCanonical     regime=multiIsland  S==T1==T4==T8 0xEE5FB3998FC2E45B
+  [S55-1 f32] warm=true  order=soColoredScalar regime=singleSmall  S==T1==T4==T8 0xBBFA5B05189A0471
+  [S55-1 f32] warm=true  order=soColoredScalar regime=singleLarge  S==T1==T4==T8 0x2BA7DAE2D3A142CE
+  [S55-1 f32] warm=true  order=soColoredScalar regime=multiIsland  S==T1==T4==T8 0x3799C54D360274CB
+  [S55-1 f32] warm=true  order=soColoredSimd   regime=singleSmall  S==T1==T4==T8 0xBBFA5B05189A0471
+  [S55-1 f32] warm=true  order=soColoredSimd   regime=singleLarge  S==T1==T4==T8 0x2BA7DAE2D3A142CE
+  [S55-1 f32] warm=true  order=soColoredSimd   regime=multiIsland  S==T1==T4==T8 0x3799C54D360274CB
+  [S55-1 f32] warm=false order=soCanonical     regime=singleSmall  S==T1==T4==T8 0x196892F6D0F83598
+  [S55-1 f32] warm=false order=soCanonical     regime=singleLarge  S==T1==T4==T8 0x5C7494E4975C4495
+  [S55-1 f32] warm=false order=soCanonical     regime=multiIsland  S==T1==T4==T8 0x7BA774C184706AFD
+  [S55-1 f32] warm=false order=soColoredScalar regime=singleSmall  S==T1==T4==T8 0xA264DBB7CE919D5A
+  [S55-1 f32] warm=false order=soColoredScalar regime=singleLarge  S==T1==T4==T8 0x9D66D1B15FA68B98
+  [S55-1 f32] warm=false order=soColoredScalar regime=multiIsland  S==T1==T4==T8 0xA86FB6BA2B97048C
+  [S55-1 f32] warm=false order=soColoredSimd   regime=singleSmall  S==T1==T4==T8 0xA264DBB7CE919D5A
+  [S55-1 f32] warm=false order=soColoredSimd   regime=singleLarge  S==T1==T4==T8 0x9D66D1B15FA68B98
+  [S55-1 f32] warm=false order=soColoredSimd   regime=multiIsland  S==T1==T4==T8 0xA86FB6BA2B97048C
+  [S55-1 f32] cells=18 mismatches=0
+  [OK] S55-1: 36-cell determinism matrix (S == T1 == T4 == T8)
+  [S55-2 f64] epSerial  jkDistance   stale=0x34D4DA666F18A20A fresh=0x34D4DA666F18A20A |dp|=0.000e+00 match=true
+  [S55-2 f64] epSerial  jkBallSocket stale=0xDEB61A0E948577BA fresh=0xDEB61A0E948577BA |dp|=0.000e+00 match=true
+  [S55-2 f64] epSerial  jkHinge      stale=0xB5ACC9B4E306302E fresh=0xB5ACC9B4E306302E |dp|=0.000e+00 match=true
+  [S55-2 f64] epSerial  jkWeld       stale=0xEEEA3653D22AF907 fresh=0xEEEA3653D22AF907 |dp|=0.000e+00 match=true
+  [S55-2 f64] epSerial  jkPrismatic  stale=0xEB6A1BB9EB3104B0 fresh=0xEB6A1BB9EB3104B0 |dp|=0.000e+00 match=true
+  [S55-2 f64] epSerial  jkSwingTwist stale=0x1CB82892B8A25726 fresh=0x1CB82892B8A25726 |dp|=0.000e+00 match=true
+  [S55-2 f64] epTeam    jkDistance   stale=0x34D4DA666F18A20A fresh=0x34D4DA666F18A20A |dp|=0.000e+00 match=true
+  [S55-2 f64] epTeam    jkBallSocket stale=0xDEB61A0E948577BA fresh=0xDEB61A0E948577BA |dp|=0.000e+00 match=true
+  [S55-2 f64] epTeam    jkHinge      stale=0xB5ACC9B4E306302E fresh=0xB5ACC9B4E306302E |dp|=0.000e+00 match=true
+  [S55-2 f64] epTeam    jkWeld       stale=0xEEEA3653D22AF907 fresh=0xEEEA3653D22AF907 |dp|=0.000e+00 match=true
+  [S55-2 f64] epTeam    jkPrismatic  stale=0xEB6A1BB9EB3104B0 fresh=0xEB6A1BB9EB3104B0 |dp|=0.000e+00 match=true
+  [S55-2 f64] epTeam    jkSwingTwist stale=0x1CB82892B8A25726 fresh=0x1CB82892B8A25726 |dp|=0.000e+00 match=true
+  [S55-2 f64] epIsland  jkDistance   stale=0x008D31876050A860 fresh=0x008D31876050A860 |dp|=0.000e+00 match=true
+  [S55-2 f64] epIsland  jkBallSocket stale=0x72A655A5A1FF8270 fresh=0x72A655A5A1FF8270 |dp|=0.000e+00 match=true
+  [S55-2 f64] epIsland  jkHinge      stale=0xDF5BB3DA14394838 fresh=0xDF5BB3DA14394838 |dp|=0.000e+00 match=true
+  [S55-2 f64] epIsland  jkWeld       stale=0xD7710EFB2A5CBBF5 fresh=0xD7710EFB2A5CBBF5 |dp|=0.000e+00 match=true
+  [S55-2 f64] epIsland  jkPrismatic  stale=0x8BE014B78201359E fresh=0x8BE014B78201359E |dp|=0.000e+00 match=true
+  [S55-2 f64] epIsland  jkSwingTwist stale=0xC5002A05BF3E6990 fresh=0xC5002A05BF3E6990 |dp|=0.000e+00 match=true
+  [S55-2 f64] checks=18 failures=0
+  [S55-2 f32] epSerial  jkDistance   stale=0xF78DDD3E7F5C71D0 fresh=0xF78DDD3E7F5C71D0 |dp|=0.000e+00 match=true
+  [S55-2 f32] epSerial  jkBallSocket stale=0x425B547A7F05CD8C fresh=0x425B547A7F05CD8C |dp|=0.000e+00 match=true
+  [S55-2 f32] epSerial  jkHinge      stale=0x1FC10B75B088F791 fresh=0x1FC10B75B088F791 |dp|=0.000e+00 match=true
+  [S55-2 f32] epSerial  jkWeld       stale=0x7A040D11CA6E9006 fresh=0x7A040D11CA6E9006 |dp|=0.000e+00 match=true
+  [S55-2 f32] epSerial  jkPrismatic  stale=0x92B148276788A206 fresh=0x92B148276788A206 |dp|=0.000e+00 match=true
+  [S55-2 f32] epSerial  jkSwingTwist stale=0x80DE305883599ED6 fresh=0x80DE305883599ED6 |dp|=0.000e+00 match=true
+  [S55-2 f32] epTeam    jkDistance   stale=0xF78DDD3E7F5C71D0 fresh=0xF78DDD3E7F5C71D0 |dp|=0.000e+00 match=true
+  [S55-2 f32] epTeam    jkBallSocket stale=0x425B547A7F05CD8C fresh=0x425B547A7F05CD8C |dp|=0.000e+00 match=true
+  [S55-2 f32] epTeam    jkHinge      stale=0x1FC10B75B088F791 fresh=0x1FC10B75B088F791 |dp|=0.000e+00 match=true
+  [S55-2 f32] epTeam    jkWeld       stale=0x7A040D11CA6E9006 fresh=0x7A040D11CA6E9006 |dp|=0.000e+00 match=true
+  [S55-2 f32] epTeam    jkPrismatic  stale=0x92B148276788A206 fresh=0x92B148276788A206 |dp|=0.000e+00 match=true
+  [S55-2 f32] epTeam    jkSwingTwist stale=0x80DE305883599ED6 fresh=0x80DE305883599ED6 |dp|=0.000e+00 match=true
+  [S55-2 f32] epIsland  jkDistance   stale=0xC9D892C6414F0A15 fresh=0xC9D892C6414F0A15 |dp|=0.000e+00 match=true
+  [S55-2 f32] epIsland  jkBallSocket stale=0xD3DE6ABA156D7DA9 fresh=0xD3DE6ABA156D7DA9 |dp|=0.000e+00 match=true
+  [S55-2 f32] epIsland  jkHinge      stale=0x8919C300AFF076B8 fresh=0x8919C300AFF076B8 |dp|=0.000e+00 match=true
+  [S55-2 f32] epIsland  jkWeld       stale=0x9E860395AFF79B7B fresh=0x9E860395AFF79B7B |dp|=0.000e+00 match=true
+  [S55-2 f32] epIsland  jkPrismatic  stale=0x9791B1C2BDE2D8BF fresh=0x9791B1C2BDE2D8BF |dp|=0.000e+00 match=true
+  [S55-2 f32] epIsland  jkSwingTwist stale=0x33C58086310534EB fresh=0x33C58086310534EB |dp|=0.000e+00 match=true
+  [S55-2 f32] checks=18 failures=0
+  [OK] S55-2: all-6-joint statelessness under enableWarmStarting = false
+  [S55-3 f64] substeps=1 lastForce=29.430000 |frameLin|/dt=29.430000 weight=29.430000 relErr=1.207e-16 alive=true
+  [S55-3 f64] substeps=2 lastForce=29.430000 |frameLin|/dt=29.430000 weight=29.430000 relErr=1.207e-16 alive=true
+  [S55-3 f64] substeps=4 lastForce=29.430000 |frameLin|/dt=29.430000 weight=29.430000 relErr=1.207e-16 alive=true
+  [S55-3 f64] substeps=8 lastForce=29.430000 |frameLin|/dt=29.430000 weight=29.430000 relErr=0.000e+00 alive=true
+  [S55-3 f64] substeps=1 breakForce=0.6mg brokeAtFrame=0 brokenEvents>=0; 1.5mg alive=true y=3.1763
+  [S55-3 f64] substeps=2 breakForce=0.6mg brokeAtFrame=0 brokenEvents>=0; 1.5mg alive=true y=3.2168
+  [S55-3 f64] substeps=4 breakForce=0.6mg brokeAtFrame=0 brokenEvents>=0; 1.5mg alive=true y=3.2369
+  [S55-3 f64] substeps=8 breakForce=0.6mg brokeAtFrame=0 brokenEvents>=0; 1.5mg alive=true y=3.2470
+  [S55-3 f32] substeps=1 lastForce=29.429998 |frameLin|/dt=29.429998 weight=29.430000 relErr=6.481e-08 alive=true
+  [S55-3 f32] substeps=2 lastForce=29.430000 |frameLin|/dt=29.430000 weight=29.430000 relErr=0.000e+00 alive=true
+  [S55-3 f32] substeps=4 lastForce=29.430000 |frameLin|/dt=29.430000 weight=29.430000 relErr=0.000e+00 alive=true
+  [S55-3 f32] substeps=8 lastForce=29.429998 |frameLin|/dt=29.429998 weight=29.430000 relErr=6.481e-08 alive=true
+  [S55-3 f32] substeps=1 breakForce=0.6mg brokeAtFrame=0 brokenEvents>=0; 1.5mg alive=true y=3.1763
+  [S55-3 f32] substeps=2 breakForce=0.6mg brokeAtFrame=0 brokenEvents>=0; 1.5mg alive=true y=3.2168
+  [S55-3 f32] substeps=4 breakForce=0.6mg brokeAtFrame=0 brokenEvents>=0; 1.5mg alive=true y=3.2369
+  [S55-3 f32] substeps=8 breakForce=0.6mg brokeAtFrame=0 brokenEvents>=0; 1.5mg alive=true y=3.2469
+  [OK] S55-3: breakable-joint frame impulse preservation
+  [S55-4 f64] warm=true  soColoredScalar substeps=4 velIters=2 relax=true  maxOv=2 S==T1==T4==T8:true 0x7549C1DC1B6D543F
+  [S55-4 f64] warm=true  soColoredScalar substeps=1 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0x62D5962E5DC40294
+  [S55-4 f64] warm=true  soColoredScalar substeps=3 velIters=3 relax=true  maxOv=2 S==T1==T4==T8:true 0xC54F88B32E9F44CF
+  [S55-4 f64] warm=true  soColoredScalar substeps=5 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0x13BC310090B4C318
+  [S55-4 f64] warm=true  soColoredScalar substeps=2 velIters=5 relax=true  maxOv=2 S==T1==T4==T8:true 0xF17F135DED78D4FF
+  [S55-4 f64] warm=true  soColoredSimd   substeps=4 velIters=2 relax=true  maxOv=2 S==T1==T4==T8:true 0x7549C1DC1B6D543F
+  [S55-4 f64] warm=true  soColoredSimd   substeps=1 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0x62D5962E5DC40294
+  [S55-4 f64] warm=true  soColoredSimd   substeps=3 velIters=3 relax=true  maxOv=2 S==T1==T4==T8:true 0xC54F88B32E9F44CF
+  [S55-4 f64] warm=true  soColoredSimd   substeps=5 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0x13BC310090B4C318
+  [S55-4 f64] warm=true  soColoredSimd   substeps=2 velIters=5 relax=true  maxOv=2 S==T1==T4==T8:true 0xF17F135DED78D4FF
+  [S55-4 f64] warm=false soColoredScalar substeps=4 velIters=2 relax=true  maxOv=2 S==T1==T4==T8:true 0x75FDB437DA739185
+  [S55-4 f64] warm=false soColoredScalar substeps=1 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0x1E577EB496BA149D
+  [S55-4 f64] warm=false soColoredScalar substeps=3 velIters=3 relax=true  maxOv=2 S==T1==T4==T8:true 0x75C99B0B6C12CFCE
+  [S55-4 f64] warm=false soColoredScalar substeps=5 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0x3CC80BA95605D2A0
+  [S55-4 f64] warm=false soColoredScalar substeps=2 velIters=5 relax=true  maxOv=2 S==T1==T4==T8:true 0x0BF9A54B272DAFE8
+  [S55-4 f64] warm=false soColoredSimd   substeps=4 velIters=2 relax=true  maxOv=2 S==T1==T4==T8:true 0x75FDB437DA739185
+  [S55-4 f64] warm=false soColoredSimd   substeps=1 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0x1E577EB496BA149D
+  [S55-4 f64] warm=false soColoredSimd   substeps=3 velIters=3 relax=true  maxOv=2 S==T1==T4==T8:true 0x75C99B0B6C12CFCE
+  [S55-4 f64] warm=false soColoredSimd   substeps=5 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0x3CC80BA95605D2A0
+  [S55-4 f64] warm=false soColoredSimd   substeps=2 velIters=5 relax=true  maxOv=2 S==T1==T4==T8:true 0x0BF9A54B272DAFE8
+  [S55-4 f64] cases=20 failures=0
+  [S55-4 f32] warm=true  soColoredScalar substeps=4 velIters=2 relax=true  maxOv=2 S==T1==T4==T8:true 0x9DBD027BA20E37C5
+  [S55-4 f32] warm=true  soColoredScalar substeps=1 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0x2FD0EC12CC829F8A
+  [S55-4 f32] warm=true  soColoredScalar substeps=3 velIters=3 relax=true  maxOv=2 S==T1==T4==T8:true 0xA2EC18C023A62256
+  [S55-4 f32] warm=true  soColoredScalar substeps=5 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0x4A563A23E5ABC173
+  [S55-4 f32] warm=true  soColoredScalar substeps=2 velIters=5 relax=true  maxOv=2 S==T1==T4==T8:true 0x8803076F7FE850B8
+  [S55-4 f32] warm=true  soColoredSimd   substeps=4 velIters=2 relax=true  maxOv=2 S==T1==T4==T8:true 0x9DBD027BA20E37C5
+  [S55-4 f32] warm=true  soColoredSimd   substeps=1 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0x2FD0EC12CC829F8A
+  [S55-4 f32] warm=true  soColoredSimd   substeps=3 velIters=3 relax=true  maxOv=2 S==T1==T4==T8:true 0xA2EC18C023A62256
+  [S55-4 f32] warm=true  soColoredSimd   substeps=5 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0x4A563A23E5ABC173
+  [S55-4 f32] warm=true  soColoredSimd   substeps=2 velIters=5 relax=true  maxOv=2 S==T1==T4==T8:true 0x8803076F7FE850B8
+  [S55-4 f32] warm=false soColoredScalar substeps=4 velIters=2 relax=true  maxOv=2 S==T1==T4==T8:true 0x22921EF06ABD4E00
+  [S55-4 f32] warm=false soColoredScalar substeps=1 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0x2E64C4EFA6DB874E
+  [S55-4 f32] warm=false soColoredScalar substeps=3 velIters=3 relax=true  maxOv=2 S==T1==T4==T8:true 0x62FA33A4AA034C1B
+  [S55-4 f32] warm=false soColoredScalar substeps=5 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0xED56E6C673C85915
+  [S55-4 f32] warm=false soColoredScalar substeps=2 velIters=5 relax=true  maxOv=2 S==T1==T4==T8:true 0x1DD70BE0A436634F
+  [S55-4 f32] warm=false soColoredSimd   substeps=4 velIters=2 relax=true  maxOv=2 S==T1==T4==T8:true 0x22921EF06ABD4E00
+  [S55-4 f32] warm=false soColoredSimd   substeps=1 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0x2E64C4EFA6DB874E
+  [S55-4 f32] warm=false soColoredSimd   substeps=3 velIters=3 relax=true  maxOv=2 S==T1==T4==T8:true 0x62FA33A4AA034C1B
+  [S55-4 f32] warm=false soColoredSimd   substeps=5 velIters=1 relax=false maxOv=2 S==T1==T4==T8:true 0xED56E6C673C85915
+  [S55-4 f32] warm=false soColoredSimd   substeps=2 velIters=5 relax=true  maxOv=2 S==T1==T4==T8:true 0x1DD70BE0A436634F
+  [S55-4 f32] cases=20 failures=0
+  [OK] S55-4: overflow-color + restitutionTeamWorker parity
+  [S55-5 f64] warm=true  soCanonical     em+aero+marine+articulation S==T1==T4==T8:true 0xD638D3AFDB7CFDF5
+  [S55-5 f64] warm=true  soColoredScalar em+aero+marine+articulation S==T1==T4==T8:true 0x00B75550C45D614A
+  [S55-5 f64] warm=true  soColoredSimd   em+aero+marine+articulation S==T1==T4==T8:true 0x00B75550C45D614A
+  [S55-5 f64] warm=false soCanonical     em+aero+marine+articulation S==T1==T4==T8:true 0x93156BEABB387256
+  [S55-5 f64] warm=false soColoredScalar em+aero+marine+articulation S==T1==T4==T8:true 0xC862B5AB0CFEE578
+  [S55-5 f64] warm=false soColoredSimd   em+aero+marine+articulation S==T1==T4==T8:true 0xC862B5AB0CFEE578
+  [S55-5 f32] warm=true  soCanonical     em+aero+marine+articulation S==T1==T4==T8:true 0x730D25F37BAAA7EF
+  [S55-5 f32] warm=true  soColoredScalar em+aero+marine+articulation S==T1==T4==T8:true 0xFDB6B045212115C3
+  [S55-5 f32] warm=true  soColoredSimd   em+aero+marine+articulation S==T1==T4==T8:true 0xFDB6B045212115C3
+  [S55-5 f32] warm=false soCanonical     em+aero+marine+articulation S==T1==T4==T8:true 0x6E79EDC54E7A6ED7
+  [S55-5 f32] warm=false soColoredScalar em+aero+marine+articulation S==T1==T4==T8:true 0xA946FB1AD3193CFB
+  [S55-5 f32] warm=false soColoredSimd   em+aero+marine+articulation S==T1==T4==T8:true 0xA946FB1AD3193CFB
+  [OK] S55-5: multi-field single-barrier & coupled subsystem parity
+  [S55-6 f64] sweep points=216 failures=0 worst dynamic minY/scale=0.2956
+  [S55-6 f32] sweep points=216 failures=0 worst dynamic minY/scale=0.2956
+  [OK] S55-6: adversarial parameter sweep
+  [S55-7 f64] HASH team=0xA1B3CDF4C9ABB76F island=0x8929BCFB3B42A145 multifield=0xC9FD83B1872CEE7E
+  [S55-7 f32] HASH team=0x4091CEB052077DF6 island=0x766042C5CBC3BCDF multifield=0xD213C4871815614A
+  [OK] S55-7: deterministic hashes & zero steady-state allocations

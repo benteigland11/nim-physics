@@ -1,0 +1,19 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(346, 61) Warning: Number of spaces around '&' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(499, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(500, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(501, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(2, 47) Warning: imported and not used: 'unittest' [UnusedImport]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(2, 19) Warning: imported and not used: 'strutils' [UnusedImport]
+
+[Suite] Slice 75 legacy default and ARC determinism
+  [OK] memory manager is ARC
+S75-7 T=float64 default (Slice 73 clamp) max|w|=0.56589 expected 0.56589
+  [OK] S75-7 default config reproduces Slice 73 (float64)
+S75-7 T=float32 default (Slice 73 clamp) max|w|=0.66992 expected 0.66992
+  [OK] S75-7 default config reproduces Slice 73 (float32)
+S75-8 T=float64 serial=8040094615230088052 parallel1=8040094615230088052 parallel4=8040094615230088052
+  [OK] S75-8 ARC float64 digest
+S75-8 T=float32 serial=16465269679947003065 parallel1=16465269679947003065 parallel4=16465269679947003065
+  [OK] S75-8 ARC float32 digest

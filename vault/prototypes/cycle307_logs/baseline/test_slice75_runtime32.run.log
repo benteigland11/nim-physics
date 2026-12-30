@@ -1,0 +1,13 @@
+
+[Suite] Slice 75 runtime float32
+S75-6 T=float32 shape=0 ratio=0.2 F2 on: 2.4250/2.9281 off: 3.6408/5.2916 frozen criterion on=true off=true
+S75-6 T=float32 shape=0 ratio=0.5 F2 on: 0.0011/0.0911 off: 0.0010/0.0688 frozen criterion on=false off=false
+S75-6 T=float32 shape=0 ratio=0.5 KNOWN UNMET frozen growth criterion (predictor off also fails; OQ-S75-7)
+S75-6 T=float32 shape=0 ratio=0.8 F2 on: 1.0194/2.0797 off: 1.0559/1.3144 frozen criterion on=false off=true
+S75-6 T=float32 shape=0 ratio=0.8 KNOWN UNMET frozen growth criterion (predictor off also meets; OQ-S75-7)
+S75-6 T=float32 shape=1 ratio=0.2 F2 on: 5.5755/3.7214 off: 5.5755/3.7214 frozen criterion on=true off=true
+S75-6 T=float32 shape=1 ratio=0.5 F2 on: 0.0000/0.0000 off: 0.0000/0.0000 frozen criterion on=true off=true
+S75-6 T=float32 shape=1 ratio=0.8 F2 on: 1.5584/1.4240 off: 1.5583/1.4240 frozen criterion on=true off=true
+  [OK] S75-6 light floating bodies (F2 guard)
+S75-8 T=float32 serial=16465269679947003065 parallel1=16465269679947003065 parallel4=16465269679947003065
+  [OK] S75-8 serial == parallel

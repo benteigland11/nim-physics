@@ -1,0 +1,14 @@
+
+[Suite] Build Slice 32 — Soot/Particle-Cloud WSGGM Coupling & Rough-Specular Microfacet Enclosures
+  [f64] SOOT-1: FT=0.06380 GP2=0.02116 (2.26%) | SOOT-2: supErr=0.00e+00 | PART-1: rayErr=6.49e-03 QextGeo=2.000000
+  [f64] COMB-1: FL=5.58e-16 | ROUGH-1: GGX=1.425% BKM=1.441% | ROUGH-2/3: W01 0.00423->0.00326(GGX)/0.00353(BKM) maxTele=3.33e-16 sinkErr=2.86e-14
+  [f64-det] SOOT-1: FT=0.06380 GP2=0.02116 (2.26%) | SOOT-2: supErr=0.00e+00 | PART-1: rayErr=6.49e-03 QextGeo=2.000000
+  [f64-det] COMB-1: FL=5.58e-16 | ROUGH-1: GGX=0.000% BKM=0.000% | ROUGH-2/3: W01 0.00423->0.00326(GGX)/0.00353(BKM) maxTele=3.33e-16 sinkErr=2.86e-14
+  [f64] DET-1 hash: 0x7d6ebe45de835f1d (S == T1 == T4 == T8) | full=0x76a39fed003276e3
+  [OK] float64 all 8 gates + DET-1 (S == T1 == T4 == T8) + ALLOC-1
+  [f32] SOOT-1: FT=0.06380 GP2=0.02116 (2.26%) | SOOT-2: supErr=1.11e-16 | PART-1: rayErr=6.49e-03 QextGeo=2.000000
+  [f32] COMB-1: FL=8.50e-08 | ROUGH-1: GGX=1.425% BKM=1.441% | ROUGH-2/3: W01 0.00423->0.00326(GGX)/0.00353(BKM) maxTele=2.22e-16 sinkErr=2.11e-08
+  [f32-det] SOOT-1: FT=0.06380 GP2=0.02116 (2.26%) | SOOT-2: supErr=1.11e-16 | PART-1: rayErr=6.49e-03 QextGeo=2.000000
+  [f32-det] COMB-1: FL=8.50e-08 | ROUGH-1: GGX=0.000% BKM=0.000% | ROUGH-2/3: W01 0.00423->0.00326(GGX)/0.00353(BKM) maxTele=2.22e-16 sinkErr=2.11e-08
+  [f32] DET-1 hash: 0x048b317441181d01 (S == T1 == T4 == T8) | full=0xb6e63737bc4cf12f
+  [OK] float32 all 8 gates + DET-1 (S == T1 == T4 == T8) + ALLOC-1

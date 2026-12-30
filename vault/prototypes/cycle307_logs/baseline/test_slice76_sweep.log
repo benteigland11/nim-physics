@@ -1,0 +1,10 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 76 sweeps float64
+S76-2 T=float64 box=false cases=39 worst met rel=2.314e-04 unmet=0
+  [OK] S76-2 sphere rest depth
+S76-2 T=float64 box=true cases=42 worst met rel=1.951e-03 unmet=0
+  [OK] S76-2 box rest depth
+S76-8 T=float64 adversarial cases=54 saturating cases=15 no NaN, no escape
+  [OK] S76-8 adversarial

@@ -1,5 +1,5 @@
 import std/[tables, strformat]
-import parallel_test_runner_lib
+import parallel_test_runner_lib, parallel_test_groups
 
 let timings = {"test_fast": 2.0, "test_slow": 40.0, "test_mid": 10.0}.toTable
 let order = lptOrder(["test_fast", "test_mid", "test_new", "test_slow"], timings)
@@ -34,3 +34,13 @@ hasher.updateSha256("binary")
 let binaryKey = compileInputKey([(name: "binary", fields: @[hasher.finishSha256()])])
 echo "binary key: ", binaryKey
 echo "reuse decision: ", decideBinaryReuse(true, true, true, true, true, true, false)
+
+let groups = parseCompileGroups(
+  """{"schema":1,"groups":[{"id":"pair","members":["test_a","test_b"]}]}""",
+  ["test_a", "test_b"])
+echo "compile groups: ", partitionCompileGroups(groups, ["test_a", "test_b"]).len
+let content = "content whose digest is independent of the selected backend"
+doAssert fastSha256Hex(content) == sha256Hex(content)
+let beforeDigests = digestGroups([(name: "identity", fields: @["a"])])
+let afterDigests = digestGroups([(name: "identity", fields: @["b"])])
+echo "changed inputs: ", explainReuse(beforeDigests, afterDigests).groups

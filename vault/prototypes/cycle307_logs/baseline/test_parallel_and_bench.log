@@ -1,0 +1,21 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Build Slice 6 — Parallelism, Hypergraph Coloring & Bench Stats
+  [OK] PAR-2: Hypergraph coloring on Kuhn, Freudenthal, cloth hinges, static mask & 96-star
+  [OK] PAR-4: ForkJoinPool stress test (100k exact sum, bmCond & bmSpinPark, edge counts)
+  [OK] BENCH-1: universal-bench-stats-nim exactness & parseAllocStatsText
+
+[Suite] Build Slice 6 — Precision Suite (float32)
+  [PAR-1 float32] Pyramids-8x6=0x9C08A300E7E0B92E Ragdolls-8x6=0xA9E32A774903C7C1 (T=1,2,4,8 exact)
+  [OK] PAR-1: Rigid stepParallel == serial step exact 64-bit hash (Ragdolls-8x6 & Pyramids-8x6)
+  [PAR-3 float32] Tet=0x3D0F1F7EA37C4B8D Cloth=0x3A08F8A720CE3034 (T=1,2,4,8 exact)
+  [OK] PAR-3: SoftBody stepSoftBodyParallel exact 64-bit hash across T=1,2,4,8
+  [OK] ALLOC-1, ALLOC-2, ALLOC-3: Zero steady-state allocations
+
+[Suite] Build Slice 6 — Precision Suite (float64)
+  [PAR-1 float64] Pyramids-8x6=0x7322A4875EA96EBE Ragdolls-8x6=0xCC96A784690BCC4E (T=1,2,4,8 exact)
+  [OK] PAR-1: Rigid stepParallel == serial step exact 64-bit hash (Ragdolls-8x6 & Pyramids-8x6)
+  [PAR-3 float64] Tet=0xC6E76EB9A5C942CD Cloth=0x7486FEA2C4F7B7DE (T=1,2,4,8 exact)
+  [OK] PAR-3: SoftBody stepSoftBodyParallel exact 64-bit hash across T=1,2,4,8
+  [OK] ALLOC-1, ALLOC-2, ALLOC-3: Zero steady-state allocations

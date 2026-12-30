@@ -1,0 +1,11 @@
+
+[Suite] Slice 15 — Part A: 3D Morton Z-Order Locality
+
+[Suite] Slice 15 — Part C1: Two-Way Fluid-Soft Coupling (FSC-1..5)
+  [FSC-3 f64 rho=0.5] submerged=0.490 (target=0.50, err=0.010)
+  [FSC-3 f64 rho=0.8] submerged=0.866 (target=0.80, err=0.066)
+  [FSC-3 f32 rho=0.5] submerged=0.498 (target=0.50, err=0.002)
+  [FSC-3 f32 rho=0.8] submerged=0.886 (target=0.80, err=0.086)
+  [OK] FSC-3: Soft-body Archimedes buoyancy equilibrium (f64 & f32)
+
+[Suite] Slice 15 — Part B & C2: Spatial Inv Inertia & Fluid-Articulation Coupling (FAC-1..4)

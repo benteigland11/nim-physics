@@ -1,0 +1,6 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 68 two-way coupling stability (float64)
+  [S68-5 float64] 12 cases, 0 failures; worst speed / (a0 t) = 0.998; cgMaxIter hits 0
+  [OK] S68-5 stability matrix

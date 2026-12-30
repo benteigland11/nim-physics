@@ -1,0 +1,27 @@
+
+[Suite] Slice 57 snapshot subsystems (float64)
+  [S57-3a float64] pyramid bytes=25057 crc32c=0x4C4C0294 fnv1a64=0x2C13043257CE0BAF version=1
+  [S57-3d float64] MOOR chunk without mask bit -> seBadChunkLayout
+  [S57-3d float64] MOOR mask bit without chunk -> seBadChunkLayout
+  [S57-3d float64] v1 stream carrying ROD1 -> seBadChunkLayout
+  [S57-3e float64] legacy v1 sfPartial restore keeps moorings=4 rods=2 marine=1
+  [S57-3e float64] v1 non-partial restore resets moorings=0 rods=0 marine=0
+  [S57-3f float64] snapshotSubsystems ocean={ssCosseratRods, ssMarine, ssMooring} rods={ssCosseratRods} marine={ssMarine}
+  [OK] S57-3: compatibility (v1 byte identity, versions, masks, layout, Trap T3, peek)
+  [S57-4 float64] ROD1: default numerical reports=0
+  [S57-4 float64] ROD1: chunk bytes=9000 truncations=9000 (errors 9000, accepted 0); bitflips=18000 (errors 131, accepted 17869, stepped 10x 64) error kinds=@[seBadChunkLayout, seTruncated, seLimitExceeded, seInconsistentState, seInvalidBool, seInvalidEnum]
+  [S57-4 float64] MARN: default numerical reports=0
+  [S57-4 float64] MARN: chunk bytes=3184 truncations=3184 (errors 3184, accepted 0); bitflips=6368 (errors 184, accepted 6184, stepped 10x 63) error kinds=@[seBadChunkLayout, seChunkLengthMismatch, seLimitExceeded, seInconsistentState, seTruncated, seInvalidBool, seInvalidEnum]
+  [S57-4 float64] MOOR: default numerical reports=0
+  [S57-4 float64] MOOR: chunk bytes=11702 truncations=11702 (errors 11702, accepted 0); bitflips=23404 (errors 175, accepted 23229, stepped 10x 64) error kinds=@[seBadChunkLayout, seInvalidBool, seLimitExceeded, seTruncated, seInvalidEnum, seInconsistentState]
+  [OK] S57-4: adversarial corruption sweep (truncate / bit-flip in ROD1, MARN, MOOR)
+
+[Suite] Slice 57 snapshot subsystems (float32)
+  [S57-2 float32] 10 rollback cycles final hash 97D4E014473A1B3F == straight run 97D4E014473A1B3F: true
+  [S57-2 float32] nimAllocStats not defined; allocation audit skipped in this build
+  [OK] S57-2: rollback loop and steady-state allocations
+  [S57-5 float32] restore of pre-destroy snapshot into post-destroy world: hash equal true
+  [S57-5 float32] stale generation in ROD1 (2 handle occurrence(s)) -> seInconsistentState, world untouched true
+  [S57-5 float32] stale generation in MARN (1 handle occurrence(s)) -> seInconsistentState, world untouched true
+  [S57-5 float32] stale generation in MOOR (4 handle occurrence(s)) -> seInconsistentState, world untouched true
+  [OK] S57-5: handle validation (stale generations)

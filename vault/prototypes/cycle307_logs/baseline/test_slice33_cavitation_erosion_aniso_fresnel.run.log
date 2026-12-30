@@ -1,0 +1,25 @@
+
+[Suite] Slice 33 — Cavitation Acoustic Telemetry, Probes & Franc Erosion
+[CAV-AC-1 f64] E_ac=2.356872e-05 J (8x relErr=1.285e-09), S_peak=2.08529e+03 Pa*m (relErr=6.615e-06)
+[CAV-AC-2 f64] signed telescoping drift=7.480e-16
+  [OK] CAV-AC-1 & CAV-AC-2 (float64 & float32)
+[ACO-1 f64] 1/r ratio=2.000000, drop=6.0206 dB, coh=+6.0206 dB, incoh=+3.0103 dB
+  [OK] ACO-1 retarded-time 1/r, ToF, coherence, overflow (float64 & float32)
+[EROS-1 f64] static/dyn parity eMat=1.000000e-05 J, pits=5, |v_stat|=0, |v_dyn|=9.026e-06
+[EROS-2 f64] D=1.0000, V_eroded=1.500000e-13 m^3, workErr=0.000e+00 J
+  [OK] EROS-1 & EROS-2 Schenke static/dynamic parity & Franc work conservation (float64 & float32)
+
+[Suite] Slice 33 — Anisotropic Rough-Specular Fresnel Microfacets & Covariance
+[FRES-1] Walsh err=3.053e-16, Schlick err=1.388e-17
+  [OK] FRES-1 exact Walsh/Stern dielectric, Schlick, conductor continuity & grazing
+[FRES-2 mnkGgx] Var(y)/Var(x)=46.83x (sigma_y/sigma_x=6.84x), capHits=0
+[FRES-2 mnkBeckmann] Var(y)/Var(x)=140.10x (sigma_y/sigma_x=11.84x), capHits=0
+  [OK] FRES-2 anisotropic GGX & Beckmann 16:1 lobe stretching and zero cap hits
+[FRES-3] steel eps_hh(0)=0.3809 -> eps_hh(1.0)=0.5682 (+49.2%)
+  [OK] FRES-3 steel roughness cavity-trapping emissivity boost > 35%
+[FRES-4 f64] maxWce=4.043e-14, maxIsoQ=8.893e-10 W, maxTele=4.441e-16
+[COV-1 f64] 37-deg 3D rotation max|W_rot - W_id|=1.761e-16
+[DET-1] S==T1==T4==T8 hashes: f64=0x349a6fc3cecef8ee, f32=0x240479dde9d8e254, combined=0xea7322c3e149de0f
+  [OK] FRES-4, COV-1, DET-1 participating WSGGM+soot mixed Fresnel enclosure (float64 & float32)
+[ALLOC-1] steady-state deltaOccupiedMem=0 B
+  [OK] REG-1 & ALLOC-1 Slice 30/32 default-field compatibility & zero steady-state allocs

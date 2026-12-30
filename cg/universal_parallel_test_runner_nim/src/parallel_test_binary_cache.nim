@@ -5,6 +5,17 @@ import parallel_test_shards, parallel_test_budget
 
 const binarySchema* = "s71-v1"
 
+const keyGroupOrder* = ["identity", "arguments", "toolchain", "dependencies", "widgets",
+  "configuration", "inventory", "runner", "environment", "dependency_mode", "build_group"]
+
+type
+  GroupDigest* = object
+    name*, digest*: string
+  Invalidation* = object
+    kind*: string          ## hit, new, uncacheable, invalid, changed, forced
+    groups*: seq[string]
+    reason*: string
+
 type
   DependencyMode* = enum
     dmExact = "exact"
@@ -19,6 +30,7 @@ type
     binarySha256*: string
     binarySize*: int
     compileLogSha256*: string
+    keyGroups*: seq[GroupDigest]
   CacheSafety* = enum
     csExact, csGlobal, csUncached
   SourceAnalysis* = object
@@ -88,9 +100,25 @@ func isSha*(s: string): bool =
 proc parseBinaryMetadata*(text, test: string): BinaryMetadata =
   ## Raise ValueError unless the metadata is exactly a completed entry for this test.
   let n = strictJson(text)
-  requireFields(n, ["schema", "state", "test", "compile_key", "binary_key", "mode",
-                    "dependencies", "binary_sha256", "binary_size", "compile_log_sha256"],
-                "binary metadata")
+  var required = @["schema", "state", "test", "compile_key", "binary_key", "mode",
+                   "dependencies", "binary_sha256", "binary_size", "compile_log_sha256"]
+  if n != nil and n.kind == JObject and n.hasKey("key_groups"):
+    required.add "key_groups"
+  requireFields(n, required, "binary metadata")
+  if n.hasKey("key_groups"):
+    let kg = n["key_groups"]
+    if kg.kind != JObject or kg.len == 0:
+      raise newException(ValueError, "binary metadata: invalid key_groups")
+    for k, v in kg:
+      if k notin keyGroupOrder:
+        raise newException(ValueError, "binary metadata: unknown key group")
+      if v.kind != JString or not isSha(v.getStr):
+        raise newException(ValueError, "binary metadata: malformed key group digest")
+    for k in keyGroupOrder:
+      if k in kg:
+        result.keyGroups.add GroupDigest(name: k, digest: kg[k].getStr)
+      elif k != "build_group":
+        raise newException(ValueError, "binary metadata: missing key group")
   for k in ["schema", "state", "test", "compile_key", "binary_key", "mode",
             "binary_sha256", "compile_log_sha256"]:
     if n[k].kind != JString: raise newException(ValueError, "binary metadata: wrong type for " & k)
@@ -127,12 +155,43 @@ proc parseBinaryMetadata*(text, test: string): BinaryMetadata =
     raise newException(ValueError, "binary metadata: empty compile key")
 
 func encodeBinaryMetadata*(m: BinaryMetadata): string =
-  $(%*{
+  let n = %*{
     "schema": binarySchema, "state": "complete", "test": m.test,
     "compile_key": m.compileKey, "binary_key": m.binaryKey,
     "mode": $m.mode, "dependencies": m.dependencies,
     "binary_sha256": m.binarySha256, "binary_size": m.binarySize,
-    "compile_log_sha256": m.compileLogSha256}) & "\n"
+    "compile_log_sha256": m.compileLogSha256}
+  if m.keyGroups.len > 0:
+    var kg = newJObject()
+    for g in m.keyGroups:
+      kg[g.name] = %g.digest
+    n["key_groups"] = kg
+  $n & "\n"
+
+func digestGroups*(groups: openArray[InputGroup]): seq[GroupDigest] =
+  for name in keyGroupOrder:
+    for g in groups:
+      if g.name == name:
+        result.add GroupDigest(name: name,
+          digest: sha256Hex(canonicalEncode(@[g.name] & g.fields)))
+
+func explainReuse*(previous, current: openArray[GroupDigest]): Invalidation =
+  var changes: seq[string]
+  for name in keyGroupOrder:
+    var before, after = ""
+    var hasBefore, hasAfter = false
+    for g in previous:
+      if g.name == name:
+        before = g.digest; hasBefore = true
+    for g in current:
+      if g.name == name:
+        after = g.digest; hasAfter = true
+    if hasBefore != hasAfter or before != after:
+      changes.add name
+  if changes.len == 0:
+    Invalidation(kind: "hit", groups: @[], reason: "")
+  else:
+    Invalidation(kind: "changed", groups: changes, reason: "inputs")
 
 func nimName*(s: string): string =
   ## Nim identifier equivalence: first character exact, the rest case-insensitive,
@@ -239,7 +298,7 @@ proc analyzeSource*(text: string; rejectFileEmission = false): SourceAnalysis =
   for x in ["gorge", "gorgeEx", "staticExec", "CompileDate", "CompileTime"]:
     alwaysN.incl nimName(x)
   let headers = ["<immintrin.h>", "<xmmintrin.h>", "<math.h>", "<sched.h>",
-                 "<unistd.h>", "<windows.h>"]
+                 "<unistd.h>", "<sys/file.h>", "<windows.h>"]
 
   template unsafe(why: string) =
     result.safety = csUncached

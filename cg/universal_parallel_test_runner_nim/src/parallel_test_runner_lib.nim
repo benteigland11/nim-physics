@@ -3,7 +3,8 @@
 ## processes, files and clocks.
 import std/[algorithm, strutils, tables]
 import parallel_test_shards, parallel_test_budget, parallel_test_binary_cache
-export parallel_test_shards, parallel_test_budget, parallel_test_binary_cache
+import parallel_test_fast_sha256
+export parallel_test_shards, parallel_test_budget, parallel_test_binary_cache, parallel_test_fast_sha256
 
 type
   FileStatus* = enum

@@ -1,0 +1,22 @@
+
+[Suite] Slice 68 two-way coupling core (float32)
+  [S68-1 float32] rho_f=1000.00 |v| step1=0.000e+00 after120=0.000e+00 |dx|=0.000e+00 m
+  [OK] S68-1 neutral buoyancy: exact rest
+  [S68-2 float32] N=32 R=4 rho_s=0.1 Ca=0.56289188 rel vs f64 1.44e-06 iters=82
+  [S68-2 float32] N=32 R=4 rho_s=2.0 Ca=0.56289037 rel vs f64 4.13e-06 iters=90
+  [OK] S68-2 probe parity and added mass
+  [S68-3 float32] single projection spin=false: |dP|/|P| = 3.07e-08
+  [S68-3 float32] single projection spin=true: |dP|/|P| = 1.61e-07
+  [S68-3 float32] 60 steps eaSemiLagrangian: max momentum drift 2.895e-01 (regression gate 0.35)
+  [S68-4 float32] 60 steps eaSemiLagrangian: max step-to-step KE ratio - 1 = +1.760e-02, KE60/KE1 = 0.859029
+  [S68-3 float32] 60 steps eaMacCormack: max momentum drift 1.919e-01 (regression gate 0.35)
+  [S68-4 float32] 60 steps eaMacCormack: max step-to-step KE ratio - 1 = +2.209e-02, KE60/KE1 = 1.157734
+  [OK] S68-3 momentum (single projection exact, 60-step drift) and S68-4 energy
+  [S68-6 float32] |w|max=8.267e-04 rad/s lateral=3.862e-05 m z_end=0.2080
+  [OK] S68-6 symmetry: sphere sinking on the centreline
+  [S68-8 float32] 5/5 Slice 66-style scenes serial+parallel bit-identical, 20/20 Slice 67 golden digests, no-op cgSolveOp bitwise = cgSolve
+  [OK] S68-8 compatibility: Slice 66 scenes, golden scenes and the no-op operator path
+  [S68-9 float32] 7 config + 4 handle rejections, open-later npApi, NaN pre-step, post-step latch npPostStep nfNonFinite nsEulerian[0].u[1], rollback ok
+  [OK] S68-9 validation and errors
+  [S68-10 float32] 32^3 + 3 spheres: two-way 232.9 ms/step, 120 CG it/step, allocs 0; one-way 413.7 ms/step, 219 CG it/step, allocs 0
+  [OK] S68-10 allocations and per-step cost

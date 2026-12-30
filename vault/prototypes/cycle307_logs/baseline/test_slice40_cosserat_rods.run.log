@@ -1,0 +1,10 @@
+
+[Suite] Slice 40 — 3D Lie-Theoretic XPBD Cosserat Rods (float64 & float32)
+  [OK] S40-1: Exact SO(3) Lie Jacobians (central FD) & rotational invariance
+  [OK] S40-2: Timoshenko cantilever slenderness, Young's modulus & anisotropic ribbon sweeps
+  [OK] S40-3: Saint-Venant torsion & double-cover smoothness through pi, 2*pi, 4*pi
+  [OK] S40-4: Exact gravity catenary equilibrium via PhysicsWorld.step()
+  [OK] S40-5: Michell twisted ring instability (n_crit=sqrt(3)) + self-contact
+  [OK] S40-6: Two-way rigid-rod coupling (zero-G momentum, torsional pendulum, sphere/box/capsule impacts)
+  [OK] S40-7: Adversarial mass-ratio sweep (1:1..1:1000) via PhysicsWorld.step()
+  [OK] S40-8 & S40-9: Bitwise step() == stepParallel() parity & zero steady-state allocations

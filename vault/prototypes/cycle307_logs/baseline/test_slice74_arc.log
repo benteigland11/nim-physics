@@ -1,0 +1,8 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 74 tendon ARC determinism
+  [S74-14 float64] memory manager=ARC, team digest=12617712665616875100, island digest=13825822044490903440
+  [OK] S74-14 float64 ARC
+  [S74-14 float32] memory manager=ARC, team digest=11572247882927748206, island digest=5838245342180624258
+  [OK] S74-14 float32 ARC

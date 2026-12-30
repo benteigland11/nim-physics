@@ -1,0 +1,8 @@
+
+[Suite] Slice 57 snapshot subsystems (float64)
+  [S57-A float64] cases=22, all immediate+60-step hashes equal: true, elapsed 66.43 s
+  [OK] S57-A: adversarial parameter sweep
+
+[Suite] Slice 57 snapshot subsystems (float32)
+  [S57-A float32] cases=20, all immediate+60-step hashes equal: true, elapsed 36.20 s
+  [OK] S57-A: adversarial parameter sweep

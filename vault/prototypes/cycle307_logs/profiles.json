@@ -1,0 +1,294 @@
+[
+  {
+    "wall": 10.204,
+    "cpu": 10.0,
+    "maxrss_mb": 18.6,
+    "exit": -15,
+    "timeout": true,
+    "command": [
+      "nice",
+      "-n",
+      "10",
+      "stdbuf",
+      "-oL",
+      "-eL",
+      "/workspace/s77-build/test_slice56_mooring_cables.profile.bin",
+      "Slice 56 Mooring & Subsea Cables [float64]::S56-5: steady current drag equilibrium and deflection growth"
+    ],
+    "profile": {
+      "samples": 981,
+      "threads": 1,
+      "error": null,
+      "top": [
+        [
+          "solveMoorSweepEnv_u0__test95slice5695mooring95cables",
+          538
+        ],
+        [
+          "star__u4__test95slice5695mooring95cables",
+          207
+        ],
+        [
+          "plus__u3__test95slice5695mooring95cables",
+          90
+        ],
+        [
+          "minus__u1__test95slice5695mooring95cables",
+          84
+        ],
+        [
+          "solveMoorSeabed_u0__test95slice5695mooring95cables",
+          18
+        ],
+        [
+          "solveMoorEndEnv_u0__test95slice5695mooring95cables",
+          14
+        ],
+        [
+          "stepMooringSubstep_u0__test95slice5695mooring95cables",
+          13
+        ],
+        [
+          "predictMoorNodes_u0__test95slice5695mooring95cables",
+          8
+        ],
+        [
+          "moorNorm_u0__test95slice5695mooring95cables",
+          2
+        ],
+        [
+          "maxNodeSpeed_u1__test95slice5695mooring95cables",
+          2
+        ],
+        [
+          "clamp_u0__OOZcgZuniversal95gjk95epa3d95nimZsrcZgjk95epa3d95lib",
+          2
+        ],
+        [
+          "computeTangent_u0__test95slice5695mooring95cables",
+          1
+        ],
+        [
+          "updateMoorVelocities_u0__test95slice5695mooring95cables",
+          1
+        ],
+        [
+          "hasNonFinite_u123__test95slice5695mooring95cables",
+          1
+        ]
+      ]
+    },
+    "ok": 0,
+    "failed": 0,
+    "skipped": 0,
+    "per_test": [],
+    "sha256": "1ed7837b42794d0abb1b3606b9242c98623b056ff79a3e8cc2cafeffa3f0f82a",
+    "test": "test_slice56_mooring_cables",
+    "selector": "Slice 56 Mooring & Subsea Cables [float64]::S56-5: steady current drag equilibrium and deflection growth",
+    "binary_sha256": "0bf36b8d2066ae4e0848136a3bcaa262c6140222e38e6ce4a49aaeffb0120c91",
+    "baseline_commit": "d241107"
+  },
+  {
+    "wall": 1.997,
+    "cpu": 3.485,
+    "maxrss_mb": 31.5,
+    "exit": 0,
+    "timeout": false,
+    "command": [
+      "nice",
+      "-n",
+      "10",
+      "stdbuf",
+      "-oL",
+      "-eL",
+      "/workspace/s77-build/test_slice14_pbf_fluid.profile.bin",
+      "Slice 14 \u2014 Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)::FLD-9: Bitwise Determinism Across T=1,2,4,8 (Pure Fluid & Two-Way Coupled)"
+    ],
+    "profile": {
+      "samples": 215,
+      "threads": 13,
+      "error": null,
+      "top": [
+        [
+          "simdPassAWorker_u4__test95slice1495pbf95fluid",
+          27
+        ],
+        [
+          "star__u262__test95slice1495pbf95fluid",
+          14
+        ],
+        [
+          "slabQueryPass1Worker_u4__test95slice1495pbf95fluid",
+          13
+        ],
+        [
+          "csrCountWorker_u13__test95slice1495pbf95fluid",
+          13
+        ],
+        [
+          "csrFillWorker_u3__test95slice1495pbf95fluid",
+          12
+        ],
+        [
+          "simdPassBWorker_u4__test95slice1495pbf95fluid",
+          11
+        ],
+        [
+          "coupledPassAWorker_u0__test95slice1495pbf95fluid",
+          9
+        ],
+        [
+          "coupledPassBWorker_u0__test95slice1495pbf95fluid",
+          8
+        ],
+        [
+          "simdPassBWorker_u0__test95slice1495pbf95fluid",
+          8
+        ],
+        [
+          "coupledPassAWorker_u4__test95slice1495pbf95fluid",
+          8
+        ],
+        [
+          "csrFillWorker_u7__test95slice1495pbf95fluid",
+          8
+        ],
+        [
+          "csrCountWorker_u6__test95slice1495pbf95fluid",
+          7
+        ],
+        [
+          "simdPassAWorker_u0__test95slice1495pbf95fluid",
+          7
+        ],
+        [
+          "coupledPassBWorker_u4__test95slice1495pbf95fluid",
+          7
+        ],
+        [
+          "plus__u144__test95slice1495pbf95fluid",
+          6
+        ],
+        [
+          "evalW_u10__test95slice1495pbf95fluid",
+          6
+        ],
+        [
+          "external:libc.so.6",
+          5
+        ],
+        [
+          "evalGradW_u3__test95slice1495pbf95fluid",
+          5
+        ],
+        [
+          "evalW_u0__test95slice1495pbf95fluid",
+          4
+        ],
+        [
+          "slabQueryPass1Worker_u0__test95slice1495pbf95fluid",
+          3
+        ],
+        [
+          "simdVortCurlWorker_u4__test95slice1495pbf95fluid",
+          3
+        ],
+        [
+          "simdVortCurlWorker_u0__test95slice1495pbf95fluid",
+          2
+        ],
+        [
+          "length_u1__OOZsrcZnim95physicsZcollisionZrotational95ccd",
+          2
+        ],
+        [
+          "simdVortXsphWorker_u0__test95slice1495pbf95fluid",
+          2
+        ],
+        [
+          "evalGradW_u0__test95slice1495pbf95fluid",
+          2
+        ],
+        [
+          "stepSubstepSlab_u0__test95slice1495pbf95fluid",
+          2
+        ],
+        [
+          "computeAkinciPsi_u0__test95slice1495pbf95fluid",
+          2
+        ],
+        [
+          "simdVortXsphWorker_u4__test95slice1495pbf95fluid",
+          2
+        ],
+        [
+          "coupledVortCurlWorker_u4__test95slice1495pbf95fluid",
+          2
+        ],
+        [
+          "star__u0__OOZsrcZnim95physicsZcollisionZtri95narrowphase",
+          2
+        ],
+        [
+          "osYieldThread_u0__OOZsrcZnim95physicsZparallelZpool",
+          2
+        ],
+        [
+          "workerMain_u0__OOZcgZuniversal95fork95join95pool95nimZsrcZfork95join95pool95lib",
+          2
+        ],
+        [
+          "parallelFor_u0__OOZcgZuniversal95fork95join95pool95nimZsrcZfork95join95pool95lib",
+          1
+        ],
+        [
+          "star__u8__OOZsrcZnim95physicsZcollisionZrotational95ccd",
+          1
+        ],
+        [
+          "computeAkinciPsi_u1__test95slice1495pbf95fluid",
+          1
+        ],
+        [
+          "coupledVortXsphWorker_u4__test95slice1495pbf95fluid",
+          1
+        ],
+        [
+          "splat4_u1__test95slice1495pbf95fluid.constprop.0",
+          1
+        ],
+        [
+          "eqdestroy__u4__OOZcgZuniversal95union95find95nimZsrcZunion95find95lib",
+          1
+        ],
+        [
+          "rebuildFluidGrid_u6__test95slice1495pbf95fluid",
+          1
+        ],
+        [
+          "coupledApplyDpWorker_u4__test95slice1495pbf95fluid",
+          1
+        ],
+        [
+          "minus__u132__test95slice1495pbf95fluid",
+          1
+        ]
+      ]
+    },
+    "ok": 1,
+    "failed": 0,
+    "skipped": 0,
+    "per_test": [
+      {
+        "test": "Slice 14 \u2014 Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)::FLD-9: Bitwise Determinism Across T=1,2,4,8 (Pure Fluid & Two-Way Coupled)",
+        "seconds": 1.981,
+        "end": 1.981
+      }
+    ],
+    "sha256": "7ad4dacb24fd29c9754e3b1d86f9eb9f0ce3666202bd41b3fcd2eae3de7216e1",
+    "test": "test_slice14_pbf_fluid",
+    "selector": "Slice 14 \u2014 Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)::FLD-9: Bitwise Determinism Across T=1,2,4,8 (Pure Fluid & Two-Way Coupled)",
+    "binary_sha256": "f94f9ab0a6bc41a849d6ef96181130bd1163ff47d50d422ddee12eda00526a80",
+    "baseline_commit": "d241107"
+  }
+]

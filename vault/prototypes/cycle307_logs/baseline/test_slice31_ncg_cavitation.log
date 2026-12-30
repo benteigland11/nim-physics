@@ -1,0 +1,14 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Build Slice 31: Unified Multi-Species NCG + Pressure-Driven Cavitation
+[f64] Trap9 gas-side Sh_g: gBase=1.4029e+03 gSup=5.0391e+02 ratio=0.3592
+  [f64] PASS: NCG-1 rt=0.000e+00 | NCG-2 maxIters=5 | NCG-3 wEq=22.35ppm | NCG-4 massErr=0.000e+00 alloc=0 | CAV-1 tauErr=5.204e-04 dE=1.732e-07 | CAV-2 dtInv=2.117e-05 | CAV-3 maxAv=0.9996 teAv=0.0000 | CAV-5 rig(|dP|=0.000e+00,|dL|=6.166e-21) art(|dP|=0.000e+00,|dL|=0.000e+00)
+  [f64] GATES DET-1 S==T1==T4==T8 == 0xD49919D3C11BEB60 (S=0xD49919D3C11BEB60 T1=0xD49919D3C11BEB60 T4=0xD49919D3C11BEB60 T8=0xD49919D3C11BEB60) allocDelta=0 bytes (occupied-mem delta)
+[f32] Trap9 gas-side Sh_g: gBase=1.4029e+03 gSup=5.0391e+02 ratio=0.3592
+  [f32] PASS: NCG-1 rt=0.000e+00 | NCG-2 maxIters=5 | NCG-3 wEq=22.35ppm | NCG-4 massErr=1.656e-07 alloc=0 | CAV-1 tauErr=5.204e-04 dE=5.439e-07 | CAV-2 dtInv=2.116e-05 | CAV-3 maxAv=0.9996 teAv=0.0000 | CAV-5 rig(|dP|=0.000e+00,|dL|=1.508e-12) art(|dP|=1.164e-10,|dL|=1.455e-11)
+  [f32] GATES DET-1 S==T1==T4==T8 == 0xBCEEF4688CCB164E (S=0xBCEEF4688CCB164E T1=0xBCEEF4688CCB164E T4=0xBCEEF4688CCB164E T8=0xBCEEF4688CCB164E) allocDelta=0 bytes (occupied-mem delta)
+  [OK] NCG-1..4, CAV-1..5, ALLOC-1 & gate DET-1 (f64 & f32)
+  [f64] REG-1 disabled lazy lens sum=0 hash=0x38816C940FE0D58B (T4 0x38816C940FE0D58B) | LIVE iso: maxFv=0.0000 minFv=0.0000 gasRange=[0.00500614,0.05999887] gasMassRelErr=6.557e-14 S=0x2E8B54F41476660C T1=0x2E8B54F41476660C T4=0x2E8B54F41476660C T8=0x2E8B54F41476660C alloc S=n/a T4=n/a | LIVE thermal S=0x3CF2870CC2B490D5 T4=0x3CF2870CC2B490D5 alloc=n/a | COUPLE dRigid(vx,vy,wz)=2.350566e-01 dArtMom=4.003943e-02 | SUCTION maxFv=1.0000
+  [f32] REG-1 disabled lazy lens sum=0 hash=0x5FF370CB249142DC (T4 0x5FF370CB249142DC) | LIVE iso: maxFv=0.0000 minFv=0.0000 gasRange=[0.00500613,0.05999888] gasMassRelErr=1.150e-08 S=0x1ADC657DB0A81242 T1=0x1ADC657DB0A81242 T4=0x1ADC657DB0A81242 T8=0x1ADC657DB0A81242 alloc S=n/a T4=n/a | LIVE thermal S=0xA6869D95A38B7F69 T4=0xA6869D95A38B7F69 alloc=n/a | COUPLE dRigid(vx,vy,wz)=2.482136e-01 dArtMom=3.987552e-02 | SUCTION maxFv=1.0000
+  [OK] REG-1, live MultiPhysics NCG+cavitation coupling, ALLOC-1 & DET-1 (f64 & f32)

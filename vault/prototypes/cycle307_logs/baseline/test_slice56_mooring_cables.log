@@ -1,0 +1,57 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 56 Mooring & Subsea Cables [float64]
+  [S56-1 float64] rms/sag N=8/32/128 = 0.42122% / 0.02679% / 0.00171%, order=1.987
+  [OK] S56-1 & S56-1t: suspended elastic catenary shape, convergence order & tension
+  [S56-2 float64] seabed X=350 N=40: rms/depth=0.0258%, tfRel=0.1181%, maxPen=0.00e+00
+  [OK] S56-2: seabed touchdown, Note 222 table & MIT recomputed values
+  [OK] S56-3: tension-only slack (zero compressive multipliers)
+  [OK] S56-4: vertical stretch, submerged weight, partial submergence & buoyant line
+  [OK] S56-5: steady current drag equilibrium and deflection growth
+  [OK] S56-6: wave-driven dynamics finite, Wheeler zone & sample time
+  [OK] S56-7: seabed friction axial vs transverse split under uniform pull
+  [OK] S56-8: moored marine buoy two-way coupling & elastic load-excursion
+  [OK] S56-9: snap loads from static driver body
+  [S56-10 float64 soCanonical] hash=FB037CFB23FC6856
+  [S56-10 float64 soColoredScalar] hash=FB037CFB23FC6856
+  [S56-10 float64 soColoredSimd] hash=FB037CFB23FC6856
+  [OK] S56-10: determinism (S == T1 == T4 == T8, all solve orders, zero steady-state allocs)
+  [OK] S56-11: substep invariance of static shape (substeps 1..16)
+  [OK] S56-12: snapshot round-trip (Slice 57)
+  [S56-13 float64 none] T_trans=4.7388s (th 4.7578s, 0.40%), T_ax=0.4216s (th 0.4209s, 0.17%)
+  [S56-13 float64 iso] T_trans=6.8852s (th 6.9129s, 0.40%), T_ax=0.6122s (th 0.6116s, 0.10%)
+  [S56-13 float64 aniso] T_trans=6.8852s (th 6.9129s, 0.40%), T_ax=0.5256s (th 0.5250s, 0.12%)
+  [OK] S56-13: added mass transverse & axial periods (none / isotropic / anisotropic)
+  [S56-14 float64] inline buoy y=23.780m (no buoy -31.429m), kink=117.55 deg, vertBalErr=0.2599%
+  [S56-14 float64] clump y=-34.404m, kink=31.10 deg, vertBalErr=0.0021%
+  [OK] S56-14: clump weight & inline buoy vertical support balance and kink
+  [OK] S56-15: free line horizontal momentum conservation
+  [S56-A float64] cases: EA x N x substeps = 48, depth x current x mu = 60, mass ratio x dt = 9, wave steepness = 4 (each S == T1 == T4 == T8)
+  [OK] S56-A: adversarial parameter sweep (EA, N, substeps, depth, current, mass ratios, mu, dt, waves)
+
+[Suite] Slice 56 Mooring & Subsea Cables [float32]
+  [S56-1 float32] rms/sag N=8/32/128 = 0.42575% / 0.03950% / 0.07364%
+  [OK] S56-1 & S56-1t: suspended elastic catenary shape, convergence order & tension
+  [S56-2 float32] seabed X=350 N=40: rms/depth=0.0420%, tfRel=0.7093%, maxPen=0.00e+00
+  [OK] S56-2: seabed touchdown, Note 222 table & MIT recomputed values
+  [OK] S56-3: tension-only slack (zero compressive multipliers)
+  [OK] S56-4: vertical stretch, submerged weight, partial submergence & buoyant line
+  [OK] S56-5: steady current drag equilibrium and deflection growth
+  [OK] S56-6: wave-driven dynamics finite, Wheeler zone & sample time
+  [OK] S56-7: seabed friction axial vs transverse split under uniform pull
+  [OK] S56-8: moored marine buoy two-way coupling & elastic load-excursion
+  [OK] S56-9: snap loads from static driver body
+  [S56-10 float32 soCanonical] hash=E1272A507B2A7B7D
+  [S56-10 float32 soColoredScalar] hash=E1272A507B2A7B7D
+  [S56-10 float32 soColoredSimd] hash=E1272A507B2A7B7D
+  [OK] S56-10: determinism (S == T1 == T4 == T8, all solve orders, zero steady-state allocs)
+  [OK] S56-11: substep invariance of static shape (substeps 1..16)
+  [OK] S56-12: snapshot round-trip (Slice 57)
+  [OK] S56-13: added mass transverse & axial periods (none / isotropic / anisotropic)
+  [S56-14 float32] inline buoy y=24.278m (no buoy -31.429m), kink=118.93 deg, vertBalErr=0.9311%
+  [S56-14 float32] clump y=-34.451m, kink=31.54 deg, vertBalErr=0.6510%
+  [OK] S56-14: clump weight & inline buoy vertical support balance and kink
+  [OK] S56-15: free line horizontal momentum conservation
+  [S56-A float32] cases: EA x N x substeps = 48, depth x current x mu = 60, mass ratio x dt = 9, wave steepness = 4 (each S == T1 == T4 == T8)
+  [OK] S56-A: adversarial parameter sweep (EA, N, substeps, depth, current, mass ratios, mu, dt, waves)

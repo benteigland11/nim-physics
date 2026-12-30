@@ -1,0 +1,56 @@
+
+[Suite] Slice 24 — Dynamic Wetting, Heterogeneous Dynamic Thermal Walls & Solid Contact Conduction (f64)
+  [f64] DWET-1: [30,70] sim=-0.037255 ana=-0.037728 err=1.254%; [50,110] sim=-0.069793 ana=-0.070906 err=1.570%; [100,150] sim=-0.049165 ana=-0.049851 err=1.376%; maxErr=1.570% | stick-slip v(0.5s): 0.5->+0.00059 0.9->+0.00115 1.2->+0.00164 2.0->+0.00322
+  [OK] DWET-1: Furmidge hysteresis retention + stick-slip inclined plane
+  [f64] DWET-2: maxCubicErr=8.882e-16, clampTheta=0.0500, mono=true, g=0.1:6.866e-02 g=1.0:7.341e-18 g=5.0:1.847e-17 g=50.0:3.061e-16 g=500.0:2.450e-16
+  [OK] DWET-2: Cox-Voinov cubic law, Landau-Levich clamp & secant passivity
+  [f64] DWET-3: sigma(T)=-7.136847e-03 theta(T)=-1.111023e-02 combined=-1.821819e-02 | Brzoska v(0.5s) G=200:-0.00008 G=600:-0.00023
+  [OK] DWET-3: Thermocapillary wetting sigma(T), theta(T), combined & Brzoska threshold
+
+[Suite] Slice 24 — Dynamic Wetting, Heterogeneous Dynamic Thermal Walls & Solid Contact Conduction (f32)
+  [f32] DWET-1: [30,70] sim=-0.037255 ana=-0.037728 err=1.254%; [50,110] sim=-0.069793 ana=-0.070906 err=1.570%; [100,150] sim=-0.049165 ana=-0.049851 err=1.376%; maxErr=1.570% | stick-slip v(0.5s): 0.5->+0.00059 0.9->+0.00115 1.2->+0.00164 2.0->+0.00322
+  [OK] DWET-1: Furmidge hysteresis retention + stick-slip inclined plane
+  [f32] DWET-2: maxCubicErr=2.384e-07, clampTheta=0.0500, mono=true, g=0.1:6.866e-02 g=1.0:1.234e-09 g=5.0:1.192e-08 g=50.0:1.926e-07 g=500.0:-7.707e-07
+  [OK] DWET-2: Cox-Voinov cubic law, Landau-Levich clamp & secant passivity
+  [f32] DWET-3: sigma(T)=-7.136859e-03 theta(T)=-1.111024e-02 combined=-1.821821e-02 | Brzoska v(0.5s) G=200:-0.00008 G=600:-0.00023
+  [OK] DWET-3: Thermocapillary wetting sigma(T), theta(T), combined & Brzoska threshold
+
+[Suite] Slice 24 — dynamic walls, contact conduction & regression (f64)
+  [f64] DWET-4: |Fx_rest - Fx_boost|=1.897e-18, rest |dP|=1.607e-17 |dL|=2.933e-19, boost |dP|=5.551e-17 |dL|=9.813e-18, |P_wall|=3.649e-07
+  [OK] DWET-4: dynamic-wall Galilean invariance & momentum conservation
+  [f64] DTW-1: uniform=201.92541 condOverride=201.92541 adiabatic=0.000e+00 halfAdiabatic=100.96474 pureRobin=3.95947 imposedFlux=0.81211 maxRotDiff=0.000e+00
+  [OK] DTW-1: heterogeneous dynamic boundary patches on rotated rigid wall
+  [f64] DTW-2: T=300.020000 |dE - dt*Qs|/E0=0.000e+00
+  [OK] DTW-2: internal heat source heatSourceW on finite-capacity solids
+  [f64] SCC-1: RR Fn(wSub=1)=19.62000 Fn(wSub=4)=19.62000 (Mg=19.62), RS Fn=15.32812, RA Fn=9.81000 (Mg=9.81), SA edge=true
+  [OK] SCC-1: dry-mode contact conduction across Rigid-Rigid, Rigid-Soft, Rigid-Art, Soft-Art
+  [f64] SCC-2: CMY exp=0.950000 Hertz exp=0.333333 manifoldPts=4 edges=1 G_edge=3.111932e-02 G_kernel=3.111932e-02
+  [OK] SCC-2: CMY & Hertz scaling laws and manifold-point-count invariance
+
+[Suite] Slice 24 — dynamic walls, contact conduction & regression (f32)
+  [f32] DWET-4: |Fx_rest - Fx_boost|=5.311e-10, rest |dP|=4.486e-08 |dL|=1.393e-09, boost |dP|=1.605e-07 |dL|=9.313e-09, |P_wall|=3.649e-07
+  [OK] DWET-4: dynamic-wall Galilean invariance & momentum conservation
+  [f32] DTW-1: uniform=201.95312 condOverride=201.95312 adiabatic=0.000e+00 halfAdiabatic=100.96875 pureRobin=3.92188 imposedFlux=0.70312 maxRotDiff=0.000e+00
+  [OK] DTW-1: heterogeneous dynamic boundary patches on rotated rigid wall
+  [f32] DTW-2: T=300.020020 |dE - dt*Qs|/E0=6.510e-08
+  [OK] DTW-2: internal heat source heatSourceW on finite-capacity solids
+  [f32] SCC-1: RR Fn(wSub=1)=19.62000 Fn(wSub=4)=19.62000 (Mg=19.62), RS Fn=15.31304, RA Fn=9.81000 (Mg=9.81), SA edge=true
+  [OK] SCC-1: dry-mode contact conduction across Rigid-Rigid, Rigid-Soft, Rigid-Art, Soft-Art
+  [f32] SCC-2: CMY exp=0.950000 Hertz exp=0.333333 manifoldPts=4 edges=1 G_edge=3.111932e-02 G_kernel=3.111932e-02
+  [OK] SCC-2: CMY & Hertz scaling laws and manifold-point-count invariance
+
+[Suite] Slice 24 — 4-domain conduction, regression & determinism (f64)
+  [f64] SCC-3: worst step |dE - dt*Qs|/E0=1.097e-15, edges=1, TfluidMean=300.8530 Trigid=316.4524 Tsoft=380.1002 Tart=345.3380
+  [OK] SCC-3: 4-domain (Fluid + Rigid + Soft + Articulation) monolithic conjugate conduction
+  [f64] REG-1: Slice23-scenario hash=0x4fe538fcf9016f0e expected=0x4fe538fcf9016f0e identical=true
+  [OK] REG-1: exact bit-identity with Slice 23 when Slice 24 features are off
+  [f64] DET-1: hash=0x4c8a3fa8050a931c S==T1==T4==T8=true, allocs(S)=n/a, allocs(T4)=n/a
+  [OK] DET-1 / ALLOC-1: bitwise S == T1 == T4 == T8 with dynamic wetting + contact conduction, zero steady-state allocs
+
+[Suite] Slice 24 — 4-domain conduction, regression & determinism (f32)
+  [f32] SCC-3: worst step |dE - dt*Qs|/E0=1.951e-08, edges=1, TfluidMean=300.8252 Trigid=316.5638 Tsoft=380.0998 Tart=345.5439
+  [OK] SCC-3: 4-domain (Fluid + Rigid + Soft + Articulation) monolithic conjugate conduction
+  [f32] REG-1: Slice23-scenario hash=0x47b8eb50eeff5309 expected=0x47b8eb50eeff5309 identical=true
+  [OK] REG-1: exact bit-identity with Slice 23 when Slice 24 features are off
+  [f32] DET-1: hash=0x8d586b91dd252bee S==T1==T4==T8=true, allocs(S)=n/a, allocs(T4)=n/a
+  [OK] DET-1 / ALLOC-1: bitwise S == T1 == T4 == T8 with dynamic wetting + contact conduction, zero steady-state allocs

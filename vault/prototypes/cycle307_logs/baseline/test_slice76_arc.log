@@ -1,0 +1,11 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 76 ARC determinism
+  [OK] memory manager is ARC
+S76-7 T=float64 scene stats patches=9 rows=849 fallbacks=12
+S76-7 T=float64 serial=17040241326431820534 parallel1=17040241326431820534 parallel4=17040241326431820534
+  [OK] S76-7 ARC float64 digest
+S76-7 T=float32 scene stats patches=9 rows=843 fallbacks=12
+S76-7 T=float32 serial=11299681789951204387 parallel1=11299681789951204387 parallel4=11299681789951204387
+  [OK] S76-7 ARC float32 digest

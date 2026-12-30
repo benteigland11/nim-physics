@@ -1,0 +1,16 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(346, 61) Warning: Number of spaces around '&' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(499, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(500, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(501, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(2, 47) Warning: imported and not used: 'unittest' [UnusedImport]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(2, 19) Warning: imported and not used: 'strutils' [UnusedImport]
+/workspace/nim-physics/tests/slice73_wall_gates.nim(2, 30) Warning: imported and not used: 'unittest' [UnusedImport]
+
+[Suite] Slice 73 capsizing float32
+S73-3 T=float32 rho=0.15 rho(1-rho)-1/6=-0.0392 finalUpZ=0.38099 minUpZ=0.38099
+S73-3 T=float32 KNOWN UNMET frozen gate: stable rho=0.15 capsized, finalUpZ=0.3810 (OQ-S73-6)
+S73-3 T=float32 rho=0.5 rho(1-rho)-1/6=+0.0833 finalUpZ=-0.69564 minUpZ=-0.69564
+S73-3 T=float32 rho=0.85 rho(1-rho)-1/6=-0.0392 finalUpZ=0.99577 minUpZ=0.98897
+  [OK] S73-3 capsizing (Gilbert 1991)

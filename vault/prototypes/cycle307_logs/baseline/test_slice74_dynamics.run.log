@@ -1,0 +1,30 @@
+
+[Suite] Slice 74 tendon dynamics
+  [S74-6 f64] tlHard lift height change=0.5000000, y=-1.5000000, tension=19.620000, work=10.310000
+  [S74-6 f64] tlElastic lift height change=0.5000023, y=-1.5490477, tension=19.620155, work=19.476646
+  [S74-6 f64] limited winch first excess=0, first stall=1, peak=21.731949, payout=0.125000
+  [S74-6 f64] maximum hard-limit gap change=2.442e-15
+  [S74-6 f64] activation=0.63212056, deactivation=0.23254416
+  [S74-6 f64] muscle max shortening speed=1.99999999, final=1.99999999
+  [S74-6 f64] finger closed=0.502501, opened=0.037693, penetration=1.162016e-03
+  [OK] S74-6 winch and muscle actuation
+  [S74-7 f64] cases=42, worst relative energy gain=6.944444e-04
+  [S74-7 f64] combined maximum violation=-3.477317e-04, hard active=true
+  [OK] S74-7 slack damping and combined limits
+  [S74-8 f64] elastic sphere: linear=2.293e-16, angular=6.454e-16, energy=0.000e+00, wrapped=120, winch work=0.00000, muscle work=0.00000
+  [S74-8 f64] elastic cylinder: linear=7.892e-16, angular=1.425e-15, energy=0.000e+00, wrapped=120, winch work=0.00000, muscle work=0.00000
+  [S74-8 f64] hard sphere: linear=8.886e-16, angular=1.156e-09, energy=0.000e+00, wrapped=120, winch work=0.00000, muscle work=0.00000
+  [S74-8 f64] slack-to-taut cylinder: linear=1.111e-15, angular=7.416e-16, energy=0.000e+00, wrapped=120, winch work=0.00000, muscle work=0.00000
+  [S74-8 f64] winch: linear=8.451e-16, angular=2.334e-15, energy=0.000e+00, wrapped=0, winch work=0.76775, muscle work=0.00000
+  [S74-8 f64] muscle: linear=1.681e-15, angular=6.346e-16, energy=2.133e-11, wrapped=0, winch work=0.00000, muscle work=0.17438
+  [OK] S74-8 energy and momentum invariants
+  [S74-9 f64] tlElastic crane lifted=1.180380, floor=0.249724, final=1.180380, floor tension=0.000e+00, floor speed=1.020e-25, penetration=2.761e-04
+  [S74-9 f64] tlHard crane lifted=1.200000, floor=0.249724, final=1.200000, floor tension=0.000e+00, floor speed=7.067e-31, penetration=2.761e-04
+  [S74-9 f64] rupture threshold=5.0: events=1, released position error=9.992e-16
+  [S74-9 f64] rupture threshold=50.0: events=0, released position error=0.000e+00
+  [S74-9 f64] restitution first limit frame=3, residual outward speed=0.000000, following=0.000000, max violation=0.000e+00
+  [OK] S74-9 contacts, rupture and restitution
+  [S74-10 f64] cartesian=180, additional=10, non-finite=0, max normalized momentum drift=1.584e-15, max relative energy gain=0.000e+00, max hard violation=2.842e-14
+  [S74-10 f64] inside endpoint fault=true
+  [S74-10 f64] corner cases=10
+  [OK] S74-10 adversarial sweep

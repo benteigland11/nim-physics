@@ -1,0 +1,2 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/tests/test_slice37_reverb_flake_transport.nim(11, 37) Warning: imported and not used: 'view_factors' [UnusedImport]

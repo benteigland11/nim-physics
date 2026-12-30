@@ -1,0 +1,19 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(346, 61) Warning: Number of spaces around '&' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(499, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(500, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(501, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(2, 47) Warning: imported and not used: 'unittest' [UnusedImport]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(2, 19) Warning: imported and not used: 'strutils' [UnusedImport]
+
+[Suite] Slice 75 resting mode float32
+S75-1 T=float32 wide=false touch=21 max|w|=0.00091 maxFD=0.00180 minUpZ=0.9999999
+S75-1 T=float32 wide=true touch=20 max|w|=0.02231 maxFD=0.01419 minUpZ=1.0000000
+  [OK] S75-1 resting heavy cube
+S75-2 T=float32 dry maxFD=0.02734 minUpZ=1.0000000 clampHits(after 30)=0
+  [OK] S75-2 dry resting control
+S75-4 T=float32 axis=0 recovered COM=0.100000 clampHits=1
+S75-4 T=float32 axis=1 recovered COM=0.100000 clampHits=1
+S75-4 T=float32 axis=2 recovered COM=0.100000 clampHits=1
+  [OK] S75-4 forced escape recovery

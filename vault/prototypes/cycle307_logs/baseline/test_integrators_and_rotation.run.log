@@ -1,0 +1,42 @@
+
+[Suite] Build Slice 2 — Translational Integrators (I-1..I-5)
+  [I-1 | f64] ratios (h=0.05 -> 0.025): SE=2.044 (exp 2), Verlet=4.003 (exp 4), Yoshida4=16.005 (exp 16), RK4=15.458 (exp 16)
+  [OK] I-1: Convergence order on harmonic oscillator (float64)
+  [I-1 | f32] err(t=10, h=0.025): Verlet=1.420e-04, Yoshida4=4.172e-07
+  [OK] I-1 (float32): Bounded error on harmonic oscillator
+  [I-2 | f64] max |dQ|/Q = 4.646e-14 (budget 7.022e-11)
+  [I-2 | f32] max |dQ|/Q = 1.221e-05 (budget 3.770e-02)
+  [OK] I-2: Symplectic Euler exact modified invariant Q over 1e5 steps (f64 & f32)
+  [I-3 | f64] 1e5 steps: Verlet max|dE|=1.359e-04 (win9/win0=1.000), Yoshida4 max|dE|=4.792e-08, RK4 win0=2.894e-08 -> win9=2.475e-07 (growth=8.55x, mono=9/9)
+  [I-3 | f32] 1e4 steps: Verlet max|dE|=1.386e-04
+  [OK] I-3: Long-run Kepler (e=0.5) energy conservation vs RK4 secular drift (planted control)
+  [I-4 | f64] N=1000: Verlet revErr=9.593e-14, Yoshida4 revErr=4.431e-14 (budget 2.220e-10)
+  [I-4 | f32] N=200: Verlet revErr=1.974e-07, Yoshida4 revErr=3.293e-06 (budget 2.384e-02)
+  [OK] I-4: Time reversibility of Verlet and Yoshida4 (f64 & f32)
+  [I-5 | f64] Verlet max|dL|=2.520e-14 (budget 1.110e-11)
+  [I-5 | f32] Verlet max|dL|=7.629e-06 (budget 5.960e-03)
+  [OK] I-5: Angular momentum conservation in central-force orbit (f64 & f32)
+
+[Suite] Build Slice 2 — Rotational Dynamics (R-1..R-7)
+  [R-1 | f64] FD vs L x w err=7.085e-07, FD vs eulerRhsBody err=4.136e-07
+  [OK] R-1: Euler RHS sign — finite difference of Lie-Poisson split matches L x w
+  [R-2 | f64] 6000 steps: max rel|d|L||=7.253e-15 (budget 1.720e-12), max rel|dE|=1.735e-05 (budget 1.000e-04)
+  [R-2 | f32] 6000 steps: max rel|d|L||=4.037e-05 (budget 9.234e-04), max rel|dE|=8.265e-05 (budget 5.000e-04)
+  [OK] R-2: Splitting conserves |L| to rounding and bounds energy (f64 & f32)
+  [R-3 | f64] 6000 steps |L|/|L0|: 1-iter=0.727252 (inc=0), 2-iter=0.727251 (inc=0), 3-iter=0.727251 (inc=0)
+  [R-3 | f32] 6000 steps |L|/|L0|: 1-iter=0.727263 (inc=0)
+  [OK] R-3: Implicit gyro is |L|-non-increasing & compare 1 vs 2 vs 3 Newton iterations
+  [R-4 | f64] axisymmetric top err(h=0.05)=2.375e-01, err(h=0.025)=5.948e-02, ratio=3.993 (exp 4), |dw3|=7.912e-05 (w3 ratio=4.063)
+  [OK] R-4: Axisymmetric top analytic solution (I1 = I2) — O(h^2) convergence
+  [R-5 | f64] flips (100s): Splitting(ax1=0, ax2=13, ax3=0), Implicit(ax1=0, ax2=13, ax3=0)
+  [OK] R-5: Dzhanibekov intermediate-axis flip vs stable axes 1 & 3 (both gyro modes)
+  [R-6 | f64] max rel|dL_world|=3.558e-13 (budget 3.440e-12), max ||q|-1|=3.331e-16 (budget 2.220e-14)
+  [R-6 | f32] max rel|dL_world|=1.541e-04 (budget 1.847e-03), max ||q|-1|=1.192e-07 (budget 1.192e-05)
+  [OK] R-6: World-frame L conservation with orientation in splitting mode (f64 & f32)
+  [R-7/D-1] f64 hash=0xc9b80590c4f9202c, f32 hash=0x10044f1c97caadc6
+  [OK] R-7 & D-1: Bitwise determinism via StateHasher across repeated runs (f64 & f32)
+
+[Suite] Build Slice 2 — Determinism & Cross-Precision (D-2, D-3)
+  [OK] D-2: StateHasher normalizes -0.0 to +0.0 for both f32 and f64
+  [D-3] f32 vs f64 (100 steps): HO diff=2.269e-07, top diff=5.906e-06 (budget 1.192e-02)
+  [OK] D-3: Cross-precision f32 vs f64 agreement on harmonic oscillator and axisymmetric top

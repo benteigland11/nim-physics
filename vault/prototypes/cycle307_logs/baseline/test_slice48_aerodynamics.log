@@ -1,0 +1,34 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 48 — S48-1..S48-5 Kernel Invariants (float64)
+  [OK] S48-1: ISA 1976 atmosphere, 360-deg polar continuity, reversed mirror & stripDrag
+  [OK] S48-2: Wagner step response, steady init, and large ds boundedness
+  [OK] S48-3: Morrison sphere drag (Stokes to 1e9) and Magnus antisymmetry
+  [OK] S48-4: Disk inflow hover, axial branches, VRS safety, and vx symmetry
+  [OK] S48-5: Rotor BEMT hover, 1188-case bounded bisection, spin reversal, IGE & azimuth conv
+
+[Suite] Slice 48 — S48-6..S48-8 End-to-End Flight & World Coupling (float64)
+  [OK] S48-6: Lifting surface roll damping Cl_p and zero-airspeed zero force
+  [OK] S48-7: Phugoid (a) constant-alpha Lanchester <1%, (b) free 6-DoF regression, (c) tailInc=0 finite
+  [OK] S48-8: End-to-end quadrotor hover/IGE/yaw, terminal velocity, substep invariance & sleep/destroy
+
+[Suite] Slice 48 — S48-9..S48-10 Adversarial Sweeps & Determinism (float64)
+  [OK] S48-9: Adversarial parameter sweeps stay finite
+  [OK] S48-10: Bit-exact determinism S == T1 == T4 == T8 across solve orders & inactive hash invariance
+
+[Suite] Slice 48 — S48-1..S48-5 Kernel Invariants (float32)
+  [OK] S48-1: ISA 1976 atmosphere, 360-deg polar continuity, reversed mirror & stripDrag
+  [OK] S48-2: Wagner step response, steady init, and large ds boundedness
+  [OK] S48-3: Morrison sphere drag (Stokes to 1e9) and Magnus antisymmetry
+  [OK] S48-4: Disk inflow hover, axial branches, VRS safety, and vx symmetry
+  [OK] S48-5: Rotor BEMT hover, 1188-case bounded bisection, spin reversal, IGE & azimuth conv
+
+[Suite] Slice 48 — S48-6..S48-8 End-to-End Flight & World Coupling (float32)
+  [OK] S48-6: Lifting surface roll damping Cl_p and zero-airspeed zero force
+  [OK] S48-7: Phugoid (a) constant-alpha Lanchester <1%, (b) free 6-DoF regression, (c) tailInc=0 finite
+  [OK] S48-8: End-to-end quadrotor hover/IGE/yaw, terminal velocity, substep invariance & sleep/destroy
+
+[Suite] Slice 48 — S48-9..S48-10 Adversarial Sweeps & Determinism (float32)
+  [OK] S48-9: Adversarial parameter sweeps stay finite
+  [OK] S48-10: Bit-exact determinism S == T1 == T4 == T8 across solve orders & inactive hash invariance

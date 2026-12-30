@@ -1,0 +1,14 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(346, 61) Warning: Number of spaces around '&' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(499, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(500, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(501, 22) Warning: Number of spaces around '>=' is not consistent [Spacing]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(2, 47) Warning: imported and not used: 'unittest' [UnusedImport]
+/workspace/nim-physics/tests/slice70_free_surface_gates.nim(2, 19) Warning: imported and not used: 'strutils' [UnusedImport]
+
+[Suite] Slice 75 adversarial sweep float64
+S75-5 T=float64 h=0.0625 cases=32 worst cube FD=0.00682 min cube upZ=0.9999999 worst sphere FD (rolling allowed, recorded)=0.17213
+  [OK] S75-5 h = 1/16 grid
+S75-5 T=float64 h=0.03125 cases=2 worst cube FD=0.00318 min cube upZ=0.9999999 worst sphere FD (rolling allowed, recorded)=0.00000
+  [OK] S75-5 h = 1/32 subset

@@ -4,6 +4,7 @@ import nim_physics
 import cg/universal_parallel_test_runner_nim/src/parallel_test_runner_lib
 import cg/universal_mac_grid_poisson3d_nim/src/mac_grid_poisson3d_lib
 import slice71_world_trace
+import ./runner_fixture
 when defined(posix):
   import std/posix
 
@@ -359,13 +360,10 @@ createDir(tmpRoot)
 delEnv("NIM_PHYSICS_TEST_ARGS")
 delEnv("NIM_PHYSICS_TEST_JOBS")
 proc buildOnly(): Output =
-  let pr = startProcess("nim", workingDir = repoRoot,
-    args = ["c", "-d:release", "--hints:off", "--path:" & repoRoot,
-            "--nimcache:" & (repoRoot / "build" / "nimcache_alt" / "_slice71_runner"), "-o:" & runner,
-            repoRoot / "tools" / "run_tests.nim"], options = {poUsePath, poStdErrToStdOut})
-  result.output = pr.outputStream.readAll()
-  result.code = pr.waitForExit()
-  pr.close()
+  let acquired = acquireTestRunner(repoRoot, tmpRoot)
+  delEnv("NIM_PHYSICS_SHARED_RUNNER_DIR")
+  result.output = acquired.output
+  result.code = acquired.code
 
 try:
   let built = buildOnly()

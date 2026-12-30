@@ -1,0 +1,46 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 12 Articulations (float32)
+  [ART-1 float32] fixedTauErr=5.662e-07  floatTauErr=7.749e-07  floatBaseErr=4.490e-06
+  [OK] ART-1: ABA <-> RNEA identity (fixed & floating branching trees)
+  [ART-2 float32] dpMaxRelE=1.363e-06  arm(dP=1.308e-05, dL=1.151e-05, dE=9.537e-07)
+  [OK] ART-2: Double pendulum & free-floating space arm conservation (RK4)
+  [ART-3 float32] 10000:1 heavy-tip & heavy-base 2s finite, zero joint stretch verified
+  [OK] ART-3: 10,000:1 mass-ratio 5-link chain zero stretch
+  [ART-4 float32] stiff PD (1e5/1e3 @ 60Hz) finalErr=7.182e-05 rad
+  [OK] ART-4: Implicit PD servo stability (kp=1e5, kd=1e3 at dt=1/60)
+  [ART-5 float32] fixedErr=5.960e-07  floatErr=4.768e-07  pairErr=7.629e-06
+  [OK] ART-5: O(d)/O(n) impulse propagation vs dense RNEA M^-1
+  [ART-6 float32] swJacErr=7.620e-04  twJacErr=8.142e-05  q0=0.500  sw=0.600  tw=0.400
+  [OK] ART-6: 1-DOF & 3-DOF spherical swing-twist limit Jacobians & bounds
+  [ART-7 float32] elastic impact dP=3.289e-05  dL=8.166e-06  dKE=3.815e-06
+  [OK] ART-7: Elastic floating articulation <-> maximal rigid body collision conservation
+  [ART-8 float32] ragdoll maxPen=3.07mm  endKE=3.403e-04J (floor+HF+TriMesh+Compound ok)
+  [OK] ART-8: 7-link floating ragdoll drop + terrain (HeightField/TriMesh) & Compound coupling
+  [ART-9 float32] stiff-PD robot leg maxPen=0.02mm (< 10 mm)
+  [OK] ART-9: Implicit-PD contact sag resistance (< 10 mm penetration)
+  [ART-10 float32] step == stepParallel(T=1..8) hash=A36E93E05C656DD6
+  [OK] ART-10: Bitwise determinism (step vs stepParallel T=1..8) & zero-art hash compatibility
+
+[Suite] Slice 12 Articulations (float64)
+  [ART-1 float64] fixedTauErr=6.772e-15  floatTauErr=2.179e-15  floatBaseErr=4.513e-15
+  [OK] ART-1: ABA <-> RNEA identity (fixed & floating branching trees)
+  [ART-2 float64] dpMaxRelE=1.244e-08  arm(dP=5.220e-12, dL=6.880e-12, dE=2.466e-12)
+  [OK] ART-2: Double pendulum & free-floating space arm conservation (RK4)
+  [ART-3 float64] 10000:1 heavy-tip & heavy-base 2s finite, zero joint stretch verified
+  [OK] ART-3: 10,000:1 mass-ratio 5-link chain zero stretch
+  [ART-4 float64] stiff PD (1e5/1e3 @ 60Hz) finalErr=7.178e-05 rad
+  [OK] ART-4: Implicit PD servo stability (kp=1e5, kd=1e3 at dt=1/60)
+  [ART-5 float64] fixedErr=8.882e-16  floatErr=8.882e-16  pairErr=7.105e-15
+  [OK] ART-5: O(d)/O(n) impulse propagation vs dense RNEA M^-1
+  [ART-6 float64] swJacErr=8.609e-10  twJacErr=2.146e-10  q0=0.500  sw=0.600  tw=0.400
+  [OK] ART-6: 1-DOF & 3-DOF spherical swing-twist limit Jacobians & bounds
+  [ART-7 float64] elastic impact dP=3.284e-13  dL=8.238e-14  dKE=4.974e-14
+  [OK] ART-7: Elastic floating articulation <-> maximal rigid body collision conservation
+  [ART-8 float64] ragdoll maxPen=1.41mm  endKE=2.827e-04J (floor+HF+TriMesh+Compound ok)
+  [OK] ART-8: 7-link floating ragdoll drop + terrain (HeightField/TriMesh) & Compound coupling
+  [ART-9 float64] stiff-PD robot leg maxPen=0.00mm (< 10 mm)
+  [OK] ART-9: Implicit-PD contact sag resistance (< 10 mm penetration)
+  [ART-10 float64] step == stepParallel(T=1..8) hash=20703EB3EB59C940
+  [OK] ART-10: Bitwise determinism (step vs stepParallel T=1..8) & zero-art hash compatibility

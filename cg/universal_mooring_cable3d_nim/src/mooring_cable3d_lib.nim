@@ -236,8 +236,28 @@ func computeTangent[T: SomeFloat](line: MoorLine[T]; k: int): MoorVec3[T] =
   if nt > T(1e-20): t / nt else: moorVec3(T(0), T(1), T(0))
 
 proc updateMoorTangents*[T: SomeFloat](line: var MoorLine[T]) =
-  for k in 0 .. line.nSegments:
-    line.tangent[k] = computeTangent(line, k)
+  when defined(cgReferenceKernels):
+    for k in 0 .. line.nSegments:
+      line.tangent[k] = computeTangent(line, k)
+  else:
+    let n = line.nSegments
+    line.tangent[0] = computeTangent(line, 0)
+    if n > 1:
+      var previous = line.pos[1] - line.pos[0]
+      var previousNorm = moorNorm(previous)
+      var previousUnit = (if previousNorm > T(0): previous / previousNorm else: previous)
+      for k in 1 ..< n:
+        let current = line.pos[k + 1] - line.pos[k]
+        let currentNorm = moorNorm(current)
+        let currentUnit = (if currentNorm > T(0): current / currentNorm else: current)
+        let t = previousUnit + currentUnit
+        let nt = moorNorm(t)
+        line.tangent[k] = (if nt > T(1e-20): t / nt else: moorVec3(T(0), T(1), T(0)))
+        previous = current
+        previousNorm = currentNorm
+        previousUnit = currentUnit
+    if n >= 1:
+      line.tangent[n] = computeTangent(line, n)
 
 proc setMoorEndKinds*[T: SomeFloat](line: var MoorLine[T]; kindA, kindB: MoorEndKind) =
   line.endA.kind = kindA
@@ -483,7 +503,7 @@ type MoorCoefficients[T: SomeFloat] = object
   ready: bool
   at, beta, gamma: T
 
-template solveMoorSegmentShared(line, e, h, coef: untyped; T: typedesc; cached: static bool) =
+template solveMoorSegmentShared(line, e, h, coef: untyped; T: typedesc; cached: static bool; isotropic: static bool = false) =
   block moorSegment:
     let a = e
     let b = e + 1
@@ -495,10 +515,16 @@ template solveMoorSegmentShared(line, e, h, coef: untyped; T: typedesc; cached: 
     if C <= T(0) and line.tensionLambda[e] == T(0): break moorSegment
     let iaA = line.invMPar[a]; let ipA = line.invMPerp[a]
     let iaB = line.invMPar[b]; let ipB = line.invMPerp[b]
-    let qA = line.tangent[a]; let qB = line.tangent[b]
-    let cA = moorDot(n, qA); let cB = moorDot(n, qB)
-    let wa = if iaA == ipA: ipA else: (T(1) - cA * cA) * ipA + (cA * cA) * iaA
-    let wb = if iaB == ipB: ipB else: (T(1) - cB * cB) * ipB + (cB * cB) * iaB
+    var qA, qB: MoorVec3[T]
+    var wa, wb: T
+    when isotropic:
+      wa = ipA
+      wb = ipB
+    else:
+      qA = line.tangent[a]; qB = line.tangent[b]
+      let cA = moorDot(n, qA); let cB = moorDot(n, qB)
+      wa = if iaA == ipA: ipA else: (T(1) - cA * cA) * ipA + (cA * cA) * iaA
+      wb = if iaB == ipB: ipB else: (T(1) - cB * cB) * ipB + (cB * cB) * iaB
     var need = true
     when cached:
       need = not coef.ready
@@ -528,12 +554,12 @@ template solveMoorSegmentShared(line, e, h, coef: untyped; T: typedesc; cached: 
     line.tensionLambda[e] = newTau
     let fImp = n * dTau
     if ipA > T(0) or iaA > T(0):
-      if iaA == ipA: line.pos[a] = line.pos[a] + fImp * ipA
+      if isotropic or iaA == ipA: line.pos[a] = line.pos[a] + fImp * ipA
       else:
         let fq = qA * moorDot(fImp, qA)
         line.pos[a] = line.pos[a] + fq * iaA + (fImp - fq) * ipA
     if ipB > T(0) or iaB > T(0):
-      if iaB == ipB: line.pos[b] = line.pos[b] - fImp * ipB
+      if isotropic or iaB == ipB: line.pos[b] = line.pos[b] - fImp * ipB
       else:
         let fq = qB * moorDot(fImp, qB)
         line.pos[b] = line.pos[b] - (fq * iaB + (fImp - fq) * ipB)
@@ -555,9 +581,22 @@ proc solveMoorSweepEnv*[T: SomeFloat](line: var MoorLine[T]; env: MoorEnv[T]; h:
       e += 2
   else:
     var coef: MoorCoefficients[T]
-    while e < nSegments:
-      solveMoorSegmentShared(line, e, h, coef, T, true)
-      e += 2
+    var isotropic = parity >= 0 and parity < nSegments
+    if isotropic:
+      var j = parity
+      while j < nSegments:
+        if line.invMPar[j] != line.invMPerp[j] or line.invMPar[j + 1] != line.invMPerp[j + 1]:
+          isotropic = false
+          break
+        j += 2
+    if isotropic:
+      while e < nSegments:
+        solveMoorSegmentShared(line, e, h, coef, T, true, true)
+        e += 2
+    else:
+      while e < nSegments:
+        solveMoorSegmentShared(line, e, h, coef, T, true, false)
+        e += 2
 
 proc solveMoorSegment*[T: SomeFloat](line: var MoorLine[T]; e: int; h: T) =
   ## Frozen signature; uses a dry environment (no added mass).

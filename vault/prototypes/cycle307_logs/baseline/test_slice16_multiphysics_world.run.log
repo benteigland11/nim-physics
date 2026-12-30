@@ -1,0 +1,28 @@
+
+[Suite] Build Slice 16 [float32]
+  [OK] RK4-Z1: Zero-alloc ArtRk4Scratch bitwise-exact vs stepArticulationRk4
+  [OK] HYD-1: Central Monaghan-Cleary boundary viscosity conserves P & L and is passive
+  [OK] HYD-2: Akinci (2013) cohesion C(r) + curvature rounds ellipsoid droplet & conserves P
+  [OK] HYD-3: Akinci (2013) adhesion A(r) pulls fluid & solid symmetrically with exact P & L
+  [OK] HYD-4: Opt-in off switch is bitwise-exact when nu_b = gamma = beta = 0
+  [OK] MPW-1: 4-paradigm zero-G linear momentum conservation
+  [OK] MPW-2: 4-paradigm gravity tank stability & buoyancy
+  [OK] MPW-3: Direct Rigid-Articulation 2-way contact restitution, P conservation & friction passivity
+  [OK] MPW-4: Direct Rigid-Soft + Fluid 3-way simultaneous coupling & zero-alloc SoftRigidScratch
+  [OK] MPW-5 & MPW-6: Parallel bitwise determinism (serial == T=1,2,4,8) & 0.00 allocs/step
+  [OK] MPW-7: Static immovability, sleeping wake & dead-handle safety
+  [OK] MPW-8: Turbulent Morton Z-order fluid locality determinism & zero-alloc
+
+[Suite] Build Slice 16 [float64]
+  [OK] RK4-Z1: Zero-alloc ArtRk4Scratch bitwise-exact vs stepArticulationRk4
+  [OK] HYD-1: Central Monaghan-Cleary boundary viscosity conserves P & L and is passive
+  [OK] HYD-2: Akinci (2013) cohesion C(r) + curvature rounds ellipsoid droplet & conserves P
+  [OK] HYD-3: Akinci (2013) adhesion A(r) pulls fluid & solid symmetrically with exact P & L
+  [OK] HYD-4: Opt-in off switch is bitwise-exact when nu_b = gamma = beta = 0
+  [OK] MPW-1: 4-paradigm zero-G linear momentum conservation
+  [OK] MPW-2: 4-paradigm gravity tank stability & buoyancy
+  [OK] MPW-3: Direct Rigid-Articulation 2-way contact restitution, P conservation & friction passivity
+  [OK] MPW-4: Direct Rigid-Soft + Fluid 3-way simultaneous coupling & zero-alloc SoftRigidScratch
+  [OK] MPW-5 & MPW-6: Parallel bitwise determinism (serial == T=1,2,4,8) & 0.00 allocs/step
+  [OK] MPW-7: Static immovability, sleeping wake & dead-handle safety
+  [OK] MPW-8: Turbulent Morton Z-order fluid locality determinism & zero-alloc

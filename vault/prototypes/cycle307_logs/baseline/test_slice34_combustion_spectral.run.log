@@ -1,0 +1,16 @@
+
+[Suite] Build Slice 34: Multi-Step Combustion, Soot Thermophoresis & Spectral Fresnel Coatings
+  [f64] S34-1..3: maxElemErr=5.551e-17 maxFlErr=3.191e-16 qDiss2600=-416786.30J yCO(950/1800)=0.04994/0.00002
+  [f64] S34-4..5: kCont=0.19531 kFree=0.55078 relVolErr=0.000e+00 minFv=3.571e-05 foulCold=1.939e-10 foulHot=0.0
+  [f64] S34-6: metalRelErr=0.000e+00 brewsterErr=1.804e-16
+  [f64] S34-8..9: maxTele=3.331e-16 maxRec=0.0e+00 maxIsoQ=0.0e+00W darkSW=99.81% darkFIR=34.08% kirchErr=0.0e+00
+  [f64] S34-10..11: solarEq gray=864.01K(13it) sel=1103.89K(22it) cool=499.07K(8it) radFlErr=0.000e+00
+[Slice34 f64] ALL GATES S34-1..S34-11 PASS | hash=0x3f279e3434ea6670
+  [OK] S34-1..S34-11 full invariant suite (float64)
+  [f32] S34-1..3: maxElemErr=2.235e-08 maxFlErr=4.737e-08 qDiss2600=-416786.28J yCO(950/1800)=0.04994/0.00002
+  [f32] S34-4..5: kCont=0.19531 kFree=0.55078 relVolErr=7.936e-08 minFv=3.571e-05 foulCold=1.939e-10 foulHot=0.0
+  [f32] S34-6: metalRelErr=1.060e-07 brewsterErr=2.046e-08
+  [f32] S34-8..9: maxTele=3.331e-16 maxRec=0.0e+00 maxIsoQ=0.0e+00W darkSW=99.81% darkFIR=34.08% kirchErr=0.0e+00
+  [f32] S34-10..11: solarEq gray=864.01K(13it) sel=1103.89K(22it) cool=499.07K(8it) radFlErr=0.000e+00
+[Slice34 f32] ALL GATES S34-1..S34-11 PASS | hash=0x68f69b187618f485
+  [OK] S34-1..S34-11 full invariant suite (float32)

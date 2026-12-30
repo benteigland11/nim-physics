@@ -1,0 +1,183 @@
+command: /workspace/nim-physics-publish/publish.sh run-locked -- nimble test -j:8 --budget:strict
+      Info: using /home/box/.local/nim/bin/nim for compilation
+  Executing task test in /workspace/nim-physics/nim_physics.nimble
+run_tests: 121 files (0 reused by --resume), 121 to run, 8 workers, parallelBuild 1
+PASS test_slice75_runtime 82.1s ok=2 failed=0 [1/121]
+PASS test_slice73_walls 98.9s ok=3 failed=0 [2/121]
+PASS test_slice66_eulerian_sweep32 135.7s ok=1 failed=0 [3/121]
+PASS test_slice68_two_way_sweep 90.0s ok=1 failed=0 [4/121]
+PASS test_slice68_two_way_world 73.6s ok=1 failed=0 [5/121]
+PASS test_slice75_resting 74.3s ok=3 failed=0 [6/121]
+PASS test_simd_and_thin_shell_ccd 45.9s ok=14 failed=0 [7/121]
+PASS test_slice48_aerodynamics 75.9s ok=20 failed=0 [8/121]
+PASS test_slice63_snapshot_wave3 124.0s ok=18 failed=0 [9/121]
+PASS test_slice75_arc 126.6s ok=5 failed=0 [10/121]
+PASS test_slice56_mooring_cables 330.8s ok=32 failed=0 [11/121]
+PASS test_slice42_mls_mpm3d 49.1s ok=20 failed=0 [12/121]
+PASS test_slice8_parallel_and_stack_epa 34.5s ok=12 failed=0 [13/121]
+PASS test_slice70_free_surface_world 54.2s ok=3 failed=0 [14/121]
+PASS test_slice66_eulerian_sweep64 199.2s ok=1 failed=0 [15/121]
+PASS test_slice47_shadow_dedup_wave2 27.4s ok=18 failed=0 [16/121]
+PASS test_slice71_test_throughput 293.9s ok=6 failed=0 [17/121]
+PASS test_slice61_snapshot_wave2 24.4s ok=16 failed=0 [18/121]
+PASS test_slice74_runtime32 154.1s ok=6 failed=0 [19/121]
+PASS test_slice27 162.2s ok=20 failed=0 [20/121]
+PASS test_parallel_and_bench 30.2s ok=9 failed=0 [21/121]
+PASS test_slice76_runtime 26.5s ok=1 failed=0 [22/121]
+PASS test_slice67_nonfinite_validation 35.1s ok=9 failed=0 [23/121]
+PASS test_slice69_test_budget 243.4s ok=10 failed=0 [24/121]
+PASS test_slice74_runtime 24.7s ok=6 failed=0 [25/121]
+PASS test_slice74_arc 21.1s ok=2 failed=0 [26/121]
+PASS test_slice67_nonfinite_validation32 30.8s ok=9 failed=0 [27/121]
+PASS test_slice74_mechanics 21.1s ok=5 failed=0 [28/121]
+PASS test_slice57_snapshot_subsystems 944.1s ok=14 failed=0 [29/121]
+PASS test_slice66_eulerian_flows 79.6s ok=6 failed=0 [30/121]
+PASS test_slice59_test_runner 70.5s ok=7 failed=0 [31/121]
+PASS test_slice66_eulerian_grid 69.6s ok=16 failed=0 [32/121]
+PASS test_slice65_snapshot_wave4 158.7s ok=20 failed=0 [33/121]
+PASS test_slice75_walls 68.8s ok=2 failed=0 [34/121]
+PASS test_slice73_walls32 64.1s ok=3 failed=0 [35/121]
+PASS test_slice62_stream_function_waves 71.1s ok=13 failed=0 [36/121]
+PASS test_slice22 48.5s ok=20 failed=0 [37/121]
+PASS test_slice77_suite_throughput 706.5s ok=6 failed=0 [38/121]
+PASS test_slice67_nonfinite_sweep64 21.5s ok=3 failed=0 [39/121]
+PASS test_slice67_nonfinite_sweep32 17.8s ok=3 failed=0 [40/121]
+PASS test_slice70_free_surface 82.4s ok=7 failed=0 [41/121]
+PASS test_slice12_articulations 25.6s ok=20 failed=0 [42/121]
+PASS test_slice73_capsize 65.9s ok=1 failed=0 [43/121]
+PASS test_slice40_cosserat_rods 70.5s ok=8 failed=0 [44/121]
+PASS test_slice16_multiphysics_world 28.9s ok=24 failed=0 [45/121]
+PASS test_slice68_two_way_coupling 59.5s ok=7 failed=0 [46/121]
+PASS test_slice76_sweep32 49.8s ok=3 failed=0 [47/121]
+PASS test_slice73_capsize32 46.3s ok=1 failed=0 [48/121]
+PASS test_slice68_two_way_coupling32 41.9s ok=7 failed=0 [49/121]
+PASS test_slice70_free_surface32 68.2s ok=7 failed=0 [50/121]
+PASS test_slice17_slab_simd_and_6way_coupling 30.2s ok=14 failed=0 [51/121]
+PASS test_slice75_sweep 42.9s ok=2 failed=0 [52/121]
+PASS test_slice68_two_way_sweep32 44.3s ok=1 failed=0 [53/121]
+PASS test_slice14_pbf_fluid 234.9s ok=10 failed=0 [54/121]
+PASS test_slice68_two_way_world32 39.0s ok=1 failed=0 [55/121]
+PASS test_slice68_two_way_stability 36.0s ok=1 failed=0 [56/121]
+PASS test_slice50_vehicle_dynamics 23.8s ok=2 failed=0 [57/121]
+PASS test_slice76_sweep 39.1s ok=3 failed=0 [58/121]
+PASS test_slice75_runtime32 39.7s ok=2 failed=0 [59/121]
+PASS test_slice75_sweep32 38.9s ok=2 failed=0 [60/121]
+PASS test_slice24 36.3s ok=22 failed=0 [61/121]
+PASS test_slice44_electromagnetics3d 27.5s ok=20 failed=0 [62/121]
+PASS test_slice45_external_validation 41.0s ok=14 failed=0 [63/121]
+PASS test_slice46_brittle_fracture 24.0s ok=10 failed=0 [64/121]
+PASS test_slice68_two_way_stability32 36.3s ok=1 failed=0 [65/121]
+PASS test_slice64_granular_dem 30.2s ok=20 failed=0 [66/121]
+PASS test_slice51_shadow_dedup_wave4 31.8s ok=13 failed=0 [67/121]
+PASS test_slice38_vibro_pbe_shields 22.0s ok=0 failed=0 [68/121]
+PASS test_slice28 118.8s ok=20 failed=0 [69/121]
+PASS test_slice49_shadow_dedup_wave3 16.2s ok=18 failed=0 [70/121]
+PASS test_slice54_marine_hydro 19.1s ok=9 failed=0 [71/121]
+PASS test_slice39_packaging_and_dedup 14.4s ok=10 failed=0 [72/121]
+PASS test_slice34_combustion_spectral 18.4s ok=2 failed=0 [73/121]
+PASS test_compound_and_inertia 16.8s ok=0 failed=0 [74/121]
+PASS test_slice75_resting32 29.2s ok=3 failed=0 [75/121]
+PASS test_slice15_multiphysics_morton 190.9s ok=11 failed=0 [76/121]
+PASS test_slice19_rheology_sawarm_mpxsph 9.1s ok=26 failed=0 [77/121]
+PASS test_slice30 8.3s ok=8 failed=0 [78/121]
+PASS test_slice37_reverb_flake_transport 8.2s ok=2 failed=0 [79/121]
+PASS test_slice31_ncg_cavitation 7.0s ok=2 failed=0 [80/121]
+PASS test_slice55_world_substep_unification 15.1s ok=7 failed=0 [81/121]
+PASS test_slice20 13.9s ok=18 failed=0 [82/121]
+PASS test_slice58_marine_propulsion 14.5s ok=22 failed=0 [83/121]
+PASS test_slice18_multiphase_cfl_slab 5.7s ok=30 failed=0 [84/121]
+PASS test_slice76_arc 4.6s ok=3 failed=0 [85/121]
+PASS test_slice60_steep_waves 5.1s ok=11 failed=0 [86/121]
+PASS test_slice70_free_surface_sweep 20.7s ok=4 failed=0 [87/121]
+PASS test_slice76_kernel 4.6s ok=5 failed=0 [88/121]
+PASS test_slice26 4.4s ok=22 failed=0 [89/121]
+PASS test_slice23 4.7s ok=22 failed=0 [90/121]
+PASS test_slice25_aniso_porous_friction_heat 4.4s ok=16 failed=0 [91/121]
+PASS test_slice9_terrain_and_narrowphase 3.7s ok=14 failed=0 [92/121]
+PASS test_slice53_snapshot_rollback 4.1s ok=18 failed=0 [93/121]
+PASS test_slice21 3.8s ok=23 failed=0 [94/121]
+PASS test_slice76_world32 1.5s ok=5 failed=0 [95/121]
+PASS test_slice32_soot_rough_radiation 3.1s ok=2 failed=0 [96/121]
+PASS test_soft_and_fields 1.5s ok=20 failed=0 [97/121]
+PASS test_slice10_extended_joints 1.9s ok=21 failed=0 [98/121]
+PASS test_slice72_variable_mass32 3.0s ok=9 failed=0 [99/121]
+PASS test_slice76_runtime32 2.6s ok=1 failed=0 [100/121]
+PASS test_slice43_ccd_and_scaling 3.9s ok=10 failed=0 [101/121]
+PASS test_slice72_variable_mass 3.1s ok=9 failed=0 [102/121]
+PASS test_collision 0.4s ok=18 failed=0 [103/121]
+PASS test_slice52_orbital_nbody 0.7s ok=13 failed=0 [104/121]
+PASS test_slice72_variable_mass_world 0.7s ok=4 failed=0 [105/121]
+PASS test_slice33_cavitation_erosion_aniso_fresnel 0.8s ok=8 failed=0 [106/121]
+PASS test_slice74_packaging 1.0s ok=2 failed=0 [107/121]
+PASS test_dynamics 1.2s ok=24 failed=0 [108/121]
+PASS test_slice13_rotational_ccd 1.1s ok=20 failed=0 [109/121]
+PASS test_slice41_public_api_events_overlaps 0.2s ok=8 failed=0 [110/121]
+PASS test_slice74_dynamics 0.2s ok=5 failed=0 [111/121]
+PASS test_slice74_dynamics32 0.2s ok=5 failed=0 [112/121]
+PASS test_slice76_world 1.3s ok=5 failed=0 [113/121]
+PASS test_smoke 0.0s ok=12 failed=0 [114/121]
+PASS test_slice35_fouling_acoustics 0.1s ok=2 failed=0 [115/121]
+PASS test_math_invariants 0.1s ok=62 failed=0 [116/121]
+PASS test_slice36_broadband_spallation 0.1s ok=2 failed=0 [117/121]
+PASS test_slice29 0.3s ok=7 failed=0 [118/121]
+PASS test_slice74_mechanics32 0.2s ok=5 failed=0 [119/121]
+PASS test_integrators_and_rotation 0.4s ok=15 failed=0 [120/121]
+PASS test_slice76_kernel32 0.1s ok=5 failed=0 [121/121]
+BUDGET test_simd_and_thin_shell_ccd took 45.9 s > 44.3 s (baseline 24.3 s)
+BUDGET test_slice14_pbf_fluid took 234.9 s > 174.5 s (baseline 116.4 s)
+BUDGET test_slice15_multiphysics_morton took 190.9 s > 189.5 s (baseline 126.3 s)
+BUDGET test_slice22 took 48.5 s > 43.4 s (baseline 23.4 s)
+BUDGET test_slice27 took 162.2 s > 32.8 s (baseline 12.8 s)
+BUDGET test_slice42_mls_mpm3d took 49.1 s > 42.3 s (baseline 22.3 s)
+BUDGET test_slice48_aerodynamics took 75.9 s > 75.8 s (baseline 50.6 s)
+BUDGET test_slice57_snapshot_subsystems took 944.1 s > 679.1 s (baseline 452.7 s)
+BUDGET test_slice63_snapshot_wave3 took 124.0 s > 93.4 s (baseline 62.2 s)
+BUDGET test_slice69_test_budget took 243.4 s > 141.1 s (baseline 94.0 s)
+BUDGET test_slice71_test_throughput has no baseline and took 293.9 s > 120.0 s
+BUDGET test_slice74_runtime32 has no baseline and took 154.1 s > 120.0 s
+BUDGET test_slice75_arc has no baseline and took 126.6 s > 120.0 s
+BUDGET test_slice77_suite_throughput has no baseline and took 706.5 s > 120.0 s
+BUDGET full suite took 874.1 s > target 600.0 s
+BUDGET full suite took 874.1 s > 1.2 x baseline 501.6 s
+BUDGET full suite took 874.1 s > limit 660.0 s
+run_tests: budget fail, compile 1378.4s, run 5584.1s, cold files 0/121, worker 6962.6s, margin to 600s -274.1s, compiler invocations 52
+NOTE test_slice71_test_throughput: not in baseline, ok=6
+NOTE test_slice72_variable_mass: not in baseline, ok=9
+NOTE test_slice72_variable_mass32: not in baseline, ok=9
+NOTE test_slice72_variable_mass_world: not in baseline, ok=4
+NOTE test_slice73_capsize: not in baseline, ok=1
+NOTE test_slice73_capsize32: not in baseline, ok=1
+NOTE test_slice73_walls: not in baseline, ok=3
+NOTE test_slice73_walls32: not in baseline, ok=3
+NOTE test_slice74_arc: not in baseline, ok=2
+NOTE test_slice74_dynamics: not in baseline, ok=5
+NOTE test_slice74_dynamics32: not in baseline, ok=5
+NOTE test_slice74_mechanics: not in baseline, ok=5
+NOTE test_slice74_mechanics32: not in baseline, ok=5
+NOTE test_slice74_packaging: not in baseline, ok=2
+NOTE test_slice74_runtime: not in baseline, ok=6
+NOTE test_slice74_runtime32: not in baseline, ok=6
+NOTE test_slice75_arc: not in baseline, ok=5
+NOTE test_slice75_resting: not in baseline, ok=3
+NOTE test_slice75_resting32: not in baseline, ok=3
+NOTE test_slice75_runtime: not in baseline, ok=2
+NOTE test_slice75_runtime32: not in baseline, ok=2
+NOTE test_slice75_sweep: not in baseline, ok=2
+NOTE test_slice75_sweep32: not in baseline, ok=2
+NOTE test_slice75_walls: not in baseline, ok=2
+NOTE test_slice76_arc: not in baseline, ok=3
+NOTE test_slice76_kernel: not in baseline, ok=5
+NOTE test_slice76_kernel32: not in baseline, ok=5
+NOTE test_slice76_runtime: not in baseline, ok=1
+NOTE test_slice76_runtime32: not in baseline, ok=1
+NOTE test_slice76_sweep: not in baseline, ok=3
+NOTE test_slice76_sweep32: not in baseline, ok=3
+NOTE test_slice76_world: not in baseline, ok=5
+NOTE test_slice76_world32: not in baseline, ok=5
+run_tests: wall 874.1 s, files 121, [OK] 1214, failures 0
+stack trace: (most recent call last)
+/home/box/.nimble/nimblecache/nimscriptapi_1345578008404002009.nim(234, 16)
+/workspace/nim-physics/nim_physics.nimble(33, 16) testTask
+/workspace/nim-physics/nim_physics.nimble(30, 3) runTestRunner
+/home/box/.local/nim/lib/system/nimscript.nim(264, 7) exec
+[1m/home/box/.local/nim/lib/system/nimscript.nim(264, 7) [0m[31mError: [0munhandled exception: FAILED: build/tools/run_tests -j:8 --budget:strict [OSError][36m[0m[0m

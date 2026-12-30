@@ -1,0 +1,16 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Vec3 smoke tests and invariants
+  [OK] addition, subtraction, and negation (float32)
+  [OK] scalar multiplication and division (float32)
+  [OK] dot product commutativity and lengthSq identity (float32)
+  [OK] cross product anticommutativity and orthogonality (float32)
+  [OK] normalize produces unit length and handles zero safely (float32)
+  [OK] triangle inequality invariant (float32)
+  [OK] addition, subtraction, and negation (float64)
+  [OK] scalar multiplication and division (float64)
+  [OK] dot product commutativity and lengthSq identity (float64)
+  [OK] cross product anticommutativity and orthogonality (float64)
+  [OK] normalize produces unit length and handles zero safely (float64)
+  [OK] triangle inequality invariant (float64)

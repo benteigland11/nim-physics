@@ -1,0 +1,9 @@
+
+[Suite] Slice 14 — Layer 6 3D XPBD-PBF Fluids (FLD-1 .. FLD-10)
+  [FLD-7 f32] rho_b/rho_0=0.50 | subFrac=43.1% (ref 50.0%, err=6.9%)
+  [FLD-7 f32] rho_b/rho_0=0.75 | subFrac=71.4% (ref 75.0%, err=3.6%)
+  [FLD-7 f32] rho_b/rho_0=1.50 | subFrac=100.0% (ref 100.0%, err=0.0%)
+  [FLD-7 f64] rho_b/rho_0=0.50 | subFrac=42.5% (ref 50.0%, err=7.5%)
+  [FLD-7 f64] rho_b/rho_0=0.75 | subFrac=71.7% (ref 75.0%, err=3.3%)
+  [FLD-7 f64] rho_b/rho_0=1.50 | subFrac=100.0% (ref 100.0%, err=0.0%)
+  [OK] FLD-7: Archimedes Buoyancy Equilibrium (f32 & f64)

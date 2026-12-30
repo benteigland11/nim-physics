@@ -1,0 +1,42 @@
+
+[Suite] Slice 57 snapshot subsystems (float64)
+  [S57-1 float64] scene A snap@60 serial bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=32E9C00BDF396831 hRef@+60=D6F1CE71793386CA OK
+  [S57-1 float64] scene A snap@60 stepParallel T1 bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=32E9C00BDF396831 hRef@+60=D6F1CE71793386CA OK
+  [S57-1 float64] scene A snap@60 stepParallel T4 bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=32E9C00BDF396831 hRef@+60=D6F1CE71793386CA OK
+  [S57-1 float64] scene A snap@60 stepParallel T8 bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=32E9C00BDF396831 hRef@+60=D6F1CE71793386CA OK
+  [S57-1 float64] scene A snap@137 serial bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=2ECE699C003584F4 hRef@+60=30BD8E99A3993522 OK
+  [S57-1 float64] scene A snap@137 stepParallel T1 bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=2ECE699C003584F4 hRef@+60=30BD8E99A3993522 OK
+  [S57-1 float64] scene A snap@137 stepParallel T4 bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=2ECE699C003584F4 hRef@+60=30BD8E99A3993522 OK
+  [S57-1 float64] scene A snap@137 stepParallel T8 bytes=24643 mask={ssCosseratRods, ssMarine, ssMooring} hSnap=2ECE699C003584F4 hRef@+60=30BD8E99A3993522 OK
+  [S57-1 float64] scene B snap@60 serial bytes=10103 mask={ssCosseratRods} hSnap=154E428737FD397C hRef@+60=DFEB24ABC643A623 OK
+  [S57-1 float64] scene B snap@60 stepParallel T1 bytes=10103 mask={ssCosseratRods} hSnap=154E428737FD397C hRef@+60=DFEB24ABC643A623 OK
+  [S57-1 float64] scene B snap@60 stepParallel T4 bytes=10103 mask={ssCosseratRods} hSnap=154E428737FD397C hRef@+60=DFEB24ABC643A623 OK
+  [S57-1 float64] scene B snap@60 stepParallel T8 bytes=10103 mask={ssCosseratRods} hSnap=154E428737FD397C hRef@+60=DFEB24ABC643A623 OK
+  [S57-1 float64] scene B snap@137 serial bytes=10103 mask={ssCosseratRods} hSnap=A1F7DF8658745EF1 hRef@+60=E1DC5764CC4DE111 OK
+  [S57-1 float64] scene B snap@137 stepParallel T1 bytes=10103 mask={ssCosseratRods} hSnap=A1F7DF8658745EF1 hRef@+60=E1DC5764CC4DE111 OK
+  [S57-1 float64] scene B snap@137 stepParallel T4 bytes=10103 mask={ssCosseratRods} hSnap=A1F7DF8658745EF1 hRef@+60=E1DC5764CC4DE111 OK
+  [S57-1 float64] scene B snap@137 stepParallel T8 bytes=10103 mask={ssCosseratRods} hSnap=A1F7DF8658745EF1 hRef@+60=E1DC5764CC4DE111 OK
+  [S57-1 float64] configurations checked: 16
+  [OK] S57-1: round-trip bit-exactness (scenes A, B; step and stepParallel T1/T4/T8; Tier 1 and 2)
+  [S57-2 float64] 10 rollback cycles final hash 63BA47B6EE1A976C == straight run 63BA47B6EE1A976C: true
+  [S57-2 float64] nimAllocStats not defined; allocation audit skipped in this build
+  [OK] S57-2: rollback loop and steady-state allocations
+  [S57-5 float64] restore of pre-destroy snapshot into post-destroy world: hash equal true
+  [S57-5 float64] stale generation in ROD1 (2 handle occurrence(s)) -> seInconsistentState, world untouched true
+  [S57-5 float64] stale generation in MARN (1 handle occurrence(s)) -> seInconsistentState, world untouched true
+  [S57-5 float64] stale generation in MOOR (4 handle occurrence(s)) -> seInconsistentState, world untouched true
+  [OK] S57-5: handle validation (stale generations)
+  [S57-6 float64] partial v2 bytes=24685 mask={ssCosseratRods, ssMarine, ssMooring, ssAero} sfPartial=true activeOptional=@["aeroSystem(anonymous wind)"]
+  [OK] S57-6: honest coverage and partial snapshots
+
+[Suite] Slice 57 snapshot subsystems (float32)
+  [S57-3a float32] pyramid bytes=14605 crc32c=0x68511DC5 fnv1a64=0xF10DBD28E97F9A33 version=1
+  [S57-3d float32] MOOR chunk without mask bit -> seBadChunkLayout
+  [S57-3d float32] MOOR mask bit without chunk -> seBadChunkLayout
+  [S57-3d float32] v1 stream carrying ROD1 -> seBadChunkLayout
+  [S57-3e float32] legacy v1 sfPartial restore keeps moorings=4 rods=2 marine=1
+  [S57-3e float32] v1 non-partial restore resets moorings=0 rods=0 marine=0
+  [S57-3f float32] snapshotSubsystems ocean={ssCosseratRods, ssMarine, ssMooring} rods={ssCosseratRods} marine={ssMarine}
+  [OK] S57-3: compatibility (v1 byte identity, versions, masks, layout, Trap T3, peek)
+  [S57-6 float32] partial v2 bytes=12617 mask={ssCosseratRods, ssMarine, ssMooring, ssAero} sfPartial=true activeOptional=@["aeroSystem(anonymous wind)"]
+  [OK] S57-6: honest coverage and partial snapshots

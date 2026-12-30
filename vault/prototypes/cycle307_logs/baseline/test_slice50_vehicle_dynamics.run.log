@@ -1,0 +1,6 @@
+
+[Suite] Build Slice 50: 3D Vehicle Dynamics, Pacejka Tires & Bekker-Wong-Reece Terramechanics
+  [Slice 50 float64] All 8 gates (S50-1..S50-8) PASSED
+  [OK] All 8 gates (S50-1..S50-8) in float64
+  [Slice 50 float32] All 8 gates (S50-1..S50-8) PASSED
+  [OK] All 8 gates (S50-1..S50-8) in float32

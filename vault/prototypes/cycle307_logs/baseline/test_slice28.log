@@ -1,0 +1,52 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f64)
+  [f64] PMR-1: maxRelErrP1=2.273e-10, Psi(tau=10)=0.111111, rowClose=0.000e+00, T_g=955.536578 K (exact 955.539092), relAsym=2.632e-06
+  [OK] PMR-1: Parallel gray plates, 20-zone P1 vs analytical Psi_P1 & asymmetric optically-thin equilibrium
+  [f64] PMR-2: tau=1.e-02: safe=0.000e+00 naive=5.405e-15; tau=1.e-04: safe=1.355e-16 naive=1.342e-14; tau=1.e-06: safe=0.000e+00 naive=1.586e-11; tau=1.e-08: safe=0.000e+00 naive=1.077e-09;
+  [OK] PMR-2: absorptanceSafe cancellation guard
+  [f64] PMR-3: k=0.1: tele=0.000e+00 recip=0.00e+00 close=0.00e+00 avgAlpha=0.06379 Lm=0.6592; k=1.0: tele=1.110e-16 recip=0.00e+00 close=0.00e+00 avgAlpha=0.44611 Lm=0.5908; k=5.0: tele=0.000e+00 recip=0.00e+00 close=0.00e+00 avgAlpha=0.84241 Lm=0.3696;
+  [f64] PMR-3 spheres: F12tau=0.54954 F21tau=0.13739 ratio=4.00000 close=0.00e+00 tele=0.000e+00
+  [f64] PMR-3 baffle+DDA: tele=4.441e-16 recip=0.00e+00 close=2.22e-16
+  [OK] PMR-3: 3D QMC BVH + heterogeneous DDA telescoping, reciprocity, closure, sphere ratio
+  [f64] DMR-1: edge-aimed leaks=0/10000, cube RMS: qskHalton4D=1.0641e-03 qskRobertsR4=1.3795e-03
+  [OK] DMR-1: Woop-Benthin-Wald watertightness & 12-tri cube QMC RMS
+  [f64] DMR-2: A0=0.0e+00 A1=0.000e+00, vacuum NaNs=0 recip=0.0e+00 inactiveW=0.0e+00; participating NaNs=0 inactiveW=0.0e+00
+  [OK] DMR-2: Degenerate zero-area triangle masking in Sinkhorn-Knopp & Hottel-Gebhart
+  [f64] DMR-3: eps_eff: 180deg=0.30000 120deg=0.33296 90deg=0.38236 60deg=0.47259 30deg=0.65670 monotone=true; cloth W01: fold0=0.000000e+00 fold45=1.124343e-01 fold85=1.734264e-01
+  [OK] DMR-3: Concave V-groove hohlraum eps_eff & double-sided reflective cloth baffle
+  [f64] PMR-4: nf=64 Cg/Cw=1.0e-04 T_fluid=307.881 K T_wall0=899.999 K relFL=2.119e-16 minSGen=8.5562e+01 J/K
+  [OK] PMR-4: Monolithic SPD PCG multi-scale (C_g/C_w = 1e-4, 100 steps) First & Second Law
+  [f64] DMR-4: softTris=48 A 1.5000->1.6829 Wws 0.3274->0.3556 Wgs 0.7968->0.9056 mono=(true,true,true) Tsoft=361.12 relFL=3.892e-16 minSGen=2.2444e+02 refreshes=19 hits=1
+  [OK] DMR-4: Live SoftBody thermal expansion + participating fluid DDA enclosure
+  [f64] PMR-5/6: allocs n/a (nimAllocStats off) refreshes=10 hits=10; hash S=0xffe6c7dc1b1b16ae T1=0xffe6c7dc1b1b16ae T4=0xffe6c7dc1b1b16ae T8=0xffe6c7dc1b1b16ae equal=true
+  [f64] DMR-5: allocs n/a (nimAllocStats off) refreshes=20 hits=0; hash S=0xa61868a752e93bd5 T1=0xa61868a752e93bd5 T4=0xa61868a752e93bd5 T8=0xa61868a752e93bd5 equal=true
+  [OK] PMR-5 / PMR-6 / DMR-5: steady-state allocations & bitwise determinism (S == T1 == T4 == T8)
+  [f64] REG-1: Slice 27 vacuum DET scenario hash=0xb966d13904228950
+  [OK] REG-1: vacuum path (pmkNone, no rpkTriangle) bit-identical to Slice 27
+
+[Suite] Slice 28 — Participating-Media Fluid Radiation & Deformable Mesh Radiative Patches (f32)
+  [f32] PMR-1: maxRelErrP1=1.556e-08, Psi(tau=10)=0.111111, rowClose=2.980e-08, T_g=955.536574 K (exact 955.539092), relAsym=2.636e-06
+  [OK] PMR-1: Parallel gray plates, 20-zone P1 vs analytical Psi_P1 & asymmetric optically-thin equilibrium
+  [f32] PMR-2: tau=1.e-02: safe=6.171e-08 naive=5.297e-07; tau=1.e-04: safe=1.276e-08 naive=2.159e-04; tau=1.e-06: safe=4.273e-08 naive=1.328e-02; tau=1.e-08: safe=1.077e-09 naive=1.000e+00;
+  [OK] PMR-2: absorptanceSafe cancellation guard
+  [f32] PMR-3: k=0.1: tele=1.110e-16 recip=0.00e+00 close=1.49e-08 avgAlpha=0.06379 Lm=0.6592; k=1.0: tele=1.110e-16 recip=0.00e+00 close=1.49e-08 avgAlpha=0.44611 Lm=0.5908; k=5.0: tele=0.000e+00 recip=0.00e+00 close=3.15e-08 avgAlpha=0.84241 Lm=0.3696;
+  [f32] PMR-3 spheres: F12tau=0.54981 F21tau=0.13745 ratio=4.00000 close=1.19e-07 tele=0.000e+00
+  [f32] PMR-3 baffle+DDA: tele=3.331e-16 recip=0.00e+00 close=1.49e-08
+  [OK] PMR-3: 3D QMC BVH + heterogeneous DDA telescoping, reciprocity, closure, sphere ratio
+  [f32] DMR-1: edge-aimed leaks=0/10000, cube RMS: qskHalton4D=1.0641e-03 qskRobertsR4=1.3820e-03
+  [OK] DMR-1: Woop-Benthin-Wald watertightness & 12-tri cube QMC RMS
+  [f32] DMR-2: A0=0.0e+00 A1=0.000e+00, vacuum NaNs=0 recip=0.0e+00 inactiveW=0.0e+00; participating NaNs=0 inactiveW=0.0e+00
+  [OK] DMR-2: Degenerate zero-area triangle masking in Sinkhorn-Knopp & Hottel-Gebhart
+  [f32] DMR-3: eps_eff: 180deg=0.30000 120deg=0.33296 90deg=0.38236 60deg=0.47259 30deg=0.65703 monotone=true; cloth W01: fold0=0.000000e+00 fold45=1.124343e-01 fold85=1.734264e-01
+  [OK] DMR-3: Concave V-groove hohlraum eps_eff & double-sided reflective cloth baffle
+  [f32] PMR-4: nf=64 Cg/Cw=1.0e-04 T_fluid=307.882 K T_wall0=900.000 K relFL=8.758e-07 minSGen=1.3038e+02 J/K
+  [OK] PMR-4: Monolithic SPD PCG multi-scale (C_g/C_w = 1e-4, 100 steps) First & Second Law
+  [f32] DMR-4: softTris=48 A 1.5000->1.6829 Wws 0.3273->0.3556 Wgs 0.7968->0.9056 mono=(true,true,true) Tsoft=361.12 relFL=6.185e-08 minSGen=2.2445e+02 refreshes=19 hits=1
+  [OK] DMR-4: Live SoftBody thermal expansion + participating fluid DDA enclosure
+  [f32] PMR-5/6: allocs n/a (nimAllocStats off) refreshes=10 hits=10; hash S=0xda3ebe9de7b78f69 T1=0xda3ebe9de7b78f69 T4=0xda3ebe9de7b78f69 T8=0xda3ebe9de7b78f69 equal=true
+  [f32] DMR-5: allocs n/a (nimAllocStats off) refreshes=20 hits=0; hash S=0x44579ae91844134f T1=0x44579ae91844134f T4=0x44579ae91844134f T8=0x44579ae91844134f equal=true
+  [OK] PMR-5 / PMR-6 / DMR-5: steady-state allocations & bitwise determinism (S == T1 == T4 == T8)
+  [f32] REG-1: Slice 27 vacuum DET scenario hash=0x807fdb2236e1f633
+  [OK] REG-1: vacuum path (pmkNone, no rpkTriangle) bit-identical to Slice 27

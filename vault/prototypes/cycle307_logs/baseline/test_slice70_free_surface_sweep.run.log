@@ -1,0 +1,54 @@
+
+[Suite] Slice 70 adversarial sweep
+S70-9 T=float64 case 3 failure freeSurface.volume (n: 8, placement: 0, ratio: 0.5, fill: 0.98, dt: 0.004166666666666667, speed: 1.0, sloped: true, small: false)
+S70-9 T=float64 case 4 failure freeSurface.volume (n: 12, placement: 0, ratio: 0.5, fill: 1.0, dt: 0.004166666666666667, speed: 0.0, sloped: false, small: false)
+S70-9 T=float64 case 9 failure freeSurface.volume (n: 8, placement: 1, ratio: 20.0, fill: 1.0, dt: 0.016666666666666666, speed: 1.0, sloped: true, small: false)
+S70-9 T=float64 case 12 failure freeSurface.volume (n: 8, placement: 2, ratio: 0.05, fill: 0.98, dt: 0.004166666666666667, speed: 0.0, sloped: false, small: false)
+S70-9 T=float64 case 13 failure freeSurface.volume (n: 12, placement: 2, ratio: 0.05, fill: 1.0, dt: 0.016666666666666666, speed: 1.0, sloped: true, small: false)
+S70-9 T=float64 case 18 failure freeSurface.volume (n: 8, placement: 0, ratio: 2.0, fill: 1.0, dt: 0.06666666666666667, speed: 0.0, sloped: false, small: false)
+S70-9 T=float64 case 23 failure freeSurface.volume (n: 16, placement: 1, ratio: 20.0, fill: 1.0, dt: 0.004166666666666667, speed: 1.0, sloped: true, small: false)
+S70-9 T=float64 case 27 failure freeSurface.volume (n: 8, placement: 2, ratio: 0.5, fill: 1.0, dt: 0.004166666666666667, speed: 1.0, sloped: true, small: false)
+S70-9 T=float64 case 36 failure freeSurface.volume (n: 8, placement: 1, ratio: 0.05, fill: 1.0, dt: 0.004166666666666667, speed: 0.0, sloped: false, small: false)
+S70-9 T=float64 case 41 failure freeSurface.volume (n: 16, placement: 2, ratio: 0.5, fill: 1.0, dt: 0.016666666666666666, speed: 1.0, sloped: true, small: false)
+S70-9 T=float64 case 45 failure freeSurface.volume (n: 8, placement: 0, ratio: 20.0, fill: 0.98, dt: 0.016666666666666666, speed: 1.0, sloped: true, small: false)
+S70-9 T=float64 case 46 failure freeSurface.volume (n: 12, placement: 0, ratio: 20.0, fill: 1.0, dt: 0.06666666666666667, speed: 0.0, sloped: false, small: false)
+S70-9 T=float64 sweep completed=36/48 nominal completed=12/12
+S70-9 sweep T=float64 steps=972 maxVolErr=1.303e-14 maxDiv=2.578e-09 retries=0 time=16.301s
+  [OK] S70-9 sweep float64
+S70-9 T=float32 case 3 failure freeSurface.volume (n: 8, placement: 0, ratio: 0.5, fill: 0.98, dt: 0.004166666666666667, speed: 1.0, sloped: true, small: false)
+S70-9 T=float32 case 4 failure freeSurface.volume (n: 12, placement: 0, ratio: 0.5, fill: 1.0, dt: 0.004166666666666667, speed: 0.0, sloped: false, small: false)
+S70-9 T=float32 case 9 failure freeSurface.volume (n: 8, placement: 1, ratio: 20.0, fill: 1.0, dt: 0.016666666666666666, speed: 1.0, sloped: true, small: false)
+S70-9 T=float32 case 12 failure freeSurface.volume (n: 8, placement: 2, ratio: 0.05, fill: 0.98, dt: 0.004166666666666667, speed: 0.0, sloped: false, small: false)
+S70-9 T=float32 case 13 failure freeSurface.volume (n: 12, placement: 2, ratio: 0.05, fill: 1.0, dt: 0.016666666666666666, speed: 1.0, sloped: true, small: false)
+S70-9 T=float32 case 18 failure freeSurface.volume (n: 8, placement: 0, ratio: 2.0, fill: 1.0, dt: 0.06666666666666667, speed: 0.0, sloped: false, small: false)
+S70-9 T=float32 case 23 failure freeSurface.volume (n: 16, placement: 1, ratio: 20.0, fill: 1.0, dt: 0.004166666666666667, speed: 1.0, sloped: true, small: false)
+S70-9 T=float32 case 27 failure freeSurface.volume (n: 8, placement: 2, ratio: 0.5, fill: 1.0, dt: 0.004166666666666667, speed: 1.0, sloped: true, small: false)
+S70-9 T=float32 case 36 failure freeSurface.volume (n: 8, placement: 1, ratio: 0.05, fill: 1.0, dt: 0.004166666666666667, speed: 0.0, sloped: false, small: false)
+S70-9 T=float32 case 41 failure freeSurface.volume (n: 16, placement: 2, ratio: 0.5, fill: 1.0, dt: 0.016666666666666666, speed: 1.0, sloped: true, small: false)
+S70-9 T=float32 case 45 failure freeSurface.volume (n: 8, placement: 0, ratio: 20.0, fill: 0.98, dt: 0.016666666666666666, speed: 1.0, sloped: true, small: false)
+S70-9 T=float32 case 46 failure freeSurface.volume (n: 12, placement: 0, ratio: 20.0, fill: 1.0, dt: 0.06666666666666667, speed: 0.0, sloped: false, small: false)
+S70-9 T=float32 sweep completed=36/48 nominal completed=12/12
+S70-9 sweep T=float32 steps=972 maxVolErr=2.107e-07 maxDiv=3.224e-04 retries=0 time=13.424s
+  [OK] S70-9 sweep float32
+S70-9 T=float64 mixed sealed compartment rejected and restored
+S70-9 T=float64 fill=1.0 completed; sealed=1
+S70-9 T=float64 fill=0.98 completed; sealed=1
+S70-9 T=float64 sealed moving body failure=freeSurface.volume
+S70-9 T=float64 freeSurface.cfl rolled back under strict, skip and legacy policies
+S70-9 T=float64 freeSurface.pressure rolled back under strict, skip and legacy policies
+S70-9 T=float64 rejected invalid calls=16
+S70-9 T=float64 registration order and removal passed
+S70-9 T=float64 six-wall containment and periodic passage passed
+S70-9 dedicated T=float64 steps=145 maxVolErr=1.813e-15 maxDiv=2.472e-10 retries=0 time=0.268s
+  [OK] S70-9 dedicated failures float64
+S70-9 T=float32 mixed sealed compartment rejected and restored
+S70-9 T=float32 fill=1.0 completed; sealed=1
+S70-9 T=float32 fill=0.98 completed; sealed=1
+S70-9 T=float32 sealed moving body failure=freeSurface.volume
+S70-9 T=float32 freeSurface.cfl rolled back under strict, skip and legacy policies
+S70-9 T=float32 freeSurface.pressure rolled back under strict, skip and legacy policies
+S70-9 T=float32 rejected invalid calls=16
+S70-9 T=float32 registration order and removal passed
+S70-9 T=float32 six-wall containment and periodic passage passed
+S70-9 dedicated T=float32 steps=145 maxVolErr=5.960e-08 maxDiv=3.223e-05 retries=0 time=0.271s
+  [OK] S70-9 dedicated failures float32

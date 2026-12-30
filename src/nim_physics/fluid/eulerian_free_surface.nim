@@ -9,20 +9,26 @@ func fsCo[T](f: EulerianFluid[T]; c: int): array[3, int] {.inline.} =
   [c mod f.dims.nx, (c div f.dims.nx) mod f.dims.ny, c div (f.dims.nx * f.dims.ny)]
 
 func fsNb[T](f: EulerianFluid[T]; c, axis, dir: int): int {.inline.} =
-  let i = c mod f.dims.nx
-  let j = (c div f.dims.nx) mod f.dims.ny
-  let k = c div (f.dims.nx * f.dims.ny)
-  var q, n, stride: int
-  case axis
-  of 0: q = i; n = f.dims.nx; stride = 1
-  of 1: q = j; n = f.dims.ny; stride = f.dims.nx
-  else: q = k; n = f.dims.nz; stride = f.dims.nx * f.dims.ny
-  let t = q + dir
-  if t < 0:
-    return (if f.dims.periodic[axis]: c + (n - 1) * stride else: -1)
-  if t >= n:
-    return (if f.dims.periodic[axis]: c - (n - 1) * stride else: -1)
-  c + dir * stride
+  when defined(cgReferenceKernels):
+    let i = c mod f.dims.nx
+    let j = (c div f.dims.nx) mod f.dims.ny
+    let k = c div (f.dims.nx * f.dims.ny)
+    var q, n, stride: int
+    case axis
+    of 0: q = i; n = f.dims.nx; stride = 1
+    of 1: q = j; n = f.dims.ny; stride = f.dims.nx
+    else: q = k; n = f.dims.nz; stride = f.dims.nx * f.dims.ny
+    let t = q + dir
+    if t < 0:
+      return (if f.dims.periodic[axis]: c + (n - 1) * stride else: -1)
+    if t >= n:
+      return (if f.dims.periodic[axis]: c - (n - 1) * stride else: -1)
+    c + dir * stride
+  else:
+    let i = c mod f.dims.nx
+    let j = (c div f.dims.nx) mod f.dims.ny
+    let k = c div (f.dims.nx * f.dims.ny)
+    mg.cellNeighborAt(f.dims, c, i, j, k, axis, dir)
 
 func fsLowFace[T](f: EulerianFluid[T]; c, axis: int): int {.inline.} =
   ## Lower face of cell c; for a periodic seam this is the canonical first face.
@@ -741,16 +747,19 @@ func fsFaceCoords[T](f: EulerianFluid[T]; a, fi: int): array[3, int] {.inline.} 
   [fi mod d[0], (fi div d[0]) mod d[1], fi div (d[0] * d[1])]
 
 func fsFaceNeighbor[T](f: EulerianFluid[T]; a: int; q: array[3, int]; b, dir: int): int {.inline.} =
-  var r = q
-  r[b] += dir
-  let n = f.n3[b]
-  if r[b] < 0 or r[b] >= n + (if b == a: 1 else: 0) or (b == a and f.dims.periodic[b] and r[b] == n):
-    if f.dims.periodic[b]:
-      if r[b] < 0: r[b] = n - 1
-      elif r[b] >= n: r[b] = 0
-    else:
-      return -1
-  f.compIdx(a, r[0], r[1], r[2])
+  when defined(cgReferenceKernels):
+    var r = q
+    r[b] += dir
+    let n = f.n3[b]
+    if r[b] < 0 or r[b] >= n + (if b == a: 1 else: 0) or (b == a and f.dims.periodic[b] and r[b] == n):
+      if f.dims.periodic[b]:
+        if r[b] < 0: r[b] = n - 1
+        elif r[b] >= n: r[b] = 0
+      else:
+        return -1
+    f.compIdx(a, r[0], r[1], r[2])
+  else:
+    mg.faceNeighborAt(f.dims, a, q, b, dir)
 
 proc fsFixed[T](f: var EulerianFluid[T]; gravity: Vec3[T]; bodies: openArray[BodyCoupling[T]];
                vel: openArray[array[6, T]]) =
@@ -772,21 +781,36 @@ proc fsExtrapolate[T](f: var EulerianFluid[T]; gravity: Vec3[T]) =
     for fi in 0 ..< layer.len: layer[fi] = -1
     var head = 0
     var tail = 0
-    for c in 0 ..< f.cellKind.len:
-      let lo = f.fsNb(c, a, -1)
-      if lo < 0: continue
-      if f.cellKind[c] == mg.cellSolid or f.cellKind[lo] == mg.cellSolid: continue
-      if f.cellKind[c] == mg.cellFluid or f.cellKind[lo] == mg.cellFluid:
-        let fi = f.fsLowFace(c, a)
-        layer[fi] = 0
-        queue[tail] = int32(fi)
-        inc tail
+    when defined(cgReferenceKernels):
+      for c in 0 ..< f.cellKind.len:
+        let lo = f.fsNb(c, a, -1)
+        if lo < 0: continue
+        if f.cellKind[c] == mg.cellSolid or f.cellKind[lo] == mg.cellSolid: continue
+        if f.cellKind[c] == mg.cellFluid or f.cellKind[lo] == mg.cellFluid:
+          let fi = f.fsLowFace(c, a)
+          layer[fi] = 0
+          queue[tail] = int32(fi)
+          inc tail
+    else:
+      var c = 0
+      for z in 0 ..< f.dims.nz:
+        for y in 0 ..< f.dims.ny:
+          for x in 0 ..< f.dims.nx:
+            let lo = mg.cellNeighborAt(f.dims, c, x, y, z, a, -1)
+            if lo >= 0 and f.cellKind[c] != mg.cellSolid and f.cellKind[lo] != mg.cellSolid:
+              if f.cellKind[c] == mg.cellFluid or f.cellKind[lo] == mg.cellFluid:
+                let fi = f.fsLowFace(c, a)
+                layer[fi] = 0
+                queue[tail] = int32(fi)
+                inc tail
+            inc c
     while head < tail:
       let fi = int(queue[head]); inc head
       if int(layer[fi]) >= layers: continue
       let q = f.fsFaceCoords(a, fi)
       for d in 0 ..< 6:
-        let r = f.fsFaceNeighbor(a, q, d div 2, (if d mod 2 == 0: -1 else: 1))
+        let r = (when defined(cgReferenceKernels): f.fsFaceNeighbor(a, q, d div 2, (if d mod 2 == 0: -1 else: 1))
+        else: mg.faceNeighborAt(f.dims, a, q, d div 2, (if d mod 2 == 0: -1 else: 1)))
         if r >= 0 and layer[r] == -1:
           if f.fmask[a][r] != fmUnknown: continue
           layer[r] = layer[fi] + 1
@@ -799,7 +823,8 @@ proc fsExtrapolate[T](f: var EulerianFluid[T]; gravity: Vec3[T]) =
       var sum = T(0)
       var cnt = 0
       for d in 0 ..< 6:
-        let r = f.fsFaceNeighbor(a, q, d div 2, (if d mod 2 == 0: -1 else: 1))
+        let r = (when defined(cgReferenceKernels): f.fsFaceNeighbor(a, q, d div 2, (if d mod 2 == 0: -1 else: 1))
+        else: mg.faceNeighborAt(f.dims, a, q, d div 2, (if d mod 2 == 0: -1 else: 1)))
         if r >= 0 and layer[r] == layer[fi] - 1:
           sum += compArr(f, a)[r]
           inc cnt
@@ -832,7 +857,7 @@ proc fsAdvect[T](f: var EulerianFluid[T]; dt: T; gravity: Vec3[T]) =
             continue
           let xb = f.traceBack(facePos[T](a, i, j, k), s)
           var mn, mx: T
-          f.hat[a][fi] = f.sampleComp(f.old[a], a, xb, mn, mx)
+          f.hat[a][fi] = sampleCompCore[T, false](f, f.old[a], a, xb, mn, mx)
     for fi in 0 ..< f.hat[a].len: compArr(f, a)[fi] = f.hat[a][fi]
   f.syncAliases()
 
@@ -851,8 +876,11 @@ proc fsComponents[T](f: var EulerianFluid[T]) =
     var touchesAir = false
     while head < tail:
       let c = int(s.queue[head]); inc head
+      when not defined(cgReferenceKernels):
+        let co = f.fsCo(c)
       for d in 0 ..< 6:
-        let q = f.fsNb(c, d div 2, (if d mod 2 == 0: -1 else: 1))
+        let q = (when defined(cgReferenceKernels): f.fsNb(c, d div 2, (if d mod 2 == 0: -1 else: 1))
+          else: mg.cellNeighborAt(f.dims, c, co[0], co[1], co[2], d div 2, (if d mod 2 == 0: -1 else: 1)))
         if q < 0: continue
         if f.cellKind[q] == mg.cellOpen: touchesAir = true
         elif f.cellKind[q] == mg.cellFluid and s.labels[q] < 0:

@@ -1,0 +1,28 @@
+/workspace/nim-physics/src/nim_physics/dynamics/world_tendon.nim(5, 46) Warning: imported and not used: 'tdOnb' [UnusedImport]
+/workspace/nim-physics/src/nim_physics.nim(23, 134) Warning: imported and not used: 'tendon' [UnusedImport]
+
+[Suite] Build Slice 30: WSGGM Non-Gray Radiation, Anisotropic Scattering & Specular-Diffuse Enclosures
+  [f64] WSGG-1: maxSumErr=2.220e-16 minWeight=0.000e+00 endpoints=OK
+  [f32] WSGG-1: maxSumErr=2.220e-16 minWeight=0.000e+00 endpoints=OK
+  [OK] WSGG-1: Smith (1982) 5 presets, partition of unity & RR interpolation (f64 & f32)
+  [f64] WSGG-2: slabMaxErr=1.110e-16 exactGrayHottelDiff=2.776e-17 encDiff=8.035e-04
+  [f32] WSGG-2: slabMaxErr=4.265e-08 exactGrayHottelDiff=0.000e+00 encDiff=8.035e-04
+  [OK] WSGG-2: 4-band 1D slab analytical Hottel-Gebhart & wpkGrayExact reduction (f64 & f32)
+  [f64] WSGG-3: slope3=-1.548e+01 nonMonoHits=1 relFL=0.000e+00 isoDrift=0.000e+00
+  [f32] WSGG-3: slope3=-1.548e+01 nonMonoHits=1 relFL=0.000e+00 isoDrift=0.000e+00
+  [OK] WSGG-3: Positive-Majorant SPD Picard under non-monotone band k=3 stress (f64 & f32)
+  [f64] WSGG-4: maxTele=0.000e+00 vsGrayDiff=1.110e-16
+  [f32] WSGG-4: maxTele=1.110e-16 vsGrayDiff=3.516e-08
+  [OK] WSGG-4: Single-pass multi-band 3D DDA vs J independent gray passes & zero-alloc (f64 & f32)
+  [f64] SPEC-1: diffOppErr=2.075e-03 mirrorBoxW01=0.710853 exactImg=0.710835 err=1.786e-05
+  [f32] SPEC-1: diffOppErr=2.075e-03 mirrorBoxW01=0.710865 exactImg=0.710835 err=3.008e-05
+  [OK] SPEC-1: Diffuse limit & mirror-sidewall box vs attenuated image method (f64 & f32)
+  [f64] SPEC-2: maxIsoRes=5.630e-14 maxRecip=0.000e+00 maxTele=9.992e-16 (incl. perfect mirror rhoS=1)
+  [f32] SPEC-2: maxIsoRes=4.191e-08 maxRecip=0.000e+00 maxTele=1.110e-15 (incl. perfect mirror rhoS=1)
+  [OK] SPEC-2: Weighted Sinkhorn-Knopp & isothermal Hottel-Gebhart with perfect mirror (f64 & f32)
+  [f64] SCAT-1: deErr=0.000e+00 bFwd=0.800 pureScatGasAbs=0.0 scat0=0.8080
+  [f32] SCAT-1: deErr=1.192e-07 bFwd=0.800 pureScatGasAbs=0.0 scat0=0.8080
+  [OK] SCAT-1: Delta-Eddington, transport-corrected P1 & pure-scattering zero gas heating (f64 & f32)
+  [f64] COUPLED-1/ALLOC-1/DET-1: relFL=0.000e+00 isoDrift=0.000e+00 nonMono=630 S=n/a T4=n/a hash=0xEAEC64A2F2856B21
+  [f32] COUPLED-1/ALLOC-1/DET-1: relFL=3.160e-08 isoDrift=0.000e+00 nonMono=252 S=n/a T4=n/a hash=0x85D1C893DC5FC1A2
+  [OK] COUPLED-1/ALLOC-1/DET-1: Coupled WSGGM+Specular+Scattering PCG, (0,0) allocs & S==T1==T4==T8 (f64 & f32)

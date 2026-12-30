@@ -1,0 +1,24 @@
+
+[Suite] Build Slice 35: Soot-Fouling Thermal/Burn-Off, Bubble-Cloud Acoustics & Secondary Bjerknes
+  [f64] FOUL-1: kConst=0.04100 kPor(300/900/1200)=0.04071/0.08452/0.10593
+  [f64] FOUL-2: relErrG=1.930e-16 relFlux=3.294e-16 ClearyDrop=34.90%
+  [f64] BURN-1: massBal=4.441e-16 fCO=0.0710/0.9327 NSC(1200)=6.508e-05
+  [f64] BURN-2: relC/O/E=3.76e-16/0.00e+00/5.06e-15 S==T1==T4==T8=true
+  [f64] OPT-REGEN-1: W01 0.03149->0.09466->0.03149 err=0.00e+00 rebuilds=1->2->3
+  [f64] DISP-1/2: woodErr=0.00e+00 cWood=100.35m/s stop=1527.4m/s att=22811.3dB/m
+  [f64] ACOUSTIC-1: cleanSel=0.00e+00 tauErr=3.42e-16 trErr=1.70e-15 dSEL=-41.0285dB
+  [f64] BJERK-1: flip=true lin/ang=3.60e-17/4.27e-17 R_foc=6.812e-05<R_free=1.294e-04
+  [f64] ALLOC-1: 500 combined iters delta=0 B (2009680->2009680)
+[Slice35 f64] ALL GATES PASS | hash=0xfb38a29effffb2a5
+  [OK] Slice 35 full 10-gate invariant suite (float64)
+  [f32] FOUL-1: kConst=0.04100 kPor(300/900/1200)=0.04071/0.08452/0.10593
+  [f32] FOUL-2: relErrG=1.526e-08 relFlux=3.658e-08 ClearyDrop=34.88%
+  [f32] BURN-1: massBal=4.441e-16 fCO=0.0710/0.9327 NSC(1200)=6.508e-05
+  [f32] BURN-2: relC/O/E=5.37e-08/3.69e-09/1.93e-06 S==T1==T4==T8=true
+  [f32] OPT-REGEN-1: W01 0.03149->0.09466->0.03149 err=0.00e+00 rebuilds=1->2->3
+  [f32] DISP-1/2: woodErr=2.50e-09 cWood=100.35m/s stop=1527.4m/s att=22811.3dB/m
+  [f32] ACOUSTIC-1: cleanSel=0.00e+00 tauErr=3.42e-16 trErr=8.49e-16 dSEL=-41.0285dB
+  [f32] BJERK-1: flip=true lin/ang=2.34e-09/2.26e-09 R_foc=6.812e-05<R_free=1.294e-04
+  [f32] ALLOC-1: 500 combined iters delta=0 B (1828880->1828880)
+[Slice35 f32] ALL GATES PASS | hash=0x4d9c3a115323df51
+  [OK] Slice 35 full 10-gate invariant suite (float32)
