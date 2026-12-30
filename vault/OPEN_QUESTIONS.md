@@ -10,6 +10,10 @@
 - **OQ-S76-2: partly resolved (Note 302):** equal pairs closed form; unequal pairs use a numeric bisection-quadrature oracle (heuristic series model within 0.97–0.99); sphere–box open.
 - **OQ-S76-5 (open):** zero contact stiffness at first touch for curved fields; margin vs speculative velocity bound (folds into OQ-S76-4).
 - **OQ-S76-6 (open):** saturation when penetration exceeds the field (d > r or h_m).
+- **Cycle 302 (Slot 2, Note 303) Done:** **SPEC FROZEN** for Slice 76: `collision/pressure_field.nim` (sphere ρ-annulus rule N=16, err 4.9e-4; exact box face-cell partition), `dynamics/world_hydroelastic.nim` (`HydroMaterial`, Catto-2011 physical soft rows per quadrature point, speculative first-touch row, saturation backstop, `HYDR` snapshot chunk); gates S76-1..9.
+- **OQ-S76-4/5/6: decided for v1 (Note 303):** speculative rigid row at first touch; rigid backstop row beyond 0.5 × field depth.
+- **OQ-S76-7 (open):** capsule/hull/compliant box–box pairs. **OQ-S76-8 (open):** regularised per-point friction.
+- **Cycle 303 (Slot 3) Planned — Build Slice 76:** implement per Note 303, extract `universal-pressure-field-contact3d-nim`.
 - **Completed: Build Slice 75** (Cycle 299, Note 300, commit ff6d2be): opt-in resting mode; full nimble test 111 files / 1177 OK / 0 failures.
 
 ## Next: Build Slice 75 (Cycles 296–299 — Odd Hardening Track)
