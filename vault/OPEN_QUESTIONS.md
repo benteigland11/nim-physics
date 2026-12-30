@@ -720,3 +720,4 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 - **OQ-S77-11 (next hardening priority):** the new Slice 77 test costs 706.5 s (runner-integration fixtures T77-3..6 ≈ 658 s) vs the 60 worker-s gate. Share one verified runner build and fixture project; keep every check.
 - **OQ-S77-12:** hunch, unverified — CPU oversubscription from nested runner processes doubled Slice 57 (452.5 → 944.1 s) and Slice 14 (122.3 → 234.9 s). Measure with the runner-integration test isolated.
 - **OQ-S77-13:** record S77-4, S77-6, S77-7, S77-8, S77-10 in one acceptance run.
+- **OQ-S77-14:** review the Cartograph contamination warnings that paused checkin of universal-mac-grid-poisson3d-nim 1.4.0 and universal-parallel-test-runner-nim 1.3.0; fix or justify before checking in.

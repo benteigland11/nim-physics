@@ -17,7 +17,7 @@
 - Gate status: S77-1 coverage pass (counts above). S77-2, S77-3, S77-9 **fail**. S77-5 world traces pass inside T77-1/T77-2 (f32 and f64, compared with frozen reference). S77-4, S77-6, S77-7, S77-8, S77-10 were **not separately recorded** in an acceptance run this cycle; do not count them as met. S77-11: `cartograph validate` status success for all three changed widgets (mac-grid-poisson3d 1.4.0, mooring-cable3d 1.2.0, parallel-test-runner 1.3.0).
 
 ## Cartograph
-- Reused and changed in place: `universal-mac-grid-poisson3d-nim`, `universal-mooring-cable3d-nim`, `universal-parallel-test-runner-nim` (all imported from `src/` / `tools/`, no shadow copies). Checked in locally (`--no-publish`); nothing published or deployed.
+- Reused and changed in place: `universal-mac-grid-poisson3d-nim`, `universal-mooring-cable3d-nim`, `universal-parallel-test-runner-nim` (all imported from `src/` / `tools/`, no shadow copies). Local checkin (`--no-publish`): mooring-cable3d 1.2.0 was already in the library with identical content; mac-grid-poisson3d and parallel-test-runner checkins **paused on Cartograph contamination warnings** and were not overridden, so they are not checked in yet (review the warnings next build wake). Nothing published or deployed.
 
 ## New open questions
 - **OQ-S77-11:** cut the new test's runner-integration cost from about 658 s to ≤ 60 worker-s (share one verified runner build and one compiled fixture project across T77-3..T77-6; fewer nested compiles), without dropping any check.
