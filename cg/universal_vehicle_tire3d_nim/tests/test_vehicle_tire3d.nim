@@ -67,8 +67,58 @@ proc runAllTests[T: SomeFloat]() =
   let (tL, tR) = evalDifferential(dkTorsen, T(1000.0), T(20.0), T(10.0), T(0.0), T(3.0))
   check tR > tL and abs((tL + tR) - T(1000.0)) < T(1e-3)
 
+proc runLowSpeedGripTests[T: SomeFloat]() =
+  ## The low-speed carcass damping settles a parked car. It may never add up to more
+  ## grip than the tire has, however fast the wheel spins or the contact patch slides.
+  let h = T(1.0 / 240.0)
+  let eps = T(1.0) + (when T is float64: T(1e-9) else: T(1e-4))
+  for tire in [defaultPassengerTire[T](), sportTire[T]()]:
+    for load in [T(0.5), T(1.0), T(1.8)]:
+      let fz = load * tire.fz0
+      let dfz = (fz - tire.fz0) / tire.fz0
+      let dx = (tire.pDx1 + tire.pDx2 * dfz) * fz
+      let dy = (tire.pDy1 + tire.pDy2 * dfz) * fz
+      for vx in [T(-1.5), T(0.0), T(0.4), T(1.4), T(2.4), T(6.0)]:
+        for vz in [T(-3.0), T(0.0), T(0.3), T(3.0)]:
+          for rim in [T(-15.0), T(0.0), T(1.0), T(15.0)]:
+            var st = TireTransientState[T]()
+            var w = rim / tire.r0
+            for _ in 0 ..< 30:
+              let o = stepRelaxationAndWheelSpin(
+                st, w, tire, fz, vx, vz, tire.r0, T(1.2), T(0.0), T(0.0), T(0.0), h)
+              check hypot(o.fx / dx, o.fy / dy) <= eps
+
+  # The road pushes the car about as hard as it holds the wheel back. The implicit wheel
+  # solve leaves a gap near 18% at every speed; the damping must not widen it.
+  let tire = sportTire[T]()
+  let inertia = T(1.2)
+  var st = TireTransientState[T]()
+  var w = T(15.0) / tire.r0
+  var lost, given = T(0.0)
+  for _ in 0 ..< 24:
+    let before = w
+    let o = stepRelaxationAndWheelSpin(
+      st, w, tire, tire.fz0, T(1.0), T(0.0), tire.r0, inertia, T(0.0), T(0.0), T(0.0), h)
+    if w * tire.r0 < T(3.0): break
+    lost += (before - w) * inertia
+    given += (o.fx + tire.cRoll * tire.fz0) * tire.r0 * h
+  check lost > T(0.0)
+  check abs(given / lost - T(1.0)) < T(0.25)
+
+  # A nearly still tire is still damped: inside the limit nothing has changed.
+  st = TireTransientState[T]()
+  w = T(0.0)
+  let hold = stepRelaxationAndWheelSpin(
+    st, w, tire, tire.fz0, T(0.0), T(0.02), tire.r0, inertia, T(0.0), T(0.0), T(0.0), h)
+  let bare = evalPacejkaCombined(tire, tire.fz0, hold.kappaEff, hold.alphaEff, T(0.0))
+  check hold.fy < bare.fy
+
 suite "universal-vehicle-tire3d-nim":
   test "float64 kernels":
     runAllTests[float64]()
   test "float32 kernels":
     runAllTests[float32]()
+  test "low-speed damping stays inside the friction ellipse (float64)":
+    runLowSpeedGripTests[float64]()
+  test "low-speed damping stays inside the friction ellipse (float32)":
+    runLowSpeedGripTests[float32]()

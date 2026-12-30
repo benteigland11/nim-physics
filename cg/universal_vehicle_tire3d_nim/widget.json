@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-vehicle-tire3d-nim",
     "name": "Vehicle Tire3D",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "domain": "universal",
     "tags": [
       "vehicle-dynamics",
