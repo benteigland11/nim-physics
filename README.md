@@ -45,7 +45,7 @@ This repository is a live experiment in focused, long-running autonomous softwar
 
 ## Current Status & Roadmap
 
-As of **Cycle 242 (Build Slice 60)** — **61 test files / 898 `[OK]` checks** passing across both `float32` and `float64` via the parallel `nimble test` runner, **51 validated Cartograph widgets** under `cg/`, `0.00` steady-state Allocs/step, **17 runnable examples**, and `nimble verify_pkg` passing across local, git-URL, and develop install modes:
+As of **Cycle 292 (Build Slice 73)** — **95 test files / 1120 `[OK]` checks** passing across both `float32` and `float64` via the parallel `nimble test` runner, **58 validated Cartograph widgets** under `cg/`, `0.00` steady-state Allocs/step, **27 runnable examples**, and `nimble verify_pkg` passing across local, git-URL, and develop install modes:
 
 - [x] **Layer 0 — 3D Math, Morton & SIMD:** Generic `Vec3`, `Mat3`, `Quat`, `Transform`, `Aabb`, `Inertia` (composite + Kallay polyhedral), 3D Morton Z-order keys, and Wide-4 `Float4`/`Vec3x4`/`Mat3x4` (SSE2 / opt-in AVX2 / portable).
 - [x] **Layer 1 — Integrators & Determinism:** Symplectic Euler, Velocity Verlet, Yoshida4, torque-free rigid rotation, `-ffp-contract=off` cross-build bitwise determinism, and canonical FNV-1a state hashing.
