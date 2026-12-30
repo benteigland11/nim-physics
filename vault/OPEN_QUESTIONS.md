@@ -2,8 +2,11 @@
 - **Selected (Cycle 296, Note 297): OQ-S73-5** (resting-body chatter under the post-solve fluid kick, plus the f32 tip). Deferred to later odd slices: OQ-S73-3, OQ-S71-6, OQ-S72-10/11.
 - **Cycle 296 (Slot 0, Note 297) Done:** diagnosed chatter (not tipping in f64): finite-difference rotation 0.35–0.47 rad/s, kick mean 0.07–0.45 rad/s. An emulated 6-DOF predictor fixes the f32 tip but reduces chatter by only about 25 %.
 - **OQ-S74-15: resolved (Note 297):** contention artifact. On a quiet box 4 threads beat serial in all 3 reruns.
-- **OQ-S75-1 (open, Cycle 297):** H-D: is there a nonzero fluid torque on a static, grid-aligned cube in still water (separate discretization from drop sloshing)?
-- **OQ-S75-2 (open, Cycle 297):** H-A: prototype a velocity-only post-fluid contact pass on wet bodies; measure chatter, cost, and serial/parallel hash equality.
+- **Cycle 297 (Slot 1, Note 298) Done:** **root cause found: the `fsContain` AABB clamp** fights the `fwContact` walls. Dry registered cube |ω| 0.70 vs plain-world 0. With the clamp off, FD rotation is ≤ 0.003 rad/s in f64. This corrects Note 297.
+- **OQ-S75-1: resolved (Note 298):** the still-water torque on a held aligned cube is ≈0.1 N m (kick ≤ 0.006 rad/s), so it is not the cause.
+- **OQ-S75-4 (open):** lazy wall creation happens after the first rigid solve. Measure the effect of creating the walls earlier.
+- **OQ-S75-5 (open):** choose the F1 escape-only tolerance τ and confirm that the S73-4 sweep has no escapes.
+- **OQ-S75-2 (reframed, Note 298):** the post-fluid contact pass (H-A) is now a fallback, only if F1 (escape-only clamp) + F2 (6-DOF predictor) miss the f32 wide FD bound (FD 0.041 with the clamp off).
 - **OQ-S75-3 (open):** H-C stability for light bodies (ρ ≤ 0.5) under a lagged angular predictor (added-mass instability guard).
 - **Process:** never benchmark beside a `run-locked` suite run.
 
