@@ -1,0 +1,9 @@
+{"boundary_cases":23,"project_files":278,"compiler_bytes":13527352,"mismatches":0}
+{"round":0,"variant":"reference","seconds":0.059635007,"sha256":"7ab3fff427a69ee144b3cd7070ede35e15b405ee86393e12acdb29d52ab2b78f"}
+{"round":0,"variant":"fast","seconds":0.009144834,"sha256":"7ab3fff427a69ee144b3cd7070ede35e15b405ee86393e12acdb29d52ab2b78f"}
+{"round":1,"variant":"fast","seconds":0.009059923,"sha256":"7ab3fff427a69ee144b3cd7070ede35e15b405ee86393e12acdb29d52ab2b78f"}
+{"round":1,"variant":"reference","seconds":0.061750088,"sha256":"7ab3fff427a69ee144b3cd7070ede35e15b405ee86393e12acdb29d52ab2b78f"}
+{"round":2,"variant":"reference","seconds":0.058989762,"sha256":"7ab3fff427a69ee144b3cd7070ede35e15b405ee86393e12acdb29d52ab2b78f"}
+{"round":2,"variant":"fast","seconds":0.009095567,"sha256":"7ab3fff427a69ee144b3cd7070ede35e15b405ee86393e12acdb29d52ab2b78f"}
+{"round":3,"variant":"fast","seconds":0.008999018,"sha256":"7ab3fff427a69ee144b3cd7070ede35e15b405ee86393e12acdb29d52ab2b78f"}
+{"round":3,"variant":"reference","seconds":0.05978325,"sha256":"7ab3fff427a69ee144b3cd7070ede35e15b405ee86393e12acdb29d52ab2b78f"}

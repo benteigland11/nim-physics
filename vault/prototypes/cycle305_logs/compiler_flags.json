@@ -1,0 +1,17 @@
+{
+  "test_slice22/noline": {
+    "": 2
+  },
+  "test_slice22/O1": {
+    "-O1": 2
+  },
+  "test_slice22/base": {
+    "": 2
+  },
+  "test_slice72_variable_mass_world/base": {
+    "-O3": 2
+  },
+  "test_slice72_variable_mass_world/O1": {
+    "-O1 -O3": 2
+  }
+}

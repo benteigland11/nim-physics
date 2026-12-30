@@ -1,0 +1,75 @@
+{
+  "fluid_ratios": {
+    "test_slice75_resting32": 0.726436806565777,
+    "test_slice75_resting": 0.8184788919299992,
+    "test_slice68_two_way_stability": 0.8223820862252393
+  },
+  "default_runtime_ratio": 1.0,
+  "runner_ratio": 0.7731947483588621,
+  "runner_ratio_source": "less favorable small-fixture ratio",
+  "default_compile_ratio": 1.0,
+  "default_compile_variant": "base",
+  "optimized_compile_ratio": 1.0,
+  "optimized_compile_variant": "base",
+  "cold_runner_build_s": 24.6211,
+  "scenarios": [
+    {
+      "scenario": "baseline",
+      "savings": {
+        "compile": 0.0,
+        "runner_runtime": 0.0,
+        "fluid_runtime": 0.0
+      },
+      "reserve_s": 0.0,
+      "total_work_s": 6188.95,
+      "replay_wall_s": 784.76,
+      "utilization_preserving_wall_s": 789.37,
+      "projected_wall_s": 789.37,
+      "policy": "current"
+    },
+    {
+      "scenario": "fluid only, lowest measured saving",
+      "savings": {
+        "compile": 0.0,
+        "runner_runtime": 0.0,
+        "fluid_runtime": 395.12
+      },
+      "reserve_s": 0.0,
+      "total_work_s": 5793.828,
+      "replay_wall_s": 738.32,
+      "utilization_preserving_wall_s": 738.98,
+      "projected_wall_s": 738.98,
+      "policy": "current"
+    },
+    {
+      "scenario": "conservative combined",
+      "savings": {
+        "compile": 0.0,
+        "runner_runtime": 51.98,
+        "fluid_runtime": 395.12,
+        "default_runtime": 0.0
+      },
+      "reserve_s": 60,
+      "total_work_s": 5801.845,
+      "replay_wall_s": 736.6,
+      "utilization_preserving_wall_s": 740.0,
+      "projected_wall_s": 740.0,
+      "policy": "current"
+    },
+    {
+      "scenario": "central combined",
+      "savings": {
+        "compile": 0.0,
+        "runner_runtime": 103.97,
+        "fluid_runtime": 470.96,
+        "default_runtime": 0.0
+      },
+      "reserve_s": 60,
+      "total_work_s": 5674.022,
+      "replay_wall_s": 721.61,
+      "utilization_preserving_wall_s": 723.7,
+      "projected_wall_s": 723.7,
+      "policy": "critical_both"
+    }
+  ]
+}

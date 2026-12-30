@@ -1,0 +1,132 @@
+{
+  "recorded_manifest": [
+    {
+      "policy": "current",
+      "files": 120,
+      "run_jobs": 129,
+      "total_work_s": 6188.95,
+      "lower_bound_s": 773.619,
+      "simulated_end_s": 781.252,
+      "scheduling_loss_s": 7.633,
+      "max_workers": 8
+    },
+    {
+      "policy": "refreshed",
+      "files": 120,
+      "run_jobs": 129,
+      "total_work_s": 6188.95,
+      "lower_bound_s": 773.619,
+      "simulated_end_s": 783.264,
+      "scheduling_loss_s": 9.645,
+      "max_workers": 8
+    },
+    {
+      "policy": "critical",
+      "files": 120,
+      "run_jobs": 129,
+      "total_work_s": 6188.95,
+      "lower_bound_s": 773.619,
+      "simulated_end_s": 781.672,
+      "scheduling_loss_s": 8.053,
+      "max_workers": 8
+    },
+    {
+      "policy": "critical_both",
+      "files": 120,
+      "run_jobs": 129,
+      "total_work_s": 6188.95,
+      "lower_bound_s": 773.619,
+      "simulated_end_s": 780.602,
+      "scheduling_loss_s": 6.983,
+      "max_workers": 8
+    },
+    {
+      "policy": "file_total",
+      "files": 120,
+      "run_jobs": 129,
+      "total_work_s": 6188.95,
+      "lower_bound_s": 773.619,
+      "simulated_end_s": 781.905,
+      "scheduling_loss_s": 8.286,
+      "max_workers": 8
+    },
+    {
+      "policy": "unlock",
+      "files": 120,
+      "run_jobs": 129,
+      "total_work_s": 6188.95,
+      "lower_bound_s": 773.619,
+      "simulated_end_s": 783.152,
+      "scheduling_loss_s": 9.533,
+      "max_workers": 8
+    }
+  ],
+  "additional_three_shards": [
+    {
+      "policy": "current",
+      "files": 120,
+      "run_jobs": 135,
+      "total_work_s": 6188.95,
+      "lower_bound_s": 773.619,
+      "simulated_end_s": 788.016,
+      "scheduling_loss_s": 14.397,
+      "max_workers": 8
+    },
+    {
+      "policy": "refreshed",
+      "files": 120,
+      "run_jobs": 135,
+      "total_work_s": 6188.95,
+      "lower_bound_s": 773.619,
+      "simulated_end_s": 786.044,
+      "scheduling_loss_s": 12.425,
+      "max_workers": 8
+    },
+    {
+      "policy": "critical",
+      "files": 120,
+      "run_jobs": 135,
+      "total_work_s": 6188.95,
+      "lower_bound_s": 773.619,
+      "simulated_end_s": 789.302,
+      "scheduling_loss_s": 15.683,
+      "max_workers": 8
+    },
+    {
+      "policy": "critical_both",
+      "files": 120,
+      "run_jobs": 135,
+      "total_work_s": 6188.95,
+      "lower_bound_s": 773.619,
+      "simulated_end_s": 787.829,
+      "scheduling_loss_s": 14.21,
+      "max_workers": 8
+    },
+    {
+      "policy": "file_total",
+      "files": 120,
+      "run_jobs": 135,
+      "total_work_s": 6188.95,
+      "lower_bound_s": 773.619,
+      "simulated_end_s": 785.802,
+      "scheduling_loss_s": 12.183,
+      "max_workers": 8
+    },
+    {
+      "policy": "unlock",
+      "files": 120,
+      "run_jobs": 135,
+      "total_work_s": 6188.95,
+      "lower_bound_s": 773.619,
+      "simulated_end_s": 785.837,
+      "scheduling_loss_s": 12.218,
+      "max_workers": 8
+    }
+  ],
+  "recorded": {
+    "wall_s": 789.374421663,
+    "first_phase_s": 1.72,
+    "last_phase_end_s": 787.587,
+    "overhead_s": 3.507421663000059
+  }
+}

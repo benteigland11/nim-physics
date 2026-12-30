@@ -1,0 +1,322 @@
+[
+  [
+    "small",
+    "hit",
+    0,
+    "base",
+    0,
+    "rdHit",
+    "s69-v2:8faf9c443b94e6b139b661aae7800f0fe59a51dd560b88f8192aa851ede81263",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "hit",
+    0,
+    "fast",
+    0,
+    "rdHit",
+    "s69-v2:8faf9c443b94e6b139b661aae7800f0fe59a51dd560b88f8192aa851ede81263",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "change",
+    0,
+    "base",
+    0,
+    "rdInputsChanged",
+    "s69-v2:5516567a3b487dbe3fd94a5ec334efac00997e9f2af4ce94802627ec518720ee",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "change",
+    0,
+    "fast",
+    0,
+    "rdInputsChanged",
+    "s69-v2:5516567a3b487dbe3fd94a5ec334efac00997e9f2af4ce94802627ec518720ee",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "hit",
+    1,
+    "fast",
+    0,
+    "rdHit",
+    "s69-v2:8faf9c443b94e6b139b661aae7800f0fe59a51dd560b88f8192aa851ede81263",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "hit",
+    1,
+    "base",
+    0,
+    "rdHit",
+    "s69-v2:8faf9c443b94e6b139b661aae7800f0fe59a51dd560b88f8192aa851ede81263",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "change",
+    1,
+    "fast",
+    0,
+    "rdInputsChanged",
+    "s69-v2:5516567a3b487dbe3fd94a5ec334efac00997e9f2af4ce94802627ec518720ee",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "change",
+    1,
+    "base",
+    0,
+    "rdInputsChanged",
+    "s69-v2:5516567a3b487dbe3fd94a5ec334efac00997e9f2af4ce94802627ec518720ee",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "hit",
+    2,
+    "base",
+    0,
+    "rdHit",
+    "s69-v2:8faf9c443b94e6b139b661aae7800f0fe59a51dd560b88f8192aa851ede81263",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "hit",
+    2,
+    "fast",
+    0,
+    "rdHit",
+    "s69-v2:8faf9c443b94e6b139b661aae7800f0fe59a51dd560b88f8192aa851ede81263",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "change",
+    2,
+    "base",
+    0,
+    "rdInputsChanged",
+    "s69-v2:5516567a3b487dbe3fd94a5ec334efac00997e9f2af4ce94802627ec518720ee",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "change",
+    2,
+    "fast",
+    0,
+    "rdInputsChanged",
+    "s69-v2:5516567a3b487dbe3fd94a5ec334efac00997e9f2af4ce94802627ec518720ee",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "hit",
+    3,
+    "fast",
+    0,
+    "rdHit",
+    "s69-v2:8faf9c443b94e6b139b661aae7800f0fe59a51dd560b88f8192aa851ede81263",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "hit",
+    3,
+    "base",
+    0,
+    "rdHit",
+    "s69-v2:8faf9c443b94e6b139b661aae7800f0fe59a51dd560b88f8192aa851ede81263",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "change",
+    3,
+    "fast",
+    0,
+    "rdInputsChanged",
+    "s69-v2:5516567a3b487dbe3fd94a5ec334efac00997e9f2af4ce94802627ec518720ee",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "change",
+    3,
+    "base",
+    0,
+    "rdInputsChanged",
+    "s69-v2:5516567a3b487dbe3fd94a5ec334efac00997e9f2af4ce94802627ec518720ee",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "hit",
+    4,
+    "base",
+    0,
+    "rdHit",
+    "s69-v2:8faf9c443b94e6b139b661aae7800f0fe59a51dd560b88f8192aa851ede81263",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "hit",
+    4,
+    "fast",
+    0,
+    "rdHit",
+    "s69-v2:8faf9c443b94e6b139b661aae7800f0fe59a51dd560b88f8192aa851ede81263",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "change",
+    4,
+    "base",
+    0,
+    "rdInputsChanged",
+    "s69-v2:5516567a3b487dbe3fd94a5ec334efac00997e9f2af4ce94802627ec518720ee",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "small",
+    "change",
+    4,
+    "fast",
+    0,
+    "rdInputsChanged",
+    "s69-v2:5516567a3b487dbe3fd94a5ec334efac00997e9f2af4ce94802627ec518720ee",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "large",
+    "hit",
+    0,
+    "base",
+    0,
+    "rdHit",
+    "s69-v2:1e14ccedaf6e5211b1cbcf1d53a6a85c45735f0c54d3517dea1ca54d57005018",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "large",
+    "hit",
+    0,
+    "fast",
+    0,
+    "rdHit",
+    "s69-v2:1e14ccedaf6e5211b1cbcf1d53a6a85c45735f0c54d3517dea1ca54d57005018",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "large",
+    "change",
+    0,
+    "base",
+    0,
+    "rdInputsChanged",
+    "s69-v2:9f32a756eb8dc774e27b6c54546a9a3a85791860d88367b72c1d746786fca8b2",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "large",
+    "change",
+    0,
+    "fast",
+    0,
+    "rdInputsChanged",
+    "s69-v2:9f32a756eb8dc774e27b6c54546a9a3a85791860d88367b72c1d746786fca8b2",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "large",
+    "hit",
+    1,
+    "fast",
+    0,
+    "rdHit",
+    "s69-v2:1e14ccedaf6e5211b1cbcf1d53a6a85c45735f0c54d3517dea1ca54d57005018",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "large",
+    "hit",
+    1,
+    "base",
+    0,
+    "rdHit",
+    "s69-v2:1e14ccedaf6e5211b1cbcf1d53a6a85c45735f0c54d3517dea1ca54d57005018",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "large",
+    "change",
+    1,
+    "fast",
+    0,
+    "rdInputsChanged",
+    "s69-v2:9f32a756eb8dc774e27b6c54546a9a3a85791860d88367b72c1d746786fca8b2",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "large",
+    "change",
+    1,
+    "base",
+    0,
+    "rdInputsChanged",
+    "s69-v2:9f32a756eb8dc774e27b6c54546a9a3a85791860d88367b72c1d746786fca8b2",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "large",
+    "hit",
+    2,
+    "base",
+    0,
+    "rdHit",
+    "s69-v2:1e14ccedaf6e5211b1cbcf1d53a6a85c45735f0c54d3517dea1ca54d57005018",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "large",
+    "hit",
+    2,
+    "fast",
+    0,
+    "rdHit",
+    "s69-v2:1e14ccedaf6e5211b1cbcf1d53a6a85c45735f0c54d3517dea1ca54d57005018",
+    "\n[Suite] fixture\nvalue-A\n  [OK] value\n"
+  ],
+  [
+    "large",
+    "change",
+    2,
+    "base",
+    0,
+    "rdInputsChanged",
+    "s69-v2:9f32a756eb8dc774e27b6c54546a9a3a85791860d88367b72c1d746786fca8b2",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ],
+  [
+    "large",
+    "change",
+    2,
+    "fast",
+    0,
+    "rdInputsChanged",
+    "s69-v2:9f32a756eb8dc774e27b6c54546a9a3a85791860d88367b72c1d746786fca8b2",
+    "\n[Suite] fixture\nvalue-B\n  [OK] value\n"
+  ]
+]

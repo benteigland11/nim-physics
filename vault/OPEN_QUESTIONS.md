@@ -1,13 +1,18 @@
 ## Next: Build Slice 77 (Cycles 304–307 — Odd Hardening Track: Restore Full Test-Suite Time Budget)
 - **Selected (Cycle 304, Note 305):** bring the full suite back under 600 s without skipping, weakening or loosening any test. Slice 76 took 789.4 s (6189.0 worker-s; compile 1717.3 s, run 4471.7 s; 98.0 % utilization). Deferred: OQ-S76-9/10 (leading corrective physics for Slice 79), OQ-S75-6, and further external validation.
 - **Cycle 304 (Slot 0, Note 305) Done:** analyzed current and archived timing logs; explained `changed_files` = 114 (113 files depend on changed engine sources; 1 file has no changed recorded dependency; 6 Slice 74 files are uncacheable because they import `examples/` or `benchmarks/`). Draft API, gates S77-1..11 and Cartograph candidates recorded.
-- **OQ-S77-1 (open):** current hot functions in Slice 73/75 free-surface tests, including rollback backups and wetness scans.
-- **OQ-S77-2 (open):** breakdown of the 499.7 s used by the Slice 59, 69 and 71 runner self-tests.
-- **OQ-S77-3 (open):** whether separating included world modules or using Nim incremental compilation reduces compilation safely.
+- **OQ-S77-1: resolved (Note 306)** for the sampled Slice 75 f64/f32 and Slice 68 tests: Poisson iteration and `sampleComp` dominate; `fsCopy` ≤ 0.24 % and `fsBodyWet` one sample per free-surface run. Slice 73 itself was not profiled.
+- **OQ-S77-2 (partially resolved, Note 306):** fixture runner startup is ~0.001 s; cold runner build 24.621 s. First small-fixture run 2.069 s (1.619 s compile); cached engine-copy reuse 0.825 s (snapshots 0.566 s, toolchain detection 0.165 s). Complete breakdown across the actual Slice 59/69/71 self-tests remains open.
+- **OQ-S77-3 (partially resolved, Note 306):** `--ic:on` rejected for `test_slice22`: 137.217 s vs 23.229 s baseline, identical output. Separating included world modules was not probed.
 - **OQ-S77-4 (open):** per-file import-resolution guards versus the global module inventory.
 - **OQ-S77-5 (open):** acceptance rule for the first full run after a broad engine edit (OQ-S71-7).
 - **OQ-S77-6 (open):** whether future slices should have an added-work allowance without limiting test coverage.
-- **Cycle 305 (Slot 1) Next:** profile fluid and runner-fixture hotspots and run paired probes per Note 305 §9. Freeze at Cycle 306; build at Cycle 307.
+- **Cycle 305 (Slot 1, Note 306) Done:** profiled Slice 75 f64/f32 and Slice 68; measured nested runner and hashing; exact fluid prototype reduced runtime 17.8–27.4 % with identical logs; accelerated SHA-256 matched in 16/16 runner pairs; probed compiler options; replayed scheduling. Projected full suite 723.7 s central, 740.0 s conservative: still above 600/660 s.
+- **OQ-S77-7 (open, Note 306):** where do the remaining ~874 worker-s needed by the central projection come from, while keeping every test and the 600/660 s limits? Resolve before or at the Cycle 306 freeze.
+- **OQ-S77-8 (open, Note 306):** how much of each runtime gain comes separately from boundary Poisson and velocity-only sampling, and do the gains hold across Slices 57, 66, 73 and the remaining fluid files?
+- **OQ-S77-9 (open, Note 306):** which part of snapshot time is source analysis, canonical paths and other non-hash work, and can it be reduced while rereading every verification point?
+- **OQ-S77-10 (open, Note 306):** accept optional OpenSSL SHA-256 on supported platforms with pure-Nim fallback, subject to packaging checks on Windows, macOS and Linux; otherwise retain another exact implementation.
+- **Cycle 306 (Slot 2) Next:** freeze Build Slice 77, redistributing or extending the savings plan before freezing; do not raise time limits.
 
 ## Completed: Build Slice 76 (Cycle 303, Note 304 — Even Creative Track: pressure-field hydroelastic contact)
 - Full suite 120 files / 1208 OK / 0 failures. Next build slice 77 is the **Odd Hardening Track** — pick from the Hardening & Usability Backlog.

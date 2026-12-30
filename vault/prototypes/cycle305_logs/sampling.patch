@@ -1,0 +1,96 @@
+--- a/src/nim_physics/fluid/eulerian_grid.nim
++++ b/src/nim_physics/fluid/eulerian_grid.nim
+@@ -308,9 +308,92 @@
+           mn = min(mn, val); mx = max(mx, val)
+           result += wi * wj * wk * val
+ 
++proc sampleCompVelocityOnly[T](f: EulerianFluid[T]; arr: openArray[T]; c: int; pos: array[3, T];
++                   mn, mx: var T): T {.inline.} =
++  ## Trilinear sample of component c at grid-unit position pos; mn/mx get the stencil extrema.
++  var i0: array[3, int]
++  var t: array[3, T]
++  let n = f.n3
++  for a in 0 .. 2:
++    var g = pos[a]
++    if not f.dims.periodic[a]: g = clamp(g, T(0), T(n[a]))
++    if a != c: g -= T(0.5)
++    let fl = floor(g)
++    i0[a] = int(fl)
++    t[a] = g - fl
++  let cd = f.compDims(c)
++  if i0[0] >= 0 and i0[1] >= 0 and i0[2] >= 0 and i0[0] + 1 < cd[0] and i0[1] + 1 < cd[1] and i0[2] + 1 < cd[2]:
++    # interior fast path: direct strided reads
++    let sy = cd[0]
++    let sz = cd[0] * cd[1]
++    let b = (i0[2] * cd[1] + i0[1]) * cd[0] + i0[0]
++    let v000 = arr[b]; let v100 = arr[b + 1]
++    let v010 = arr[b + sy]; let v110 = arr[b + sy + 1]
++    let v001 = arr[b + sz]; let v101 = arr[b + sz + 1]
++    let v011 = arr[b + sy + sz]; let v111 = arr[b + sy + sz + 1]
++    let x0 = v000 + t[0] * (v100 - v000)
++    let x1 = v010 + t[0] * (v110 - v010)
++    let x2 = v001 + t[0] * (v101 - v001)
++    let x3 = v011 + t[0] * (v111 - v011)
++    let y0 = x0 + t[1] * (x1 - x0)
++    let y1 = x2 + t[1] * (x3 - x2)
++    return y0 + t[2] * (y1 - y0)
++  when defined(cgReferenceKernels):
++    result = T(0)
++    for dk in 0 .. 1:
++      let wk = (if dk == 0: T(1) - t[2] else: t[2])
++      for dj in 0 .. 1:
++        let wj = (if dj == 0: T(1) - t[1] else: t[1])
++        for di in 0 .. 1:
++          let wi = (if di == 0: T(1) - t[0] else: t[0])
++          let val = f.compAt(arr, c, i0[0] + di, i0[1] + dj, i0[2] + dk, false)
++          result += wi * wj * wk * val
++
++  else:
++    # Resolve both neighbours of each axis once instead of once per corner.
++    var resolved: array[3, array[2, int]]
++    var ghosts: array[3, array[2, int]]
++    let nn = f.n3
++    for a in 0 .. 2:
++      for d in 0 .. 1:
++        var index = i0[a] + d
++        var ghost = -1
++        if a == c:
++          if f.dims.periodic[a]: index = floorMod(index, nn[a])
++          else: index = clamp(index, 0, nn[a])
++        elif f.dims.periodic[a]:
++          index = floorMod(index, nn[a])
++        elif index < 0:
++          index = 0
++          if f.cfg.boundary[2*a] == ebSolidWall: ghost = 2*a
++        elif index >= nn[a]:
++          index = nn[a] - 1
++          if f.cfg.boundary[2*a+1] == ebSolidWall: ghost = 2*a + 1
++        resolved[a][d] = index
++        ghosts[a][d] = ghost
++    result = T(0)
++    for dk in 0 .. 1:
++      let wk = (if dk == 0: T(1) - t[2] else: t[2])
++      for dj in 0 .. 1:
++        let wj = (if dj == 0: T(1) - t[1] else: t[1])
++        for di in 0 .. 1:
++          let wi = (if di == 0: T(1) - t[0] else: t[0])
++          var val = arr[f.compIdx(c, resolved[0][di], resolved[1][dj], resolved[2][dk])]
++          if ghosts[0][di] >= 0:
++            val = T(2) * vc(f.cfg.wallVelocity[ghosts[0][di]], c) - val
++          if ghosts[1][dj] >= 0:
++            val = T(2) * vc(f.cfg.wallVelocity[ghosts[1][dj]], c) - val
++          if ghosts[2][dk] >= 0:
++            val = T(2) * vc(f.cfg.wallVelocity[ghosts[2][dk]], c) - val
++          result += wi * wj * wk * val
++
++
+ proc sampleVelGrid[T](f: EulerianFluid[T]; uu, vv, ww: openArray[T]; pos: array[3, T]): array[3, T] {.inline.} =
+   var a, b: T
+-  [f.sampleComp(uu, 0, pos, a, b), f.sampleComp(vv, 1, pos, a, b), f.sampleComp(ww, 2, pos, a, b)]
++  when defined(cgReferenceKernels):
++    [f.sampleComp(uu, 0, pos, a, b), f.sampleComp(vv, 1, pos, a, b), f.sampleComp(ww, 2, pos, a, b)]
++  else:
++    [f.sampleCompVelocityOnly(uu, 0, pos, a, b), f.sampleCompVelocityOnly(vv, 1, pos, a, b), f.sampleCompVelocityOnly(ww, 2, pos, a, b)]
+ 
+ proc scalarAt[T](f: EulerianFluid[T]; arr: openArray[T]; i0, j0, k0: int): T {.inline.} =
+   let n = f.n3
