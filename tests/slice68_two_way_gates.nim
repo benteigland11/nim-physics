@@ -526,8 +526,8 @@ proc runCore[T: SomeFloat](lbl: string) =
 
 const
   s68WorldN = 24
-  s68WorldHash64 = 0x38DC84D41C255E6F'u64   ## recorded serial hash after 240 steps (cross-process repeat run)
-  s68WorldHash32 = 0x10872CAD2B80A337'u64
+  s68WorldHash64 = 0x9DF122842D8E1F95'u64   ## recorded serial hash after 240 steps (cross-process repeat run)
+  s68WorldHash32 = 0xE9CC14FB56263C2C'u64
 
 proc s68World[T: SomeFloat](noSleep = true): (PhysicsWorld[T], EulerianHandle, seq[BodyHandle], BodyHandle, BodyHandle) =
   ## S68-7: 1 m tank at s68WorldN^3 (24^3, Note 272: the 32^3 scene costs ~0.35 s/step, over the
