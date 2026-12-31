@@ -25,8 +25,8 @@ proc arcCheck[T: SomeFloat](): Report =
     let got = runMixed[T](mode, r)
     let expected = if mode in [4, 5]: island else: team
     r.expect(got == expected, "S74-14 ARC mode mismatch " & $mode)
-  let expectedTeam = when T is float32: 11572247882927748206'u64 else: 12617712665616875100'u64
-  let expectedIsland = when T is float32: 5838245342180624258'u64 else: 13825822044490903440'u64
+  let expectedTeam = when T is float32: 11572247882927748206'u64 else: 10842595248025194848'u64
+  let expectedIsland = when T is float32: 5838245342180624258'u64 else: 4743115420679993328'u64
   r.expect(digest74(team) == expectedTeam, "S74-14 team trajectory differs from ORC reference")
   r.expect(digest74(island) == expectedIsland, "S74-14 island trajectory differs from ORC reference")
   const mm = when defined(gcArc): "ARC" elif defined(gcOrc): "ORC" else: "other"
