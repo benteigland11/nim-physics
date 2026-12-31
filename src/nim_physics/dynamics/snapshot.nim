@@ -33,7 +33,7 @@ import cg/universal_pair_events_nim/src/pair_events_lib as cgPairs
 import ../math/[vec3, mat3, quat, transform, aabb]
 import ../collision/[shapes, broadphase, manifold, static_bvh, heightfield, compound]
 import ../rotation_dynamics
-import ./[arena, sleeping, contact_cache, solver, joints, world, tendon, hydroelastic]
+import ./[arena, sleeping, contact_cache, solver, joints, world, tendon, hydroelastic, thermal]
 import ../soft/cosserat_rod
 import ../fields/[marine, mooring, propulsion, orbital, electromagnetics, aerodynamics]
 import ./[articulation, spatial]
@@ -155,6 +155,7 @@ type
     ssVariableMass   ## bit 13 -> VMAS (Slice 72)
     ssTendons        ## bit 14 -> TEND (Slice 74)
     ssHydroelastic   ## bit 15 -> HYDR (Slice 76)
+    ssThermal        ## bit 16 -> THRM (Slice 78)
 
   SnapshotSubsystems* = set[SnapshotSubsystem]
 
@@ -222,6 +223,11 @@ type
     tendons: TendonSystem[T]
     # Slice 76
     hydroSlots: seq[HydroSlot[T]]
+    # Slice 78
+    thermalSlots: seq[ThermalSlot[T]]
+    thermalAmbient: float64
+    thermalEnvironment: bool
+    thermalLedger: ThermalLedger
     vmGeom: seq[VmGeomStage[T]]
     subsystems: SnapshotSubsystems
     version: uint16
@@ -265,7 +271,8 @@ const
   TagVmas = ['V', 'M', 'A', 'S']
   TagTend = ['T', 'E', 'N', 'D']
   TagHydr = ['H', 'Y', 'D', 'R']
-  NumChunkRanks = 25
+  TagThrm = ['T', 'H', 'R', 'M']
+  NumChunkRanks = 26
   ## Every bit that names a SnapshotSubsystem (0x1FFF since Slice 65).
   SubsystemMaskBits = (1'u32 shl (ord(high(SnapshotSubsystem)) + 1)) - 1'u32
 
@@ -572,6 +579,7 @@ func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
   if w.variableMassSystem.vehicles.len > 0: result.incl(ssVariableMass)
   if w.tendonSystemView().slots.len > 0: result.incl(ssTendons)
   if w.hydro.count > 0: result.incl(ssHydroelastic)
+  if w.thermal.count > 0: result.incl(ssThermal)
 
 func subsystemMaskOf(subs: SnapshotSubsystems): uint32 {.inline.} =
   for s in subs: result = result or (1'u32 shl ord(s))
@@ -665,6 +673,7 @@ proc encodeGranular[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
 proc encodeVariableMass[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeTendons[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeHydro[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeThermal[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 
 proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter;
                                   slotSnap: var cgArena.GenSlotTableSnapshot;
@@ -910,6 +919,7 @@ proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
   if ssVariableMass in subs: encodeVariableMass(wld, w)
   if ssTendons in subs: encodeTendons(wld, w)
   if ssHydroelastic in subs: encodeHydro(wld, w)
+  if ssThermal in subs: encodeThermal(wld, w)
 
   let total = w.len
   w.patchU32(8, uint32(total - SnapshotHeaderSize))
@@ -1670,6 +1680,7 @@ func tagRank(tag: array[4, char]): int =
   elif cgCodec.tagEquals(tag, "VMAS"): 22
   elif cgCodec.tagEquals(tag, "TEND"): 23
   elif cgCodec.tagEquals(tag, "HYDR"): 24
+  elif cgCodec.tagEquals(tag, "THRM"): 25
   else: -1
 
 func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRanks, ChunkSpan]): SnapshotError =
@@ -3529,6 +3540,7 @@ proc decodeVariableMass[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var 
 
 include ./snapshot_tendon
 include ./snapshot_hydro
+include ./snapshot_thermal
 
 proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
                                   st: var SnapshotStage[T]): SnapshotError =
@@ -3670,6 +3682,12 @@ proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
     if e != seOk: return e
   else:
     st.hydroSlots.setLen(0)
+  # Slice 78 (THRM)
+  if spans[25].present:
+    e = decodeThermal[T](d, spans[25], st, limits)
+    if e != seOk: return e
+  else:
+    st.thermalSlots.setLen(0)
   seOk
 
 func vmGeometryMatches[T: SomeFloat](st: SnapshotStage[T]; w: PhysicsWorld[T]): bool =
@@ -3957,6 +3975,12 @@ proc applySubsystems[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage
     w.restoreHydroSlots(st.hydroSlots)
   elif not legacyPartial:
     w.restoreHydroSlots(@[])
+  # Slice 78
+  if ssThermal in st.subsystems:
+    w.restoreThermal(st.thermalSlots, st.thermalAmbient, st.thermalEnvironment, st.thermalLedger)
+  elif not legacyPartial:
+    if w.thermal.count > 0:
+      w.restoreThermal(newSeq[ThermalSlot[T]](), 293.15, true, ThermalLedger(lastConverged: true))
 
 proc applyStage[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) =
   w.cfg = st.cfg

@@ -1,3 +1,7 @@
+## Discovered in Cycle 311 (Build Slice 78, Note 312)
+- **OQ-S78-8:** the S78-9 determinism test covers 1 and 4 workers; add 8 as the spec says.
+- **OQ-S78-9:** universal-thermal-network-nim checkin paused on a contamination warning (hard-coded Stefan–Boltzmann constant); not overridden. Resolve by a reviewed override reason or by making it a defaulted parameter.
+
 ## Build Slice 79 (odd, Hardening) — SELECTED: fix the three test files failing on GitHub CI
 Ben approved this on 2026-12-30 as the next hardening build, straight after Slice 78. It goes ahead of OQ-S77-11..14 and OQ-S76-9/10. Slice 78's own work is unaffected.
 - **OQ-S79-1:** `test_slice67_nonfinite_validation` (S67-9), `test_slice68_two_way_coupling` (S68-8) and `test_slice71_test_throughput` (T71-1/T71-2) pass on this box and fail on GitHub's Ubuntu runner. Evidence: CI run 52809874601 on `2f7cf96` (95 files, 1116 OK, 3 files failed).

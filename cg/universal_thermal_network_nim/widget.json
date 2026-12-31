@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "id": "universal-thermal-network-nim",
+    "name": "Thermal network",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "heat-transfer",
+      "thermal",
+      "conjugate-gradient",
+      "lumped-capacitance",
+      "physics"
+    ]
+  },
+  "description": "Generic T: SomeFloat lumped-capacitance thermal network: nodes with heat capacity, convection and radiation to ambient, fixed-temperature reservoirs and conductance edges, advanced by one backward-Euler step (radiation linearized) solved with deterministic Jacobi-preconditioned conjugate gradients in caller-owned scratch; returns convection, radiation and reservoir heat computed from the solution so the energy ledger closes. Also Hertz spot radius, curvature-based effective radius, constriction conductance, effusivity heat partition, Biot number and closed forms (lumped cooling, two-body equilibrium, radiative cooling).",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": ""
+}

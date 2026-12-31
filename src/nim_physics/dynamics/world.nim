@@ -49,6 +49,7 @@ import cg/universal_pair_events_nim/src/pair_events_lib
 import std/options
 import ../collision/pressure_field
 import ./hydroelastic
+import ./thermal
 
 type
   WorldRayHit*[T: SomeFloat] = object
@@ -233,6 +234,7 @@ type
     variableMassSystem*: VariableMassSystem[T]  ## Slice 72: variable-mass compound bodies (engines, tanks, slosh)
     tendonSystem: TendonSystem[T]  ## Slice 74: tendons, pulleys, winches and muscles
     hydro*: HydroSystem[T]  ## Slice 76: hydroelastic (pressure-field) materials, patches and soft rows
+    thermal*: ThermalSystem[T]  ## Slice 78: thermal rigid bodies (lumped temperatures, heat ledger)
     pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
     lastContactEvents*: ContactEventBuffers[T]
     lastActiveContacts*: seq[ContactEvent[T]]
@@ -260,6 +262,9 @@ proc tdKinematicChanged[T](w: var PhysicsWorld[T]; h: BodyHandle)
 proc reserveTendonScratch[T: SomeFloat](w: var PhysicsWorld[T])
 proc tdFinishFrame[T](w: var PhysicsWorld[T]; dt: T)
 func tdIslandDriven[T](w: PhysicsWorld[T]; isl: int): bool
+# Slice 78 thermal hooks; implementations in world_thermal.nim.
+proc thermalPreStep[T: SomeFloat](w: var PhysicsWorld[T])
+proc thermalPostStep[T: SomeFloat](w: var PhysicsWorld[T]; dt: T)
 func tdInvalidGeometry[T](w: PhysicsWorld[T]): NumericalDiagnostic
 
 proc reserveScratch*[T: SomeFloat](
@@ -376,6 +381,7 @@ proc initWorld*[T: SomeFloat](
     pairEventTracker: initPairEventTracker[ContactPairPayload[T]](initialBodyCap * 4),
   )
   result.reserveScratch(initialBodyCap, initialBodyCap * 4, initialBodyCap * 4)
+  result.thermal = initThermalSystem[T]()
 
 func artGenCounterOf*[T: SomeFloat](w: PhysicsWorld[T]): uint32 {.inline.} =
   ## Slice 63 snapshot support: the next articulation generation counter.
@@ -664,6 +670,9 @@ proc destroyBody*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle): bool =
   if hydroIdx < w.hydro.slots.len and w.hydro.slots[hydroIdx].active and w.hydro.slots[hydroIdx].handle == h:
     w.hydro.slots[hydroIdx].active = false
     dec w.hydro.count
+  if hydroIdx < w.thermal.slots.len and w.thermal.slots[hydroIdx].active and w.thermal.slots[hydroIdx].handle == h:
+    w.thermal.slots[hydroIdx].active = false
+    dec w.thermal.count
   let dIdx = int(w.arena.denseIndex(h))
   let lastIdx = w.arena.len - 1
 
@@ -3333,6 +3342,9 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
 
   # 8. Opt-in 3D brittle fracture & convex Voronoi fragmentation
   w.stepBrittleFracture()
+
+  # 9. Slice 78: opt-in thermal pass (heat ledger, conduction, convection, radiation)
+  if w.thermal.count > 0: w.thermalPostStep(dt)
 
 
 # --- Graph-Colored Scalar & Wide-4 SIMD Contact Dispatch Helpers ---
@@ -7111,6 +7123,7 @@ include ./world_free_surface
 include ./world_variable_mass
 include ./world_tendon
 include ./world_hydroelastic
+include ./world_thermal
 
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0 or
@@ -7354,6 +7367,7 @@ proc stepUnchecked[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   ## Advances the rigid-body world by dt seconds using TGS_Soft (zero steady-state allocs).
   if dt <= T(0):
     return
+  if w.thermal.count > 0: w.thermalPreStep()
   w.lastBrokenJoints.setLen(0)
   if w.tendonSystem.slots.len > 0:
     w.tdBeginFrame(dt)
@@ -7787,6 +7801,7 @@ proc stepParallelUnchecked[T: SomeFloat](
   ## worldStateHash to serial step(w, dt) across all thread counts.
   if dt <= T(0):
     return
+  if w.thermal.count > 0: w.thermalPreStep()
   w.lastBrokenJoints.setLen(0)
   if w.tendonSystem.slots.len > 0:
     w.tdBeginFrame(dt)
@@ -8067,6 +8082,11 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     h.updateUint64(uint64(w.eulerianFluids.len))
     for i in 0 ..< w.eulerianFluids.len:
       hashEulerianFluid(h, w.eulerianFluids[i])
+  if w.thermal.count > 0:
+    h.updateUint64(uint64(w.thermal.count))
+    for i in 0 ..< w.arena.len:
+      let bh = w.arena.handleAt(i)
+      if w.thIsSlot(bh): h.update(w.thermal.slots[int(bh.index)].temperature)
   if w.emSystem.isActive():
     hashEmSystem(h, w.emSystem)
   if w.aeroSystem.isActive():

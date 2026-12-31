@@ -42,4 +42,6 @@ export brittle_fracture
 import ./nim_physics/collision/pressure_field
 import ./nim_physics/dynamics/hydroelastic
 export pressure_field, hydroelastic
+import ./nim_physics/dynamics/thermal
+export thermal
 export dem
