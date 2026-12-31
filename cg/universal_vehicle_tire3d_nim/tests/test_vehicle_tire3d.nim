@@ -147,3 +147,65 @@ suite "spin compliance":
     complianceTests[float64]()
   test "float32":
     complianceTests[float32]()
+
+proc clampingRegression[T: SomeFloat]() =
+  let p = defaultPassengerTire[T]()
+  let tol = when T is float32: 2e-4 else: 1e-10
+  var clampedDifferent = 0
+  for clampOn in [false, true]:
+    for fz in [T(1), T(4000), T(40000)]:
+      let dfz = clamp((fz - p.fz0) / p.fz0, T(-0.95), T(3))
+      let dx = max(T(0.05), p.pDx1 + p.pDx2 * dfz) * fz
+      let dy = max(T(0.05), p.pDy1 + p.pDy2 * dfz) * fz
+      for vx in [T(-10), T(0), T(0.5), T(30)]:
+        for vz in [T(0), T(3), T(40)]:
+          for brake in [T(0), T(500)]:
+            let h = T(1.0 / 120.0)
+            var st = TireTransientState[T](u: T(0.01), v: T(-0.02))
+            var omega = T(3)
+            let o = stepRelaxationAndWheelSpin(st, omega, p, fz, vx, vz, T(0.32), T(1.2),
+              T(0), T(300), brake, h, clampEllipse = clampOn)
+
+            # Reconstruct the final force from the resulting carcass and wheel state.
+            let wDamp =
+              if abs(vx) < p.vDamp: T(0.5) * (T(1) + cos(T(PI) * abs(vx) / p.vDamp))
+              else: T(0)
+            let (kxLin, kyLin) = evalPacejkaLinearStiffness(p, fz)
+            let m = max(fz / T(9.81), T(0.5))
+            let cx = max(p.cLowX, T(1.2) * sqrt(m * kxLin / p.sigmaKappa)) * wDamp
+            let cy = max(p.cLowY, T(1.2) * sqrt(m * kyLin / p.sigmaAlpha)) * wDamp
+            let cStepX = cx / (T(1) + cx * h / m)
+            let fyDamp = -(cy * vz) / (T(1) + cy * h / m)
+            let raw = evalPacejkaCombined(p, fz, st.u / p.sigmaKappa, arctan(st.v / p.sigmaAlpha),
+                                          T(0), clampEllipse=clampOn)
+            let fxSum = raw.fx + cStepX * (omega * T(0.32) - vx)
+            let fySum = raw.fy + fyDamp
+            let ellipse = hypot(fxSum / max(dx, T(1e-6)), fySum / max(dy, T(1e-6)))
+            let scale = if clampOn: max(T(1), ellipse) else: T(1)
+            let expectedX = fxSum / scale
+            let expectedY = fySum / scale
+            for x in [o.fx, o.fy, o.mz, st.u, st.v, omega]:
+              check classify(x) notin {fcNan, fcInf, fcNegInf}
+            let magnitude = max(1.0, max(float(abs(fxSum)), float(abs(fySum))))
+            check float(abs(o.fx - expectedX)) <= tol * magnitude
+            check float(abs(o.fy - expectedY)) <= tol * magnitude
+            if clampOn:
+              let norm = hypot(o.fx / max(dx, T(1e-6)), o.fy / max(dy, T(1e-6)))
+              check float(norm) <= 1.0 + tol
+              if ellipse > T(1.001): inc clampedDifferent
+
+    for (load, dt) in [(T(-1), T(0.01)), (T(0), T(0.01)), (T(4000), T(0)), (T(4000), T(-0.01))]:
+      var st = TireTransientState[T](u: T(0.01), v: T(-0.02))
+      var omega = T(3)
+      let o = stepRelaxationAndWheelSpin(st, omega, p, load, T(0.5), T(3), T(0.32),
+        T(1.2), T(0), T(300), T(0), dt, clampEllipse = clampOn)
+      check o == TireOutput[T]()
+      check st.u == T(0.01) and st.v == T(-0.02)
+      check omega == T(3)
+  check clampedDifferent > 0
+
+suite "friction ellipse clamping on and off":
+  test "float64":
+    clampingRegression[float64]()
+  test "float32":
+    clampingRegression[float32]()

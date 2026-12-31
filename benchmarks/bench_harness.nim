@@ -18,6 +18,7 @@ type
     csvPath*: string
     allocAudit*: bool
     validateHashes*: bool
+    requireZeroAlloc*, reportOnly*, warmupGiven*, framesGiven*: bool
 
 proc parseBenchCli*(): BenchCliOptions =
   result = BenchCliOptions(
@@ -50,6 +51,8 @@ proc parseBenchCli*(): BenchCliOptions =
       result.validateHashes = true
 
 func shouldRunScene*(opt: BenchCliOptions; name: string): bool =
+  if opt.requireZeroAlloc or opt.reportOnly or opt.allocAudit:
+    return opt.scene == "all" or name in opt.scene.split(',')
   opt.scene == "all" or opt.scene == name
 
 func shouldRunPrec*(opt: BenchCliOptions; prec: string): bool =

@@ -70,8 +70,47 @@ task bench_validation, "Benchmark Slice 67 numerical validation in f64 and f32 (
     exec bin & extra
 
 task bench_allocs, "Run steady-state allocation audit (-d:release -d:nimAllocStats --mm:arc)":
+  var forwarded: seq[string]
+  var seen = false
+  for rawArg in commandLineParams():
+    var arg = rawArg
+    # Nimble rewrites known --option=value arguments as --option:value.
+    for key in ["--scene", "--prec", "--threads", "--warmup", "--frames", "--csv"]:
+      if arg.startsWith(key & ":"):
+        arg = key & "=" & arg[key.len+1 .. ^1]
+        break
+    if seen: forwarded.add(arg)
+    elif arg == "bench_allocs": seen = true
+  let envArgs = getEnv("NIM_PHYSICS_BENCH_ARGS").splitWhitespace()
+  if forwarded.len > 0 and envArgs.len > 0:
+    echo "ERROR: use either bench_allocs arguments or NIM_PHYSICS_BENCH_ARGS, not both"
+    quit(2)
+  if envArgs.len > 0: forwarded = envArgs
+  var extra = ""
+  for arg in forwarded:
+    if arg == "--alloc-report-only":
+      echo "ERROR: nimble bench_allocs does not accept --alloc-report-only"
+      quit(2)
+    extra.add " " & quoteShell(arg)
   mkDir("build/benchmarks")
-  exec "nim c -r -d:release -d:nimAllocStats --mm:arc --hints:off --path:src -o:build/benchmarks/bench_suite_allocs benchmarks/bench_suite.nim --alloc-audit --warmup=10 --frames=20 --validate-hashes"
+  # NimScript does not provide execCmd; gorgeEx returns the exact child status.
+  proc runExact(command, statusFile: string): int =
+    let (output, status) = gorgeEx(command)
+    echo output
+    result = status
+
+  let statusFile = "build/benchmarks/bench_allocs_status"
+  let bin = "build/benchmarks/bench_suite_allocs"
+  let compileCode = runExact("nim c -d:release -d:nimAllocStats --mm:arc --threads:on --hints:off --path:src -o:" & bin & " benchmarks/bench_suite.nim", statusFile)
+  if compileCode != 0:
+    quit(compileCode)
+  let code = runExact(bin & " --require-zero-alloc --validate-hashes" & extra, statusFile)
+  if code == 0:
+    discard
+  elif code == 1 or code == 2:
+    quit(code)
+  else:
+    quit(2)
 
 task verify_pkg, "Verify clean nimble install (local, git-URL, develop) + external consumer step()":
   proc qs(s: string): string = "'" & s.replace("'", "'\"'\"'") & "'"

@@ -187,6 +187,10 @@ func evalPacejkaCombined*[T: SomeFloat](
     gxAlpha: gXa, gyKappa: gYk, trail: trail,
   )
 
+func frictionEllipseOverload[T: SomeFloat](fx, fy, dx, dy: T; clampEllipse: bool): T {.inline.} =
+  if clampEllipse: max(T(1.0), hypot(fx / max(dx, T(1e-6)), fy / max(dy, T(1e-6))))
+  else: T(1.0)
+
 func stepRelaxationAndWheelSpin*[T: SomeFloat](
   state: var TireTransientState[T];
   omega: var T;
@@ -226,10 +230,6 @@ func stepRelaxationAndWheelSpin*[T: SomeFloat](
 
   # The friction ellipse holds for slip and damping together
   let (dx, dy) = peakForces(p, fz)
-  func overload(fx, fy: T): T =
-    if clampEllipse: max(T(1.0), hypot(fx / max(dx, T(1e-6)), fy / max(dy, T(1e-6))))
-    else: T(1.0)
-
   # Gravity-agnostic Pacejka Ch. 7 load-scaled implicit carcass damping
   let (kxLin, kyLin) = evalPacejkaLinearStiffness(p, fz)
   let gMag = max(gravityMag, T(0.1))
@@ -247,7 +247,7 @@ func stepRelaxationAndWheelSpin*[T: SomeFloat](
   let kCur = uCur / sigK
   let outCur = evalPacejkaCombined(p, fz, kCur, alphaEff, camber, clampEllipse)
   let fxWant = outCur.fx + cStepX * (omega * rEff - vx)
-  let overCur = overload(fxWant, outCur.fy + fyDamp)
+  let overCur = frictionEllipseOverload(fxWant, outCur.fy + fyDamp, dx, dy, clampEllipse)
   let fxCur = fxWant / overCur
 
   let dkTest = T(1e-3)
@@ -283,7 +283,7 @@ func stepRelaxationAndWheelSpin*[T: SomeFloat](
 
   let fxSum = outFinal.fx + cStepX * (wNext * rEff - vx)
   let fySum = outFinal.fy + fyDamp
-  let over = overload(fxSum, fySum)
+  let over = frictionEllipseOverload(fxSum, fySum, dx, dy, clampEllipse)
 
   TireOutput[T](
     fx: fxSum / over,

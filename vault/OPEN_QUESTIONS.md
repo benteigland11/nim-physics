@@ -1,4 +1,4 @@
-## Next: Build Slice 83 (Cycles 328–331 — Odd Hardening Track: Vehicle Zero Allocations) — SELECTED OQ-S82-8 (Note 331)
+## Build Slice 83 (Cycles 328–331 — Odd Hardening Track: Vehicle Zero Allocations) — LANDED Cycle 331 (Note 334); OQ-S82-8 RESOLVED
 Remove steady-state vehicle allocations and add a fail-closed regression gate to the default test suite and `nimble bench_allocs`.
 - **OQ-S83-1:** answered for flat ground and the hill-climb scene (Note 331): nested capturing `overload` closure in the tire widget, introduced by eec84ca. Hoisting it to an inline helper removed all measured allocations without changing hashes.
 - **OQ-S83-2:** partly answered (Notes 332, 333): the fixed 90 s convoy crossed sandy loam, a moving kinematic platform and a crest, and slept and woke, with zero measured allocations. Remaining dynamic-bridge, wheel-count and lifecycle cases are frozen gates S83-4..7.
@@ -13,6 +13,10 @@ Remove steady-state vehicle allocations and add a fail-closed regression gate to
 - **OQ-S83-9 [P2, deferred]:** granular hopper allocates at step 14 and hydroelastic grasp at step 29; reserve capacity earlier or remove delayed growth, and check longer runs.
 - **OQ-S83-10 [P3, deferred]:** add Note 332's companion 30 s mixed-physics viability scene and consider expanding the CI allocation subset to heavy scenes.
 - **Cycle 330 (Note 333) Done:** Slice 83 spec frozen. Next (cycle 331): build Slice 83 from Note 333.
+- **Cycle 331 (Note 334) LANDED (Slot 3, 2026-12-31 ~18:55 EST):** tire 1.1.1 + bench-stats 1.1.0 checked in (no publish); strict bench_allocs 169/124 records exit 0; vehicle records 0/0; wave-2 = 340/iteration; B1–B3 and B12 (exit 1 with old tire: 32/48 allocs per step) on the real binary; convoy 16/16 runs 0/0 allocations, bit-identical to pre-change reference; full suite 139 files / 1280 OK / 0 failures / 653.0 s; bench + verify_pkg green. OQ-S83-2 answered (all S83-4..7 gates pass).
+- **OQ-S83-11 [P3, new]:** `tools/run_tests.nim` manifest cache-key branch never activates (`benchmarks/alloc_manifest.tsv` is outside the runner snapshot), so test_slice83_allocs is rebuilt every suite run. Safe but slow; add `benchmarks/` to the snapshot or delete the dead branch.
+- **OQ-S83-12 [P2, new]:** suite wall 653.0 s — 7 s under the 660 s limit, 53 s over the 600 s target; test_slice71_test_throughput (208 s) and test_slice77_suite_throughput (446 s) have no budget baseline. Fix throughput or re-baseline in a spec note before adding more default tests.
+- **OQ-S83-13 [P3, new]:** convoy energy probe starts with uncompressed suspension (+5,362.6 J at rest = Σm²g²/8k); record a settled initial energy for a direct rest-state comparison.
 
 ## Slice 82 (even, Creative) — vehicle drivetrain: engine, Karnopp clutch, gearbox, differential (Note 327)
 Opt-in `Vehicle.drivetrain`: engine speed DOF with torque curve, friction and rev limiter; Coulomb (Karnopp) clutch solved implicitly over a lossless driveline Jacobian J (gears + open diff); manual/auto transmission. Today drive torque is throttle × maxDriveTorque with no engine speed, so power is unbounded.
@@ -386,7 +390,7 @@ Ben approved this on 2026-12-30 as the next hardening build, straight after Slic
 # Open Research Questions
 
 ## Hardening & Usability Backlog (Odd Build Slices: 39, 41, 43, 45, ...)
-- **[Top priority for Slice 83 — SPEC FROZEN Cycle 330, Note 333] Vehicle allocation regression (OQ-S82-8, Note 330):** `nimble bench_allocs` shows `vehicle_world` 32.00 allocs/step on main (0.00 at Slice 50) and `vehicle_drivetrain` 48.00. Bisect and restore 0 allocs/step, then add a regression gate that fails on any steady-state allocation in vehicle scenes.
+- **[RESOLVED Cycle 331, Note 334 — tire 1.1.1 + fail-closed gates pass] Vehicle allocation regression (OQ-S82-8, Note 330):** `nimble bench_allocs` shows `vehicle_world` 32.00 allocs/step on main (0.00 at Slice 50) and `vehicle_drivetrain` 48.00. Bisect and restore 0 allocs/step, then add a regression gate that fails on any steady-state allocation in vehicle scenes.
 
 Alternates with Creative Physics Exploration on even build slices (40, 42, 44, ...). Every build slice must also pass end-to-end `step()` tests, adversarial parameter sweeps, and (once Item 1 lands) a clean `nimble install` + external `import nim_physics` gate.
 

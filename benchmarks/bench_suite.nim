@@ -21,6 +21,7 @@ import ../src/nim_physics
 import cg/universal_marine_propulsion3d_nim/src/marine_propulsion3d_lib as mpProp
 import ../src/nim_physics/fields/propulsion
 import ./bench_harness
+import ./bench_alloc_gate
 import ./tendon_world
 
 type
@@ -31,6 +32,34 @@ type
     stats: BenchStats
     allocsPerStep: float64
     hashHex: string
+    audit: AllocAudit
+    measured: bool
+
+template benchWarmup(opt: BenchCliOptions; warm: var AllocAudit; count: int; body: untyped) =
+  if opt.isStrict:
+    auditWarmup(warm, count):
+      body
+  else:
+    block:
+      body
+
+template benchMeasure(opt: BenchCliOptions; delta: var AllocDelta; audit: var AllocAudit; count: int; body: untyped) =
+  if opt.isStrict:
+    auditWindow(audit, count):
+      body
+    delta = AllocDelta(allocs: audit.allocs, deallocs: audit.deallocs)
+  else:
+    delta = measureAllocDelta:
+      body
+
+func attachAudit(opt: BenchCliOptions; r: BenchRecord; audit, warm: AllocAudit): BenchRecord =
+  result = r
+  if opt.isStrict:
+    result.audit = audit
+    result.audit.warmupSteps = warm.warmupSteps
+    result.audit.warmupAllocs = warm.warmupAllocs
+    result.audit.warmupDeallocs = warm.warmupDeallocs
+    result.measured = true
 
 proc emitRecord(records: var seq[BenchRecord]; r: BenchRecord) =
   records.add(r)
@@ -131,11 +160,15 @@ proc runRigidPyramid[T: SomeFloat](
 ) =
   var w = buildPyramidWorld[T](layers)
   let dt = T(1.0 / 60.0)
-  for _ in 0 ..< opt.warmup:
-    w.step(dt)
+  var benchWarm138 = initAllocAudit()
+  var benchAudit138 = initAllocAudit()
+  benchWarmup(opt, benchWarm138, opt.warmup):
+    for _ in 0 ..< opt.warmup:
+      w.step(dt)
 
   var samples = newSeq[float64](opt.frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit138, opt.frames):
     for f in 0 ..< opt.frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -145,14 +178,14 @@ proc runRigidPyramid[T: SomeFloat](
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
   let stats = computeBenchStats(samples)
   let hHex = toHex(worldStateHash(w), 16)
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "rigid_pyramid_" & $layers,
     prec: precName,
     threads: 1,
     stats: stats,
     allocsPerStep: allocPerStep,
     hashHex: hHex,
-  ))
+  ), benchAudit138, benchWarm138))
 
 proc runRigidMultiIsland[T: SomeFloat](
   precName: string;
@@ -176,10 +209,14 @@ proc runRigidMultiIsland[T: SomeFloat](
   for t in tCounts:
     var w = buildMultiIslandPyramids[T](8, 6)
     var pool = initForkJoinPool(t, bmSpinPark)
-    for _ in 0 ..< opt.warmup:
-      w.stepParallel(dt, pool)
+    var benchWarm182 = initAllocAudit()
+    var benchAudit182 = initAllocAudit()
+    benchWarmup(opt, benchWarm182, opt.warmup):
+      for _ in 0 ..< opt.warmup:
+        w.stepParallel(dt, pool)
     var samples = newSeq[float64](opt.frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit182, opt.frames):
       for f in 0 ..< opt.frames:
         let t0 = getMonoTime()
         w.stepParallel(dt, pool)
@@ -193,14 +230,14 @@ proc runRigidMultiIsland[T: SomeFloat](
            " got=", toHex(hVal, 16), " expected=", toHex(refHashPyr, 16)
       hashOk = false
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "rigid_pyramids_8x6",
       prec: precName,
       threads: t,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(hVal, 16),
-    ))
+    ), benchAudit182, benchWarm182))
 
   # 2) 8x6 Ragdolls (48 bodies, 40 joints)
   var refHashRag = 0'u64
@@ -215,10 +252,14 @@ proc runRigidMultiIsland[T: SomeFloat](
   for t in tCounts:
     var w = buildMultiIslandRagdolls[T](8, 6)
     var pool = initForkJoinPool(t, bmSpinPark)
-    for _ in 0 ..< opt.warmup:
-      w.stepParallel(dt, pool)
+    var benchWarm221 = initAllocAudit()
+    var benchAudit221 = initAllocAudit()
+    benchWarmup(opt, benchWarm221, opt.warmup):
+      for _ in 0 ..< opt.warmup:
+        w.stepParallel(dt, pool)
     var samples = newSeq[float64](opt.frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit221, opt.frames):
       for f in 0 ..< opt.frames:
         let t0 = getMonoTime()
         w.stepParallel(dt, pool)
@@ -232,14 +273,14 @@ proc runRigidMultiIsland[T: SomeFloat](
            " got=", toHex(hVal, 16), " expected=", toHex(refHashRag, 16)
       hashOk = false
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "rigid_ragdolls_8x6",
       prec: precName,
       threads: t,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(hVal, 16),
-    ))
+    ), benchAudit221, benchWarm221))
 
 proc runBvhScaling[T: SomeFloat](
   precName: string;
@@ -267,17 +308,21 @@ proc runBvhScaling[T: SomeFloat](
   var stack = newSeqOfCap[int32](128)
   let dt = T(1.0 / 60.0)
 
-  for _ in 0 ..< opt.warmup:
-    for i in 0 ..< nBodies:
-      let d = vel[i] * dt
-      pos[i] = pos[i] + d
-      let ab = Aabb[T](min: pos[i] - vec3(T(0.5), T(0.5), T(0.5)), max: pos[i] + vec3(T(0.5), T(0.5), T(0.5)))
-      discard tree.update(proxies[i], ab, d)
-    tree.queryPairs(pairs, stack, pairScratch)
+  var benchWarm280 = initAllocAudit()
+  var benchAudit280 = initAllocAudit()
+  benchWarmup(opt, benchWarm280, opt.warmup):
+    for _ in 0 ..< opt.warmup:
+      for i in 0 ..< nBodies:
+        let d = vel[i] * dt
+        pos[i] = pos[i] + d
+        let ab = Aabb[T](min: pos[i] - vec3(T(0.5), T(0.5), T(0.5)), max: pos[i] + vec3(T(0.5), T(0.5), T(0.5)))
+        discard tree.update(proxies[i], ab, d)
+      tree.queryPairs(pairs, stack, pairScratch)
 
   var samples = newSeq[float64](opt.frames)
   var pairCountAcc = 0'u64
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit280, opt.frames):
     for f in 0 ..< opt.frames:
       let t0 = getMonoTime()
       for i in 0 ..< nBodies:
@@ -296,14 +341,14 @@ proc runBvhScaling[T: SomeFloat](
     h.updateUint64(uint64(pairs[i].a))
     h.updateUint64(uint64(pairs[i].b))
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "bvh_scaling_" & $nBodies,
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(h.finish(), 16),
-  ))
+  ), benchAudit280, benchWarm280))
 
 proc runSoftCube[T: SomeFloat](
   precName: string;
@@ -322,39 +367,47 @@ proc runSoftCube[T: SomeFloat](
   if not parallelSweep:
     let mesh = boxTetMesh[T](nDiv, nDiv, nDiv, vec3(T(1), T(1), T(1)), vec3(T(0), T(0.6), T(0)))
     var sb = initTetSoftBody[T](mesh, T(1000), T(50_000), T(0.35))
-    for _ in 0 ..< opt.warmup:
-      sb.stepSoftBody(dt, planes = planes, cfg = cfg)
+    var benchWarm328 = initAllocAudit()
+    var benchAudit328 = initAllocAudit()
+    benchWarmup(opt, benchWarm328, opt.warmup):
+      for _ in 0 ..< opt.warmup:
+        sb.stepSoftBody(dt, planes = planes, cfg = cfg)
     var samples = newSeq[float64](opt.frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit328, opt.frames):
       for f in 0 ..< opt.frames:
         let t0 = getMonoTime()
         sb.stepSoftBody(dt, planes = planes, cfg = cfg)
         let t1 = getMonoTime()
         samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "soft_snh_cube_n" & $nDiv,
       prec: precName,
       threads: 1,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(hashSoftBody(sb), 16),
-    ))
+    ), benchAudit328, benchWarm328))
   else:
     let tCounts = selectedThreadCounts(opt)
     var refHash = 0'u64
     var hasRef = false
-    let framesPar = min(opt.frames, 20)
-    let warmupPar = min(opt.warmup, 5)
+    let framesPar = if opt.isStrict: opt.frames else: min(opt.frames, 20)
+    let warmupPar = if opt.isStrict: opt.warmup else: min(opt.warmup, 5)
     for t in tCounts:
       let mesh = boxTetMesh[T](nDiv, nDiv, nDiv, vec3(T(1), T(1), T(1)), vec3(T(0), T(0.6), T(0)))
       var sb = initTetSoftBody[T](mesh, T(1000), T(50_000), T(0.35))
       sb.ensureColors()
       var pool = initForkJoinPool(t, bmSpinPark)
-      for _ in 0 ..< warmupPar:
-        sb.stepSoftBodyParallel(dt, pool, planes = planes, cfg = cfg)
+      var benchWarm357 = initAllocAudit()
+      var benchAudit357 = initAllocAudit()
+      benchWarmup(opt, benchWarm357, warmupPar):
+        for _ in 0 ..< warmupPar:
+          sb.stepSoftBodyParallel(dt, pool, planes = planes, cfg = cfg)
       var samples = newSeq[float64](framesPar)
-      let allocs = measureAllocDelta:
+      var allocs: AllocDelta
+      benchMeasure(opt, allocs, benchAudit357, framesPar):
         for f in 0 ..< framesPar:
           let t0 = getMonoTime()
           sb.stepSoftBodyParallel(dt, pool, planes = planes, cfg = cfg)
@@ -369,14 +422,14 @@ proc runSoftCube[T: SomeFloat](
         echo "HASH MISMATCH soft_snh_cube_n", nDiv, " ", precName, " T=", t
         hashOk = false
       let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, framesPar)) else: -1.0
-      emitRecord(records, BenchRecord(
+      emitRecord(records, attachAudit(opt, BenchRecord(
         name: "soft_snh_cube_n" & $nDiv & "_par",
         prec: precName,
         threads: t,
         stats: computeBenchStats(samples),
         allocsPerStep: allocPerStep,
         hashHex: toHex(hVal, 16),
-      ))
+      ), benchAudit357, benchWarm357))
 
 proc runClothSelfCollision[T: SomeFloat](
   precName: string;
@@ -395,10 +448,14 @@ proc runClothSelfCollision[T: SomeFloat](
   cfg.useDihedralBend = true
   let dt = T(1.0 / 60.0)
 
-  for _ in 0 ..< opt.warmup:
-    sb.stepSoftBody(dt, cfg = cfg)
+  var benchWarm401 = initAllocAudit()
+  var benchAudit401 = initAllocAudit()
+  benchWarmup(opt, benchWarm401, opt.warmup):
+    for _ in 0 ..< opt.warmup:
+      sb.stepSoftBody(dt, cfg = cfg)
   var samples = newSeq[float64](opt.frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit401, opt.frames):
     for f in 0 ..< opt.frames:
       let t0 = getMonoTime()
       sb.stepSoftBody(dt, cfg = cfg)
@@ -406,14 +463,14 @@ proc runClothSelfCollision[T: SomeFloat](
       samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "cloth_" & $gridN & "x" & $gridN & "_sh",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(hashSoftBody(sb), 16),
-  ))
+  ), benchAudit401, benchWarm401))
 
 proc runFieldsYoshida4[T: SomeFloat](
   precName: string;
@@ -434,12 +491,16 @@ proc runFieldsYoshida4[T: SomeFloat](
     )
   let dt = T(1.0 / 120.0)
 
-  for _ in 0 ..< opt.warmup:
-    for i in 0 ..< N:
-      stepParticleYoshida4(particles[i], field, dt)
+  var benchWarm442 = initAllocAudit()
+  var benchAudit442 = initAllocAudit()
+  benchWarmup(opt, benchWarm442, opt.warmup):
+    for _ in 0 ..< opt.warmup:
+      for i in 0 ..< N:
+        stepParticleYoshida4(particles[i], field, dt)
 
   var samples = newSeq[float64](opt.frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit442, opt.frames):
     for f in 0 ..< opt.frames:
       let t0 = getMonoTime()
       for i in 0 ..< N:
@@ -452,14 +513,14 @@ proc runFieldsYoshida4[T: SomeFloat](
     h.update(particles[i].x)
     h.update(particles[i].v)
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "fields_yoshida4_1000",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(h.finish(), 16),
-  ))
+  ), benchAudit442, benchWarm442))
 
 
 proc runSingleIslandPileSimd[T: SomeFloat](
@@ -498,17 +559,21 @@ proc runSingleIslandPileSimd[T: SomeFloat](
   var pCfg = defaultParallelWorldConfig()
   pCfg.minIntraIslandContacts = 64
   pCfg.minColorBucketParallel = 16
-  let warmup = min(opt.warmup, 5)
-  let frames = min(opt.frames, 20)
+  let warmup = if opt.isStrict: opt.warmup else: min(opt.warmup, 5)
+  let frames = if opt.isStrict: opt.frames else: min(opt.frames, 20)
 
   # Baseline: soColoredScalar T=1
   var refHash = 0'u64
   block:
     var w = makePile(soColoredScalar)
-    for _ in 0 ..< warmup:
-      w.step(dt)
+    var benchWarm511 = initAllocAudit()
+    var benchAudit511 = initAllocAudit()
+    benchWarmup(opt, benchWarm511, warmup):
+      for _ in 0 ..< warmup:
+        w.step(dt)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit511, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         w.step(dt)
@@ -516,23 +581,27 @@ proc runSingleIslandPileSimd[T: SomeFloat](
         samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
     refHash = worldStateHash(w)
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "single_island_pile_scalar",
       prec: precName,
       threads: 1,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(refHash, 16),
-    ))
+    ), benchAudit511, benchWarm511))
 
   # Wide-4 SIMD across selected thread counts
   for nt in selectedThreadCounts(opt):
     var w = makePile(soColoredSimd)
     var pool = initForkJoinPool(nt)
-    for _ in 0 ..< warmup:
-      if nt == 1: w.step(dt) else: w.stepParallel(dt, pool, pCfg)
+    var benchWarm535 = initAllocAudit()
+    var benchAudit535 = initAllocAudit()
+    benchWarmup(opt, benchWarm535, warmup):
+      for _ in 0 ..< warmup:
+        if nt == 1: w.step(dt) else: w.stepParallel(dt, pool, pCfg)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit535, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         if nt == 1: w.step(dt) else: w.stepParallel(dt, pool, pCfg)
@@ -544,14 +613,14 @@ proc runSingleIslandPileSimd[T: SomeFloat](
       echo "HASH MISMATCH in single_island_pile_simd (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
       hashOk = false
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "single_island_pile_simd",
       prec: precName,
       threads: nt,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(h, 16),
-    ))
+    ), benchAudit535, benchWarm535))
 
 proc runClothSweptCcd[T: SomeFloat](
   precName: string;
@@ -570,14 +639,18 @@ proc runClothSweptCcd[T: SomeFloat](
   cfg.friction = T(0.4)
   let floorPl = [softPlane(vec3(T(0), T(1), T(0)), T(0))]
   let dt = T(1.0 / 60.0)
-  let warmup = min(opt.warmup, 5)
-  let frames = min(opt.frames, 25)
+  let warmup = if opt.isStrict: opt.warmup else: min(opt.warmup, 5)
+  let frames = if opt.isStrict: opt.frames else: min(opt.frames, 25)
 
-  for _ in 0 ..< warmup:
-    stepSoftBody(sb, dt, planes = floorPl, cfg = cfg)
+  var benchWarm580 = initAllocAudit()
+  var benchAudit580 = initAllocAudit()
+  benchWarmup(opt, benchWarm580, warmup):
+    for _ in 0 ..< warmup:
+      stepSoftBody(sb, dt, planes = floorPl, cfg = cfg)
 
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit580, frames):
     for f in 0 ..< frames:
       let t0 = getMonoTime()
       stepSoftBody(sb, dt, planes = floorPl, cfg = cfg)
@@ -585,14 +658,14 @@ proc runClothSweptCcd[T: SomeFloat](
       samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "cloth_swept_ccd_" & $nGrid & "x" & $nGrid,
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(hashSoftBody(sb), 16),
-  ))
+  ), benchAudit580, benchWarm580))
 
 proc runClothSweptCcdPar[T: SomeFloat](
   precName: string;
@@ -608,8 +681,8 @@ proc runClothSweptCcdPar[T: SomeFloat](
   cfg.friction = T(0.4)
   let floorPl = [softPlane(vec3(T(0), T(1), T(0)), T(0))]
   let dt = T(1.0 / 60.0)
-  let warmup = min(opt.warmup, 5)
-  let frames = min(opt.frames, 20)
+  let warmup = if opt.isStrict: opt.warmup else: min(opt.warmup, 5)
+  let frames = if opt.isStrict: opt.frames else: min(opt.frames, 20)
 
   var refHash = 0'u64
   for t in [1, 2, 4, 8]:
@@ -618,10 +691,14 @@ proc runClothSweptCcdPar[T: SomeFloat](
     sb.pinVertex(0)
     sb.pinVertex(nGrid)
     var pool = initForkJoinPool(t)
-    for _ in 0 ..< warmup:
-      stepSoftBodyParallel(sb, dt, pool, planes = floorPl, cfg = cfg, minParallelBucket = 32)
+    var benchWarm624 = initAllocAudit()
+    var benchAudit624 = initAllocAudit()
+    benchWarmup(opt, benchWarm624, warmup):
+      for _ in 0 ..< warmup:
+        stepSoftBodyParallel(sb, dt, pool, planes = floorPl, cfg = cfg, minParallelBucket = 32)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit624, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         stepSoftBodyParallel(sb, dt, pool, planes = floorPl, cfg = cfg, minParallelBucket = 32)
@@ -636,14 +713,14 @@ proc runClothSweptCcdPar[T: SomeFloat](
       echo "HASH MISMATCH cloth_swept_ccd_par ", precName, " T=", t,
            " expected=", toHex(refHash, 16), " got=", toHex(h, 16)
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "cloth_swept_ccd_par_" & $nGrid & "x" & $nGrid,
       prec: precName,
       threads: t,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(h, 16),
-    ))
+    ), benchAudit624, benchWarm624))
 
 proc runTerrainHeightFieldBench[T: SomeFloat](
   precName: string;
@@ -675,11 +752,15 @@ proc runTerrainHeightFieldBench[T: SomeFloat](
     discard w.createBody(def)
 
   let dt = T(1.0 / 60.0)
-  for _ in 0 ..< max(opt.warmup, 25):
-    w.step(dt)
+  var benchWarm682 = initAllocAudit()
+  var benchAudit682 = initAllocAudit()
+  benchWarmup(opt, benchWarm682, max(opt.warmup, 25)):
+    for _ in 0 ..< max(opt.warmup, 25):
+      w.step(dt)
 
   var samples = newSeq[float64](opt.frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit682, opt.frames):
     for f in 0 ..< opt.frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -687,14 +768,14 @@ proc runTerrainHeightFieldBench[T: SomeFloat](
       samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, opt.frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "terrain_heightfield_16b",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(worldStateHash(w), 16),
-  ))
+  ), benchAudit682, benchWarm682))
 
 proc runCompoundTablesBench[T: SomeFloat](
   precName: string;
@@ -730,10 +811,14 @@ proc runCompoundTablesBench[T: SomeFloat](
   # Serial baseline
   block:
     var w = buildTablesWorld()
-    for _ in 0 ..< warmup:
-      w.step(dt)
+    var benchWarm736 = initAllocAudit()
+    var benchAudit736 = initAllocAudit()
+    benchWarmup(opt, benchWarm736, warmup):
+      for _ in 0 ..< warmup:
+        w.step(dt)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit736, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         w.step(dt)
@@ -741,23 +826,27 @@ proc runCompoundTablesBench[T: SomeFloat](
         samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
     refHash = worldStateHash(w)
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "compound_tables_8",
       prec: precName,
       threads: 1,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(refHash, 16),
-    ))
+    ), benchAudit736, benchWarm736))
 
   # Parallel T=1..8 hash check
   for nt in selectedThreadCounts(opt):
     var w = buildTablesWorld()
     var pool = initForkJoinPool(nt)
-    for _ in 0 ..< warmup:
-      w.stepParallel(dt, pool)
+    var benchWarm760 = initAllocAudit()
+    var benchAudit760 = initAllocAudit()
+    benchWarmup(opt, benchWarm760, warmup):
+      for _ in 0 ..< warmup:
+        w.stepParallel(dt, pool)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit760, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         w.stepParallel(dt, pool)
@@ -769,14 +858,14 @@ proc runCompoundTablesBench[T: SomeFloat](
       echo "HASH MISMATCH compound_tables_8 (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
       hashOk = false
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "compound_tables_8_par",
       prec: precName,
       threads: nt,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(h, 16),
-    ))
+    ), benchAudit760, benchWarm760))
 
 
 proc buildBenchRagdoll[T: SomeFloat](basePos: Vec3[T]): Articulation[T] =
@@ -862,10 +951,14 @@ proc runArticulationRagdollsBench[T: SomeFloat](
 
   block:
     var w = buildRagdollsWorld()
-    for _ in 0 ..< warmup:
-      w.step(dt)
+    var benchWarm868 = initAllocAudit()
+    var benchAudit868 = initAllocAudit()
+    benchWarmup(opt, benchWarm868, warmup):
+      for _ in 0 ..< warmup:
+        w.step(dt)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit868, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         w.step(dt)
@@ -873,22 +966,26 @@ proc runArticulationRagdollsBench[T: SomeFloat](
         samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
     refHash = worldStateHash(w)
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "articulation_ragdolls_8",
       prec: precName,
       threads: 1,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(refHash, 16),
-    ))
+    ), benchAudit868, benchWarm868))
 
   for nt in selectedThreadCounts(opt):
     var w = buildRagdollsWorld()
     var pool = initForkJoinPool(nt)
-    for _ in 0 ..< warmup:
-      w.stepParallel(dt, pool)
+    var benchWarm891 = initAllocAudit()
+    var benchAudit891 = initAllocAudit()
+    benchWarmup(opt, benchWarm891, warmup):
+      for _ in 0 ..< warmup:
+        w.stepParallel(dt, pool)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit891, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         w.stepParallel(dt, pool)
@@ -900,14 +997,14 @@ proc runArticulationRagdollsBench[T: SomeFloat](
       echo "HASH MISMATCH articulation_ragdolls_8 (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
       hashOk = false
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "articulation_ragdolls_8_par",
       prec: precName,
       threads: nt,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(h, 16),
-    ))
+    ), benchAudit891, benchWarm891))
 
 proc runRotationalCcdBladesBench[T: SomeFloat](
   precName: string;
@@ -970,10 +1067,14 @@ proc runRotationalCcdBladesBench[T: SomeFloat](
 
   block:
     var w = buildBladesWorld()
-    for _ in 0 ..< warmup:
-      w.step(dt)
+    var benchWarm976 = initAllocAudit()
+    var benchAudit976 = initAllocAudit()
+    benchWarmup(opt, benchWarm976, warmup):
+      for _ in 0 ..< warmup:
+        w.step(dt)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit976, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         w.step(dt)
@@ -981,22 +1082,26 @@ proc runRotationalCcdBladesBench[T: SomeFloat](
         samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
     refHash = worldStateHash(w)
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "rotational_ccd_blades",
       prec: precName,
       threads: 1,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(refHash, 16),
-    ))
+    ), benchAudit976, benchWarm976))
 
   for nt in selectedThreadCounts(opt):
     var w = buildBladesWorld()
     var pool = initForkJoinPool(nt)
-    for _ in 0 ..< warmup:
-      w.stepParallel(dt, pool)
+    var benchWarm999 = initAllocAudit()
+    var benchAudit999 = initAllocAudit()
+    benchWarmup(opt, benchWarm999, warmup):
+      for _ in 0 ..< warmup:
+        w.stepParallel(dt, pool)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit999, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         w.stepParallel(dt, pool)
@@ -1008,14 +1113,14 @@ proc runRotationalCcdBladesBench[T: SomeFloat](
       echo "HASH MISMATCH rotational_ccd_blades (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
       hashOk = false
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "rotational_ccd_blades_par",
       prec: precName,
       threads: nt,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(h, 16),
-    ))
+    ), benchAudit999, benchWarm999))
 
 
 proc runPbfDamBreak1728Bench[T: SomeFloat](
@@ -1044,16 +1149,20 @@ proc runPbfDamBreak1728Bench[T: SomeFloat](
     result.reserveFluidScratch(result.pos.len, tank.len, 16)
 
   let dt = T(1.0 / 60.0)
-  let warmup = min(opt.warmup, 10)
-  let frames = min(opt.frames, 30)
+  let warmup = if opt.isStrict: opt.warmup else: min(opt.warmup, 10)
+  let frames = if opt.isStrict: opt.frames else: min(opt.frames, 30)
   var refHash = 0'u64
 
   block:
     var f = buildDamBreakFluid()
-    for _ in 0 ..< warmup:
-      f.step(dt)
+    var benchWarm1056 = initAllocAudit()
+    var benchAudit1056 = initAllocAudit()
+    benchWarmup(opt, benchWarm1056, warmup):
+      for _ in 0 ..< warmup:
+        f.step(dt)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit1056, frames):
       for fr in 0 ..< frames:
         let t0 = getMonoTime()
         f.step(dt)
@@ -1061,22 +1170,26 @@ proc runPbfDamBreak1728Bench[T: SomeFloat](
         samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
     refHash = fluidStateHash(f)
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "pbf_dam_break_1728",
       prec: precName,
       threads: 1,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(refHash, 16),
-    ))
+    ), benchAudit1056, benchWarm1056))
 
   for nt in selectedThreadCounts(opt):
     var f = buildDamBreakFluid()
     var pool = initForkJoinPool(nt)
-    for _ in 0 ..< warmup:
-      f.stepParallel(dt, pool)
+    var benchWarm1079 = initAllocAudit()
+    var benchAudit1079 = initAllocAudit()
+    benchWarmup(opt, benchWarm1079, warmup):
+      for _ in 0 ..< warmup:
+        f.stepParallel(dt, pool)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit1079, frames):
       for fr in 0 ..< frames:
         let t0 = getMonoTime()
         f.stepParallel(dt, pool)
@@ -1088,14 +1201,14 @@ proc runPbfDamBreak1728Bench[T: SomeFloat](
       echo "HASH MISMATCH pbf_dam_break_1728 (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
       hashOk = false
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "pbf_dam_break_1728_par",
       prec: precName,
       threads: nt,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(h, 16),
-    ))
+    ), benchAudit1079, benchWarm1079))
 
 proc runPbfMortonMixedBench[T: SomeFloat](
   precName: string;
@@ -1135,18 +1248,22 @@ proc runPbfMortonMixedBench[T: SomeFloat](
     result.reserveFluidScratch(result.pos.len, tank.len, 32)
 
   let dt = T(1.0 / 60.0)
-  let warmup = min(opt.warmup, 4)
-  let frames = min(opt.frames, 16)
+  let warmup = if opt.isStrict: opt.warmup else: min(opt.warmup, 4)
+  let frames = if opt.isStrict: opt.frames else: min(opt.frames, 16)
 
   for mortonEvery in [0, 16]:
     let tag = if mortonEvery == 0: sceneLabel & "_morton0" else: sceneLabel & "_morton16"
     var refHash = 0'u64
     block:
       var f = buildMixedFluid(mortonEvery)
-      for _ in 0 ..< warmup:
-        f.step(dt)
+      var benchWarm1149 = initAllocAudit()
+      var benchAudit1149 = initAllocAudit()
+      benchWarmup(opt, benchWarm1149, warmup):
+        for _ in 0 ..< warmup:
+          f.step(dt)
       var samples = newSeq[float64](frames)
-      let allocs = measureAllocDelta:
+      var allocs: AllocDelta
+      benchMeasure(opt, allocs, benchAudit1149, frames):
         for fr in 0 ..< frames:
           let t0 = getMonoTime()
           f.step(dt)
@@ -1154,22 +1271,26 @@ proc runPbfMortonMixedBench[T: SomeFloat](
           samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
       refHash = fluidStateHash(f)
       let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-      emitRecord(records, BenchRecord(
+      emitRecord(records, attachAudit(opt, BenchRecord(
         name: tag,
         prec: precName,
         threads: 1,
         stats: computeBenchStats(samples),
         allocsPerStep: allocPerStep,
         hashHex: toHex(refHash, 16),
-      ))
+      ), benchAudit1149, benchWarm1149))
 
     for nt in selectedThreadCounts(opt):
       var f = buildMixedFluid(mortonEvery)
       var pool = initForkJoinPool(nt)
-      for _ in 0 ..< warmup:
-        f.stepParallel(dt, pool)
+      var benchWarm1172 = initAllocAudit()
+      var benchAudit1172 = initAllocAudit()
+      benchWarmup(opt, benchWarm1172, warmup):
+        for _ in 0 ..< warmup:
+          f.stepParallel(dt, pool)
       var samples = newSeq[float64](frames)
-      let allocs = measureAllocDelta:
+      var allocs: AllocDelta
+      benchMeasure(opt, allocs, benchAudit1172, frames):
         for fr in 0 ..< frames:
           let t0 = getMonoTime()
           f.stepParallel(dt, pool)
@@ -1181,14 +1302,14 @@ proc runPbfMortonMixedBench[T: SomeFloat](
         echo "HASH MISMATCH ", tag, " (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
         hashOk = false
       let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-      emitRecord(records, BenchRecord(
+      emitRecord(records, attachAudit(opt, BenchRecord(
         name: tag & "_par",
         prec: precName,
         threads: nt,
         stats: computeBenchStats(samples),
         allocsPerStep: allocPerStep,
         hashHex: toHex(h, 16),
-      ))
+      ), benchAudit1172, benchWarm1172))
 
 
 proc runMultiPhysicsWorld6WayBench[T: SomeFloat](
@@ -1242,10 +1363,14 @@ proc runMultiPhysicsWorld6WayBench[T: SomeFloat](
   let frames = opt.frames
 
   var sc = buildScene()
-  for _ in 0 ..< warmup:
-    stepMultiPhysics(sc.c, sc.f, sc.w, sc.softs, sc.arts, grav, dt)
+  var benchWarm1248 = initAllocAudit()
+  var benchAudit1248 = initAllocAudit()
+  benchWarmup(opt, benchWarm1248, warmup):
+    for _ in 0 ..< warmup:
+      stepMultiPhysics(sc.c, sc.f, sc.w, sc.softs, sc.arts, grav, dt)
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit1248, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       stepMultiPhysics(sc.c, sc.f, sc.w, sc.softs, sc.arts, grav, dt)
@@ -1263,14 +1388,14 @@ proc runMultiPhysicsWorld6WayBench[T: SomeFloat](
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "multiphysics_world_6way",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit1248, benchWarm1248))
 
 proc runCosseratRodsWorldBench[T: SomeFloat](
   precName: string;
@@ -1304,10 +1429,14 @@ proc runCosseratRodsWorldBench[T: SomeFloat](
   let frames = opt.frames
 
   var w = buildScene()
-  for _ in 0 ..< warmup:
-    w.step(dt)
+  var benchWarm1310 = initAllocAudit()
+  var benchAudit1310 = initAllocAudit()
+  benchWarmup(opt, benchWarm1310, warmup):
+    for _ in 0 ..< warmup:
+      w.step(dt)
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit1310, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -1325,14 +1454,14 @@ proc runCosseratRodsWorldBench[T: SomeFloat](
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "cosserat_rods_world",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit1310, benchWarm1310))
 
 proc runPublicApiQueriesEventsBench[T: SomeFloat](
   precName: string;
@@ -1385,11 +1514,15 @@ proc runPublicApiQueriesEventsBench[T: SomeFloat](
 
   var sc = buildScene()
   var hits = newSeqOfCap[OverlapHit](64)
-  for _ in 0 ..< warmup:
-    discard stepAndQuery(sc.w, sc.probeBody, hits, dt)
+  var benchWarm1392 = initAllocAudit()
+  var benchAudit1392 = initAllocAudit()
+  benchWarmup(opt, benchWarm1392, warmup):
+    for _ in 0 ..< warmup:
+      discard stepAndQuery(sc.w, sc.probeBody, hits, dt)
   var samples = newSeq[float64](frames)
   var qAcc = 0'u64
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit1392, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       qAcc = qAcc xor (stepAndQuery(sc.w, sc.probeBody, hits, dt) * 2654435761'u64)
@@ -1417,14 +1550,14 @@ proc runPublicApiQueriesEventsBench[T: SomeFloat](
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "public_api_queries_events",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit1392, benchWarm1392))
 
 proc runMlsMpmContinuumBench[T: SomeFloat](
   precName: string;
@@ -1466,10 +1599,14 @@ proc runMlsMpmContinuumBench[T: SomeFloat](
   let frames = opt.frames
 
   var w = buildScene()
-  for _ in 0 ..< warmup:
-    w.step(dt)
+  var benchWarm1472 = initAllocAudit()
+  var benchAudit1472 = initAllocAudit()
+  benchWarmup(opt, benchWarm1472, warmup):
+    for _ in 0 ..< warmup:
+      w.step(dt)
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit1472, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -1487,14 +1624,14 @@ proc runMlsMpmContinuumBench[T: SomeFloat](
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "mls_mpm_continuum",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit1472, benchWarm1472))
 
 proc runCcdSmallBulletsBench[T: SomeFloat](
   precName: string;
@@ -1535,10 +1672,14 @@ proc runCcdSmallBulletsBench[T: SomeFloat](
   let frames = opt.frames
 
   var w = buildScene()
-  for _ in 0 ..< warmup:
-    w.step(dt)
+  var benchWarm1541 = initAllocAudit()
+  var benchAudit1541 = initAllocAudit()
+  benchWarmup(opt, benchWarm1541, warmup):
+    for _ in 0 ..< warmup:
+      w.step(dt)
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit1541, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -1556,14 +1697,14 @@ proc runCcdSmallBulletsBench[T: SomeFloat](
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "ccd_small_bullets",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit1541, benchWarm1541))
 
 proc runElectromagneticsWorldBench[T: SomeFloat](
   precName: string;
@@ -1597,10 +1738,14 @@ proc runElectromagneticsWorldBench[T: SomeFloat](
   let frames = opt.frames
 
   var w = buildScene()
-  for _ in 0 ..< warmup:
-    w.step(dt)
+  var benchWarm1603 = initAllocAudit()
+  var benchAudit1603 = initAllocAudit()
+  benchWarmup(opt, benchWarm1603, warmup):
+    for _ in 0 ..< warmup:
+      w.step(dt)
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit1603, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -1618,14 +1763,14 @@ proc runElectromagneticsWorldBench[T: SomeFloat](
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "electromagnetics_world",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit1603, benchWarm1603))
 
 
 proc runBrittleFractureWorldBench[T: SomeFloat](
@@ -1671,10 +1816,14 @@ proc runBrittleFractureWorldBench[T: SomeFloat](
   let frames = opt.frames
 
   var w = buildScene()
-  for _ in 0 ..< warmup:
-    w.step(dt)
+  var benchWarm1677 = initAllocAudit()
+  var benchAudit1677 = initAllocAudit()
+  benchWarmup(opt, benchWarm1677, warmup):
+    for _ in 0 ..< warmup:
+      w.step(dt)
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit1677, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -1692,14 +1841,14 @@ proc runBrittleFractureWorldBench[T: SomeFloat](
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "brittle_fracture_world",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit1677, benchWarm1677))
 
 
 proc runAerodynamicsWorldBench[T: SomeFloat](
@@ -1746,10 +1895,14 @@ proc runAerodynamicsWorldBench[T: SomeFloat](
   let frames = opt.frames
 
   var w = buildScene()
-  for _ in 0 ..< warmup:
-    w.step(dt)
+  var benchWarm1752 = initAllocAudit()
+  var benchAudit1752 = initAllocAudit()
+  benchWarmup(opt, benchWarm1752, warmup):
+    for _ in 0 ..< warmup:
+      w.step(dt)
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit1752, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -1767,14 +1920,14 @@ proc runAerodynamicsWorldBench[T: SomeFloat](
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "aerodynamics_world",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit1752, benchWarm1752))
 
 
 proc runVehicleWorldBench[T: SomeFloat](
@@ -1808,10 +1961,14 @@ proc runVehicleWorldBench[T: SomeFloat](
   let frames = opt.frames
 
   var w = buildScene()
-  for _ in 0 ..< warmup:
-    w.step(dt)
+  var benchWarm1814 = initAllocAudit()
+  var benchAudit1814 = initAllocAudit()
+  benchWarmup(opt, benchWarm1814, warmup):
+    for _ in 0 ..< warmup:
+      w.step(dt)
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit1814, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -1829,20 +1986,21 @@ proc runVehicleWorldBench[T: SomeFloat](
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "vehicle_world",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit1814, benchWarm1814))
 
 proc runVehicleDrivetrainBench[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
   records: var seq[BenchRecord];
   hashOk: var bool;
+  aero = false;
 ) =
   proc buildScene(): PhysicsWorld[T] =
     var cfg = defaultSolverConfig[T]()
@@ -1865,16 +2023,22 @@ proc runVehicleDrivetrainBench[T: SomeFloat](
       result.setVehicleControls(vi, ctrl)
       let de = result.setVehicleDrivetrain(vi, defaultHatchbackDrivetrain[T]())
       doAssert de == dtOk
+      if aero:
+        doAssert result.setVehicleAeroDrag(vi, T(0.8), T(1.225))
 
   let dt = T(1.0 / 60.0)
   let warmup = max(opt.warmup, 10)
   let frames = opt.frames
 
   var w = buildScene()
-  for _ in 0 ..< warmup:
-    w.step(dt)
+  var benchWarm1877 = initAllocAudit()
+  var benchAudit1877 = initAllocAudit()
+  benchWarmup(opt, benchWarm1877, warmup):
+    for _ in 0 ..< warmup:
+      w.step(dt)
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit1877, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -1888,18 +2052,18 @@ proc runVehicleDrivetrainBench[T: SomeFloat](
       w2.step(dt)
     let h2 = worldStateHash(w2)
     if h2 != refHash:
-      echo "HASH MISMATCH vehicle_drivetrain (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      echo "HASH MISMATCH ", (if aero: "vehicle_aero" else: "vehicle_drivetrain"), " (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
-    name: "vehicle_drivetrain",
+  emitRecord(records, attachAudit(opt, BenchRecord(
+    name: (if aero: "vehicle_aero" else: "vehicle_drivetrain"),
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit1877, benchWarm1877))
 
 proc runOrbitalWorldBench[T: SomeFloat](
   precName: string;
@@ -1983,10 +2147,14 @@ proc runOrbitalWorldBench[T: SomeFloat](
   let frames = opt.frames
 
   var w = buildScene()
-  for _ in 0 ..< warmup:
-    w.step(dt)
+  var benchWarm1989 = initAllocAudit()
+  var benchAudit1989 = initAllocAudit()
+  benchWarmup(opt, benchWarm1989, warmup):
+    for _ in 0 ..< warmup:
+      w.step(dt)
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit1989, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -2004,14 +2172,14 @@ proc runOrbitalWorldBench[T: SomeFloat](
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "orbital_world",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit1989, benchWarm1989))
 
 proc runSnapshotSaveRestoreBench[T: SomeFloat](
   precName: string;
@@ -2038,15 +2206,19 @@ proc runSnapshotSaveRestoreBench[T: SomeFloat](
   var cp = initWorldCheckpoint[T]()
   var dst: seq[byte] = @[]
   let warmup = max(opt.warmup, 10)
-  for _ in 0 ..< warmup:
-    doAssert saveCheckpoint(w, cp) == seOk
-    doAssert restoreCheckpoint(w, cp) == seOk
-    doAssert saveWorldBytesInto(w, dst) == seOk
+  var benchWarm2049 = initAllocAudit()
+  var benchAudit2049 = initAllocAudit()
+  benchWarmup(opt, benchWarm2049, warmup):
+    for _ in 0 ..< warmup:
+      doAssert saveCheckpoint(w, cp) == seOk
+      doAssert restoreCheckpoint(w, cp) == seOk
+      doAssert saveWorldBytesInto(w, dst) == seOk
   let iters = max(opt.frames, 1)
   var saveSamples = newSeq[float64](iters)
   var restoreSamples = newSeq[float64](iters)
   let hBefore = worldStateHash(w)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit2049, iters):
     for it in 0 ..< iters:
       let t0 = getMonoTime()
       doAssert saveCheckpoint(w, cp) == seOk
@@ -2060,32 +2232,49 @@ proc runSnapshotSaveRestoreBench[T: SomeFloat](
     echo "HASH MISMATCH snapshot_save_restore_", nBodies, " (", precName, ")"
     hashOk = false
   var intoAllocs = 0
-  when defined(nimAllocStats):
-    let b0 = getAllocStats()
-    for _ in 0 ..< iters:
-      doAssert saveWorldBytesInto(w, dst) == seOk
-    let b1 = getAllocStats()
-    intoAllocs = int(parseAllocStatsText($(b1 - b0)).allocs)
+  var benchSaveAudit2049 = benchAudit2049
+  if opt.isStrict:
+    var intoAudit = initAllocAudit()
+    auditWindow(intoAudit, iters):
+      for _ in 0 ..< iters:
+        doAssert saveWorldBytesInto(w, dst) == seOk
+    intoAllocs = int(intoAudit.allocs)
+    benchSaveAudit2049.allocs += intoAudit.allocs
+    benchSaveAudit2049.deallocs += intoAudit.deallocs
+    benchSaveAudit2049.invalid = benchSaveAudit2049.invalid or intoAudit.invalid
+    benchSaveAudit2049.instrumented = benchSaveAudit2049.instrumented and intoAudit.instrumented
+    if intoAudit.steps < 1: benchSaveAudit2049.invalid = true
+    benchSaveAudit2049.maxStepAllocs += intoAudit.maxStepAllocs
+    if intoAudit.violatingSteps > 0:
+      benchSaveAudit2049.violatingSteps = 1
+      benchSaveAudit2049.firstViolatingStep = -1
+  else:
+    when defined(nimAllocStats):
+      let b0 = getAllocStats()
+      for _ in 0 ..< iters:
+        doAssert saveWorldBytesInto(w, dst) == seOk
+      let b1 = getAllocStats()
+      intoAllocs = int(parseAllocStatsText($(b1 - b0)).allocs)
   let name = "snapshot_save_restore_" & $nBodies
   let allocPerOp = if opt.allocAudit: float64(allocs.allocs) / float64(iters) else: -1.0
   let saveStats = computeBenchStats(saveSamples)
   let restoreStats = computeBenchStats(restoreSamples)
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: name & "_save",
     prec: precName,
     threads: 1,
     stats: saveStats,
     allocsPerStep: allocPerOp,
     hashHex: toHex(hAfter, 16),
-  ))
-  emitRecord(records, BenchRecord(
+  ), benchSaveAudit2049, benchWarm2049))
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: name & "_restore",
     prec: precName,
     threads: 1,
     stats: restoreStats,
     allocsPerStep: allocPerOp,
     hashHex: toHex(hAfter, 16),
-  ))
+  ), benchAudit2049, benchWarm2049))
   var intoStr = "n/a"
   when defined(nimAllocStats):
     intoStr = $intoAllocs
@@ -2143,23 +2332,39 @@ proc runSnapshotWave2Bench[T: SomeFloat](
   var cp = initWorldCheckpoint[T]()
   var dst: seq[byte] = @[]
   let warmup = max(opt.warmup, 10)
-  for _ in 0 ..< warmup:
-    doAssert saveCheckpoint(w, cp) == seOk
-    doAssert restoreCheckpoint(w, cp) == seOk
-    doAssert saveWorldBytesInto(w, dst) == seOk
+  var benchWarm2154 = initAllocAudit()
+  var benchAudit2154 = initAllocAudit()
+  benchWarmup(opt, benchWarm2154, warmup):
+    for _ in 0 ..< warmup:
+      doAssert saveCheckpoint(w, cp) == seOk
+      doAssert restoreCheckpoint(w, cp) == seOk
+      doAssert saveWorldBytesInto(w, dst) == seOk
   let iters = max(opt.frames, 1)
   var saveSamples = newSeq[float64](iters)
   var restoreSamples = newSeq[float64](iters)
   let hBefore = worldStateHash(w)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  if opt.isStrict:
     for it in 0 ..< iters:
-      let t0 = getMonoTime()
-      doAssert saveCheckpoint(w, cp) == seOk
-      let t1 = getMonoTime()
-      doAssert restoreCheckpoint(w, cp) == seOk
-      let t2 = getMonoTime()
-      saveSamples[it] = float64(inNanoseconds(t1 - t0)) * 1e-6
-      restoreSamples[it] = float64(inNanoseconds(t2 - t1)) * 1e-6
+      auditStep(benchAudit2154):
+          let t0 = getMonoTime()
+          doAssert saveCheckpoint(w, cp) == seOk
+          let t1 = getMonoTime()
+          doAssert restoreCheckpoint(w, cp) == seOk
+          let t2 = getMonoTime()
+          saveSamples[it] = float64(inNanoseconds(t1 - t0)) * 1e-6
+          restoreSamples[it] = float64(inNanoseconds(t2 - t1)) * 1e-6
+    allocs = AllocDelta(allocs: benchAudit2154.allocs, deallocs: benchAudit2154.deallocs)
+  else:
+    allocs = measureAllocDelta:
+      for it in 0 ..< iters:
+        let t0 = getMonoTime()
+        doAssert saveCheckpoint(w, cp) == seOk
+        let t1 = getMonoTime()
+        doAssert restoreCheckpoint(w, cp) == seOk
+        let t2 = getMonoTime()
+        saveSamples[it] = float64(inNanoseconds(t1 - t0)) * 1e-6
+        restoreSamples[it] = float64(inNanoseconds(t2 - t1)) * 1e-6
   let hAfter = worldStateHash(w)
   if opt.validateHashes and hAfter != hBefore:
     echo "HASH MISMATCH snapshot_wave2_save_restore (", precName, ")"
@@ -2168,22 +2373,22 @@ proc runSnapshotWave2Bench[T: SomeFloat](
   let allocPerOp = if opt.allocAudit: float64(allocs.allocs) / float64(iters) else: -1.0
   let saveStats = computeBenchStats(saveSamples)
   let restoreStats = computeBenchStats(restoreSamples)
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "snapshot_wave2_save_restore_save",
     prec: precName,
     threads: 1,
     stats: saveStats,
     allocsPerStep: allocPerOp,
     hashHex: toHex(hAfter, 16),
-  ))
-  emitRecord(records, BenchRecord(
+  ), benchAudit2154, benchWarm2154))
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "snapshot_wave2_save_restore_restore",
     prec: precName,
     threads: 1,
     stats: restoreStats,
     allocsPerStep: allocPerOp,
     hashHex: toHex(hAfter, 16),
-  ))
+  ), benchAudit2154, benchWarm2154))
   echo "  [snapshot_wave2_save_restore ", precName, "] snapshot_bytes=", checkpointLen(cp),
     " subsystems=", subs,
     " save_median_us=", formatFloat(saveStats.medianMs * 1000.0, ffDecimal, 3),
@@ -2247,15 +2452,19 @@ proc runSnapshotWave3Bench[T: SomeFloat](
   var cp = initWorldCheckpoint[T]()
   var dst: seq[byte] = @[]
   let warmup = max(opt.warmup, 10)
-  for _ in 0 ..< warmup:
-    doAssert saveCheckpoint(w, cp) == seOk
-    doAssert restoreCheckpoint(w, cp) == seOk
-    doAssert saveWorldBytesInto(w, dst) == seOk
+  var benchWarm2258 = initAllocAudit()
+  var benchAudit2258 = initAllocAudit()
+  benchWarmup(opt, benchWarm2258, warmup):
+    for _ in 0 ..< warmup:
+      doAssert saveCheckpoint(w, cp) == seOk
+      doAssert restoreCheckpoint(w, cp) == seOk
+      doAssert saveWorldBytesInto(w, dst) == seOk
   let iters = max(opt.frames, 1)
   var saveSamples = newSeq[float64](iters)
   var restoreSamples = newSeq[float64](iters)
   let hBefore = worldStateHash(w)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit2258, iters):
     for it in 0 ..< iters:
       let t0 = getMonoTime()
       doAssert saveCheckpoint(w, cp) == seOk
@@ -2272,22 +2481,22 @@ proc runSnapshotWave3Bench[T: SomeFloat](
   let allocPerOp = if opt.allocAudit: float64(allocs.allocs) / float64(iters) else: -1.0
   let saveStats = computeBenchStats(saveSamples)
   let restoreStats = computeBenchStats(restoreSamples)
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "snapshot_wave3_save_restore_save",
     prec: precName,
     threads: 1,
     stats: saveStats,
     allocsPerStep: allocPerOp,
     hashHex: toHex(hAfter, 16),
-  ))
-  emitRecord(records, BenchRecord(
+  ), benchAudit2258, benchWarm2258))
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "snapshot_wave3_save_restore_restore",
     prec: precName,
     threads: 1,
     stats: restoreStats,
     allocsPerStep: allocPerOp,
     hashHex: toHex(hAfter, 16),
-  ))
+  ), benchAudit2258, benchWarm2258))
   echo "  [snapshot_wave3_save_restore ", precName, "] snapshot_bytes=", checkpointLen(cp),
     " subsystems=", subs,
     " save_median_us=", formatFloat(saveStats.medianMs * 1000.0, ffDecimal, 3),
@@ -2305,7 +2514,7 @@ proc runSnapshotSubsystemBench[T: SomeFloat](
   ## 1,000-node Cosserat rod (ROD1), to evaluate the codec bulk-helper gate.
   let dt = T(1.0 / 60.0)
   let warmup = max(opt.warmup, 5)
-  let iters = max(opt.frames, 10)
+  let iters = if opt.isStrict: opt.frames else: max(opt.frames, 10)
 
   proc buildOceanScene(): PhysicsWorld[T] =
     var cfg = defaultSolverConfig[T]()
@@ -2354,21 +2563,34 @@ proc runSnapshotSubsystemBench[T: SomeFloat](
 
   proc measureOne(sceneLabel: string; wInit: PhysicsWorld[T]; records: var seq[BenchRecord]; hashOk: var bool) =
     var w = wInit
-    for _ in 0 ..< warmup: w.step(dt)
+    var benchWarm2371 = initAllocAudit()
+    var benchAudit2371 = initAllocAudit()
+    benchWarmup(opt, benchWarm2371, warmup):
+      for _ in 0 ..< warmup:
+        w.step(dt)
     var stepSamples = newSeq[float64](iters)
-    for it in 0 ..< iters:
-      let t0 = getMonoTime()
-      w.step(dt)
-      let t1 = getMonoTime()
-      stepSamples[it] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    var benchStepAudit = initAllocAudit()
+    var benchStepDelta: AllocDelta
+    benchMeasure(opt, benchStepDelta, benchStepAudit, iters):
+      for it in 0 ..< iters:
+        let t0 = getMonoTime()
+        w.step(dt)
+        let t1 = getMonoTime()
+        stepSamples[it] = float64(inNanoseconds(t1 - t0)) * 1e-6
     var cp = initWorldCheckpoint[T]()
-    for _ in 0 ..< 3:
-      doAssert saveCheckpoint(w, cp) == seOk
-      doAssert restoreCheckpoint(w, cp) == seOk
+    var benchCheckpointWarm = initAllocAudit()
+    benchWarmup(opt, benchCheckpointWarm, 3):
+      for _ in 0 ..< 3:
+        doAssert saveCheckpoint(w, cp) == seOk
+        doAssert restoreCheckpoint(w, cp) == seOk
+    benchCheckpointWarm.warmupSteps += benchWarm2371.warmupSteps
+    benchCheckpointWarm.warmupAllocs += benchWarm2371.warmupAllocs
+    benchCheckpointWarm.warmupDeallocs += benchWarm2371.warmupDeallocs
     var saveSamples = newSeq[float64](iters)
     var restoreSamples = newSeq[float64](iters)
     let hBefore = worldStateHash(w)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit2371, iters):
       for it in 0 ..< iters:
         let t0 = getMonoTime()
         doAssert saveCheckpoint(w, cp) == seOk
@@ -2385,12 +2607,12 @@ proc runSnapshotSubsystemBench[T: SomeFloat](
     let stepStats = computeBenchStats(stepSamples)
     let saveStats = computeBenchStats(saveSamples)
     let restoreStats = computeBenchStats(restoreSamples)
-    emitRecord(records, BenchRecord(name: sceneLabel & "_step", prec: precName, threads: 1,
-      stats: stepStats, allocsPerStep: -1.0, hashHex: toHex(hAfter, 16)))
-    emitRecord(records, BenchRecord(name: sceneLabel & "_save", prec: precName, threads: 1,
-      stats: saveStats, allocsPerStep: allocPerOp, hashHex: toHex(hAfter, 16)))
-    emitRecord(records, BenchRecord(name: sceneLabel & "_restore", prec: precName, threads: 1,
-      stats: restoreStats, allocsPerStep: allocPerOp, hashHex: toHex(hAfter, 16)))
+    emitRecord(records, attachAudit(opt, BenchRecord(name: sceneLabel & "_step", prec: precName, threads: 1,
+      stats: stepStats, allocsPerStep: (if opt.isStrict: float64(benchStepAudit.allocs) / float64(iters) else: -1.0), hashHex: toHex(hAfter, 16)), benchStepAudit, benchWarm2371))
+    emitRecord(records, attachAudit(opt, BenchRecord(name: sceneLabel & "_save", prec: precName, threads: 1,
+      stats: saveStats, allocsPerStep: allocPerOp, hashHex: toHex(hAfter, 16)), benchAudit2371, benchCheckpointWarm))
+    emitRecord(records, attachAudit(opt, BenchRecord(name: sceneLabel & "_restore", prec: precName, threads: 1,
+      stats: restoreStats, allocsPerStep: allocPerOp, hashHex: toHex(hAfter, 16)), benchAudit2371, benchCheckpointWarm))
     let stepUs = stepStats.medianMs * 1000.0
     let saveUs = saveStats.medianMs * 1000.0
     let restoreUs = restoreStats.medianMs * 1000.0
@@ -2471,10 +2693,14 @@ proc runMarineWorldBench[T: SomeFloat](
 
   block:
     var w = buildMarineWorld()
-    for _ in 0 ..< warmup:
-      w.step(dt)
+    var benchWarm2477 = initAllocAudit()
+    var benchAudit2477 = initAllocAudit()
+    benchWarmup(opt, benchWarm2477, warmup):
+      for _ in 0 ..< warmup:
+        w.step(dt)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit2477, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         w.step(dt)
@@ -2482,22 +2708,26 @@ proc runMarineWorldBench[T: SomeFloat](
         samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
     refHash = worldStateHash(w)
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "marine_world",
       prec: precName,
       threads: 1,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(refHash, 16),
-    ))
+    ), benchAudit2477, benchWarm2477))
 
   for nt in selectedThreadCounts(opt):
     var w = buildMarineWorld()
     var pool = initForkJoinPool(nt)
-    for _ in 0 ..< warmup:
-      w.stepParallel(dt, pool)
+    var benchWarm2500 = initAllocAudit()
+    var benchAudit2500 = initAllocAudit()
+    benchWarmup(opt, benchWarm2500, warmup):
+      for _ in 0 ..< warmup:
+        w.stepParallel(dt, pool)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit2500, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         w.stepParallel(dt, pool)
@@ -2509,14 +2739,14 @@ proc runMarineWorldBench[T: SomeFloat](
       echo "HASH MISMATCH marine_world (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
       hashOk = false
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "marine_world_par",
       prec: precName,
       threads: nt,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(h, 16),
-    ))
+    ), benchAudit2500, benchWarm2500))
 
 proc runMooringWorldBench[T: SomeFloat](
   precName: string;
@@ -2567,10 +2797,14 @@ proc runMooringWorldBench[T: SomeFloat](
 
   block:
     var w = buildMooringWorld()
-    for _ in 0 ..< warmup:
-      w.step(dt)
+    var benchWarm2573 = initAllocAudit()
+    var benchAudit2573 = initAllocAudit()
+    benchWarmup(opt, benchWarm2573, warmup):
+      for _ in 0 ..< warmup:
+        w.step(dt)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit2573, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         w.step(dt)
@@ -2578,22 +2812,26 @@ proc runMooringWorldBench[T: SomeFloat](
         samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
     refHash = worldStateHash(w)
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "mooring_world",
       prec: precName,
       threads: 1,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(refHash, 16),
-    ))
+    ), benchAudit2573, benchWarm2573))
 
   for nt in selectedThreadCounts(opt):
     var w = buildMooringWorld()
     var pool = initForkJoinPool(nt)
-    for _ in 0 ..< warmup:
-      w.stepParallel(dt, pool)
+    var benchWarm2596 = initAllocAudit()
+    var benchAudit2596 = initAllocAudit()
+    benchWarmup(opt, benchWarm2596, warmup):
+      for _ in 0 ..< warmup:
+        w.stepParallel(dt, pool)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit2596, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         w.stepParallel(dt, pool)
@@ -2605,14 +2843,14 @@ proc runMooringWorldBench[T: SomeFloat](
       echo "HASH MISMATCH mooring_world (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
       hashOk = false
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: "mooring_world_par",
       prec: precName,
       threads: nt,
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(h, 16),
-    ))
+    ), benchAudit2596, benchWarm2596))
 
 proc runPropulsionWorldBench[T: SomeFloat](
   precName: string;
@@ -2649,9 +2887,14 @@ proc runPropulsionWorldBench[T: SomeFloat](
   var refHash = 0'u64
   block:
     var w = buildPropulsionWorld(false, 1)
-    for _ in 0 ..< warmup: w.step(dt)
+    var benchWarm2654 = initAllocAudit()
+    var benchAudit2654 = initAllocAudit()
+    benchWarmup(opt, benchWarm2654, warmup):
+      for _ in 0 ..< warmup:
+        w.step(dt)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit2654, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         w.step(dt)
@@ -2659,15 +2902,20 @@ proc runPropulsionWorldBench[T: SomeFloat](
         samples[f] = float64(inNanoseconds(t1 - t0)) * 1e-6
     refHash = worldStateHash(w)
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(name: "propulsion_world", prec: precName, threads: 1,
-      stats: computeBenchStats(samples), allocsPerStep: allocPerStep, hashHex: toHex(refHash, 16)))
+    emitRecord(records, attachAudit(opt, BenchRecord(name: "propulsion_world", prec: precName, threads: 1,
+      stats: computeBenchStats(samples), allocsPerStep: allocPerStep, hashHex: toHex(refHash, 16)), benchAudit2654, benchWarm2654))
 
   for nt in selectedThreadCounts(opt):
     var w = buildPropulsionWorld(true, nt)
     var pool = initForkJoinPool(nt)
-    for _ in 0 ..< warmup: w.stepParallel(dt, pool)
+    var benchWarm2670 = initAllocAudit()
+    var benchAudit2670 = initAllocAudit()
+    benchWarmup(opt, benchWarm2670, warmup):
+      for _ in 0 ..< warmup:
+        w.stepParallel(dt, pool)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit2670, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         w.stepParallel(dt, pool)
@@ -2679,8 +2927,8 @@ proc runPropulsionWorldBench[T: SomeFloat](
       echo "HASH MISMATCH propulsion_world (", precName, " T=", nt, "): ", toHex(h, 16), " != ", toHex(refHash, 16)
       hashOk = false
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(name: "propulsion_world_par", prec: precName, threads: nt,
-      stats: computeBenchStats(samples), allocsPerStep: allocPerStep, hashHex: toHex(h, 16)))
+    emitRecord(records, attachAudit(opt, BenchRecord(name: "propulsion_world_par", prec: precName, threads: nt,
+      stats: computeBenchStats(samples), allocsPerStep: allocPerStep, hashHex: toHex(h, 16)), benchAudit2670, benchWarm2670))
 
   # Kernel cost: propeller + slipstream + rudder + MMG hull evaluation per body.
   block:
@@ -2754,16 +3002,18 @@ proc runSteepWavesBench[T: SomeFloat](
     solveCases.add(("streamfn_solve_N16_ms", 0.3, 6.0, 16))
     solveCases.add(("streamfn_solve_N32_ms", 0.3, 20.0, 32))
     solveCases.add(("streamfn_solve_N56_ms", 0.3, 50.0, 56))
-    for cse in solveCases:
-      var ss = newSeq[float64](nTrials)
-      for tr in 0 ..< nTrials:
-        let t0 = getMonoTime()
-        let (wv, stt) = solveStreamFunction[float64](cse.hd, 1.0, cse.ld, sfiLength, n = cse.n)
-        let t1 = getMonoTime()
-        if stt != sfOk or wv.n != cse.n: echo "streamfn solve unexpected status ", stt
-        ss[tr] = float64(inNanoseconds(t1 - t0)) * 1e-6
-      emitRecord(records, BenchRecord(name: cse.label, prec: "f64", threads: 1,
-        stats: computeBenchStats(ss), allocsPerStep: -1.0, hashHex: "-"))
+    let firstPrec = if opt.prec == "both": "f32" else: opt.prec
+    if not opt.isStrict or precName == firstPrec:
+      for cse in solveCases:
+        var ss = newSeq[float64](nTrials)
+        for tr in 0 ..< nTrials:
+          let t0 = getMonoTime()
+          let (wv, stt) = solveStreamFunction[float64](cse.hd, 1.0, cse.ld, sfiLength, n = cse.n)
+          let t1 = getMonoTime()
+          if stt != sfOk or wv.n != cse.n: echo "streamfn solve unexpected status ", stt
+          ss[tr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+        emitRecord(records, BenchRecord(name: cse.label, prec: "f64", threads: 1,
+          stats: computeBenchStats(ss), allocsPerStep: -1.0, hashHex: "-"))
     var sysSf = initMarineSystem[T](waterY = T(0), rho = T(1025), g = T(9.81), depth = T(4))
     sysSf.setStreamFunctionWave(height = T(1.2), period = T(9.0), dirX = T(1), dirZ = T(0))
     var ptsSf = newSeq[MarVec3[T]](nPts)
@@ -2818,10 +3068,14 @@ proc runGranularPourBench[T: SomeFloat](
   let frames = opt.frames
 
   var w = buildScene()
-  for _ in 0 ..< warmup:
-    w.step(dt)
+  var benchWarm2824 = initAllocAudit()
+  var benchAudit2824 = initAllocAudit()
+  benchWarmup(opt, benchWarm2824, warmup):
+    for _ in 0 ..< warmup:
+      w.step(dt)
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit2824, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -2839,14 +3093,14 @@ proc runGranularPourBench[T: SomeFloat](
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "granular_pour",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit2824, benchWarm2824))
 
 proc runCfdDemBedBench[T: SomeFloat](
   precName: string;
@@ -2887,10 +3141,14 @@ proc runCfdDemBedBench[T: SomeFloat](
   let frames = opt.frames
 
   var w = buildScene()
-  for _ in 0 ..< warmup:
-    w.step(dt)
+  var benchWarm2893 = initAllocAudit()
+  var benchAudit2893 = initAllocAudit()
+  benchWarmup(opt, benchWarm2893, warmup):
+    for _ in 0 ..< warmup:
+      w.step(dt)
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit2893, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -2908,14 +3166,14 @@ proc runCfdDemBedBench[T: SomeFloat](
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "cfd_dem_bed",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit2893, benchWarm2893))
 
 proc runEulerianSmoke32Bench[T: SomeFloat](
   precName: string;
@@ -2949,10 +3207,14 @@ proc runEulerianSmoke32Bench[T: SomeFloat](
     w.step(dt)
 
   var (w, box) = buildScene()
-  for s in 0 ..< warmup:
-    w.drive(box, s)
+  var benchWarm2955 = initAllocAudit()
+  var benchAudit2955 = initAllocAudit()
+  benchWarmup(opt, benchWarm2955, warmup):
+    for s in 0 ..< warmup:
+      w.drive(box, s)
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit2955, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       w.drive(box, warmup + fr)
@@ -2970,14 +3232,14 @@ proc runEulerianSmoke32Bench[T: SomeFloat](
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "eulerian_smoke_32",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit2955, benchWarm2955))
 
 
 proc runEulerianTwoWay32Bench[T: SomeFloat](
@@ -3011,10 +3273,14 @@ proc runEulerianTwoWay32Bench[T: SomeFloat](
   let warmup = max(opt.warmup, 10)
   let frames = opt.frames
   var w = buildScene()
-  for s in 0 ..< warmup:
-    w.step(dt)
+  var benchWarm3017 = initAllocAudit()
+  var benchAudit3017 = initAllocAudit()
+  benchWarmup(opt, benchWarm3017, warmup):
+    for s in 0 ..< warmup:
+      w.step(dt)
   var samples = newSeq[float64](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit3017, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -3033,14 +3299,14 @@ proc runEulerianTwoWay32Bench[T: SomeFloat](
 
   stderr.writeLine &"eulerian_two_way_32 ({precName}): warmup={warmup} frames={frames} last-step fluidSubsteps={w.eulerianFluids[0].stats.substeps} last-step cgIters={w.eulerianFluids[0].stats.cgIters}"
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "eulerian_two_way_32",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit3017, benchWarm3017))
 proc runEulerianFreeSurface32Bench[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -3077,14 +3343,21 @@ proc runEulerianFreeSurface32Bench[T: SomeFloat](
   for i in 1 .. paramCount():
     if paramStr(i).startsWith("--warmup="): warmup = opt.warmup
     if paramStr(i).startsWith("--frames="): frames = opt.frames
+  if opt.isStrict:
+    warmup = opt.warmup
+    frames = opt.frames
   var (w, fh) = buildScene()
-  for _ in 0 ..< warmup:
-    w.step(dt)
+  var benchWarm3087 = initAllocAudit()
+  var benchAudit3087 = initAllocAudit()
+  benchWarmup(opt, benchWarm3087, warmup):
+    for _ in 0 ..< warmup:
+      w.step(dt)
   var samples = newSeq[float64](frames)
   var substeps = newSeq[int](frames)
   var cg = newSeq[int](frames)
   var retries = newSeq[int](frames)
-  let allocs = measureAllocDelta:
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAudit3087, frames):
     for fr in 0 ..< frames:
       let t0 = getMonoTime()
       w.step(dt)
@@ -3108,14 +3381,14 @@ proc runEulerianFreeSurface32Bench[T: SomeFloat](
   for fr in 0 ..< frames:
     sumSub += substeps[fr]; sumCg += cg[fr]; sumRetry += retries[fr]
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "eulerian_free_surface_32",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(refHash, 16),
-  ))
+  ), benchAudit3087, benchWarm3087))
   stderr.writeLine &"eulerian_free_surface_32 ({precName}): warmup={warmup} frames={frames} fluidSubsteps/step={float64(sumSub)/float64(max(1,frames)):.2f} cgIters/step={float64(sumCg)/float64(max(1,frames)):.2f} retries={sumRetry}"
 
 proc runTendonWorldBench[T: SomeFloat](
@@ -3136,11 +3409,15 @@ proc runTendonWorldBench[T: SomeFloat](
     var w = buildTendonWorld[T]()
     var pool: ForkJoinPool
     if nt > 0: pool = initForkJoinPool(nt)
-    for _ in 0 ..< warmup:
-      if nt == 0: w.step(dt)
-      else: w.stepParallel(dt, pool)
+    var benchWarm3143 = initAllocAudit()
+    var benchAudit3143 = initAllocAudit()
+    benchWarmup(opt, benchWarm3143, warmup):
+      for _ in 0 ..< warmup:
+        if nt == 0: w.step(dt)
+        else: w.stepParallel(dt, pool)
     var samples = newSeq[float64](frames)
-    let allocs = measureAllocDelta:
+    var allocs: AllocDelta
+    benchMeasure(opt, allocs, benchAudit3143, frames):
       for f in 0 ..< frames:
         let t0 = getMonoTime()
         if nt == 0: w.step(dt)
@@ -3160,18 +3437,18 @@ proc runTendonWorldBench[T: SomeFloat](
         echo "INVALID tendon_world geometry (", precName, ")"
         hashOk = false
         break
-    if opt.allocAudit and allocs.allocs != 0:
+    if opt.allocAudit and not opt.isStrict and allocs.allocs != 0:
       echo "ALLOCATIONS tendon_world (", precName, " T=", nt, "): ", allocs.allocs
       hashOk = false
     let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
-    emitRecord(records, BenchRecord(
+    emitRecord(records, attachAudit(opt, BenchRecord(
       name: (if nt == 0: "tendon_world" else: "tendon_world_par"),
       prec: precName,
       threads: max(1, nt),
       stats: computeBenchStats(samples),
       allocsPerStep: allocPerStep,
       hashHex: toHex(h, 16),
-    ))
+    ), benchAudit3143, benchWarm3143))
 
 proc runFreeSurfaceRestingBench[T: SomeFloat](
   precName: string;
@@ -3206,32 +3483,51 @@ proc runFreeSurfaceRestingBench[T: SomeFloat](
   for i in 1 .. paramCount():
     if paramStr(i).startsWith("--warmup="): warmup = opt.warmup
     if paramStr(i).startsWith("--frames="): frames = opt.frames
+  if opt.isStrict:
+    warmup = opt.warmup
+    frames = opt.frames
+  var benchWarm3215 = initAllocAudit()
+  var benchAudit3215 = initAllocAudit()
   var hashes: array[2, uint64]
   var samples = newSeq[float64](frames)
   var allocCount = 0
   for run in 0 .. 1:
     var w = buildScene()
-    for _ in 0 ..< warmup: w.step(dt)
-    let allocs = measureAllocDelta:
-      for fr in 0 ..< frames:
-        let t0 = getMonoTime()
-        w.step(dt)
-        let t1 = getMonoTime()
-        if run == 0: samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    if run == 0:
+      benchWarmup(opt, benchWarm3215, warmup):
+        for _ in 0 ..< warmup:
+          w.step(dt)
+    else:
+      for _ in 0 ..< warmup: w.step(dt)
+    var allocs: AllocDelta
+    if run == 0:
+      benchMeasure(opt, allocs, benchAudit3215, frames):
+        for fr in 0 ..< frames:
+          let t0 = getMonoTime()
+          w.step(dt)
+          let t1 = getMonoTime()
+          if run == 0: samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    else:
+      allocs = measureAllocDelta:
+        for fr in 0 ..< frames:
+          let t0 = getMonoTime()
+          w.step(dt)
+          let t1 = getMonoTime()
+          if run == 0: samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
     if run == 0: allocCount = allocs.allocs
     hashes[run] = worldStateHash(w)
   if opt.validateHashes and hashes[0] != hashes[1]:
     echo "HASH MISMATCH free_surface_resting (", precName, "): ", toHex(hashes[0], 16), " != ", toHex(hashes[1], 16)
     hashOk = false
   let allocPerStep = if opt.allocAudit: float64(allocCount) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "free_surface_resting",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(hashes[0], 16),
-  ))
+  ), benchAudit3215, benchWarm3215))
 
 proc runHydroelasticStackBench[T: SomeFloat](
   precName: string;
@@ -3271,18 +3567,37 @@ proc runHydroelasticStackBench[T: SomeFloat](
   for i in 1 .. paramCount():
     if paramStr(i).startsWith("--warmup="): warmup = opt.warmup
     if paramStr(i).startsWith("--frames="): frames = opt.frames
+  if opt.isStrict:
+    warmup = opt.warmup
+    frames = opt.frames
+  var benchWarm3280 = initAllocAudit()
+  var benchAudit3280 = initAllocAudit()
   var hashes: array[2, uint64]
   var samples = newSeq[float64](frames)
   var allocCount = 0
   for run in 0 .. 1:
     var w = buildScene()
-    for _ in 0 ..< warmup: w.step(dt)
-    let allocs = measureAllocDelta:
-      for fr in 0 ..< frames:
-        let t0 = getMonoTime()
-        w.step(dt)
-        let t1 = getMonoTime()
-        if run == 0: samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    if run == 0:
+      benchWarmup(opt, benchWarm3280, warmup):
+        for _ in 0 ..< warmup:
+          w.step(dt)
+    else:
+      for _ in 0 ..< warmup: w.step(dt)
+    var allocs: AllocDelta
+    if run == 0:
+      benchMeasure(opt, allocs, benchAudit3280, frames):
+        for fr in 0 ..< frames:
+          let t0 = getMonoTime()
+          w.step(dt)
+          let t1 = getMonoTime()
+          if run == 0: samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+    else:
+      allocs = measureAllocDelta:
+        for fr in 0 ..< frames:
+          let t0 = getMonoTime()
+          w.step(dt)
+          let t1 = getMonoTime()
+          if run == 0: samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
     if run == 0:
       allocCount = allocs.allocs
       if opt.allocAudit:
@@ -3292,14 +3607,18 @@ proc runHydroelasticStackBench[T: SomeFloat](
     echo "HASH MISMATCH hydroelastic_stack (", precName, "): ", toHex(hashes[0], 16), " != ", toHex(hashes[1], 16)
     hashOk = false
   let allocPerStep = if opt.allocAudit: float64(allocCount) / float64(max(1, frames)) else: -1.0
-  emitRecord(records, BenchRecord(
+  emitRecord(records, attachAudit(opt, BenchRecord(
     name: "hydroelastic_stack",
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
     allocsPerStep: allocPerStep,
     hashHex: toHex(hashes[0], 16),
-  ))
+  ), benchAudit3280, benchWarm3280))
+
+const DispatchSelectors = [
+"rigid_pyramid", "rigid_ragdoll_islands", "bvh_scaling", "soft_snh_cube", "cloth_self_collision", "fields_yoshida4", "single_island_pile_simd", "cloth_swept_ccd", "cloth_swept_ccd_par", "terrain_heightfield", "compound_tables_8", "articulation_ragdolls_8", "rotational_ccd_blades", "pbf_dam_break_1728", "pbf_morton_mixed_16k", "pbf_morton_mixed_32k", "multiphysics_world_6way", "cosserat_rods_world", "public_api_queries_events", "mls_mpm_continuum", "ccd_small_bullets", "electromagnetics_world", "brittle_fracture_world", "aerodynamics_world", "vehicle_world", "vehicle_drivetrain", "vehicle_aero", "orbital_world", "snapshot_save_restore", "snapshot_wave2_save_restore", "snapshot_wave3_save_restore", "snapshot_subsystems", "marine_world", "mooring_world", "propulsion_world", "steep_waves_eval", "granular_pour", "eulerian_smoke_32", "eulerian_two_way_32", "eulerian_free_surface_32", "tendon_world", "free_surface_resting", "hydroelastic_stack", "cfd_dem_bed"
+]
 
 proc runAllForPrec[T: SomeFloat](
   precName: string;
@@ -3307,101 +3626,148 @@ proc runAllForPrec[T: SomeFloat](
   records: var seq[BenchRecord];
   hashOk: var bool;
 ) =
+  let manifest = if opt.isStrict: loadAllocManifest() else: @[]
   if shouldRunScene(opt, "rigid_pyramid"):
-    runRigidPyramid[T](precName, 10, opt, records)
-    runRigidPyramid[T](precName, 15, opt, records)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "rigid_pyramid", manifest) else: opt
+    runRigidPyramid[T](precName, 10, sceneOpt, records)
+    runRigidPyramid[T](precName, 15, sceneOpt, records)
   if shouldRunScene(opt, "rigid_ragdoll_islands"):
-    runRigidMultiIsland[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "rigid_ragdoll_islands", manifest) else: opt
+    runRigidMultiIsland[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "bvh_scaling"):
-    runBvhScaling[T](precName, 256, opt, records)
-    runBvhScaling[T](precName, 1024, opt, records)
-    runBvhScaling[T](precName, 4096, opt, records)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "bvh_scaling", manifest) else: opt
+    runBvhScaling[T](precName, 256, sceneOpt, records)
+    runBvhScaling[T](precName, 1024, sceneOpt, records)
+    runBvhScaling[T](precName, 4096, sceneOpt, records)
   if shouldRunScene(opt, "soft_snh_cube"):
-    runSoftCube[T](precName, 3, false, opt, records, hashOk)
-    runSoftCube[T](precName, 5, false, opt, records, hashOk)
-    runSoftCube[T](precName, 12, true, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "soft_snh_cube", manifest) else: opt
+    runSoftCube[T](precName, 3, false, sceneOpt, records, hashOk)
+    runSoftCube[T](precName, 5, false, sceneOpt, records, hashOk)
+    runSoftCube[T](precName, 12, true, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "cloth_self_collision"):
-    runClothSelfCollision[T](precName, 16, opt, records)
-    runClothSelfCollision[T](precName, 24, opt, records)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "cloth_self_collision", manifest) else: opt
+    runClothSelfCollision[T](precName, 16, sceneOpt, records)
+    runClothSelfCollision[T](precName, 24, sceneOpt, records)
   if shouldRunScene(opt, "fields_yoshida4"):
-    runFieldsYoshida4[T](precName, opt, records)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "fields_yoshida4", manifest) else: opt
+    runFieldsYoshida4[T](precName, sceneOpt, records)
   if shouldRunScene(opt, "single_island_pile_simd"):
-    runSingleIslandPileSimd[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "single_island_pile_simd", manifest) else: opt
+    runSingleIslandPileSimd[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "cloth_swept_ccd"):
-    runClothSweptCcd[T](precName, 16, opt, records)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "cloth_swept_ccd", manifest) else: opt
+    runClothSweptCcd[T](precName, 16, sceneOpt, records)
   if shouldRunScene(opt, "cloth_swept_ccd_par"):
-    runClothSweptCcdPar[T](precName, 24, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "cloth_swept_ccd_par", manifest) else: opt
+    runClothSweptCcdPar[T](precName, 24, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "terrain_heightfield"):
-    runTerrainHeightFieldBench[T](precName, opt, records)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "terrain_heightfield", manifest) else: opt
+    runTerrainHeightFieldBench[T](precName, sceneOpt, records)
   if shouldRunScene(opt, "compound_tables_8"):
-    runCompoundTablesBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "compound_tables_8", manifest) else: opt
+    runCompoundTablesBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "articulation_ragdolls_8"):
-    runArticulationRagdollsBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "articulation_ragdolls_8", manifest) else: opt
+    runArticulationRagdollsBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "rotational_ccd_blades"):
-    runRotationalCcdBladesBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "rotational_ccd_blades", manifest) else: opt
+    runRotationalCcdBladesBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "pbf_dam_break_1728"):
-    runPbfDamBreak1728Bench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "pbf_dam_break_1728", manifest) else: opt
+    runPbfDamBreak1728Bench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "pbf_morton_mixed_16k"):
-    runPbfMortonMixedBench[T](precName, 32, 32, 16, "pbf_morton_mixed_16k", opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "pbf_morton_mixed_16k", manifest) else: opt
+    runPbfMortonMixedBench[T](precName, 32, 32, 16, "pbf_morton_mixed_16k", sceneOpt, records, hashOk)
   if shouldRunScene(opt, "pbf_morton_mixed_32k"):
-    runPbfMortonMixedBench[T](precName, 32, 32, 32, "pbf_morton_mixed_32k", opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "pbf_morton_mixed_32k", manifest) else: opt
+    runPbfMortonMixedBench[T](precName, 32, 32, 32, "pbf_morton_mixed_32k", sceneOpt, records, hashOk)
   if shouldRunScene(opt, "multiphysics_world_6way"):
-    runMultiPhysicsWorld6WayBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "multiphysics_world_6way", manifest) else: opt
+    runMultiPhysicsWorld6WayBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "cosserat_rods_world"):
-    runCosseratRodsWorldBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "cosserat_rods_world", manifest) else: opt
+    runCosseratRodsWorldBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "public_api_queries_events"):
-    runPublicApiQueriesEventsBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "public_api_queries_events", manifest) else: opt
+    runPublicApiQueriesEventsBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "mls_mpm_continuum"):
-    runMlsMpmContinuumBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "mls_mpm_continuum", manifest) else: opt
+    runMlsMpmContinuumBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "ccd_small_bullets"):
-    runCcdSmallBulletsBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "ccd_small_bullets", manifest) else: opt
+    runCcdSmallBulletsBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "electromagnetics_world"):
-    runElectromagneticsWorldBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "electromagnetics_world", manifest) else: opt
+    runElectromagneticsWorldBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "brittle_fracture_world"):
-    runBrittleFractureWorldBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "brittle_fracture_world", manifest) else: opt
+    runBrittleFractureWorldBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "aerodynamics_world"):
-    runAerodynamicsWorldBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "aerodynamics_world", manifest) else: opt
+    runAerodynamicsWorldBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "vehicle_world"):
-    runVehicleWorldBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "vehicle_world", manifest) else: opt
+    runVehicleWorldBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "vehicle_drivetrain"):
-    runVehicleDrivetrainBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "vehicle_drivetrain", manifest) else: opt
+    runVehicleDrivetrainBench[T](precName, sceneOpt, records, hashOk)
+  if opt.isStrict and shouldRunScene(opt, "vehicle_aero"):
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "vehicle_aero", manifest) else: opt
+    runVehicleDrivetrainBench[T](precName, sceneOpt, records, hashOk, aero = true)
   if shouldRunScene(opt, "orbital_world"):
-    runOrbitalWorldBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "orbital_world", manifest) else: opt
+    runOrbitalWorldBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "snapshot_save_restore"):
-    runSnapshotSaveRestoreBench[T](precName, 100, opt, records, hashOk)
-    runSnapshotSaveRestoreBench[T](precName, 1000, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "snapshot_save_restore", manifest) else: opt
+    runSnapshotSaveRestoreBench[T](precName, 100, sceneOpt, records, hashOk)
+    runSnapshotSaveRestoreBench[T](precName, 1000, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "snapshot_wave2_save_restore"):
-    runSnapshotWave2Bench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "snapshot_wave2_save_restore", manifest) else: opt
+    runSnapshotWave2Bench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "snapshot_wave3_save_restore"):
-    runSnapshotWave3Bench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "snapshot_wave3_save_restore", manifest) else: opt
+    runSnapshotWave3Bench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "snapshot_subsystems"):
-    runSnapshotSubsystemBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "snapshot_subsystems", manifest) else: opt
+    runSnapshotSubsystemBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "marine_world"):
-    runMarineWorldBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "marine_world", manifest) else: opt
+    runMarineWorldBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "mooring_world"):
-    runMooringWorldBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "mooring_world", manifest) else: opt
+    runMooringWorldBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "propulsion_world"):
-    runPropulsionWorldBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "propulsion_world", manifest) else: opt
+    runPropulsionWorldBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "steep_waves_eval"):
-    runSteepWavesBench[T](precName, opt, records)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "steep_waves_eval", manifest) else: opt
+    runSteepWavesBench[T](precName, sceneOpt, records)
   if shouldRunScene(opt, "granular_pour"):
-    runGranularPourBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "granular_pour", manifest) else: opt
+    runGranularPourBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "eulerian_smoke_32"):
-    runEulerianSmoke32Bench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "eulerian_smoke_32", manifest) else: opt
+    runEulerianSmoke32Bench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "eulerian_two_way_32"):
-    runEulerianTwoWay32Bench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "eulerian_two_way_32", manifest) else: opt
+    runEulerianTwoWay32Bench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "eulerian_free_surface_32"):
-    runEulerianFreeSurface32Bench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "eulerian_free_surface_32", manifest) else: opt
+    runEulerianFreeSurface32Bench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "tendon_world"):
-    runTendonWorldBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "tendon_world", manifest) else: opt
+    runTendonWorldBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "free_surface_resting"):
-    runFreeSurfaceRestingBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "free_surface_resting", manifest) else: opt
+    runFreeSurfaceRestingBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "hydroelastic_stack"):
-    runHydroelasticStackBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "hydroelastic_stack", manifest) else: opt
+    runHydroelasticStackBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "cfd_dem_bed"):
-    runCfdDemBedBench[T](precName, opt, records, hashOk)
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "cfd_dem_bed", manifest) else: opt
+    runCfdDemBedBench[T](precName, sceneOpt, records, hashOk)
 
-proc main() =
+proc legacyMain() =
   let opt = parseBenchCli()
   var records: seq[BenchRecord] = @[]
   var hashOk = true
@@ -3423,5 +3789,97 @@ proc main() =
 
   if not hashOk:
     quit(1)
+
+proc strictMain() =
+  var manifest: seq[AllocManifestEntry]
+  var opt: BenchCliOptions
+  var expected: seq[AllocExpected]
+  var selected: seq[string]
+  try:
+    manifest = loadAllocManifest()
+    if DispatchSelectors != BenchSelectors:
+      raise newException(BenchUsageError, "benchmark dispatcher and selector list differ")
+    opt = parseStrictBenchCli(commandLineParams(), manifest)
+    expected = expandAllocManifest(manifest, opt.scene, opt.prec, opt.threads)
+    selected = selectedAllocScenes(manifest, opt.scene)
+    if not AllocStatsEnabled:
+      raise newException(BenchUsageError, "allocation audit requires compiling with -d:nimAllocStats")
+  except CatchableError as e:
+    stderr.writeLine("ERROR: " & e.msg)
+    quit(2)
+
+  if opt.reportOnly:
+    echo "WARNING: report-only allocation audit; allocation violations are diagnostic and do not fail this run."
+  echo AllocReallocationNote
+  if opt.scene == "ci":
+    var excluded: seq[string]
+    for name in BenchSelectors:
+      if name notin selected: excluded.add(name)
+    echo "CI exclusions: ", excluded.join(", ")
+
+  var runOpt = opt
+  runOpt.scene = selected.join(",")
+  var records: seq[BenchRecord] = @[]
+  var hashOk = true
+  var executionFailed = false
+  echo formatMarkdownHeader()
+  echo formatMarkdownSeparator()
+  try:
+    if shouldRunPrec(opt, "f32"):
+      runAllForPrec[float32]("f32", runOpt, records, hashOk)
+    if shouldRunPrec(opt, "f64"):
+      runAllForPrec[float64]("f64", runOpt, records, hashOk)
+  except CatchableError as e:
+    executionFailed = true
+    stderr.writeLine("ERROR: benchmark execution failed: " & e.msg)
+
+  var actual: seq[AllocGateRecord]
+  for r in records:
+    actual.add(AllocGateRecord(key: AllocKey(record: r.name, precision: r.prec, threads: r.threads),
+                               measured: r.measured, audit: r.audit))
+  var gate = evaluateAllocGate(expected, actual, hashOk, opt.reportOnly)
+  var lines = @[formatCsvHeader() & ",class,effective_warmup,measured_steps,allocs,deallocs,warmup_allocs,warmup_deallocs,status"]
+  for i, r in records:
+    var cls = acUnclassified
+    var status = "unclassified"
+    for e in expected:
+      if e.key == actual[i].key:
+        cls = e.entry.cls
+        status = evaluateOne(e.entry, actual[i]).status
+        break
+    let a = r.audit
+    var csvStatus = status.replace(",", ";")
+    if cls != acTiming:
+      echo "AUDIT ", keyText(actual[i].key), " class=", className(cls),
+        " effective_warmup=", a.warmupSteps, " frames=", a.steps,
+        " allocs=", a.allocs, " deallocs=", a.deallocs,
+        " warmup_allocs=", a.warmupAllocs, " warmup_deallocs=", a.warmupDeallocs,
+        (if a.aggregateOnly: " window=aggregate" elif cls == acCheckpointWave2: " window=per-iteration-combined" else: " window=per-iteration"),
+        " status=", status
+    else:
+      echo "AUDIT ", keyText(actual[i].key), " class=timing status=timing-only"
+    lines.add(formatCsvRow(r.name, r.prec, r.threads, r.stats, r.allocsPerStep, r.hashHex) & "," &
+      [className(cls), $a.warmupSteps, $a.steps, $a.allocs, $a.deallocs,
+       $a.warmupAllocs, $a.warmupDeallocs, csvStatus].join(","))
+  for msg in gate.messages:
+    echo msg
+  if opt.csvPath.len > 0:
+    try:
+      let parent = parentDir(opt.csvPath)
+      if parent.len > 0: createDir(parent)
+      writeFile(opt.csvPath, lines.join("\n") & "\n")
+      echo "Wrote CSV: ", opt.csvPath
+    except CatchableError as e:
+      stderr.writeLine("ERROR: could not write CSV " & opt.csvPath & ": " & e.msg)
+      gate.code = 2
+  if executionFailed: gate.code = 2
+  echo "ALLOCATION AUDIT: exit=", gate.code, " records=", records.len, " expected=", expected.len
+  quit(gate.code)
+
+proc main() =
+  for arg in commandLineParams():
+    if arg in ["--require-zero-alloc", "--alloc-audit", "--alloc-report-only"]:
+      strictMain()
+  legacyMain()
 
 main()

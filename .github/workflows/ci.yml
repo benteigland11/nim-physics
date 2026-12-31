@@ -25,3 +25,23 @@ jobs:
 
       - name: Run tests
         run: nimble test
+
+  allocation-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Nim
+        uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: "2.4.4"
+
+      - name: Verify toolchain
+        run: |
+          nim --version
+          nimble --version
+
+      - name: Run strict allocation audit
+        run: nimble bench_allocs --scene=ci --prec=both --threads=4 --csv=build/benchmarks/alloc_ci.csv

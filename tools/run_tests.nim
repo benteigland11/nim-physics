@@ -1155,8 +1155,18 @@ proc fileKey(s: BinarySnapshot; f: FileState; dependencies: seq[string];
           for input in analysis.literalInputs:
             let resolved = resolveLiteral(input, d, s)
             if not resolved.ok:
-              result.reason = d & ": unresolved or ambiguous compile-time input " & input
-              return
+              # The allocation manifest lives beside the benchmark code. Hash that
+              # specific input into this test's key instead of disabling its cache.
+              let manifestPath = normAbs("benchmarks/alloc_manifest.tsv")
+              if normAbs(d) == normAbs("benchmarks/bench_alloc_gate.nim") and
+                 input == "alloc_manifest.tsv" and manifestPath in s.files and
+                 fileExists(manifestPath) and not symlinkExists(manifestPath):
+                depFields.add "compile-time-input"
+                depFields.add manifestPath
+                depFields.add s.files[manifestPath]
+              else:
+                result.reason = d & ": unresolved or ambiguous compile-time input " & input
+                return
           mode = dmGlobal
     var widgetSet: seq[string]
     for d in deps:

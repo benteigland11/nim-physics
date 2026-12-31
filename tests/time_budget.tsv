@@ -85,3 +85,4 @@ test_slice8_parallel_and_stack_epa	18.179
 test_slice9_terrain_and_narrowphase	14.855
 test_smoke	4.109
 test_soft_and_fields	13.839
+test_slice83_allocs	5.600

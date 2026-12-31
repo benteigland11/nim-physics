@@ -121,6 +121,23 @@ nimble verify_pkg
 nimble bench
 ```
 
+## Allocation audit
+
+nimble bench_allocs builds an instrumented ARC benchmark and checks every emitted record against benchmarks/alloc_manifest.tsv. The default full audit runs 44 selectors in float32 and float64 with 4 worker threads and requires 169 records. Select scenes with --scene=vehicle_world,vehicle_aero and save results with --csv=build/benchmarks/alloc.csv. If Nimble consumes forwarded options, use NIM_PHYSICS_BENCH_ARGS, but do not combine it with command-line arguments.
+
+~~~bash
+nimble bench_allocs
+nimble bench_allocs --scene=ci --prec=both --threads=4 --csv=build/benchmarks/alloc_ci.csv
+~~~
+
+The CI subset runs 36 selectors and 124 records; the command prints the excluded heavy scenes. The audit fails closed: exit 0 means complete success, exit 1 means an allocation or hash violation, and exit 2 means invalid input, missing instrumentation, or an incomplete or unclassified result. The combined wave-2 checkpoint records may allocate at most 340 times per iteration (OQ-S83-6). Timing-only records are labeled and are not allocation evidence.
+
+For diagnosis only, the direct instrumented binary accepts --alloc-report-only, for example build/benchmarks/bench_suite_allocs --alloc-report-only --scene=vehicle_world. It warns about allocation violations without failing on them; structural errors and hash mismatches still fail. Nimble's bench_allocs task and CI reject this option.
+
+nimAllocStats does not count ordinary reallocations of existing memory blocks (OQ-S83-5). nimble bench remains the uninstrumented timing benchmark.
+
+examples/vehicle_alloc_convoy.nim drives six cars for 90 simulated seconds. Compile it with -d:release -d:nimAllocStats --threads:on --path:src --path:. and pass --full for the complete matrix or --smoke for 360 steps. Compile without instrumentation and pass --timing for step timings. Without arguments, an uninstrumented build checks physics and determinism and reports that allocations were not audited.
+
 ## Running tests
 
 `nimble test` runs every `tests/test_*.nim` file (float32 and float64 paths) in parallel through

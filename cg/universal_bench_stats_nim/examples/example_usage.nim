@@ -20,3 +20,16 @@ proc main() =
   echo "Sink: ", formatFixed(sink, 6)
 
 main()
+
+var audit = initAllocAudit()
+var work = 0
+auditWarmup(audit, 2):
+  for i in 0 ..< 2: work += i
+for i in 0 ..< 10:
+  auditStep(audit):
+    work += i
+if AllocStatsEnabled:
+  echo "Allocation audit: steps=", audit.steps, " allocs=", audit.allocs,
+       " deallocs=", audit.deallocs, " passed=", auditPassed(audit)
+else:
+  echo "Allocation audit: unavailable; compile with -d:nimAllocStats (", work, ")"

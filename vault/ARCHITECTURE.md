@@ -758,3 +758,10 @@ Opt-in coupling between `granular/dem.nim` grains and `fluid/eulerian_grid.nim`:
 - Strict `nimble bench_allocs` enforces exact counts against `benchmarks/alloc_manifest.tsv`: 169 full records and 124 CI records for both precisions with 4 workers. Only the named wave-2 checkpoint ratchet (≤ 340 allocations per combined iteration) may allocate among measured records. A separate GitHub CI job runs the CI subset.
 - Default suite gets one instrumented ORC test, `tests/test_slice83_allocs.nim` (20 checks). `examples/vehicle_alloc_convoy.nim` is the 90 s, six-car, 10,800-step viability scene, with ARC/ORC, f32/f64 and serial/parallel bit-identical checks.
 - This frozen scope supersedes the Slice 83 candidate sections from Notes 331 and 332; remaining optimization and diagnostics are deferred in section 10 of Note 333.
+
+## Slice 83 landed: zero-allocation vehicles and fail-closed allocation gate (Note 334)
+- `universal-vehicle-tire3d-nim` 1.1.1: `stepRelaxationAndWheelSpin` uses a private inline `frictionEllipseOverload` instead of a capturing closure; vehicle steps are allocation-free in f32/f64, ARC and ORC, serial and parallel. Results bit-identical to 1.1.0.
+- `universal-bench-stats-nim` 1.1.0 provides `AllocAudit` per-step numeric audits used by benchmarks, the instrumented test and the convoy example.
+- `benchmarks/alloc_manifest.tsv` + `benchmarks/bench_alloc_gate.nim`: strict manifest of every benchmark record (169 full / 124 CI); missing, duplicate, unexpected or unmeasured records exit 2, allocation or hash violations exit 1. Only `snapshot_wave2_save_restore` has a ratchet (≤ 340 per combined iteration). `nimble bench_allocs` (ARC) is fail-closed and runs as the GitHub `allocation-audit` CI job.
+- Default suite: `tests/test_slice83_allocs.nim` is the single ORC + nimAllocStats test (20 checks). Limitation: nimAllocStats does not count ordinary reallocs (OQ-S83-5).
+- Viability scene `examples/vehicle_alloc_convoy.nim`: 90 s, six cars, 10,800 steps; checkpoint/stream hashes are reference fixtures in `tests/fixtures/slice83_reference.tsv`.
