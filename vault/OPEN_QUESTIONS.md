@@ -775,3 +775,7 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 - **OQ-S78-5:** body-to-body radiation via universal-view-factor3d-nim (deferred from Slice 78).
 - **OQ-S78-6:** thermal expansion of collision shapes (deferred).
 - **OQ-S78-7:** W_ext accounting so joint, motor, tendon, force-driven and hydroelastic components can receive dissipation heat.
+
+## Discovered in Cycle 319 (Build Slice 80 attempt 1, Note 321)
+- **OQ-S80-10 (blocks Slice 80 merge):** S80-10 adversarial sweep: 10/81 cases exceed 1.1·v_t (max 1.807 at ρp/ρf 2.5, d 0.1 mm, cell/d 1.5, Δt 1/60); all at Δt ≫ τp, none at Δt 1/2000. Hunches: start-of-step frozen β overshoot vs collective entrainment; measure slip and per-step v/v_t first. Do not loosen the 1.1 limit.
+- **OQ-S80-11:** promote the cg/ universal_spatial_hash3d_nim scratch-merge-sort patch to a new validated widget version (or revert) before merge.
