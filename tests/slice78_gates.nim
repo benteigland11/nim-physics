@@ -266,7 +266,7 @@ proc gateDeterminism78*[T]() =
     var w = initWorld[T]()
     w.pile78()
     var pool: ForkJoinPool
-    if mode in [1, 2, 4]: pool = initForkJoinPool(case mode of 1: 1 of 2: 4 else: 8)
+    if mode in [1, 2, 4]: pool = initForkJoinPool(if mode == 1: 1 elif mode == 2: 4 else: 8)
     var hsum = 14695981039346656037'u64
     for _ in 1 .. 90:
       case mode

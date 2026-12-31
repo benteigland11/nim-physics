@@ -65,3 +65,26 @@ bench_allocs → final build note, INDEX/OPEN_QUESTIONS/ARCHITECTURE, cycle 324 
   so the torque probably comes from the solver side (an f32-specific lever arm or another angular term during the
   contact step). Next: dump the solver point (rA, rB, normal, t1/t2, impulses) for this contact in f32 vs f64.
 - Do not relax the f32 S81-2 tolerance to hide this: a 1.2 % spin change from a frictionless contact is a real defect.
+
+## Wake 3 (cycle 323, 08:15–09:00 EST)
+- **S81-2 f32 root cause found and fixed.** Debug dump of the solver point: the contact was the *speculative*
+  path (`collideWithSpeculative` → GJK witness difference, absTol 1e-5 in f32) with normal tilt up to 2.4e-3 rad,
+  giving the ball a ~1e-4 m lever arm. Sphere-box now uses the analytic `collideSphereBox(..., margin)` for
+  speculative contacts (exact axial normal; margin = 0 keeps the old behaviour bit-for-bit). Result: |Δω| = 0.0000 at μ=0
+  in **both** precisions, so the S81-2 μ=0 tolerance is **back to the Note 325 spec** (1e-9·|ω| f64, 1e-4·|ω| f32);
+  the earlier lever-arm relaxation is withdrawn.
+- Full suite on b3b1f26 (`publish.sh run-locked -- nimble test`, log build/c323/fullsuite_b3b1f26.log): 137 files, 10 FAIL:
+  - test_slice78_thermal: my S78-9 edit didn't compile (`case` expression inside a call) → fixed; S78-9 serial = T1 = T4 = T8 = tryStep in both precisions.
+  - test_slice43 CCD-2 f64+f32: 60 tunnelled → real regression from the t=0 guard. Fixed in two steps: (1) closing measured
+    by displacement only (after the discrete solve, vn can already be ≥ 0 while the deltaPos still crosses a thin wall) → f64 0;
+    (2) f32 still 12: overlapping starts (gap −1e-3/−1e-4) got tsHit at t=0 with a meaningless witness normal (−0.013, −0.707, −0.707),
+    so closing now uses the discrete manifold normal when the convex pair overlaps at the start pose → f32 0. CcdHit also gained `overlapping`
+    (set by evalOverlappingCcdHit, always clamps as before). Now CCD-1/2 0 tunnelled in both precisions, and S81 still all green in both.
+  - Reference changes (need the S81-8 check before updating, old → new):
+    S68-7 world hash f64 4097295807540452975 → 11380915684437270421, f32 1190969748733600567 → 16846863375800876076
+    (physical checks in that test passed: light top gap 0.0006 m, heavy penetration 0.0004 m ≤ 0.0625, serial = parallel);
+    S76-7 digest f64 17040241326431820534 → 8320975990516500487, f32 11299681789951204387 → 5524355505716092209;
+    S67-9 f32 matched 57/60 (fracture golden, expected from Note 325); S68-8 f32 golden 19/20.
+    These hashes are from b3b1f26. The CCD guard changed after that, so rerun to get the final values.
+  - T69-0 repository config: tracked test files 97 → 99 (the two new Slice 81 test files). This is a count update, not a weakened test.
+- Next: rerun the full suite on the new WIP commit, do the S81-8 independent checks for each changed scene, update the references, then bench, verify_pkg, bench_allocs, and land.

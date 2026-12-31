@@ -165,6 +165,7 @@ type
     subA*, subB*: int32
     normal*: Vec3[T]   ## Unit normal pointing A -> B
     pointA*, pointB*: Vec3[T]
+    overlapping*: bool ## start-of-interval overlap hit (evalOverlappingCcdHit); its normal is a separation guess
 
   WorldScratch*[T: SomeFloat] = object
     pairs*: seq[BodyPair]
@@ -2275,6 +2276,7 @@ proc evalOverlappingCcdHit[T: SomeFloat](
     bodyA: ia, bodyB: ib,
     subA: subA, subB: subB,
     normal: n, pointA: pA, pointB: pB,
+    overlapping: true,
   )
   true
 
@@ -2502,7 +2504,7 @@ proc applyCcdImpactImpulse[T: SomeFloat](
           w.arena.states[ib].linVel = w.arena.states[ib].linVel + impT * invMB
           w.arena.states[ib].angVel = w.arena.states[ib].angVel + invIB * cross(rB, impT)
 
-proc ccdHitApproachingAtStart[T: SomeFloat](
+proc ccdHitClosingAtStart[T: SomeFloat](
   w: PhysicsWorld[T];
   ia, ib: int;
   normalAB: Vec3[T];
@@ -2511,9 +2513,10 @@ proc ccdHitApproachingAtStart[T: SomeFloat](
   ## Whether a time-zero CCD hit must clamp. A t=0 hit means the pair is already within
   ## targetDist, so the discrete contact solver owns it unless the step would carry the
   ## contact point a tunnelling-relevant distance into the partner. Clamp only when the
-  ## pair is closing (relative normal velocity < 0 at the start pose) AND the step's
-  ## displacement closes more than a quarter of the dynamic body's inscribed radius (the
-  ## CCD trigger itself uses half of it). Without this, non-closing t=0 hits clamped with
+  ## step's relative displacement at the contact point closes more than a quarter of the
+  ## dynamic body's inscribed radius (the CCD trigger itself uses half of it). Displacement,
+  ## not velocity: after the discrete solve vn can already be >= 0 while the substeps'
+  ## deltaPos still carries a fast body through a thin wall (slice43 CCD-2). Without this, non-closing t=0 hits clamped with
   ## no impulse froze touching stacks while gravity kept adding velocity (S81-1), and in
   ## float32 the ~1e-2 normal noise at 1e-5 m gaps made grazing sliders look "closing"
   ## and stall (S81-3). See Note 326.
@@ -2522,13 +2525,18 @@ proc ccdHitApproachingAtStart[T: SomeFloat](
   let p = (pointA + pointB) * T(0.5)
   let rA = p - w.arena.sims[ia].pos
   let rB = p - w.arena.sims[ib].pos
-  let vA = if dynA: w.arena.states[ia].linVel + cross(w.arena.states[ia].angVel, rA) else: zeroVec3[T]()
-  let vB = if dynB: w.arena.states[ib].linVel + cross(w.arena.states[ib].angVel, rB) else: zeroVec3[T]()
-  if dot(vB - vA, normalAB) >= T(0):
-    return false
   let dA = if dynA: w.arena.states[ia].deltaPos + cross(w.arena.states[ia].deltaRotVec, rA) else: zeroVec3[T]()
   let dB = if dynB: w.arena.states[ib].deltaPos + cross(w.arena.states[ib].deltaRotVec, rB) else: zeroVec3[T]()
-  let closing = -dot(dB - dA, normalAB)
+  # Overlapping at the start pose: the Q-APCA witness normal is a degenerate guess there
+  # (float32 slice43 CCD-2 saw n = (-0.013, -0.707, -0.707) for a sphere 1e-4 m into a
+  # wall), so measure closing along the discrete manifold normal instead.
+  var n = normalAB
+  if w.arena.sims[ia].colliderKind == ckConvex and w.arena.sims[ib].colliderKind == ckConvex:
+    let m = collideShapes(w.arena.sims[ia].shape, transform(w.arena.sims[ia].rot, w.arena.sims[ia].pos),
+                          w.arena.sims[ib].shape, transform(w.arena.sims[ib].rot, w.arena.sims[ib].pos))
+    if m.count > 0:
+      n = m.normal
+  let closing = -dot(dB - dA, n)
   var innerR = T(Inf)
   if dynA and w.arena.sims[ia].colliderKind == ckConvex:
     innerR = min(innerR, innerRadius(w.arena.sims[ia].shape))
@@ -2557,7 +2565,7 @@ proc processCcdHits[T: SomeFloat](w: var PhysicsWorld[T]; isPass2: bool = false)
       if not canTightenA and not canTightenB:
         continue
 
-    if hit.toi <= T(0) and not w.ccdHitApproachingAtStart(ia, ib, hit.normal, hit.pointA, hit.pointB):
+    if hit.toi <= T(0) and not hit.overlapping and not w.ccdHitClosingAtStart(ia, ib, hit.normal, hit.pointA, hit.pointB):
       continue
 
     if dynA and w.arena.isSleeping(ia):
