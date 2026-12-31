@@ -722,3 +722,5 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 
 ## Determinism boundary: libm (Note 313)
 `-ffp-contract=off` pins our own float arithmetic, not libm's. float64 transcendental functions from glibc differ by CPU code path (ifunc) and glibc version, so cross-machine bit-exact float64 references need engine-owned elementary functions (Slice 79). float32 libm results are identical across these paths today.
+
+As built (Slice 79, Note 317): every engine binary links `src/nim_physics/detlibm` (30 OpenLibm 0.8.5 float64 files via literal {.compile.} paths, imported from math/scalar.nim; opt-out -d:nimPhysicsSystemLibm for comparisons only). float64 stored references were regenerated under it; float32 still uses the platform's float32 libm, which matched across the glibc paths tested. The parallel test runner hashes the literal C sources and sibling headers as build dependencies.

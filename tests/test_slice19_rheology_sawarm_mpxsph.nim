@@ -839,7 +839,7 @@ proc runSlice19Suite[T: SomeFloat](label: string) =
     # MP-XSPH-3: All-3-Pillars Combined 4-Paradigm Determinism & Zero-Alloc
     # =========================================================================
     test "MP-XSPH-3 (" & label & "): Combined 4-Paradigm Determinism (Serial==T1==T4==T8) & Zero-Alloc":
-      proc runCombined(nThreads: int; checkAlloc: bool; strictCheck = false): tuple[hash: uint64; allocStr: string] =
+      proc runCombined(nThreads: int; checkAlloc: bool; strictCheck = false; plantSpin = false): tuple[hash: uint64; allocStr: string] =
         let sp = T(0.05)
         var fCfg = defaultPbfConfig[T](sp)
         fCfg.gravity = vec3(T(0), T(-9.81), T(0))
@@ -932,6 +932,9 @@ proc runSlice19Suite[T: SomeFloat](label: string) =
           if nThreads > 0: stepMultiPhysicsParallel(c, f, w, softs, arts, vec3(T(0), T(-9.81), T(0)), dt, pool)
           else: stepMultiPhysics(c, f, w, softs, arts, vec3(T(0), T(-9.81), T(0)), dt)
 
+        if plantSpin:
+          # Slice 79: planted, machine-independent divergence (an overflowing spin on rigid body 0).
+          discard w.setBodyAngVel(rHandle, vec3(T(1e200), T(1e200), T(1e200)))
         var allocStr = "(n/a)"
         when defined(nimAllocStats):
           let before = getAllocStats()
@@ -948,7 +951,7 @@ proc runSlice19Suite[T: SomeFloat](label: string) =
         for nThreads in [0, 4]:
           var caught = false
           try:
-            discard runCombined(nThreads, false, strictCheck = true)
+            discard runCombined(nThreads, false, strictCheck = true, plantSpin = true)
           except NumericalError as e:
             caught = true
             check e.diagnostic.phase == npPostStep
@@ -958,6 +961,16 @@ proc runSlice19Suite[T: SomeFloat](label: string) =
             check $e.diagnostic.field == "angVel"
             check $e.diagnostic.component == "x"
           check caught
+        when detLibmEnabled:
+          # Slice 79 (Note 317): with the deterministic float64 libm the unplanted scene no longer diverges
+          # in these 8 frames on any machine, so strict mode must stay clean for it.
+          for nThreads in [0, 4]:
+            var raised = false
+            try:
+              discard runCombined(nThreads, false, strictCheck = true)
+            except NumericalError:
+              raised = true
+            check not raised
 
       let rSer = runCombined(0, true)
       let rT1 = runCombined(1, false)

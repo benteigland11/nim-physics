@@ -88,3 +88,4 @@ test_slice66_eulerian_sweep64	1
 test_slice69_test_budget	10
 test_slice77_suite_throughput	6
 test_slice78_thermal	22
+test_slice79_detlibm	4

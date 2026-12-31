@@ -606,8 +606,8 @@ proc gateDeterminism[T: SomeFloat](): Report =
   var islandDigest = 14695981039346656037'u64
   for x in teamRef: teamDigest = (teamDigest xor x) * 1099511628211'u64
   for x in islandRef: islandDigest = (islandDigest xor x) * 1099511628211'u64
-  let expectedTeamDigest = when T is float32: 11572247882927748206'u64 else: 12617712665616875100'u64
-  let expectedIslandDigest = when T is float32: 5838245342180624258'u64 else: 13825822044490903440'u64
+  let expectedTeamDigest = when T is float32: 11572247882927748206'u64 else: 10842595248025194848'u64
+  let expectedIslandDigest = when T is float32: 5838245342180624258'u64 else: 4743115420679993328'u64
   r.expect(teamDigest == expectedTeamDigest and islandDigest == expectedIslandDigest,
     "S74-14 trajectory differs from ARC/ORC reference")
   const memoryManager = when defined(gcOrc): "ORC" elif defined(gcArc): "ARC" else: "other"

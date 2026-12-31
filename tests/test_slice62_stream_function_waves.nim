@@ -609,19 +609,24 @@ suite "Slice 62 — S62-8: Adversarial sweep":
           if st == sfOk: check monoOk(w)
           else: check st in {sfNoConvergence, sfMultiCrest}
           inc extra
-          # period input
-          let (wp, sp) = solveStreamFunction[float64](hd, 1.0, w.period, sfiPeriod, n = n)
+          # period input: the period of the converged length solution, or (when the length solve did not
+          # converge and its wave carries no meaningful period) the linear-theory period of this wavelength.
+          # A failed solve must never report a negative or non-finite period (Slice 79, Note 317).
+          if st != sfOk: check w.period == 0.0 or (w.period > 0.0 and w.period < 1e6)
+          let linPeriod = 2.0 * PI / sqrt(9.81 * kd * tanh(kd))
+          let pIn = if st == sfOk: w.period else: linPeriod
+          let (wp, sp) = solveStreamFunction[float64](hd, 1.0, pIn, sfiPeriod, n = n)
           check finiteWave(wp)
           if sp == sfOk:
             check monoOk(wp)
-            check abs(wp.wavelength - ld) <= 1e-6 * ld or n < 16
+            if st == sfOk: check abs(wp.wavelength - ld) <= 1e-6 * ld or n < 16
           else: check sp in {sfNoConvergence, sfMultiCrest}
           # currents
           for cs in [-0.3, 0.3]:
             let (wc, sc) = solveStreamFunction[float64](hd, 1.0, ld, sfiLength, uCurrent = cs * sqrt(9.81 * hd), n = n)
             check finiteWave(wc)
             if sc == sfOk: check monoOk(wc) else: check sc in {sfNoConvergence, sfMultiCrest}
-          let (ws, ss) = solveStreamFunction[float64](hd, 1.0, w.period, sfiPeriod, currentKind = sfcStokes, n = n)
+          let (ws, ss) = solveStreamFunction[float64](hd, 1.0, pIn, sfiPeriod, currentKind = sfcStokes, n = n)
           check finiteWave(ws)
           if ss == sfOk: check monoOk(ws) else: check ss in {sfNoConvergence, sfMultiCrest}
     echo "  S62-8 extra variant groups: ", extra

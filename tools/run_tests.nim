@@ -1126,6 +1126,26 @@ proc fileKey(s: BinarySnapshot; f: FileState; dependencies: seq[string];
           analysis = s.analysis[d]
         else:
           analysis = cachedAnalysis(d)
+        # Literal {.compile.} C sources and every header beside them are hashed as dependencies (Slice 79).
+        for cin in analysis.cInputs:
+          let cpath = normAbs(d.parentDir / cin)
+          if cpath notin s.files or not fileExists(cpath):
+            result.reason = d & ": compile input outside the snapshot: " & cin
+            return
+          depFields.add "c-input"
+          depFields.add cpath
+          depFields.add s.files[cpath]
+          var headers: seq[string]
+          for kind, h in walkDir(cpath.parentDir):
+            if kind in {pcFile, pcLinkToFile} and splitFile(h).ext == ".h": headers.add normAbs(h)
+          headers.sort()
+          for h in headers:
+            if h notin s.files:
+              result.reason = d & ": compile header outside the snapshot: " & h
+              return
+            depFields.add "c-header"
+            depFields.add h
+            depFields.add s.files[h]
         case analysis.safety
         of csExact: discard
         of csUncached:

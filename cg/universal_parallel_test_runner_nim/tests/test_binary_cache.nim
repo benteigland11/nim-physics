@@ -76,6 +76,14 @@ suite "verified binary reuse":
     check analyzeSource("proc f(): string = readFile(\"x\")\nconst y = f()\n").safety == csUncached
     check analyzeSource("proc f() {.header: \"<math.h>\".}\n").safety == csExact
     check analyzeSource("proc f() {.header: \"local.h\".}\n").safety == csUncached
+    # literal C compile inputs stay exact and are reported for dependency hashing; computed ones do not
+    let lit = analyzeSource("{.compile(\"c/a.c\", \"-O2 -fno-builtin\").}\n{.compile: \"b.c\".}\n")
+    check lit.safety == csExact
+    check lit.cInputs == @["c/a.c", "b.c"]
+    check analyzeSource("const d = \"c\"\n{.compile(d & \"/a.c\").}\n").safety == csUncached
+    check analyzeSource("{.compile: \"../outside.c\".}\n").safety == csUncached
+    check analyzeSource("{.compile: \"/abs/a.c\".}\n").safety == csUncached
+    check analyzeSource("{.link: \"x.o\".}\n").safety == csUncached
     check analyzeConfig("switch(\"define\", \"abc\")\n", "nims") == ""
     check analyzeConfig("switch(\"path\", \"elsewhere\")\n", "nims").len > 0
     check not cacheableFlag("path", "elsewhere")

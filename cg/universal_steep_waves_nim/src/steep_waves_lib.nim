@@ -1080,6 +1080,10 @@ func solveStreamFunction*[T: SomeFloat](
   let kd = z[0]
   if not (kd > 0.0) or not sfFinite(kd):
     return (result.wave, sfNoConvergence)
+  if not haveConverged and not (z[2] > 0.0 and sfFinite(z[2])):
+    # A diverged iterate can carry a non-positive or non-finite period; never hand that back as a wave
+    # that later reads as valid input (the caller gets the zero wave with sfNoConvergence).
+    return (result.wave, sfNoConvergence)
   let kk = kd / d
   let vs = sqrt(gg / kk)       # velocity scale
   let qs = sqrt(gg / (kk * kk * kk))
