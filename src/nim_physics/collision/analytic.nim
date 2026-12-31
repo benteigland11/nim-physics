@@ -162,7 +162,10 @@ func collideCapsuleCapsule*[T: SomeFloat](
 func collideSphereBox*[T: SomeFloat](
   rA: T; xfA: Transform[T];
   heB: Vec3[T]; xfB: Transform[T];
+  margin: T = T(0);
 ): ContactManifold[T] =
+  ## `margin` > 0 also reports a separated (speculative) contact up to that gap, with
+  ## negative penetration and the exact analytic normal (Slice 81, Note 326).
   let invB = inverse(xfB)
   let centerInB = transformPoint(invB, xfA.translation)
   let clamped = vec3(
@@ -173,7 +176,8 @@ func collideSphereBox*[T: SomeFloat](
   let deltaLocal = clamped - centerInB # points from sphere A toward box B
   let distSq = lengthSq(deltaLocal)
 
-  if distSq > rA * rA:
+  let reach = rA + margin
+  if distSq > reach * reach:
     return ContactManifold[T](normal: vec3(T(1), T(0), T(0)), count: 0)
 
   if distSq > eps[T]() * eps[T]():

@@ -146,12 +146,7 @@ proc gateSpin81*[T]() =
     let jn = m * abs(float(v1.x - v0.x))
     let dOm = float(length(om1 - om0))
     let bound = r * (if mu == 0.0: 0.0 else: sqrt(mu * mu)) * jn / iI
-    # mu = 0: the only admissible spin change comes from contact-normal noise in the
-    # sphere-box manifold. Bound it as a lever-arm error r*tilt with tilt 1e-6 rad (f64) /
-    # 1e-3 rad (f32). Spec 325 froze 1e-9*|omega|, which assumed an exactly radial normal;
-    # measured f64 tilt is ~7e-8 rad (|dOmega| 6.4e-5, also with e = 0 and CCD off), see Note 326.
-    let tilt = when T is float64: 1e-6 else: 1e-3
-    let tol = if mu == 0.0: r * tilt * jn / iI else: 0.05 * bound + 1e-6
+    let tol = if mu == 0.0: (when T is float64: 1e-9 else: 1e-4) * float(length(om0)) else: 0.05 * bound + 1e-6
     echo &"S81-2 T={$T} mu={mu}: vx {float(v0.x):.3f} -> {float(v1.x):.3f}, Jn={jn:.5f}, |dOmega|={dOm:.4f}, bound={bound:.4f}"
     gate81(v1.x > 0, &"S81-2 {$T} mu={mu}: sphere did not rebound (vx={float(v1.x)})")
     gate81(dOm <= bound + tol, &"S81-2 {$T} mu={mu}: |dOmega| {dOm} exceeds Coulomb bound {bound}")

@@ -1200,6 +1200,20 @@ proc collideWithSpeculative[T: SomeFloat](
   result = collideShapes(sA, xfA, sB, xfB)
   if result.count > 0 or specMargin <= T(0):
     return
+  # Sphere-box: exact analytic speculative contact. The GJK witness-difference normal
+  # below tilts by up to ~2e-3 rad in float32 at sub-millimetre gaps, which put a
+  # spurious lever arm on frictionless sphere impacts (S81-2 f32: |dOmega| 1.3-2.5 rad/s).
+  if sA.kind == skSphere and sB.kind == skBox:
+    result = collideSphereBox(sA.radius, xfA, sB.halfExtents, xfB, specMargin)
+    return
+  if sA.kind == skBox and sB.kind == skSphere:
+    result = collideSphereBox(sB.radius, xfB, sA.halfExtents, xfA, specMargin)
+    if result.count > 0:
+      result.normal = -result.normal
+      for i in 0 ..< result.count:
+        swap(result.points[i].worldA, result.points[i].worldB)
+        swap(result.points[i].localA, result.points[i].localB)
+    return
   let origin = xfA.translation
   let xfALoc = transform(xfA.rotation, zeroVec3[T]())
   let xfBLoc = transform(xfB.rotation, xfB.translation - origin)
