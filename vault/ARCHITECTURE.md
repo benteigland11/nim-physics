@@ -727,3 +727,4 @@ As built (Slice 79, Note 317): every engine binary links `src/nim_physics/detlib
 
 ## Planned: unresolved CFD-DEM (Slice 80, Note 318 — not frozen)
 Opt-in coupling between `granular/dem.nim` grains and `fluid/eulerian_grid.nim`: per-cell void fraction deposited with the transpose of the trilinear sampling weights, Schiller–Naumann / Di Felice drag applied semi-implicitly per grain, equal and opposite impulse spread back to MAC faces (momentum exact to round-off), continuity ∇·(εu) = −∂ε/∂t. Projection form (constant vs face-ε weighted Poisson) is decided by the cycle-317 probes. Candidate extraction: `universal-cfd-dem-closures-nim`.
+- **Probed (Note 319):** projection = face-ε weighted Poisson through `cgSolveOp` + an `applyExtra` operator (no widget change); default drag = Gidaspow (Ergun < 0.8, Wen–Yu above), applied with the pairwise-implicit `evalPorousRigidDarcyImpulse` from universal-fluid-coupling3d-nim; deposit = transpose of trilinear sampling.

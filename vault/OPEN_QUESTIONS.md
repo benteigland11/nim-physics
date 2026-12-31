@@ -7,6 +7,10 @@ DEM grains (granular/dem.nim) and the MAC-grid fluid (fluid/eulerian_grid.nim) e
 - **OQ-S80-5 (deferred):** added mass, Basset history, Saffman/Magnus lift.
 - **OQ-S80-6:** does GranularSystem have a bit-identical parallel step? Check before promising the 1/4/8-worker gate.
 - **Cycle 316 (Note 318) Done:** research and closure choice. Next (cycle 317): probes for OQ-S80-1/2/6 and locate the real Darcy/Forchheimer entry points in universal-fluid-coupling3d-nim.
+- **Cycle 317 (Note 319) Done:** probes. Face-ε weighted Poisson (via cgSolveOp applyExtra) + Gidaspow closure gives packed-bed ΔP 0.976 × Ergun and U_mf +2.4 % vs Ergun; constant-coefficient projection is off by 1/ε (ruled out). Grain-only implicit drag creates energy once m_p/m_f ≳ 1; use the widget's pairwise-implicit evalPorousRigidDarcyImpulse (momentum ≤ 1.1e−16). Exchange residual 2.6e−17 f64. OQ-S80-6 answered (grains run serially in the shared substep). Next (cycle 318): spec freeze.
+- **OQ-S80-7:** effective fluid mass for the pairwise impulse with 8-cell stencils and shared cells (perBodyCount vs per-cell Jacobi).
+- **OQ-S80-8:** bed-edge ε averaging gives 2.4 % ΔP error; check against ε smoothing.
+- **OQ-S80-9:** close the fluidized-bed force balance with −V_p∇p on grains (ΔP = W/A within 5 %).
 
 ## Discovered in Cycle 311 (Build Slice 78, Note 312)
 - **OQ-S78-8:** the S78-9 determinism test covers 1 and 4 workers; add 8 as the spec says.
