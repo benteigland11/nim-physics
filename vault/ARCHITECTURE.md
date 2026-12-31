@@ -752,3 +752,9 @@ Opt-in coupling between `granular/dem.nim` grains and `fluid/eulerian_grid.nim`:
 - Proposed scope extends beyond vehicles: every steady simulation and kernel benchmark requires zero nimAllocStats allocations and deallocations on each measured step after a fixed, scene-specific warmup. Checkpoint operations, topology events and timing-only records are explicitly classified; every record must be present in a manifest.
 - Nim 2.4.4 nimAllocStats does not count normal-alignment `realloc`; a supplemental Linux diagnostic counts reallocations separately. The shared `universal-bench-stats-nim` audit uses equality as its allocation-free fast path.
 - One consolidated ORC test enables nimAllocStats in default `nimble test`; `nimble bench_allocs` enforces ARC and becomes a GitHub CI job. Slice 83 remains unfrozen; gates S83-10..14 and the mixed-physics viability scene are in Note 332.
+
+## Slice 83 frozen allocation hardening (Note 333)
+- Build cycle 331 ships `universal-vehicle-tire3d-nim` 1.1.1, replacing the capturing tire closure with private inline `frictionEllipseOverload`, and additive `universal-bench-stats-nim` 1.1.0 numeric audits. No public vehicle or snapshot change.
+- Strict `nimble bench_allocs` enforces exact counts against `benchmarks/alloc_manifest.tsv`: 169 full records and 124 CI records for both precisions with 4 workers. Only the named wave-2 checkpoint ratchet (≤ 340 allocations per combined iteration) may allocate among measured records. A separate GitHub CI job runs the CI subset.
+- Default suite gets one instrumented ORC test, `tests/test_slice83_allocs.nim` (20 checks). `examples/vehicle_alloc_convoy.nim` is the 90 s, six-car, 10,800-step viability scene, with ARC/ORC, f32/f64 and serial/parallel bit-identical checks.
+- This frozen scope supersedes the Slice 83 candidate sections from Notes 331 and 332; remaining optimization and diagnostics are deferred in section 10 of Note 333.

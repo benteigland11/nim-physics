@@ -1,14 +1,18 @@
 ## Next: Build Slice 83 (Cycles 328–331 — Odd Hardening Track: Vehicle Zero Allocations) — SELECTED OQ-S82-8 (Note 331)
 Remove steady-state vehicle allocations and add a fail-closed regression gate to the default test suite and `nimble bench_allocs`.
 - **OQ-S83-1:** answered for flat ground and the hill-climb scene (Note 331): nested capturing `overload` closure in the tire widget, introduced by eec84ca. Hoisting it to an inline helper removed all measured allocations without changing hashes.
-- **OQ-S83-2:** do soil, dynamic ground, sleep/wake, snapshots, other wheel counts or parallel multi-island worlds allocate elsewhere?
-- **OQ-S83-3:** numeric per-step allocation audit API in `universal-bench-stats-nim` without string parsing or private-layout casts; how to run ARC and ORC gates within the suite time budget.
-- **OQ-S83-4:** should strict `nimble bench_allocs` fail for all benchmark scenes or initially only vehicle scenes?
+- **OQ-S83-2:** partly answered (Notes 332, 333): the fixed 90 s convoy crossed sandy loam, a moving kinematic platform and a crest, and slept and woke, with zero measured allocations. Remaining dynamic-bridge, wheel-count and lifecycle cases are frozen gates S83-4..7.
+- **OQ-S83-3:** resolved by spec freeze (Note 333): public equality fast path and lazy strict decoding, no private-layout casts; one ORC test in the default suite and ARC enforcement through benchmarks.
+- **OQ-S83-4:** resolved by spec freeze (Note 333): strict audit covers all 169 full-manifest records; CI runs 124. Only the wave-2 checkpoint has a ratchet exception.
 - **Cycle 328 (Note 331) Done:** root-cause trace, measurements, Cartograph search, draft gates S83-1..9 and 90 s six-car convoy viability scene. Next (cycle 329): probes for OQ-S83-2..4.
 - **Cycle 329 (Note 332) Done:** engine-wide audit. OQ-S83-2 partly answered: the isolated tire fix removed vehicle benchmark allocations; `snapshot_wave2_save_restore` still allocates 340 per save/restore iteration in both precisions, mostly in fracture encoding/decoding. Other vehicle-specific lifecycle cases remain covered by proposed S83-4..7. OQ-S83-3: choose public equality fast path with lazy diagnostic formatting; one consolidated ORC test plus ARC benchmark. OQ-S83-4: gate all steady simulation and kernel scenes, with explicit classes for checkpoints, topology events and timing-only records.
-- **OQ-S83-5:** Nim 2.4.4 nimAllocStats does not count normal-alignment reallocations. Cloth swept CCD, granular pour and CFD-DEM grew existing buffers while reporting zero. Implement supplemental realloc diagnostic (S83-13) and freeze per-scene warmups in cycle 330.
-- **OQ-S83-6:** remove the 340 allocations per wave-2 checkpoint save/restore; also reduce transient allocations during actual fracture (2,479 in the anchored-wall example, 1,614 in falling glass). Proposed checkpoint-only ratchet for Slice 83; optimization deferred.
-- **OQ-S83-7:** migrate the 41 legacy test files whose allocation-check code is not enabled by default, by whole compile groups, without exceeding the suite time budget. Next (cycle 330): freeze Slice 83 spec, benchmark manifest and viability scenes.
+- **OQ-S83-5 [P1, deferred]:** Nim 2.4.4 nimAllocStats does not count normal-alignment reallocations. Cloth swept CCD, granular pour and CFD-DEM grew existing buffers while reporting zero. Implement the supplemental realloc diagnostic (former S83-13); Slice 83 documents this limitation only.
+- **OQ-S83-6 [P1, deferred]:** remove the 340 allocations per wave-2 checkpoint save/restore, mostly fracture encoding/decoding. Slice 83 enforces a ratchet of ≤ 340 allocations per combined iteration.
+- **OQ-S83-7 [P2, deferred]:** migrate the 41 legacy test files whose allocation-check code is not enabled by default, by whole compile groups, without exceeding the suite time budget; consider a repository-wide inventory guard. Slice 83 restores Slice 50 vehicle coverage in its new instrumented test.
+- **OQ-S83-8 [P1, deferred]:** reduce transient allocations during actual fracture (2,479 in the anchored wall, 1,614 in falling glass) and add a topology-event benchmark.
+- **OQ-S83-9 [P2, deferred]:** granular hopper allocates at step 14 and hydroelastic grasp at step 29; reserve capacity earlier or remove delayed growth, and check longer runs.
+- **OQ-S83-10 [P3, deferred]:** add Note 332's companion 30 s mixed-physics viability scene and consider expanding the CI allocation subset to heavy scenes.
+- **Cycle 330 (Note 333) Done:** Slice 83 spec frozen. Next (cycle 331): build Slice 83 from Note 333.
 
 ## Slice 82 (even, Creative) — vehicle drivetrain: engine, Karnopp clutch, gearbox, differential (Note 327)
 Opt-in `Vehicle.drivetrain`: engine speed DOF with torque curve, friction and rev limiter; Coulomb (Karnopp) clutch solved implicitly over a lossless driveline Jacobian J (gears + open diff); manual/auto transmission. Today drive torque is throttle × maxDriveTorque with no engine speed, so power is unbounded.
@@ -382,7 +386,7 @@ Ben approved this on 2026-12-30 as the next hardening build, straight after Slic
 # Open Research Questions
 
 ## Hardening & Usability Backlog (Odd Build Slices: 39, 41, 43, 45, ...)
-- **[Top priority for Slice 83 — SELECTED Cycle 328, Note 331] Vehicle allocation regression (OQ-S82-8, Note 330):** `nimble bench_allocs` shows `vehicle_world` 32.00 allocs/step on main (0.00 at Slice 50) and `vehicle_drivetrain` 48.00. Bisect and restore 0 allocs/step, then add a regression gate that fails on any steady-state allocation in vehicle scenes.
+- **[Top priority for Slice 83 — SPEC FROZEN Cycle 330, Note 333] Vehicle allocation regression (OQ-S82-8, Note 330):** `nimble bench_allocs` shows `vehicle_world` 32.00 allocs/step on main (0.00 at Slice 50) and `vehicle_drivetrain` 48.00. Bisect and restore 0 allocs/step, then add a regression gate that fails on any steady-state allocation in vehicle scenes.
 
 Alternates with Creative Physics Exploration on even build slices (40, 42, 44, ...). Every build slice must also pass end-to-end `step()` tests, adversarial parameter sweeps, and (once Item 1 lands) a clean `nimble install` + external `import nim_physics` gate.
 
