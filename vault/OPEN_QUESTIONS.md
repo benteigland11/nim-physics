@@ -1,3 +1,13 @@
+## Slice 80 (even, Creative) — unresolved CFD-DEM (Note 318)
+DEM grains (granular/dem.nim) and the MAC-grid fluid (fluid/eulerian_grid.nim) exchange momentum through void fraction. Checks: Stokes and Schiller–Naumann settling, Richardson–Zaki hindered settling, Ergun packed bed, fluidized-bed weight balance, Wen–Yu U_mf, momentum ledger with planted control, serial = parallel.
+- **OQ-S80-1:** constant-coefficient Poisson with ε source terms vs face-ε weighted Poisson; probe both on a column (cycle 317).
+- **OQ-S80-2:** drag held per fluid step vs updated per DEM substep: momentum residual and cost.
+- **OQ-S80-3:** ε smoothing when cell/d < ~3.
+- **OQ-S80-4:** grains vs MAC solid cells and Slice-68 rigid bodies.
+- **OQ-S80-5 (deferred):** added mass, Basset history, Saffman/Magnus lift.
+- **OQ-S80-6:** does GranularSystem have a bit-identical parallel step? Check before promising the 1/4/8-worker gate.
+- **Cycle 316 (Note 318) Done:** research and closure choice. Next (cycle 317): probes for OQ-S80-1/2/6 and locate the real Darcy/Forchheimer entry points in universal-fluid-coupling3d-nim.
+
 ## Discovered in Cycle 311 (Build Slice 78, Note 312)
 - **OQ-S78-8:** the S78-9 determinism test covers 1 and 4 workers; add 8 as the spec says.
 - **OQ-S78-9:** universal-thermal-network-nim checkin paused on a contamination warning (hard-coded Stefan–Boltzmann constant); not overridden. Resolve by a reviewed override reason or by making it a defaulted parameter.
