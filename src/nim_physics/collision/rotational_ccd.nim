@@ -324,14 +324,11 @@ proc toiQApcaTC64(sA: TriShape[float64]; mA: RigidMotion[float64]; sB: ConvexSha
   cast[ToiResult[float64]](cgRccd.bridgeToiQApca[float64, TriShape[float64], ConvexShape[float64], RigidMotion[float64]](
     sA, mA, sB, mB, tMax, targetDist, maxIter))
 
-proc toiQApca*[T: SomeFloat; SA, SB](
+proc toiQApcaAbs[T: SomeFloat; SA, SB](
   sA: SA; mA: RigidMotion[T];
   sB: SB; mB: RigidMotion[T];
-  tMax: T = T(1);
-  targetDist: T = T(1e-4);
-  maxIter: int = 64;
+  tMax: T; targetDist: T; maxIter: int;
 ): ToiResult[T] {.gcsafe.} =
-  ## Quadratic Axial-Projection Conservative Advancement (Q-APCA).
   when SA is ConvexShape[float32] and SB is ConvexShape[float32]:
     toiQApcaCC32(sA, mA, sB, mB, tMax, targetDist, maxIter)
   elif SA is ConvexShape[float64] and SB is ConvexShape[float64]:
@@ -348,3 +345,25 @@ proc toiQApca*[T: SomeFloat; SA, SB](
     cast[ToiResult[T]](cgRccd.bridgeToiQApca[T, SA, SB, RigidMotion[T]](
       sA, mA, sB, mB, tMax, targetDist, maxIter,
     ))
+
+proc toiQApca*[T: SomeFloat; SA, SB](
+  sA: SA; mA: RigidMotion[T];
+  sB: SB; mB: RigidMotion[T];
+  tMax: T = T(1);
+  targetDist: T = T(1e-4);
+  maxIter: int = 64;
+): ToiResult[T] {.gcsafe.} =
+  ## Quadratic Axial-Projection Conservative Advancement (Q-APCA).
+  ## Runs in B-relative coordinates: both motions are translated by -mB.pos0 (the
+  ## sweep is translation-invariant; rotations act about each body's own pos0), and
+  ## the witness points are translated back. This keeps GJK witness differences free
+  ## of absolute-coordinate rounding: in float32 near |x| ~ 2 m a 1e-5 m gap otherwise
+  ## carries normal noise of order 1e-2 (OQ-S81-6, Note 326).
+  let o = mB.pos0
+  var a = mA
+  var b = mB
+  a.pos0 = mA.pos0 - o
+  b.pos0 = zeroVec3[T]()
+  result = toiQApcaAbs(sA, a, sB, b, tMax, targetDist, maxIter)
+  result.pointA = result.pointA + o
+  result.pointB = result.pointB + o

@@ -45,3 +45,23 @@ f32 goldens → follow S81-8.
 f32 fix above → slice13/slice43 CCD tests and in-repo widget test → S81-8 golden updates (f32 fracture, S67-9 /
 S68-8) with independent checks → nimble bench (S81-6, S79-7) → full suite via publish.sh run-locked, verify_pkg,
 bench_allocs → final build note, INDEX/OPEN_QUESTIONS/ARCHITECTURE, cycle 324 / builds 81, merge to main.
+
+## Wake 2 (cycle 323, 07:41–07:55 EST) — float32 progress on `slice81-wip`
+- `toiQApca` now runs in B-relative coordinates (rotational_ccd.nim: public wrapper shifts both motions by
+  −mB.pos0, shifts witness points back; the old dispatcher is `toiQApcaAbs`). Translation-invariant; S81-7 hashes
+  stayed serial = parallel. On its own it did **not** clear any f32 failure (hypothesis above only partly right).
+- The time-zero guard became `ccdHitApproachingAtStart` v2: clamp a t=0 hit only if the pair is closing
+  (vn < 0 at the start pose) **and** the step's relative displacement at the contact point closes more than
+  0.25 × the dynamic convex body's inscribed radius (the CCD trigger uses 0.5×). Probe (f32, gap 1e-5,
+  ω_x = 5): before, toi = 0 every step, x frozen at 9.947e-6 m from the face and vx driven −0.0117 → −0.1325 by
+  the impact impulse on a noisy normal; f64 never clamped.
+- Results now: **f64 ALL SLICE 81 CHECKS PASSED** (unchanged numbers). **f32: 1 failed check left.**
+  S81-1 108 cases, worst Emax/E0 1.000000 (pump control 1.4470); S81-3 0 stalls, min moved 0.9801; S81-5 0 tunnelled.
+- Remaining f32 failure S81-2 μ=0: |Δω| = 2.479 rad/s. Probe facts: e=0 gives 1.305, e=0.5 1.957, e=0.9 2.479;
+  CCD off; all in the impact step (Δω_y ≈ +0.28…0.54, Δω_z ≈ −1.27…−2.42); **independent of scene position**
+  (offsets (0,0), (2,−1), (2,0), (0,−1), (100,0) → 1.305/1.305/1.305/1.305/1.297), so it is NOT absolute-coordinate
+  noise. HEAD main gives the same 1.305 at e=0 (and 428 / 589 at e=0.5 / 0.9), so it is pre-existing and not from
+  the restitution change. f64 shows 3.4e-5 for the same case. The analytic sphere-box path gives an exactly axial normal,
+  so the torque probably comes from the solver side (an f32-specific lever arm or another angular term during the
+  contact step). Next: dump the solver point (rA, rB, normal, t1/t2, impulses) for this contact in f32 vs f64.
+- Do not relax the f32 S81-2 tolerance to hide this: a 1.2 % spin change from a frictionless contact is a real defect.

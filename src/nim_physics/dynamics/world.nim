@@ -2494,12 +2494,15 @@ proc ccdHitApproachingAtStart[T: SomeFloat](
   normalAB: Vec3[T];
   pointA, pointB: Vec3[T];
 ): bool =
-  ## True when a time-zero CCD hit is closing at the contact point (relative normal
-  ## velocity < 0 at the start-of-step pose). A t=0 hit that is not closing gives no
-  ## impact impulse (applyCcdImpactImpulse returns on vn >= 0), so clamping it would
-  ## freeze the pair for the step while gravity keeps adding velocity: the
-  ## touching-stack livelock found by Slice 81 gate S81-1 (Note 326). Such pairs are
-  ## already resolved by the discrete contact solver.
+  ## Whether a time-zero CCD hit must clamp. A t=0 hit means the pair is already within
+  ## targetDist, so the discrete contact solver owns it unless the step would carry the
+  ## contact point a tunnelling-relevant distance into the partner. Clamp only when the
+  ## pair is closing (relative normal velocity < 0 at the start pose) AND the step's
+  ## displacement closes more than a quarter of the dynamic body's inscribed radius (the
+  ## CCD trigger itself uses half of it). Without this, non-closing t=0 hits clamped with
+  ## no impulse froze touching stacks while gravity kept adding velocity (S81-1), and in
+  ## float32 the ~1e-2 normal noise at 1e-5 m gaps made grazing sliders look "closing"
+  ## and stall (S81-3). See Note 326.
   let dynA = w.arena.sims[ia].kind == btDynamic
   let dynB = w.arena.sims[ib].kind == btDynamic
   let p = (pointA + pointB) * T(0.5)
@@ -2507,7 +2510,18 @@ proc ccdHitApproachingAtStart[T: SomeFloat](
   let rB = p - w.arena.sims[ib].pos
   let vA = if dynA: w.arena.states[ia].linVel + cross(w.arena.states[ia].angVel, rA) else: zeroVec3[T]()
   let vB = if dynB: w.arena.states[ib].linVel + cross(w.arena.states[ib].angVel, rB) else: zeroVec3[T]()
-  dot(vB - vA, normalAB) < T(0)
+  if dot(vB - vA, normalAB) >= T(0):
+    return false
+  let dA = if dynA: w.arena.states[ia].deltaPos + cross(w.arena.states[ia].deltaRotVec, rA) else: zeroVec3[T]()
+  let dB = if dynB: w.arena.states[ib].deltaPos + cross(w.arena.states[ib].deltaRotVec, rB) else: zeroVec3[T]()
+  let closing = -dot(dB - dA, normalAB)
+  var innerR = T(Inf)
+  if dynA and w.arena.sims[ia].colliderKind == ckConvex:
+    innerR = min(innerR, innerRadius(w.arena.sims[ia].shape))
+  if dynB and w.arena.sims[ib].colliderKind == ckConvex:
+    innerR = min(innerR, innerRadius(w.arena.sims[ib].shape))
+  let threshold = if innerR < T(Inf): T(0.25) * innerR else: T(0)
+  closing > threshold
 
 proc processCcdHits[T: SomeFloat](w: var PhysicsWorld[T]; isPass2: bool = false): bool =
   ## Chronologically clamps dynamic bodies and applies TOI-pose bilateral impact impulses.
