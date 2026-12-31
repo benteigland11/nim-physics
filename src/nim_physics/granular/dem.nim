@@ -76,6 +76,7 @@ type
     nKey: seq[int64]
     nSpring, nRoll: seq[Vec3[T]]
     order: seq[int32]
+    orderScratch: seq[int32]
     dtDem: T
     dtDirty*: bool
     rMax*: T
@@ -424,8 +425,39 @@ proc demStepEnd*[T: SomeFloat](sys: var GranularSystem[T]; h: T; gravity: Vec3[T
     if sys.nKey[i] < sys.nKey[i - 1]:
       sorted = false; break
   if not sorted:
-    let keys = addr sys.nKey
-    sys.order.sort(proc (x, y: int32): int = cmp(keys[][x], keys[][y]))
+    # Stable merge sort without a closure or per-step allocation.
+    if sys.orderScratch.len < nc:
+      sys.orderScratch.setLen(nc)
+    var width = 1
+    while width < nc:
+      var lo = 0
+      while lo < nc:
+        let mid = min(lo + width, nc)
+        let hi = min(mid + width, nc)
+        if mid < hi and sys.nKey[int(sys.order[mid])] < sys.nKey[int(sys.order[mid - 1])]:
+          var i = lo
+          var j = mid
+          var k = lo
+          while i < mid and j < hi:
+            if sys.nKey[int(sys.order[j])] < sys.nKey[int(sys.order[i])]:
+              sys.orderScratch[k] = sys.order[j]
+              inc j
+            else:
+              sys.orderScratch[k] = sys.order[i]
+              inc i
+            inc k
+          while i < mid:
+            sys.orderScratch[k] = sys.order[i]
+            inc i
+            inc k
+          while j < hi:
+            sys.orderScratch[k] = sys.order[j]
+            inc j
+            inc k
+          for q in lo ..< hi:
+            sys.order[q] = sys.orderScratch[q]
+        lo = hi
+      width *= 2
   sys.hKey.setLen(nc); sys.hSpring.setLen(nc); sys.hRoll.setLen(nc)
   for i in 0 ..< nc:
     let j = int(sys.order[i])

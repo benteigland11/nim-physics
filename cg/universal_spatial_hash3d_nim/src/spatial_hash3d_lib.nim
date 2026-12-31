@@ -21,6 +21,7 @@ type
     cellIdx: seq[int32]
     seenStamp: seq[int32]
     curStamp: int32
+    sortScratch: seq[SpatialHashPair]
 
 func point3*[T: SomeFloat](x, y, z: T): Point3[T] {.inline.} =
   Point3[T](x: x, y: y, z: z)
@@ -139,6 +140,48 @@ func bruteQuery[T: SomeFloat; V](points: openArray[V]; rSq: T; outPairs: var seq
       if dx * dx + dy * dy + dz * dz <= rSq:
         outPairs.add SpatialHashPair(a: int32(i), b: int32(j))
 
+func sortPairsReusable(a: var seq[SpatialHashPair]; scratch: var seq[SpatialHashPair]) =
+  ## Stable bottom-up merge sort with reusable scratch storage.
+  let n = a.len
+  if n < 2: return
+  var isSorted = true
+  for i in 1 ..< n:
+    if a[i] < a[i - 1]:
+      isSorted = false
+      break
+  if isSorted: return
+  if scratch.len < n: scratch.setLen(n)
+  var width = 1
+  while width < n:
+    var lo = 0
+    while lo < n:
+      let mid = min(lo + width, n)
+      let hi = min(mid + width, n)
+      if mid < hi and a[mid] < a[mid - 1]:
+        var i = lo
+        var j = mid
+        var k = lo
+        while i < mid and j < hi:
+          if a[j] < a[i]:
+            scratch[k] = a[j]
+            inc j
+          else:
+            scratch[k] = a[i]
+            inc i
+          inc k
+        while i < mid:
+          scratch[k] = a[i]
+          inc i
+          inc k
+        while j < hi:
+          scratch[k] = a[j]
+          inc j
+          inc k
+        for q in lo ..< hi:
+          a[q] = scratch[q]
+      lo = hi
+    width *= 2
+
 func queryPairs*[T: SomeFloat; V](
   grid: var SpatialHash3D[T];
   points: openArray[V];
@@ -200,4 +243,4 @@ func queryPairs*[T: SomeFloat; V](
             if dx * dx + dy * dy + dz * dz <= rSq:
               outPairs.add SpatialHashPair(a: int32(i), b: int32(j))
 
-  outPairs.sort()
+  sortPairsReusable(outPairs, grid.sortScratch)

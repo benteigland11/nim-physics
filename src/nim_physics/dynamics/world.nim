@@ -50,6 +50,8 @@ import std/options
 import ../collision/pressure_field
 import ./hydroelastic
 import ./thermal
+import ../fluid/cfd_dem
+export cfd_dem
 
 type
   WorldRayHit*[T: SomeFloat] = object
@@ -235,6 +237,7 @@ type
     tendonSystem: TendonSystem[T]  ## Slice 74: tendons, pulleys, winches and muscles
     hydro*: HydroSystem[T]  ## Slice 76: hydroelastic (pressure-field) materials, patches and soft rows
     thermal*: ThermalSystem[T]  ## Slice 78: thermal rigid bodies (lumped temperatures, heat ledger)
+    cfdDemLinks*: seq[int32]  ## Slice 80: CfdDemHandle -> fluid index holding the coupling
     pairEventTracker*: PairEventTracker[ContactPairPayload[T]]
     lastContactEvents*: ContactEventBuffers[T]
     lastActiveContacts*: seq[ContactEvent[T]]
@@ -6764,6 +6767,12 @@ proc stepGranularSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
               g.bodyImpLin[ib] = g.bodyImpLin[ib] + fWall * hd
               g.bodyImpAng[ib] = g.bodyImpAng[ib] + cross(cp - bp, fWall) * hd
               g.bodyTouched[ib] = 1'u8
+      if w.cfdDemLinks.len > 0:
+        for link in w.cfdDemLinks:
+          template cs: untyped = w.eulerianFluids[int(link)].porous[0]
+          if cs.demPending and int(cs.granular) == si and cs.fluidAccel.len == g.pos.len:
+            for i in 0 ..< g.pos.len:
+              g.force[i] = g.force[i] + g.mass[i] * cs.fluidAccel[i]
       g.demStepEnd(hd, grav)
       # Very long DEM loops: stop once a grain has left the domain that the
       # post-step scan requires. Ordinary worlds never take this branch.
@@ -7124,6 +7133,7 @@ include ./world_variable_mass
 include ./world_tendon
 include ./world_hydroelastic
 include ./world_thermal
+include ./world_cfd_dem
 
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0 or
@@ -7136,8 +7146,11 @@ proc stepPostSolveSubsystemsSubstep[T: SomeFloat](
   if w.cosseratRods.len > 0: w.stepCosseratRodsSubstep(h)
   if w.mooringSystem.isActive(): w.stepMooringSubstep(h)
   if w.mpmSystems.len > 0: w.stepMlsMpmSubstep(h)
+  if w.cfdDemLinks.len > 0: w.stepCfdDemSubstep(h)
   if w.granularSystems.len > 0: w.stepGranularSubstep(h)
+  if w.cfdDemLinks.len > 0: w.finishCfdDemGrains(h)
   if w.eulerianFluids.len > 0: w.stepEulerianSubstep(h)
+  if w.cfdDemLinks.len > 0: w.finishCfdDemMomentum()
 
 func canRunIslandParallel[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   not w.hasActivePreSolveFields() and not w.hasActivePostSolveSubsystems() and w.hydro.count == 0
@@ -8082,6 +8095,7 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     h.updateUint64(uint64(w.eulerianFluids.len))
     for i in 0 ..< w.eulerianFluids.len:
       hashEulerianFluid(h, w.eulerianFluids[i])
+  if w.cfdDemLinks.len > 0: hashCfdDem(h, w)
   if w.thermal.count > 0:
     h.updateUint64(uint64(w.thermal.count))
     for i in 0 ..< w.arena.len:

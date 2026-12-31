@@ -34,6 +34,7 @@ import ../math/[vec3, mat3, quat, transform, aabb]
 import ../collision/[shapes, broadphase, manifold, static_bvh, heightfield, compound]
 import ../rotation_dynamics
 import ./[arena, sleeping, contact_cache, solver, joints, world, tendon, hydroelastic, thermal]
+import ../fluid/[cfd_dem, eulerian_grid]
 import ../soft/cosserat_rod
 import ../fields/[marine, mooring, propulsion, orbital, electromagnetics, aerodynamics]
 import ./[articulation, spatial]
@@ -156,6 +157,7 @@ type
     ssTendons        ## bit 14 -> TEND (Slice 74)
     ssHydroelastic   ## bit 15 -> HYDR (Slice 76)
     ssThermal        ## bit 16 -> THRM (Slice 78)
+    ssCfdDem         ## bit 17 -> CFDM (Slice 80)
 
   SnapshotSubsystems* = set[SnapshotSubsystem]
 
@@ -228,6 +230,8 @@ type
     thermalAmbient: float64
     thermalEnvironment: bool
     thermalLedger: ThermalLedger
+    cfdFluids: seq[EulerianFluid[T]]
+    cfdLinks: seq[int32]
     vmGeom: seq[VmGeomStage[T]]
     subsystems: SnapshotSubsystems
     version: uint16
@@ -272,7 +276,8 @@ const
   TagTend = ['T', 'E', 'N', 'D']
   TagHydr = ['H', 'Y', 'D', 'R']
   TagThrm = ['T', 'H', 'R', 'M']
-  NumChunkRanks = 26
+  TagCfdm = ['C', 'F', 'D', 'M']
+  NumChunkRanks = 27
   ## Every bit that names a SnapshotSubsystem (0x1FFF since Slice 65).
   SubsystemMaskBits = (1'u32 shl (ord(high(SnapshotSubsystem)) + 1)) - 1'u32
 
@@ -542,6 +547,13 @@ func rdU32At(d: openArray[byte]; pos: int): uint32 {.inline.} =
 func aeroWindAnonymous[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.aeroSystem.wind != nil and w.aeroSystem.windId == 0'u32
 
+func cfdDemFluidsCovered[T: SomeFloat](w: PhysicsWorld[T]): bool =
+  ## Slice 80: CFDM stores every Eulerian fluid of a coupled world when all are basic MAC fluids.
+  if w.cfdDemLinks.len == 0: return false
+  for f in w.eulerianFluids:
+    if f.freeSurface.enabled or f.twoWay.len > 0: return false
+  true
+
 func activeOptionalSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): seq[string] =
   ## Optional subsystems that are active but not serialized. Slice 65: articulations,
   ## emSystem, aeroSystem, mpmSystems and granularSystems are covered; only an
@@ -549,13 +561,13 @@ func activeOptionalSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): seq[string] =
   result = @[]
   if aeroWindAnonymous(w): result.add("aeroSystem(anonymous wind)")
   # Slice 66: Eulerian grid fluids have no snapshot chunk yet (no EGRD); saves are refused.
-  if w.eulerianFluids.len > 0: result.add("eulerianFluids")
+  if w.eulerianFluids.len > 0 and not cfdDemFluidsCovered(w): result.add("eulerianFluids")
   # Slice 61: vehicleSystem, orbitalSystem and fractureSystem are covered (VEHI / ORBT / FRAC).
 
 func hasActiveOptionalSubsystem[T: SomeFloat](w: PhysicsWorld[T]): bool =
   ## Slice 65: only an anonymous aero wind is active-but-uncovered.
   ## Slice 66: Eulerian grid fluids are active-but-uncovered too.
-  aeroWindAnonymous(w) or w.eulerianFluids.len > 0
+  aeroWindAnonymous(w) or (w.eulerianFluids.len > 0 and not cfdDemFluidsCovered(w))
 
 func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
   ## The covered optional subsystems that the next save of `w` will include.
@@ -580,6 +592,7 @@ func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
   if w.tendonSystemView().slots.len > 0: result.incl(ssTendons)
   if w.hydro.count > 0: result.incl(ssHydroelastic)
   if w.thermal.count > 0: result.incl(ssThermal)
+  if w.cfdDemLinks.len > 0: result.incl(ssCfdDem)
 
 func subsystemMaskOf(subs: SnapshotSubsystems): uint32 {.inline.} =
   for s in subs: result = result or (1'u32 shl ord(s))
@@ -674,6 +687,7 @@ proc encodeVariableMass[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWr
 proc encodeTendons[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeHydro[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeThermal[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeCfdDem[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 
 proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter;
                                   slotSnap: var cgArena.GenSlotTableSnapshot;
@@ -920,6 +934,7 @@ proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
   if ssTendons in subs: encodeTendons(wld, w)
   if ssHydroelastic in subs: encodeHydro(wld, w)
   if ssThermal in subs: encodeThermal(wld, w)
+  if ssCfdDem in subs: encodeCfdDem(wld, w)
 
   let total = w.len
   w.patchU32(8, uint32(total - SnapshotHeaderSize))
@@ -1681,6 +1696,7 @@ func tagRank(tag: array[4, char]): int =
   elif cgCodec.tagEquals(tag, "TEND"): 23
   elif cgCodec.tagEquals(tag, "HYDR"): 24
   elif cgCodec.tagEquals(tag, "THRM"): 25
+  elif cgCodec.tagEquals(tag, "CFDM"): 26
   else: -1
 
 func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRanks, ChunkSpan]): SnapshotError =
@@ -3541,6 +3557,7 @@ proc decodeVariableMass[T: SomeFloat](d: openArray[byte]; s: ChunkSpan; st: var 
 include ./snapshot_tendon
 include ./snapshot_hydro
 include ./snapshot_thermal
+include ./snapshot_cfd_dem
 
 proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
                                   st: var SnapshotStage[T]): SnapshotError =
@@ -3688,6 +3705,13 @@ proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
     if e != seOk: return e
   else:
     st.thermalSlots.setLen(0)
+  # Slice 80 (CFDM)
+  if spans[26].present:
+    e = decodeCfdDem[T](d, spans[26], st, limits)
+    if e != seOk: return e
+  else:
+    st.cfdFluids.setLen(0)
+    st.cfdLinks.setLen(0)
   seOk
 
 func vmGeometryMatches[T: SomeFloat](st: SnapshotStage[T]; w: PhysicsWorld[T]): bool =
@@ -3981,6 +4005,14 @@ proc applySubsystems[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage
   elif not legacyPartial:
     if w.thermal.count > 0:
       w.restoreThermal(newSeq[ThermalSlot[T]](), 293.15, true, ThermalLedger(lastConverged: true))
+
+  # Slice 80
+  if ssCfdDem in st.subsystems:
+    swap(w.eulerianFluids, st.cfdFluids)
+    swap(w.cfdDemLinks, st.cfdLinks)
+  elif not legacyPartial and w.cfdDemLinks.len > 0:
+    w.eulerianFluids.setLen(0)
+    w.cfdDemLinks.setLen(0)
 
 proc applyStage[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) =
   w.cfg = st.cfg

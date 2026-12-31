@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-cfd-dem-closures-nim",
+    "name": "Cfd Dem Closures",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "fluid-dynamics",
+      "particle-drag",
+      "multiphase",
+      "trilinear",
+      "physics"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency generic float32/float64 drag closures for fluid-particle mixtures: Schiller-Naumann, Di Felice, Gidaspow (Ergun and Wen-Yu), Ergun pressure drop, Wen-Yu and Ergun minimum fluidization, Richardson-Zaki exponent, plus trilinear lattice weights with transpose spreading and a generic weighted-Laplacian correction operator.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-31T06:51:39.149863+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

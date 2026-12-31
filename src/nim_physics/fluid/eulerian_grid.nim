@@ -14,11 +14,12 @@ import ../math/vec3
 import ../determinism
 import ../numerical_validation
 import ./eulerian_free_surface_types
+import ./cfd_dem
 import cg/universal_vof_transport3d_nim/src/vof_transport3d_lib
 import cg/universal_marine_hydro3d_nim/src/marine_hydro3d_lib
 import cg/universal_mac_grid_poisson3d_nim/src/mac_grid_poisson3d_lib as mg
 import cg/universal_rigid_face_coupling_nim/src/rigid_face_coupling_lib as rfc
-export mg, rfc, eulerian_free_surface_types
+export mg, rfc, eulerian_free_surface_types, cfd_dem
 
 type
   EulerianBoundary* = enum
@@ -102,6 +103,7 @@ type
     prevValid*: bool
     freeSurface*: EulerianFreeSurface[T]  ## Slice 70: opt-in free-surface liquid (disabled by default)
     freeSurfaceBodies*: seq[EulerianTwoWayBody[T]] # transaction backup of two-way records
+    porous*: seq[CfdDemState[T]]          ## Slice 80: unresolved CFD-DEM coupling (empty: unchanged)
 
   EulerianHandle* = distinct int32
 
@@ -559,6 +561,10 @@ proc projectVelocity*[T: SomeFloat](f: var EulerianFluid[T]) =
     return
   f.buildFaceMasks()
   f.applyFixedFaces()
+  if f.hasPorous:
+    discard f.projectFluidPorous(T(1))
+    f.syncAliases()
+    return
   discard projectMac(f.dims, f.cellKind, f.cfg.h, T(1), f.u, f.v, f.w, f.p, f.rhs, f.cfg.cgTol, f.cfg.cgMaxIter, f.cg)
   f.syncAliases()
   for q in 0 ..< f.p.len: f.p[q] = T(0)
@@ -885,20 +891,69 @@ proc hashEulerianFluid*[T: SomeFloat](h: var StateHasher; f: EulerianFluid[T]) =
 
 # ---------------------------------------------------------------- step
 
+func hasPorous*[T: SomeFloat](f: EulerianFluid[T]): bool {.inline.} =
+  f.porous.len > 0 and f.porous[0].cfg.enabled
+
+proc projectFluidPorous*[T: SomeFloat](f: var EulerianFluid[T]; dt: T): CgResult[T] =
+  ## Runs the coupled face-eps projection using this fluid's stored void fractions.
+  var s = move f.porous[0]
+  result = projectPorous(s, f, dt, f.rhs, f.cg)
+  f.porous[0] = move s
+
 proc substepEulerian[T](f: var EulerianFluid[T]; dt: T; gravity: Vec3[T]) =
   f.applyFixedFaces()
+  let ledger = f.hasPorous and f.porous[0].ledgerActive
+  var ledgerBefore: Vec3[T]
+  if ledger: ledgerBefore = cfdDemFluidMomentum(f.porous[0], f)
   f.advectVelocity(dt)
+  if ledger:
+    f.porous[0].transportCorrection = f.porous[0].transportCorrection + (ledgerBefore - cfdDemFluidMomentum(f.porous[0], f))
   f.advectScalar(f.density, dt, true)
   f.advectScalar(f.temperature, dt, false)
   f.applyFixedFaces()
-  f.applyForces(dt, gravity)
+  let predictedPeriodic = f.hasPorous and f.porous[0].predicted and fullyPeriodic[T, EulerianFluid[T]](f)
+  let deferGravity = f.hasPorous and f.cfg.applyGravity and f.cfg.nu > T(0) and f.cfg.viscosity != evNone
+  f.applyForces(dt, gravity, skipGravity = deferGravity or predictedPeriodic)
+  if ledger: ledgerBefore = cfdDemFluidMomentum(f.porous[0], f)
   if f.cfg.nu > T(0):
     case f.cfg.viscosity
     of evExplicit: f.viscosityExplicit(dt)
     of evImplicit: f.stats.viscIters += f.viscosityImplicit(dt)
     of evNone: discard
+  if ledger:
+    f.porous[0].transportCorrection = f.porous[0].transportCorrection + (ledgerBefore - cfdDemFluidMomentum(f.porous[0], f))
+  if deferGravity and not predictedPeriodic:
+    # Add uniform gravity after diffusion so that its hydrostatic part is a pure gradient.
+    f.addPorousGravity(dt, gravity)
+  if ledger: ledgerBefore = cfdDemFluidMomentum(f.porous[0], f)
+  if f.hasPorous and f.cfg.applyGravity and not predictedPeriodic:
+    if ledger:
+      let h = f.cfg.h
+      var epsMean = T(0)
+      for e in f.porous[0].eps: epsMean += e
+      epsMean /= T(f.porous[0].eps.len)
+      let grad = gravity * (f.cfg.fluidDensity * epsMean + f.porous[0].solidDensity * (T(1) - epsMean))
+      f.porous[0].mixturePressureImpulse = f.porous[0].mixturePressureImpulse - (grad * (dt * h * h * h * T(f.dims.cellCount)))
+    f.addPeriodicMeanPressure(dt, gravity)
+  if ledger:
+    f.porous[0].fluidPressureImpulse = f.porous[0].fluidPressureImpulse + (cfdDemFluidMomentum(f.porous[0], f) - ledgerBefore)
+    ledgerBefore = cfdDemFluidMomentum(f.porous[0], f)
   f.applyFixedFaces()
-  let res = projectMac(f.dims, f.cellKind, f.cfg.h, dt, f.u, f.v, f.w, f.p, f.rhs, f.cfg.cgTol, f.cfg.cgMaxIter, f.cg)
+  let splitHydro = f.hasPorous and f.cfg.applyGravity and not fullyPeriodic[T, EulerianFluid[T]](f) and
+                   length(gravity) > T(0)
+  if splitHydro:
+    var s = move f.porous[0]
+    s.removePorousHydrostatic(f, dt, gravity)
+    f.porous[0] = move s
+  let res =
+    if f.hasPorous: f.projectFluidPorous(dt)
+    else: projectMac(f.dims, f.cellKind, f.cfg.h, dt, f.u, f.v, f.w, f.p, f.rhs, f.cfg.cgTol, f.cfg.cgMaxIter, f.cg)
+  if splitHydro:
+    var s = move f.porous[0]
+    s.restorePorousHydrostatic(f)
+    f.porous[0] = move s
+  if ledger:
+    f.porous[0].fluidPressureImpulse = f.porous[0].fluidPressureImpulse + (cfdDemFluidMomentum(f.porous[0], f) - ledgerBefore)
   f.stats.cgIters += res.iterations
   f.syncAliases()
   f.time += dt
@@ -909,6 +964,10 @@ proc stepEulerianSolidsSet*[T: SomeFloat](f: var EulerianFluid[T]; dt: T; gravit
     f.fsDispatch(dt, gravity, 1)
     return
   f.stats.substeps = 0; f.stats.cgIters = 0; f.stats.viscIters = 0
+  var dt = dt
+  if f.hasPorous and f.porous[0].cycleDt > T(0):
+    dt = f.porous[0].cycleDt
+    f.porous[0].cycleDt = T(0)
   f.buildFaceMasks()
   f.applyFixedFaces()
   let vmax = max(f.maxFaceSpeed(), T(1e-12))
@@ -923,6 +982,8 @@ proc stepEulerianSolidsSet*[T: SomeFloat](f: var EulerianFluid[T]; dt: T; gravit
   let hs = dt / T(nSub)
   for _ in 0 ..< nSub:
     f.substepEulerian(hs, gravity)
+  if f.hasPorous:
+    f.porous[0].predicted = false
   f.stats.substeps = nSub
   f.stats.maxSpeed = f.maxFaceSpeed()
   f.stats.maxDivergenceH = f.maxDivergenceH()

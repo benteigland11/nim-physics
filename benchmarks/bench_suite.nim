@@ -11,6 +11,7 @@
 ##    eulerian_smoke_32 — Slice 66 32^3 MAC-grid smoke around a kinematic box)
 ##    eulerian_two_way_32 — Slice 68 32^3 water tank with 3 two-way coupled spheres
 ##    eulerian_free_surface_32 — Slice 70 32^3 free-surface tank with 3 two-way coupled spheres
+##    cfd_dem_bed — Slice 80 288 grains settling through water, unresolved CFD-DEM on an 8x16x8 MAC grid
 ##    tendon_world — Slice 74 100 wrapped tendons with dynamic sphere and cylinder obstacles
 ##    free_surface_resting — Slice 75 resting-mode free-surface tank with a heavy cube on the floor
 ##    hydroelastic_stack — Slice 76 10-box hydroelastic stack (compliant / rigid-material) + 50 compliant spheres
@@ -2784,6 +2785,75 @@ proc runGranularPourBench[T: SomeFloat](
     hashHex: toHex(refHash, 16),
   ))
 
+proc runCfdDemBedBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  ## Slice 80: 288 grains settling through water in a closed 8x16x8 MAC tank,
+  ## two-way coupled by unresolved CFD-DEM (Gidaspow drag, face-eps projection).
+  proc buildScene(): PhysicsWorld[T] =
+    let h = 0.004
+    var wCfg = defaultSolverConfig[T]()
+    wCfg.gravity = vec3(T(0), T(-9.81), T(0))
+    wCfg.substeps = 1
+    result = initWorld[T](wCfg)
+    var ec = defaultEulerianConfig[T](8, 16, 8, T(h))
+    ec.fluidDensity = T(1000)
+    ec.nu = T(0.001 / 1000.0)
+    ec.applyGravity = true
+    let fh = result.addEulerianFluid(initEulerianFluid(ec))
+    var gc = initGranularConfig[T]()
+    gc.stiffnessScale = T(0.0001)
+    var g = initGranularSystem[T](gc)
+    let mat = g.addGranularMaterial(initGranularMaterial(T(1e6), T(0.3), T(2500), T(0.2), T(0.5), T(0.1)))
+    for k in 0 ..< 6:
+      for j in 0 ..< 8:
+        for i in 0 ..< 6:
+          discard g.addGrain(vec3(T((float(i) + 0.5) * 8 * h / 6), T(0.5 * h + (float(j) + 0.5) * 12 * h / 8),
+                                  T((float(k) + 0.5) * 8 * h / 6)), T(0.0005), mat)
+    discard g.addGranularPlane(zeroVec3[T](), vec3(T(0), T(1), T(0)))
+    let gh = result.addGranularSystem(g)
+    var cfg = initCfdDemConfig[T](T(0.001))
+    cfg.closure = cdGidaspow
+    discard result.coupleGranularFluid(gh, fh, cfg)
+
+  let dt = T(1.0 / 240.0)
+  let warmup = max(opt.warmup, 60)
+  let frames = opt.frames
+
+  var w = buildScene()
+  for _ in 0 ..< warmup:
+    w.step(dt)
+  var samples = newSeq[float64](frames)
+  let allocs = measureAllocDelta:
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  let refHash = worldStateHash(w)
+
+  if opt.validateHashes:
+    var w2 = buildScene()
+    for _ in 0 ..< (warmup + frames):
+      w2.step(dt)
+    let h2 = worldStateHash(w2)
+    if h2 != refHash:
+      echo "HASH MISMATCH cfd_dem_bed (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, BenchRecord(
+    name: "cfd_dem_bed",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ))
+
 proc runEulerianSmoke32Bench[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -3263,6 +3333,8 @@ proc runAllForPrec[T: SomeFloat](
     runFreeSurfaceRestingBench[T](precName, opt, records, hashOk)
   if shouldRunScene(opt, "hydroelastic_stack"):
     runHydroelasticStackBench[T](precName, opt, records, hashOk)
+  if shouldRunScene(opt, "cfd_dem_bed"):
+    runCfdDemBedBench[T](precName, opt, records, hashOk)
 
 proc main() =
   let opt = parseBenchCli()
