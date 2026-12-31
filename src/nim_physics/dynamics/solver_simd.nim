@@ -399,21 +399,7 @@ proc applyRestitutionColorChunkWide4*[T: SomeFloat](
   var vB = packVec3x4(arena.states[ib0].linVel, arena.states[ib1].linVel, arena.states[ib2].linVel, arena.states[ib3].linVel)
   var wB = packVec3x4(arena.states[ib0].angVel, arena.states[ib1].angVel, arena.states[ib2].angVel, arena.states[ib3].angVel)
 
-  let pAcur = packVec3x4(
-    arena.sims[ia0].pos + arena.states[ia0].deltaPos,
-    arena.sims[ia1].pos + arena.states[ia1].deltaPos,
-    arena.sims[ia2].pos + arena.states[ia2].deltaPos,
-    arena.sims[ia3].pos + arena.states[ia3].deltaPos,
-  )
-  let pBcur = packVec3x4(
-    arena.sims[ib0].pos + arena.states[ib0].deltaPos,
-    arena.sims[ib1].pos + arena.states[ib1].deltaPos,
-    arena.sims[ib2].pos + arena.states[ib2].deltaPos,
-    arena.sims[ib3].pos + arena.states[ib3].deltaPos,
-  )
-
   let zeroV = splat4(T(0))
-  let halfV = splat4(T(0.5))
   let n = w.normal
 
   for pi in 0 ..< w.maxCount:
@@ -422,9 +408,8 @@ proc applyRestitutionColorChunkWide4*[T: SomeFloat](
       w.points[pi].activeMask,
       and4(cmpGt4(restBias, zeroV), cmpGt4(w.points[pi].totalNormalImpulse, zeroV)),
     )
-    let midCur = (pAcur + w.points[pi].rA + pBcur + w.points[pi].rB) * halfV
-    let rA = midCur - pAcur
-    let rB = midCur - pBcur
+    let rA = w.points[pi].rA
+    let rB = w.points[pi].rB
     let vpA = vA + cross4(wA, rA)
     let vpB = vB + cross4(wB, rB)
     let vn = dot4(vpB - vpA, n)

@@ -6,7 +6,8 @@
 ## - Exact 2x2 block + isotropic 2D Coulomb disk friction
 ## - Midpoint contact lever arms (`mid = (worldA + worldB) * 0.5`)
 ## - Speculative contacts (warm-start skipped when `sep0 > 0`)
-## - Post-substep single-shot rigid-mass restitution (`applyRestitution`)
+## - Post-substep single-shot rigid-mass restitution (`applyRestitution`) on the
+##   stored body-relative anchors rA/rB (Box2D v3 b2ApplyRestitution; Note 325)
 
 import std/math
 import ../math/[scalar, vec3, mat3]
@@ -383,11 +384,8 @@ proc applyRestitutionOneContact*[T: SomeFloat](
   for pi in 0 ..< c.count:
     let restBias = c.points[pi].restitutionBias
     if restBias > T(0) and c.points[pi].totalNormalImpulse > T(0):
-      let pAcur = arena.sims[ia].pos + arena.states[ia].deltaPos
-      let pBcur = arena.sims[ib].pos + arena.states[ib].deltaPos
-      let midCur = (pAcur + c.points[pi].rA + pBcur + c.points[pi].rB) * T(0.5)
-      let rA = midCur - pAcur
-      let rB = midCur - pBcur
+      let rA = c.points[pi].rA
+      let rB = c.points[pi].rB
       let vA = arena.states[ia].linVel + cross(arena.states[ia].angVel, rA)
       let vB = arena.states[ib].linVel + cross(arena.states[ib].angVel, rB)
       let vn = dot(vB - vA, n)

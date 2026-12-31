@@ -2488,6 +2488,27 @@ proc applyCcdImpactImpulse[T: SomeFloat](
           w.arena.states[ib].linVel = w.arena.states[ib].linVel + impT * invMB
           w.arena.states[ib].angVel = w.arena.states[ib].angVel + invIB * cross(rB, impT)
 
+proc ccdHitApproachingAtStart[T: SomeFloat](
+  w: PhysicsWorld[T];
+  ia, ib: int;
+  normalAB: Vec3[T];
+  pointA, pointB: Vec3[T];
+): bool =
+  ## True when a time-zero CCD hit is closing at the contact point (relative normal
+  ## velocity < 0 at the start-of-step pose). A t=0 hit that is not closing gives no
+  ## impact impulse (applyCcdImpactImpulse returns on vn >= 0), so clamping it would
+  ## freeze the pair for the step while gravity keeps adding velocity: the
+  ## touching-stack livelock found by Slice 81 gate S81-1 (Note 326). Such pairs are
+  ## already resolved by the discrete contact solver.
+  let dynA = w.arena.sims[ia].kind == btDynamic
+  let dynB = w.arena.sims[ib].kind == btDynamic
+  let p = (pointA + pointB) * T(0.5)
+  let rA = p - w.arena.sims[ia].pos
+  let rB = p - w.arena.sims[ib].pos
+  let vA = if dynA: w.arena.states[ia].linVel + cross(w.arena.states[ia].angVel, rA) else: zeroVec3[T]()
+  let vB = if dynB: w.arena.states[ib].linVel + cross(w.arena.states[ib].angVel, rB) else: zeroVec3[T]()
+  dot(vB - vA, normalAB) < T(0)
+
 proc processCcdHits[T: SomeFloat](w: var PhysicsWorld[T]; isPass2: bool = false): bool =
   ## Chronologically clamps dynamic bodies and applies TOI-pose bilateral impact impulses.
   ## Returns true if at least one body was newly clamped (or tightened in Pass 2).
@@ -2507,6 +2528,9 @@ proc processCcdHits[T: SomeFloat](w: var PhysicsWorld[T]; isPass2: bool = false)
       let canTightenB = dynB and hit.toi < w.scratch.ccdBodyToi[ib]
       if not canTightenA and not canTightenB:
         continue
+
+    if hit.toi <= T(0) and not w.ccdHitApproachingAtStart(ia, ib, hit.normal, hit.pointA, hit.pointB):
+      continue
 
     if dynA and w.arena.isSleeping(ia):
       w.wakeBody(w.arena.sims[ia].handle)

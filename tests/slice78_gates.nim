@@ -259,13 +259,14 @@ proc gateStiff78*[T]() =
 
 # --- S78-9 determinism and snapshot ----------------------------------------------------------------------
 proc gateDeterminism78*[T]() =
-  var hashes: array[4, uint64]
-  var ledgers: array[4, ThermalLedger]
-  for mode in 0 .. 3:
+  ## Modes: 0 serial step, 1/2/4 stepParallel with 1/4/8 workers (8 added in Slice 81, OQ-S78-8), 3 tryStep.
+  var hashes: array[5, uint64]
+  var ledgers: array[5, ThermalLedger]
+  for mode in 0 .. 4:
     var w = initWorld[T]()
     w.pile78()
     var pool: ForkJoinPool
-    if mode in [1, 2]: pool = initForkJoinPool(if mode == 1: 1 else: 4)
+    if mode in [1, 2, 4]: pool = initForkJoinPool(case mode of 1: 1 of 2: 4 else: 8)
     var hsum = 14695981039346656037'u64
     for _ in 1 .. 90:
       case mode
@@ -273,12 +274,13 @@ proc gateDeterminism78*[T]() =
       of 3: doAssert w.tryStep(T(dt78)).isOk
       else: w.stepParallel(T(dt78), pool)
       hsum = (hsum xor worldStateHash(w)) * 1099511628211'u64
-    if mode in [1, 2]: pool.shutdown()
+    if mode in [1, 2, 4]: pool.shutdown()
     hashes[mode] = hsum
     ledgers[mode] = w.thermalLedger()
-  echo &"S78-9 T={$T} serial={hashes[0]} parallel1={hashes[1]} parallel4={hashes[2]} tryStep={hashes[3]}"
-  doAssert hashes[0] == hashes[1] and hashes[0] == hashes[2] and hashes[0] == hashes[3]
-  doAssert ledgers[0] == ledgers[1] and ledgers[0] == ledgers[2] and ledgers[0] == ledgers[3]
+  echo &"S78-9 T={$T} serial={hashes[0]} parallel1={hashes[1]} parallel4={hashes[2]} parallel8={hashes[4]} tryStep={hashes[3]}"
+  for m in 1 .. 4:
+    doAssert hashes[0] == hashes[m]
+    doAssert ledgers[0] == ledgers[m]
 
 proc gateSnapshot78*[T]() =
   var w = initWorld[T]()

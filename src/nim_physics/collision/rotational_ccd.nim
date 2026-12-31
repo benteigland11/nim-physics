@@ -161,6 +161,24 @@ func computeAxisRadius*[T: SomeFloat](
     bestSq = max(bestSq, lengthSq(cross(transformPoint(localXf, v), u)))
   sqrt(bestSq) + tri.convexRadius
 
+func coreAxisRadius*[T: SomeFloat](
+  s: ConvexShape[T]; localXf: Transform[T]; rot0: Quat[T]; omegaDirWorld: Vec3[T];
+): T =
+  ## Axis radius of the shape's core (rounding shell removed); the rounded shell
+  ## is rotation-invariant. Resolved by the widget's bridged toiQApca (mixin) for
+  ## its rotational approach bound (universal-rotational-ccd3d-nim 1.3.0, Note 325).
+  let full = computeAxisRadius(s, localXf, rot0, omegaDirWorld)
+  case s.kind
+  of skSphere: max(T(0), full - s.radius)
+  of skCapsule: max(T(0), full - s.capsuleRadius)
+  of skBox: full
+  of skConvexHull: max(T(0), full - s.convexRadius)
+
+func coreAxisRadius*[T: SomeFloat](
+  tri: TriShape[T]; localXf: Transform[T]; rot0: Quat[T]; omegaDirWorld: Vec3[T];
+): T {.inline.} =
+  max(T(0), computeAxisRadius(tri, localXf, rot0, omegaDirWorld) - tri.convexRadius)
+
 func computeAxisBounds*[T: SomeFloat](
   s: ConvexShape[T];
   localXf: Transform[T];

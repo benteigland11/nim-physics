@@ -333,6 +333,20 @@ func computeAxisRadius*[T: SomeFloat](
       bestSq = max(bestSq, lengthSq(cross(transformPoint(localXf, v), u)))
     sqrt(bestSq) + s.convexRadius
 
+func coreAxisRadius*[T: SomeFloat](
+  s: ConvexShape[T]; localXf: Transform[T]; rot0: Quat[T]; omegaDirWorld: Vec3[T];
+): T =
+  ## Maximum perpendicular distance of the shape's core (rounding shell removed)
+  ## from the rotation axis. The rounding shell is rotation-invariant, so only
+  ## the core can move the surface toward another shape under rotation; used for
+  ## the conservative rotational approach bound in toiQApca.
+  let full = computeAxisRadius(s, localXf, rot0, omegaDirWorld)
+  case s.kind
+  of skSphere: max(T(0), full - s.radius)
+  of skCapsule: max(T(0), full - s.capsuleRadius)
+  of skBox: full
+  of skConvexHull: max(T(0), full - s.convexRadius)
+
 func computeAxisRadius*[T: SomeFloat](
   tri: TriShape[T]; localXf: Transform[T]; rot0: Quat[T]; omegaDirWorld: Vec3[T];
 ): T {.inline.} =
@@ -341,6 +355,11 @@ func computeAxisRadius*[T: SomeFloat](
   for v in tri.verts:
     bestSq = max(bestSq, lengthSq(cross(transformPoint(localXf, v), u)))
   sqrt(bestSq) + tri.convexRadius
+
+func coreAxisRadius*[T: SomeFloat](
+  tri: TriShape[T]; localXf: Transform[T]; rot0: Quat[T]; omegaDirWorld: Vec3[T];
+): T {.inline.} =
+  max(T(0), computeAxisRadius(tri, localXf, rot0, omegaDirWorld) - tri.convexRadius)
 
 func computeAxisBounds*[T: SomeFloat](
   s: ConvexShape[T]; localXf: Transform[T]; rot0: Quat[T]; omegaDirWorld: Vec3[T];
@@ -664,8 +683,8 @@ func toiQApca*[T: SomeFloat; SA, SB](
   let wLenB = length(mB.dTheta)
   let uA = if wLenA > eps[T](): mA.dTheta * (T(1) / wLenA) else: zeroVec3[T]()
   let uB = if wLenB > eps[T](): mB.dTheta * (T(1) / wLenB) else: zeroVec3[T]()
-  let rBoundA = if wLenA > eps[T](): computeAxisRadius(sA, mA.localXf, mA.rot0, uA) else: T(0)
-  let rBoundB = if wLenB > eps[T](): computeAxisRadius(sB, mB.localXf, mB.rot0, uB) else: T(0)
+  let rBoundA = if wLenA > eps[T](): coreAxisRadius(sA, mA.localXf, mA.rot0, uA) else: T(0)
+  let rBoundB = if wLenB > eps[T](): coreAxisRadius(sB, mB.localXf, mB.rot0, uB) else: T(0)
 
   var t = T(0)
   var warmDir = zeroVec3[T]()
@@ -923,7 +942,7 @@ proc bridgeToiQApca*[T: SomeFloat; SA, SB, M](
 ): ToiResult[T] {.inline.} =
   ## Q-APCA TOI on foreign shapes and motions (zero-copy). Uses mixin
   ## supportWorld and computeAxisRadius.
-  mixin supportWorld, computeAxisRadius
+  mixin supportWorld, computeAxisRadius, coreAxisRadius
   type
     X = typeof(mA.localXf)
     Q = typeof(mA.rot0)
@@ -938,8 +957,8 @@ proc bridgeToiQApca*[T: SomeFloat; SA, SB, M](
   let wLenB = length(wmB.dTheta)
   let uA = if wLenA > eps[T](): wmA.dTheta * (T(1) / wLenA) else: zeroVec3[T]()
   let uB = if wLenB > eps[T](): wmB.dTheta * (T(1) / wLenB) else: zeroVec3[T]()
-  let rBoundA = if wLenA > eps[T](): computeAxisRadius(sA, mA.localXf, mA.rot0, V(x: uA.x, y: uA.y, z: uA.z)) else: T(0)
-  let rBoundB = if wLenB > eps[T](): computeAxisRadius(sB, mB.localXf, mB.rot0, V(x: uB.x, y: uB.y, z: uB.z)) else: T(0)
+  let rBoundA = if wLenA > eps[T](): coreAxisRadius(sA, mA.localXf, mA.rot0, V(x: uA.x, y: uA.y, z: uA.z)) else: T(0)
+  let rBoundB = if wLenB > eps[T](): coreAxisRadius(sB, mB.localXf, mB.rot0, V(x: uB.x, y: uB.y, z: uB.z)) else: T(0)
 
   var t = T(0)
   var warmDir = zeroVec3[T]()
