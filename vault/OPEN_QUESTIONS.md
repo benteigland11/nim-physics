@@ -1,3 +1,11 @@
+## Next: Build Slice 83 (Cycles 328–331 — Odd Hardening Track: Vehicle Zero Allocations) — SELECTED OQ-S82-8 (Note 331)
+Remove steady-state vehicle allocations and add a fail-closed regression gate to the default test suite and `nimble bench_allocs`.
+- **OQ-S83-1:** answered for flat ground and the hill-climb scene (Note 331): nested capturing `overload` closure in the tire widget, introduced by eec84ca. Hoisting it to an inline helper removed all measured allocations without changing hashes.
+- **OQ-S83-2:** do soil, dynamic ground, sleep/wake, snapshots, other wheel counts or parallel multi-island worlds allocate elsewhere?
+- **OQ-S83-3:** numeric per-step allocation audit API in `universal-bench-stats-nim` without string parsing or private-layout casts; how to run ARC and ORC gates within the suite time budget.
+- **OQ-S83-4:** should strict `nimble bench_allocs` fail for all benchmark scenes or initially only vehicle scenes?
+- **Cycle 328 (Note 331) Done:** root-cause trace, measurements, Cartograph search, draft gates S83-1..9 and 90 s six-car convoy viability scene. Next (cycle 329): probes for OQ-S83-2..4.
+
 ## Slice 82 (even, Creative) — vehicle drivetrain: engine, Karnopp clutch, gearbox, differential (Note 327)
 Opt-in `Vehicle.drivetrain`: engine speed DOF with torque curve, friction and rev limiter; Coulomb (Karnopp) clutch solved implicitly over a lossless driveline Jacobian J (gears + open diff); manual/auto transmission. Today drive torque is throttle × maxDriveTorque with no engine speed, so power is unbounded.
 - **OQ-S82-1:** spin compliance from `stepRelaxationAndWheelSpin` / BWR path without changing results; linear in drive torque between brake-clamp events?
@@ -370,7 +378,7 @@ Ben approved this on 2026-12-30 as the next hardening build, straight after Slic
 # Open Research Questions
 
 ## Hardening & Usability Backlog (Odd Build Slices: 39, 41, 43, 45, ...)
-- **[Top priority for Slice 83] Vehicle allocation regression (OQ-S82-8, Note 330):** `nimble bench_allocs` shows `vehicle_world` 32.00 allocs/step on main (0.00 at Slice 50) and `vehicle_drivetrain` 48.00. Bisect and restore 0 allocs/step, then add a regression gate that fails on any steady-state allocation in vehicle scenes.
+- **[Top priority for Slice 83 — SELECTED Cycle 328, Note 331] Vehicle allocation regression (OQ-S82-8, Note 330):** `nimble bench_allocs` shows `vehicle_world` 32.00 allocs/step on main (0.00 at Slice 50) and `vehicle_drivetrain` 48.00. Bisect and restore 0 allocs/step, then add a regression gate that fails on any steady-state allocation in vehicle scenes.
 
 Alternates with Creative Physics Exploration on even build slices (40, 42, 44, ...). Every build slice must also pass end-to-end `step()` tests, adversarial parameter sweeps, and (once Item 1 lands) a clean `nimble install` + external `import nim_physics` gate.
 
