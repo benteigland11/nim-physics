@@ -11,6 +11,7 @@ DEM grains (granular/dem.nim) and the MAC-grid fluid (fluid/eulerian_grid.nim) e
 - **OQ-S80-7:** effective fluid mass for the pairwise impulse with 8-cell stencils and shared cells (perBodyCount vs per-cell Jacobi).
 - **OQ-S80-8:** bed-edge ε averaging gives 2.4 % ΔP error; check against ε smoothing.
 - **OQ-S80-9:** close the fluidized-bed force balance with −V_p∇p on grains (ΔP = W/A within 5 %).
+- **Cycle 318 (Note 320) SPEC FROZEN:** fluid/cfd_dem.nim + dynamics/world_cfd_dem.nim (coupleGranularFluid), face-ε projection via cgSolveOp FaceEpsOp, Gidaspow default, pairwise-implicit widget impulse with Jacobi count scaling, model-A pressure force, CFDM snapshot section, widget universal-cfd-dem-closures-nim, gates S80-1..11. Build next (cycle 319).
 
 ## Discovered in Cycle 311 (Build Slice 78, Note 312)
 - **OQ-S78-8:** the S78-9 determinism test covers 1 and 4 workers; add 8 as the spec says.
