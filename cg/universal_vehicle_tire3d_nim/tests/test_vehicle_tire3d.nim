@@ -122,3 +122,28 @@ suite "universal-vehicle-tire3d-nim":
     runLowSpeedGripTests[float64]()
   test "low-speed damping stays inside the friction ellipse (float32)":
     runLowSpeedGripTests[float32]()
+
+proc complianceTests[T: SomeFloat]() =
+  let tire = defaultPassengerTire[T]()
+  let h = T(1.0 / 240.0)
+  for drive in [T(0), T(200), T(-350)]:
+    for brake in [T(0), T(100000)]:
+      var s0, s1: TireTransientState[T]
+      var w0 = T(30)
+      var w1 = T(30)
+      let a = stepRelaxationAndWheelSpin(s0, w0, tire, T(3200), T(10), T(0), T(0.32), T(1.2), T(0), T(0), T(0), h)
+      let b = stepRelaxationAndWheelSpin(s1, w1, tire, T(3200), T(10), T(0), T(0.32), T(1.2), T(0), drive, brake, h)
+      check b.spinCompliance > T(0)
+      check b.spinCompliance <= h / T(1.2)
+      check b.spinCompliance == a.spinCompliance
+      if brake == T(0):
+        let tol = when T is float32: T(2e-5) else: T(1e-11)
+        check abs(w1 - (w0 + b.spinCompliance * drive)) <= tol
+      else:
+        check w1 == T(0)
+
+suite "spin compliance":
+  test "float64":
+    complianceTests[float64]()
+  test "float32":
+    complianceTests[float32]()

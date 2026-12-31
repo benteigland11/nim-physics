@@ -34,6 +34,7 @@ type
     fx*, fy*, mz*: T
     kappaEff*, alphaEff*: T
     gxAlpha*, gyKappa*, trail*: T
+    spinCompliance*: T ## d(omega)/d(driveTorque) before the brake clamp [rad/(s*N*m)]; zero for force-only evaluations
 
   SoilParams*[T: SomeFloat] = object
     kc*, kPhi*, n*: T
@@ -293,6 +294,7 @@ func stepRelaxationAndWheelSpin*[T: SomeFloat](
     gxAlpha: outFinal.gxAlpha,
     gyKappa: outFinal.gyKappa,
     trail: outFinal.trail,
+    spinCompliance: h / denomW,
   )
 
 # 8-point Gauss-Legendre nodes and weights on [-1, 1]
