@@ -26,6 +26,7 @@ import ./joints
 import ./spatial
 import ./articulation
 import ./vehicle
+import cg/universal_aerodynamics3d_nim/src/aerodynamics3d_lib as vehicleAero
 import ./variable_mass
 export variable_mass
 import ./tendon
@@ -5407,6 +5408,7 @@ func groundScaledTire[T: SomeFloat](w: PhysicsWorld[T]; tire: PacejkaParams[T]; 
 proc solveVehicleDrivetrain[T: SomeFloat](w: var PhysicsWorld[T]; vi, dIdx: int; h: T;
   pos: Vec3[T]; rot: Quat[T]; chassisFwd, linVel, angVel: Vec3[T])
 proc finishVehicleDrivetrain[T: SomeFloat](w: var PhysicsWorld[T]; vi: int; h, forwardSpeed: T)
+proc applyVehicleAeroDrag[T: SomeFloat](w: var PhysicsWorld[T]; vi, dIdx: int; h: T; initialVel, chassisWheelForce: Vec3[T])
 
 proc stepVehiclesSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
   ## Advances all registered 3D vehicles by one substep h with zero steady-state heap allocations.
@@ -5659,6 +5661,9 @@ proc stepVehiclesSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
     if lengthSq(tChassis) > T(0.0):
       let iI = w.emLiveInvInertiaWorld(dIdx, rot)
       w.arena.states[dIdx].angVel = w.arena.states[dIdx].angVel + (iI * tChassis) * h
+
+    if w.vehicleSystem.vehicles[vi].aeroCdA != T(0):
+      w.applyVehicleAeroDrag(vi, dIdx, h, linVel, fChassis)
 
   w.vehicleSystem.time += h
 
@@ -7271,6 +7276,7 @@ include ./world_hydroelastic
 include ./world_thermal
 include ./world_cfd_dem
 include ./world_drivetrain
+include ./world_vehicle_aero
 
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0 or

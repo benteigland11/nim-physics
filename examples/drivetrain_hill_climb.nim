@@ -8,6 +8,9 @@ const
   HillHz* = 240
   HillSteps* = 14400
   HillMass* = 1300.0
+  HillAeroCdA* = 0.8             ## Passenger-car drag area [m^2]
+  HillAirDensity* = 1.225
+  HillTargetSpeed* = 25.0        ## Cruise target [m/s], 90 km/h
 
 type
   HillShift* = object
@@ -30,6 +33,9 @@ type
     heldViolations*: int64
     ledgerAbsMax*, ledgerFlowMax*: float
     climbKineticPower*, climbRatioWithKinetic*: float
+    aeroHeat*, aeroResidual*, aeroAbsMax*, climbAeroPower*: float
+    negativeHeatSteps*: int
+    minClutchHeat*, maxAbsoluteCumulativeError*: float
     hash*: uint64
     wallSeconds*: float
 
@@ -65,6 +71,16 @@ proc hillWorld*[T: SomeFloat](): PhysicsWorld[T] =
   let vi = result.makeFourWheelVehicle(vec3(T(0), T(1.02 - compression), T(0)), mass = T(HillMass))
   let err = result.setVehicleDrivetrain(vi, defaultHatchbackDrivetrain[T]())
   doAssert err == dtOk, "drivetrain: " & $err
+  doAssert result.setVehicleAeroDrag(vi, T(HillAeroCdA), T(HillAirDensity))
+
+func hillCruiseThrottle*(speed, integral: float; x: float): float =
+  ## Deterministic PI speed controller. Full throttle at launch is the saturated output.
+  ## Feed-forward estimates the throttle needed for grade, rolling and aerodynamic resistance.
+  let grade = if x >= 150.0 and x < 350.0: 0.08 / sqrt(1.0 + 0.08 * 0.08) else: 0.0
+  let resistance = HillMass * 9.81 * (grade + 0.012) +
+                   0.5 * HillAirDensity * HillAeroCdA * HillTargetSpeed * HillTargetSpeed
+  let feedForward = resistance * speed / 79639.37
+  clamp(feedForward + 0.15 * (HillTargetSpeed - speed) + integral, 0.0, 1.0)
 
 func hillPeakPower*[T: SomeFloat](e: EngineParams[T]): float =
   for k in 0 .. 20000:
@@ -99,6 +115,8 @@ proc runHillClimb*[T: SomeFloat](workers = 0; steps = HillSteps; trace = false):
   var climbTimes: seq[float]
   var climbSpeeds, climbPowers: seq[float]
   var descentSpeeds: seq[float]
+  var climbAero: seq[float]
+  var cruiseIntegral = 0.0
 
   for n in 0 ..< steps:
     let di0 = int(w.arena.denseIndex(ch))
@@ -108,7 +126,17 @@ proc runHillClimb*[T: SomeFloat](workers = 0; steps = HillSteps; trace = false):
       phase = 2
       result.brakeTime = float(n) / float(HillHz)
     var ctrl = w.vehicleSystem.vehicles[0].controls
-    ctrl.throttle = if phase == 0: T(1) else: T(0)
+    if phase == 0:
+      let cruiseSpeed = float(length(w.arena.states[di0].linVel))
+      let error = HillTargetSpeed - cruiseSpeed
+      let command = hillCruiseThrottle(cruiseSpeed, cruiseIntegral, x0)
+      # Conditional integration prevents windup while saturated.
+      if (command > 0.0 and command < 1.0) or
+         (command >= 1.0 and error < 0.0) or (command <= 0.0 and error > 0.0):
+        cruiseIntegral = clamp(cruiseIntegral + 0.03 * error * float(dt), -0.3, 0.3)
+      ctrl.throttle = T(command)
+    else:
+      ctrl.throttle = T(0)
     ctrl.brake = if phase == 2: T(1) else: T(0)
     w.setVehicleControls(vi, ctrl)
 
@@ -128,6 +156,14 @@ proc runHillClimb*[T: SomeFloat](workers = 0; steps = HillSteps; trace = false):
     let x = float(p.x)
     let rep = w.vehicleDrivetrainState(vi)
     let d = w.vehicleSystem.vehicles[0].drivetrain
+    let aero = w.vehicleSystem.vehicles[0].aeroLedger
+    let heatNow = float(d.state.lastClutchHeat)
+    result.minClutchHeat = min(result.minClutchHeat, heatNow)
+    if not hillFinite(heatNow) or heatNow < 0.0 and
+       heatNow < -1e-9 * abs(float(d.state.lastEngineWork)):
+      inc result.negativeHeatSteps
+    if not hillFinite(float(aero.heat)) or aero.lastHeat < T(0):
+      inc result.nonfinite
 
     var good = hillFinite(float(p.x)) and hillFinite(float(p.y)) and hillFinite(float(p.z)) and
                hillFinite(speed) and hillFinite(float(d.state.omegaE))
@@ -167,6 +203,7 @@ proc runHillClimb*[T: SomeFloat](workers = 0; steps = HillSteps; trace = false):
     if phase == 0 and x >= 150.0 and x < 350.0:
       climbSpeeds.add(speed)
       climbPowers.add(float(d.state.lastEngineWork) * float(HillHz))
+      climbAero.add(float(aero.lastHeat) * float(HillHz))
     if phase == 1 and x < 570.0:
       descentSpeeds.add(speed)
       result.descentGear = rep.gear
@@ -198,6 +235,7 @@ proc runHillClimb*[T: SomeFloat](workers = 0; steps = HillSteps; trace = false):
     for i in first ..< climbSpeeds.len:
       result.climbSpeed += climbSpeeds[i] / float(cnt)
       result.climbPower += climbPowers[i] / float(cnt)
+      result.climbAeroPower += climbAero[i] / float(cnt)
       lo = min(lo, climbSpeeds[i])
       hi = max(hi, climbSpeeds[i])
     if result.climbSpeed != 0.0:
@@ -237,6 +275,17 @@ proc runHillClimb*[T: SomeFloat](workers = 0; steps = HillSteps; trace = false):
   result.heldViolations = rep.heldViolations
   result.ledgerAbsMax = w.vehicleSystem.vehicles[0].drivetrain.ledgerAbsResidualMax
   result.ledgerFlowMax = w.vehicleSystem.vehicles[0].drivetrain.ledgerFlowResidualMax
+  let aeroEnd = w.vehicleSystem.vehicles[0].aeroLedger
+  result.aeroHeat = float(aeroEnd.heat)
+  result.aeroResidual = float(aeroEnd.vehicleResidualMax)
+  result.aeroAbsMax = aeroEnd.absResidualMax
+  let ds = w.vehicleSystem.vehicles[0].drivetrain
+  # Cumulative engine-side closure, including the fact that aerodynamic loss is a separate chassis phase.
+  result.maxAbsoluteCumulativeError = abs(float(ds.state.engineWork) - float(ds.state.frictionWork) -
+    float(ds.state.clutchHeat) - float(ds.state.driveWork) -
+    0.5 * float(ds.engine.inertia) *
+    (float(ds.state.omegaE) * float(ds.state.omegaE) -
+     float(omegaFromRpm(T(800))) * float(omegaFromRpm(T(800)))))
   result.hash = worldStateHash(w)
   result.wallSeconds = float((getMonoTime() - started).inNanoseconds) / 1e9
 
@@ -249,6 +298,8 @@ proc printHillReport*[T: SomeFloat](r: HillReport; label: string) =
   echo &"  climb diagnostics: translational kinetic power={r.climbKineticPower:.2f} W; engine/(gravity+kinetic)={r.climbRatioWithKinetic:.4f}"
   echo &"  ledger diagnostics: max absolute residual={r.ledgerAbsMax:.4e} J; max residual relative to largest energy term={r.ledgerFlowMax:.4e}"
   echo &"  descent: gear={r.descentGear} speed={r.descentSpeed:.4f} m/s rpm={r.descentRpm:.2f} variation last 5 s={100.0*r.descentVariation:.3f}%"
+  echo &"  aerodynamic drag: dissipation={r.aeroHeat:.3f} J climb power={r.climbAeroPower:.2f} W residual max={r.aeroResidual:.4e} absolute residual max={r.aeroAbsMax:.4e} J"
+  echo &"  cumulative drivetrain imbalance={r.maxAbsoluteCumulativeError:.4e} J; min clutch heat={r.minClutchHeat:.4e} J; negative heat violations={r.negativeHeatSteps}"
   echo &"  ledger residual max={r.residual:.4e}; clutch heat={r.clutchHeat:.3f} J (launch={r.launchHeat:.3f}, shifts/after={r.shiftHeat:.3f}); engine work={r.engineWork:.3f} J; heat={r.heatPercent:.4f}%"
   echo &"  brake at={r.brakeTime:.4f} s; stop at={r.stopTime:.4f} s; final x={r.finalX:.4f} m; max speed last 2 s={r.finalSpeedMax:.6f} m/s; gear={r.finalGear} rpm={r.finalRpm:.2f} clutch={r.finalClutch:.4f}; held violations={r.heldViolations}"
   echo &"  hash={toHex(r.hash, 16)}"
@@ -270,6 +321,8 @@ proc hillPasses*[T: SomeFloat](r: HillReport): bool =
   need(r.climbRatio >= 1.0 and r.climbRatio <= 2.0, "climb power ratio")
   need(r.descentSpeed > 0.0 and r.descentVariation < 0.03, "descent steadiness")
   need(r.residual <= ledgerTol, "ledger residual")
+  need(r.aeroHeat > 0.0 and r.aeroResidual <= ledgerTol, "aerodynamic dissipation ledger")
+  need(r.negativeHeatSteps == 0, "negative clutch heat")
   need(r.clutchHeat > 0.0 and r.heatPercent < 20.0, "clutch heat")
   need(r.stopTime >= 0.0 and r.finalSpeedMax < 0.01, "standstill")
   need(r.finalClutch == 0.0 and abs(r.finalRpm - 800.0) <= 80.0, "engine idling with open clutch")

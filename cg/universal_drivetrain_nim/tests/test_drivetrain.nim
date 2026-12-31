@@ -187,3 +187,15 @@ proc runWidgets[T: SomeFloat]() =
 
 runWidgets[float32]()
 runWidgets[float64]()
+
+proc ledgerResidualTests[T: SomeFloat]() =
+  check ledgerRelativeResidual(T(0), T(0)) == T(0)
+  check ledgerRelativeResidual(T(0.5), T(0)) == T(Inf)
+  check ledgerRelativeResidual(T(-2), T(8)) == T(0.25)
+  let leak = when T is float32: T(1e-2) else: T(1e-8)
+  let tol = when T is float32: T(2e-3) else: T(1e-11)
+  check ledgerRelativeResidual(leak * T(100), T(100)) > tol
+  check maxLedgerResidual(T(1), T(NaN)) != T(1)
+
+ledgerResidualTests[float32]()
+ledgerResidualTests[float64]()

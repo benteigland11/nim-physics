@@ -159,6 +159,7 @@ type
     ssThermal        ## bit 16 -> THRM (Slice 78)
     ssCfdDem         ## bit 17 -> CFDM (Slice 80)
     ssDrivetrain     ## bit 18 -> DRVT (Slice 82)
+    ssVehicleAeroDrag ## bit 19 -> VDRG (Slice 82); AERO is the existing flight subsystem
 
   SnapshotSubsystems* = set[SnapshotSubsystem]
 
@@ -279,7 +280,8 @@ const
   TagThrm = ['T', 'H', 'R', 'M']
   TagCfdm = ['C', 'F', 'D', 'M']
   TagDrvt = ['D', 'R', 'V', 'T']
-  NumChunkRanks = 28
+  TagVdrg = ['V', 'D', 'R', 'G']
+  NumChunkRanks = 29
   ## Every bit that names a SnapshotSubsystem (0x1FFF since Slice 65).
   SubsystemMaskBits = (1'u32 shl (ord(high(SnapshotSubsystem)) + 1)) - 1'u32
 
@@ -600,6 +602,11 @@ func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
       result.incl(ssDrivetrain)
       break
 
+  for vi in 0 ..< w.vehicleSystem.vehicles.len:
+    if vehicleAeroRecorded(w.vehicleSystem.vehicles[vi]):
+      result.incl(ssVehicleAeroDrag)
+      break
+
 func subsystemMaskOf(subs: SnapshotSubsystems): uint32 {.inline.} =
   for s in subs: result = result or (1'u32 shl ord(s))
 
@@ -695,6 +702,7 @@ proc encodeHydro[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeThermal[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeCfdDem[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeDrivetrain[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeVehicleAero[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 
 proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter;
                                   slotSnap: var cgArena.GenSlotTableSnapshot;
@@ -943,6 +951,7 @@ proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
   if ssThermal in subs: encodeThermal(wld, w)
   if ssCfdDem in subs: encodeCfdDem(wld, w)
   if ssDrivetrain in subs: encodeDrivetrain(wld, w)
+  if ssVehicleAeroDrag in subs: encodeVehicleAero(wld, w)
 
   let total = w.len
   w.patchU32(8, uint32(total - SnapshotHeaderSize))
@@ -1706,6 +1715,7 @@ func tagRank(tag: array[4, char]): int =
   elif cgCodec.tagEquals(tag, "THRM"): 25
   elif cgCodec.tagEquals(tag, "CFDM"): 26
   elif cgCodec.tagEquals(tag, "DRVT"): 27
+  elif cgCodec.tagEquals(tag, "VDRG"): 28
   else: -1
 
 func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRanks, ChunkSpan]): SnapshotError =
@@ -3568,6 +3578,7 @@ include ./snapshot_hydro
 include ./snapshot_thermal
 include ./snapshot_cfd_dem
 include ./snapshot_drivetrain
+include ./snapshot_vehicle_aero
 
 proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
                                   st: var SnapshotStage[T]): SnapshotError =
@@ -3725,6 +3736,9 @@ proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
   # Slice 82 (DRVT), decoded after VEHI into the restored vehicles
   if spans[27].present:
     e = decodeDrivetrain[T](d, spans[27], st, limits)
+    if e != seOk: return e
+  if spans[28].present:
+    e = decodeVehicleAero[T](d, spans[28], st, limits)
     if e != seOk: return e
   seOk
 

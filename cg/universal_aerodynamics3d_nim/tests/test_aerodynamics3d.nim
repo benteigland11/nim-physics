@@ -84,3 +84,19 @@ proc runSuite[T: SomeFloat](label: string) =
 
 runSuite[float64]("float64")
 runSuite[float32]("float32")
+
+proc quadraticDragTests[T: SomeFloat]() =
+  let c = quadraticDragCoefficient(T(0.8), T(1.225))
+  check abs(float(c) - 0.49) < 1e-6
+  check quadraticDragStepFactor(T(30), T(0), T(1.225), T(1.0 / 1300), T(1.0 / 240)) == T(0)
+  var v = T(30)
+  let h = T(1.0 / 240)
+  for n in 1 .. 2400:
+    let factor = quadraticDragStepFactor(abs(v), T(0.8), T(1.225), T(1.0 / 1300), h)
+    check factor >= T(0) and factor < T(1)
+    v -= v * factor
+  let expected = 30.0 / (1.0 + (0.49 / 1300.0) * 30.0 * 10.0)
+  check abs(float(v) - expected) / expected < (when T is float32: 2e-4 else: 1e-9)
+
+quadraticDragTests[float32]()
+quadraticDragTests[float64]()

@@ -403,3 +403,19 @@ func baseballLiftCl*[T: SomeFloat](spinRatio: T): T =
   ## Nathan / Sawicki-Hubbard-Stronge (2008) Magnus lift coefficient vs spin ratio S = R*omega/V.
   let s = max(spinRatio, T(0.0))
   if s < T(0.1): T(1.5) * s else: T(0.09) + T(0.6) * s
+
+const StandardAirDensity* = 1.225 ## kg/m^3, sea-level air
+
+func quadraticDragCoefficient*[T: SomeFloat](cdA, airDensity: T): T {.inline.} =
+  ## Drag magnitude = coefficient * speed^2. Drag area cdA is in m^2.
+  if cdA > T(0) and airDensity > T(0): T(0.5) * airDensity * cdA
+  else: T(0)
+
+func quadraticDragStepFactor*[T: SomeFloat](speed, cdA, airDensity, invMass, h: T): T {.inline.} =
+  ## Fraction of velocity removed by quadratic drag in one isolated step.
+  ## F = -c |v| v(next), i.e. linearly implicit drag; for a single direction this is the
+  ## exact solution of dv/dt = -c |v| v / m. The result is in [0, 1), so drag never reverses motion.
+  let c = quadraticDragCoefficient(cdA, airDensity)
+  if c <= T(0) or speed <= T(0) or invMass <= T(0) or h <= T(0): return T(0)
+  let a = h * c * speed * invMass
+  a / (T(1) + a)

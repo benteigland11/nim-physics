@@ -118,6 +118,20 @@ func clutchHeatStep*[T: SomeFloat](h, tau, omegaEbar, driveSpeedBar: T): T =
   ## Midpoint-power clutch dissipation over one step.
   h * tau * (omegaEbar - driveSpeedBar)
 
+func ledgerRelativeResidual*[T: SomeFloat](balance, energyFlow: T): T =
+  ## Absolute imbalance divided by the sum of absolute energy terms transferred.
+  ## Zero flow with zero imbalance is closed; a nonzero imbalance with no flow is infinite.
+  let a = abs(balance)
+  if a != a or energyFlow != energyFlow: return T(NaN)
+  if energyFlow > T(0): a / energyFlow
+  elif a == T(0): T(0)
+  else: T(Inf)
+
+func maxLedgerResidual*[T: SomeFloat](a, b: T): T {.inline.} =
+  if a != a: a
+  elif b != b: b
+  else: max(a, b)
+
 func currentGearRatio*[T: SomeFloat](p: TransmissionParams[T]; s: DrivetrainState[T]): T =
   ## Ratio used by the driveline; zero (clutch open) in neutral and while switching.
   if s.switchLeft > T(0):

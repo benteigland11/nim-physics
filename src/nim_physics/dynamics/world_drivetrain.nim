@@ -97,6 +97,9 @@ proc setVehicleDrivetrain*[T: SomeFloat](w: var PhysicsWorld[T]; vIdx: int32; dt
   d.ledgerAbsResidualMax = 0.0
   d.ledgerFlowResidualMax = 0.0
   d.lastFlowResidual = 0.0
+  d.lastAbsResidual = 0.0
+  d.lastLedgerBalance = 0.0
+  d.lastLedgerFlow = 0.0
   d.engineStart = T(0)
   d.frictionTorque = T(0)
   d.clutchSlipFree = T(0)
@@ -147,6 +150,8 @@ proc vehicleDrivetrainState*[T: SomeFloat](w: PhysicsWorld[T]; vIdx: int32): Dri
     stuck: s.stuck, engineTorque: s.engineTorque, clutchTorque: s.clutchTorque,
     clutchHeat: s.clutchHeat, engineWork: s.engineWork, frictionWork: s.frictionWork,
     driveWork: s.driveWork, ledgerResidualMax: s.ledgerResidualMax,
+    aeroHeat: w.vehicleSystem.vehicles[int(vIdx)].aeroLedger.heat,
+    ledgerAbsResidualMax: d[].ledgerAbsResidualMax,
     heldViolations: d[].heldViolations)
 
 proc solveVehicleDrivetrain[T: SomeFloat](w: var PhysicsWorld[T]; vi, dIdx: int; h: T;
@@ -159,6 +164,8 @@ proc solveVehicleDrivetrain[T: SomeFloat](w: var PhysicsWorld[T]; vi, dIdx: int;
     d[].wheelJ[i] = T(0)
     d[].wheelDriven[i] = false
 
+  var unbraked, rawCompliance, brakeDelta: array[MaxDrivetrainWheels, T]
+  var anyBrake = false
   # --- Pass 3a: free driven-wheel prediction with zero drive torque ---
   for a in 0 ..< min(4, w.vehicleSystem.vehicles[vi].axles.len):
     let split = d[].axleTorqueSplit[a]
@@ -213,6 +220,10 @@ proc solveVehicleDrivetrain[T: SomeFloat](w: var PhysicsWorld[T]; vi, dIdx: int;
       d[].wheelHeld[i] = false
       if advances:
         let dB = (h / iW) * max(w.vehicleSystem.scratchBrakeTau[i], T(0))
+        unbraked[i] = pre
+        rawCompliance[i] = compliance
+        brakeDelta[i] = dB
+        if dB > T(0): anyBrake = true
         if dB > T(0) and abs(pre) <= dB:
           pre = T(0)
           compliance = T(0)
@@ -241,10 +252,50 @@ proc solveVehicleDrivetrain[T: SomeFloat](w: var PhysicsWorld[T]; vi, dIdx: int;
     if jac != T(0):
       slipStar -= jac * d[].wheelFree[i]
       totalK += jac * jac * d[].wheelCompliance[i]
-  let solved = solveKarnopp(slipStar, totalK, capacity)
+  var solved = solveKarnopp(slipStar, totalK, capacity)
   var tau = solved.tau
   if g == T(0):
     tau = T(0)
+
+  # Resolve Coulomb-brake branches that change under the clutch torque.
+  # Each wheel's final speed is piecewise affine in drive torque. Use the branch
+  # consistent with the final wheel update so the clutch phase remains passive.
+  if anyBrake and g != T(0):
+    for iteration in 0 ..< 4 * MaxDrivetrainWheels:
+      var changed = false
+      for i in 0 ..< min(nW, MaxDrivetrainWheels):
+        let jac = d[].wheelJ[i]
+        if not d[].wheelDriven[i] or jac == T(0) or brakeDelta[i] <= T(0):
+          continue
+        let x = unbraked[i] + rawCompliance[i] * (jac * tau)
+        var nextFree, nextCompliance: T
+        var nextHeld = false
+        if abs(x) <= brakeDelta[i]:
+          nextFree = T(0)
+          nextCompliance = T(0)
+          nextHeld = true
+        else:
+          nextFree = unbraked[i] - (if x > T(0): brakeDelta[i] else: -brakeDelta[i])
+          nextCompliance = rawCompliance[i]
+        if nextFree != d[].wheelFree[i] or nextCompliance != d[].wheelCompliance[i]:
+          d[].wheelFree[i] = nextFree
+          d[].wheelCompliance[i] = nextCompliance
+          d[].wheelHeld[i] = nextHeld
+          changed = true
+          # Deterministic single-wheel update before resolving the clutch.
+          break
+      if not changed:
+        break
+      slipStar = engineFree
+      totalK = h / e[].inertia
+      for i in 0 ..< min(nW, MaxDrivetrainWheels):
+        let jac = d[].wheelJ[i]
+        if jac != T(0):
+          slipStar -= jac * d[].wheelFree[i]
+          totalK += jac * jac * d[].wheelCompliance[i]
+      let nextSolved = solveKarnopp(slipStar, totalK, capacity)
+      tau = nextSolved.tau
+      solved = nextSolved
   d[].state.omegaE = engineFree - (h / e[].inertia) * tau
   d[].state.stuck = solved.stuck and g != T(0)
   d[].state.engineTorque = torqueE
@@ -264,7 +315,13 @@ proc finishVehicleDrivetrain[T: SomeFloat](w: var PhysicsWorld[T]; vi: int; h, f
   let tau = d[].state.clutchTorque
   let engineStart = d[].engineStart
   let engineEnd = d[].state.omegaE
-  let engineMid = (engineStart + engineEnd) / T(2)
+  # Phase-consistent ledger (Note 330 amendment).
+  # Phase 1: engine torque and engine friction move the engine from start to free speed;
+  # tires and brakes independently move the wheels to their free speeds.
+  # Phase 2: the clutch alone moves the engine and wheels from free speeds to final speeds.
+  let engineFree = engineStart + h * (torqueE - torqueF) / d[].engine.inertia
+  let engineFreeMid = (engineStart + engineFree) / T(2)
+  let engineClutchMid = (engineFree + engineEnd) / T(2)
   var driveMid = T(0)
   var driveWork = T(0)
   var slipping = false
@@ -273,7 +330,7 @@ proc finishVehicleDrivetrain[T: SomeFloat](w: var PhysicsWorld[T]; vi: int; h, f
     if not d[].wheelDriven[i]:
       continue
     let wheel = unsafeAddr w.vehicleSystem.vehicles[vi].states[i]
-    let mid = (d[].wheelStart[i] + wheel[].omega) / T(2)
+    let mid = (d[].wheelFree[i] + wheel[].omega) / T(2)
     let jac = d[].wheelJ[i]
     driveMid += jac * mid
     driveWork += h * jac * tau * mid
@@ -286,19 +343,35 @@ proc finishVehicleDrivetrain[T: SomeFloat](w: var PhysicsWorld[T]; vi: int; h, f
       if slipRatio > d[].transmission.slipLimit:
         slipping = true
 
-  let engineWork = h * torqueE * engineMid
-  let frictionWork = h * torqueF * engineMid
-  let heat = clutchHeatStep(h, tau, engineMid, driveMid)
-  let deltaEnergy = T(0.5) * d[].engine.inertia * (engineEnd - engineStart) * (engineEnd + engineStart)
+  let engineWork = h * torqueE * engineFreeMid
+  let frictionWork = h * torqueF * engineFreeMid
+  let heat = clutchHeatStep(h, tau, engineClutchMid, driveMid)
+  let inertia = d[].engine.inertia
+  let deltaEnginePhase = T(0.5) * inertia * (engineFree - engineStart) * (engineFree + engineStart)
+  let deltaClutchPhase = T(0.5) * inertia * (engineEnd - engineFree) * (engineEnd + engineFree)
+  let deltaEnergy = T(0.5) * inertia * (engineEnd - engineStart) * (engineEnd + engineStart)
+  let balanceEnginePhase = engineWork - frictionWork - deltaEnginePhase
+  let balanceClutchPhase = -heat - driveWork - deltaClutchPhase
   let balance = engineWork - frictionWork - heat - driveWork - deltaEnergy
-  let residual = abs(balance) / max(max(abs(engineWork), abs(deltaEnergy)), T(1e-12))
+  let scale = abs(engineWork) + abs(frictionWork) + abs(heat) + abs(driveWork) +
+              abs(deltaEnginePhase) + abs(deltaClutchPhase)
+  # Every phase, and their telescoping sum, is gated on the same step-wide energy flow.
+  # Gating phases separately prevents errors in opposite phases from cancelling.
+  let absStep = maxLedgerResidual(
+    maxLedgerResidual(maxLedgerResidual(abs(balance), abs(balanceEnginePhase)), abs(balanceClutchPhase)),
+    abs(deltaEnergy - deltaEnginePhase - deltaClutchPhase))
+  let residual = ledgerRelativeResidual(absStep, scale)
 
   let flow = max(max(max(abs(float64(engineWork)), abs(float64(frictionWork))),
                      max(abs(float64(heat)), abs(float64(driveWork)))),
-                 max(abs(float64(deltaEnergy)), 1e-12))
-  d[].lastFlowResidual = abs(float64(balance)) / flow
-  d[].ledgerAbsResidualMax = max(d[].ledgerAbsResidualMax, abs(float64(balance)))
-  d[].ledgerFlowResidualMax = max(d[].ledgerFlowResidualMax, d[].lastFlowResidual)
+                 max(abs(float64(deltaEnergy)), max(abs(float64(deltaEnginePhase)), abs(float64(deltaClutchPhase)))))
+  let absBalance = float64(absStep)
+  d[].lastFlowResidual = ledgerRelativeResidual(absBalance, flow)
+  d[].lastAbsResidual = absBalance
+  d[].lastLedgerBalance = float64(balance)
+  d[].lastLedgerFlow = float64(scale)
+  d[].ledgerAbsResidualMax = maxLedgerResidual(d[].ledgerAbsResidualMax, absBalance)
+  d[].ledgerFlowResidualMax = maxLedgerResidual(d[].ledgerFlowResidualMax, d[].lastFlowResidual)
 
   d[].state.engineWork += engineWork
   d[].state.frictionWork += frictionWork

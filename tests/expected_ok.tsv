@@ -69,7 +69,7 @@ test_slice70_free_surface	7
 test_slice70_free_surface32	7
 test_slice70_free_surface_sweep	4
 test_slice70_free_surface_world	3
-test_slice82_drivetrain	18
+test_slice82_drivetrain	20
 test_slice8_parallel_and_stack_epa	12
 test_slice9_terrain_and_narrowphase	14
 test_smoke	12

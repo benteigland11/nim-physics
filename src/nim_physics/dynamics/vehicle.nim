@@ -79,6 +79,17 @@ type
     body*: BodyHandle
     soil*: SoilParams[T]
 
+  VehicleAeroLedger*[T: SomeFloat] = object
+    heat*: T                   ## Cumulative aerodynamic dissipation [J]
+    lastHeat*: T
+    force*: Vec3[T]            ## Mean drag force over the last aerodynamic phase [N]
+    residualMax*: T
+    absResidualMax*: float64   ## Maximum absolute aerodynamic imbalance [J]
+    lastAbsResidual*: float64
+    lastDeltaKE*: T
+    vehicleResidualMax*: T     ## Aero imbalance normalized by all vehicle energy transferred in the step
+    vehicleResidualLast*: T
+
   Vehicle*[T: SomeFloat] = object
     chassis*: BodyHandle
     wheelbase*: T
@@ -87,6 +98,9 @@ type
     axles*: seq[AxleConfig[T]]
     controls*: VehicleControls[T]
     drivetrain*: Drivetrain[T]
+    aeroCdA*: T                ## Aerodynamic drag area [m^2]; 0 (default) disables drag
+    aeroAirDensity*: T         ## Still-air density [kg/m^3]; 0 selects standard 1.225 kg/m^3
+    aeroLedger*: VehicleAeroLedger[T]
 
   VehicleSystem*[T: SomeFloat] = object
     vehicles*: seq[Vehicle[T]]
@@ -108,6 +122,14 @@ func initVehicleSystem*[T: SomeFloat](): VehicleSystem[T] =
 
 func isActive*[T: SomeFloat](sys: VehicleSystem[T]): bool {.inline.} =
   sys.vehicles.len > 0
+
+func vehicleAeroRecorded*[T: SomeFloat](v: Vehicle[T]): bool {.inline.} =
+  ## Nonzero configuration or retained dissipation history.
+  v.aeroCdA != T(0) or v.aeroAirDensity != T(0) or v.aeroLedger.heat != T(0) or
+    v.aeroLedger.lastHeat != T(0) or v.aeroLedger.residualMax != T(0) or
+    v.aeroLedger.absResidualMax != 0.0 or v.aeroLedger.lastAbsResidual != 0.0 or
+    v.aeroLedger.force != zeroVec3[T]() or v.aeroLedger.lastDeltaKE != T(0) or
+    v.aeroLedger.vehicleResidualMax != T(0) or v.aeroLedger.vehicleResidualLast != T(0)
 
 func hashVehicleSystem*[T: SomeFloat](h: var StateHasher; sys: VehicleSystem[T]) =
   h.updateUint64(uint64(sys.vehicles.len))
@@ -132,3 +154,17 @@ func hashVehicleSystem*[T: SomeFloat](h: var StateHasher; sys: VehicleSystem[T])
       h.update(ws[].sinkage)
     if v[].drivetrain.enabled:
       h.hashDrivetrain(v[].drivetrain)
+    if vehicleAeroRecorded(v[]):
+      h.updateUint64(0x56445247'u64)
+      h.update(v[].aeroCdA)
+      h.update(v[].aeroAirDensity)
+      h.update(v[].aeroLedger.heat)
+      h.update(v[].aeroLedger.lastHeat)
+      h.update(v[].aeroLedger.force)
+      h.update(v[].aeroLedger.residualMax)
+      h.update(v[].aeroLedger.absResidualMax)
+      h.update(v[].aeroLedger.lastAbsResidual)
+      h.update(v[].aeroLedger.lastDeltaKE)
+      h.update(v[].aeroLedger.vehicleResidualMax)
+      h.update(v[].aeroLedger.vehicleResidualLast)
+

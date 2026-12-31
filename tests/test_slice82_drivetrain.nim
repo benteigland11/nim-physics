@@ -250,41 +250,68 @@ proc launch82[T: SomeFloat](slipping: bool) =
 
 type Ledger82 = object
   worst, minHeatMargin, controlMax: float
-  negativeViolations, steps: int
+  absMax, minHeat: float
+  leakMin: float
+  negativeViolations, steps, leakMisses, leakChecks: int
+
+func leak82[T](): float =
+  when T is float32: 1e-2 else: 1e-8
 
 proc ledgerStep82[T: SomeFloat](w: var PhysicsWorld[T]; h: T; l: var Ledger82) =
   ## Independent per-step reconstruction from the state before and after w.step.
   let e0 = float(w.train82.state.omegaE)
-  var before: array[16, float]
-  for i in 0 ..< w.car82.states.len:
-    before[i] = float(w.car82.states[i].omega)
   w.step(h)
   let d = addr w.vehicleSystem.vehicles[0].drivetrain
   let s = d[].state
   let hh = float(h)
   let e1 = float(s.omegaE)
-  let em = (e0 + e1) / 2.0
+  let ei = float(d[].engine.inertia)
+  let ef = e0 + hh * (float(s.engineTorque) - float(d[].frictionTorque)) / ei
   var driven = 0.0
   for i in 0 ..< w.car82.states.len:
-    driven += float(d[].wheelJ[i]) * (before[i] + float(w.car82.states[i].omega)) / 2.0
-  let ew = hh * float(s.engineTorque) * em
-  let fw = hh * float(d[].frictionTorque) * em
-  let heat = hh * float(s.clutchTorque) * (em - driven)
+    if d[].wheelDriven[i]:
+      driven += float(d[].wheelJ[i]) * (float(d[].wheelFree[i]) + float(w.car82.states[i].omega)) / 2.0
+  let ew = hh * float(s.engineTorque) * (e0 + ef) / 2.0
+  let fw = hh * float(d[].frictionTorque) * (e0 + ef) / 2.0
+  let heat = hh * float(s.clutchTorque) * ((ef + e1) / 2.0 - driven)
   let dw = hh * float(s.clutchTorque) * driven
-  let dke = 0.5 * float(d[].engine.inertia) * (e1 - e0) * (e1 + e0)
-  let norm = max(max(abs(ew), abs(dke)), 1e-12)
-  let residual = abs(ew - fw - heat - dw - dke) / norm
+  let de1 = 0.5 * ei * (ef - e0) * (ef + e0)
+  let de2 = 0.5 * ei * (e1 - ef) * (e1 + ef)
+  let dke = 0.5 * ei * (e1 - e0) * (e1 + e0)
+  let norm = abs(ew) + abs(fw) + abs(heat) + abs(dw) + abs(de1) + abs(de2)
+  let balance = ew - fw - heat - dw - dke
+  var absStep = maxLedgerResidual(abs(balance), abs(ew - fw - de1))
+  absStep = maxLedgerResidual(absStep, abs(-heat - dw - de2))
+  absStep = maxLedgerResidual(absStep, abs(dke - de1 - de2))
+  let residual = ledgerRelativeResidual(absStep, norm)
   let internal = float(s.lastResidual)
   if not finite82(residual) or not finite82(internal):
     l.worst = Inf
   else:
     l.worst = max(l.worst, max(residual, internal))
+  l.absMax = max(l.absMax, max(absStep, d[].lastAbsResidual))
+
+  # Planted small leak: remove or add a fixed fraction of this step's transferred energy.
+  if norm > 0.0:
+    for direction in [-1.0, 1.0]:
+      let leaked = ledgerRelativeResidual(balance + direction * leak82[T]() * norm, norm)
+      let leaked32 = ledgerRelativeResidual(
+        T(balance) + T(direction) * T(leak82[T]()) * T(norm), T(norm))
+      inc l.leakChecks
+      l.leakMin = min(l.leakMin, min(float(leaked), float(leaked32)))
+      if not (float(leaked) > ledgerTol82[T]() and float(leaked32) > ledgerTol82[T]()):
+        inc l.leakMisses
+
   let heatStep = float(s.lastClutchHeat)
   let margin = heatStep + 1e-9 * abs(float(s.lastEngineWork))
   l.minHeatMargin = min(l.minHeatMargin, margin)
-  if heatStep < 0.0 and margin < 0.0:
+  l.minHeat = min(l.minHeat, heatStep)
+  l.minHeat = min(l.minHeat, heat)
+  let allowance = 1e-9 * abs(float(s.lastEngineWork))
+  if not finite82(heatStep) or heatStep < -allowance or heat < -allowance:
     inc l.negativeViolations
-  let withoutHeat = abs(ew - fw - dw - dke) / norm
+
+  let withoutHeat = ledgerRelativeResidual(ew - fw - dw - dke, norm)
   l.controlMax = max(l.controlMax, withoutHeat)
   inc l.steps
 
@@ -292,7 +319,7 @@ proc ledger82[T: SomeFloat]() =
   let h = T(1) / T(120)
   var w = flat82[T]()
   w.attach82(defaultHatchbackDrivetrain[T]())
-  var l = Ledger82(minHeatMargin: Inf)
+  var l = Ledger82(minHeatMargin: Inf, leakMin: Inf)
   var shifts = 0
   var gear = w.train82.state.gear
   for k in 0 ..< 20 * 120:
@@ -308,20 +335,26 @@ proc ledger82[T: SomeFloat]() =
   echo &"S82-4 {$T}: steps={l.steps} shifts={shifts} max residual={l.worst:.4e} stored max={float(s.ledgerResidualMax):.4e}; min heat margin={l.minHeatMargin:.4e} J; negative heat violations={l.negativeViolations}; engine={float(s.engineWork):.3f} J clutch heat={float(s.clutchHeat):.3f} J"
   gate82(l.worst <= ledgerTol82[T](), "S82-4 per-step ledger")
   gate82(shifts >= 2, "S82-4 drive includes shifts")
-  when T is float64:
-    gate82(l.negativeViolations == 0, "S82-4 nonnegative clutch heat")
+  echo &"S82-4 absolute and leak control {$T}: max absolute residual={l.absMax:.4e} J; min clutch heat={l.minHeat:.4e} J; leak={leak82[T]():.1e}; checks={l.leakChecks}; missed={l.leakMisses}; smallest leaked residual={l.leakMin:.4e}"
+  gate82(l.negativeViolations == 0, "S82-4 nonnegative clutch heat")
+  gate82(l.leakChecks > 0 and l.leakMisses == 0, "S82-4 planted small energy leak detected")
+  gate82(ledgerRelativeResidual(T(0), T(0)) == T(0) and
+         ledgerRelativeResidual(T(1), T(0)) > T(ledgerTol82[T]()),
+         "S82-4 zero-flow residual handles imbalance")
 
   var ws = flat82[T]()
   var d = manual82[T](1)
   d.transmission.clutchCapacity = T(60)
   ws.attach82(d)
   ws.pedal82(T(1))
-  var c = Ledger82(minHeatMargin: Inf)
+  var c = Ledger82(minHeatMargin: Inf, leakMin: Inf)
   for k in 0 ..< 120:
     ws.ledgerStep82(h, c)
   echo &"S82-4 planted control {$T}: with heat={c.worst:.4e}; dropping heat term={c.controlMax:.4e}"
   gate82(c.worst <= ledgerTol82[T](), "S82-4 slipping launch ledger")
   gate82(c.controlMax > 1e-3, "S82-4 planted control detects missing heat")
+  gate82(c.negativeViolations == 0, "S82-4 slipping launch nonnegative clutch heat")
+  gate82(c.leakChecks > 0 and c.leakMisses == 0, "S82-4 slipping launch small energy leak detected")
 
 proc differential82[T: SomeFloat]() =
   # Locked split-mu run verifies kinematic equality in the final wheel state.
@@ -463,6 +496,9 @@ proc automatic82[T: SomeFloat]() =
 
 proc sweep82[T: SomeFloat]() =
   var caseNo, failed = 0
+  var sweepNegativeHeat = 0
+  var sweepAbs = 0.0
+  var sweepMinHeat = 0.0
   var worstResidual, worstEngineRatio, worstSpeedRatio = 0.0
   echo &"S82-7 {$T} table: case | mass kg | ratio | Ie | capacity | Hz | finite | residual | max rpm | max speed m/s | power bound m/s | final speed m/s | result"
   for mass in [150.0, 1300.0, 20000.0]:
@@ -506,6 +542,11 @@ proc sweep82[T: SomeFloat]() =
               for wh in w.car82.states:
                 if not finite82(wh.omega): finite = false
               worst = max(worst, float(s.lastResidual))
+              let heatNow = float(s.lastClutchHeat)
+              sweepMinHeat = min(sweepMinHeat, heatNow)
+              sweepAbs = max(sweepAbs, w.train82.lastAbsResidual)
+              if not finite82(heatNow) or heatNow < -1e-9 * abs(float(s.lastEngineWork)):
+                inc sweepNegativeHeat
               maxOmega = max(maxOmega, abs(float(s.omegaE)))
               maxSpeed = max(maxSpeed, vel)
               maxBound = max(maxBound, bound)
@@ -521,6 +562,8 @@ proc sweep82[T: SomeFloat]() =
             worstEngineRatio = max(worstEngineRatio, maxOmega / engineLimit)
             echo &"SWEEP | {$T} | {caseNo} | {mass:.0f} | {ratioScale:.1f} | {engineInertia:.2f} | {capacity:.0f} | {hz} | {finite} | {worst:.3e} | {maxOmega*60.0/(2.0*PI):.1f} | {maxSpeed:.3f} | {maxBound:.3f} | {finalSpeed:.3f} | " & (if ok: "PASS" else: &"FAIL (speed excess {boundExcess:.4f})")
   echo &"S82-7 {$T}: cases={caseNo} failed={failed}; worst residual={worstResidual:.4e}; max engine speed/limit={worstEngineRatio:.4f}; max speed/power bound={worstSpeedRatio:.4f}"
+  echo &"S82-7 heat and absolute residual {$T}: negative heat violations={sweepNegativeHeat}; min clutch heat={sweepMinHeat:.4e} J; max absolute residual={sweepAbs:.4e} J"
+  gate82(sweepNegativeHeat == 0, "S82-7 nonnegative clutch heat every step")
   gate82(caseNo == 162 and failed == 0, "S82-7 adversarial sweep")
 
 proc determinism82[T: SomeFloat]() =
@@ -639,6 +682,110 @@ proc validation82[T: SomeFloat]() =
   gate82(soilLocked > 0 and soilErr <= tol, "S82 soil driveline consistency")
   gate82(disableErr == dtOk and not w.train82.enabled, "S82 disable")
 
+proc aero82[T: SomeFloat]() =
+  let h = T(1) / T(240)
+  let v0 = 30.0
+  let cdA = 0.8
+  let rho = 1.225
+  let k = 0.5 * rho * cdA / 1300.0
+  for direction in [1.0, -1.0]:
+    # No drivetrain: aerodynamic drag is independent of the drivetrain option.
+    var w = flat82[T](air = true)
+    let ch = w.car82.chassis
+    discard w.setBodyLinVel(ch, vec3(T(direction * v0), T(0), T(0)))
+    doAssert w.setVehicleAeroDrag(0, T(cdA), T(rho))
+    var maxErr = 0.0
+    var monotonic = true
+    var previous = v0
+    var worst = 0.0
+    for n in 1 .. 10 * 240:
+      w.step(h)
+      let di = int(w.arena.denseIndex(ch))
+      let v = float(w.arena.states[di].linVel.x) * direction
+      let t = float(n) * float(h)
+      let expected = v0 / (1.0 + k * v0 * t)
+      maxErr = max(maxErr, abs(v - expected) / expected)
+      if v <= 0.0 or v >= previous: monotonic = false
+      previous = v
+      let a = w.car82.aeroLedger
+      worst = maxLedgerResidual(worst, float(a.vehicleResidualLast))
+    let a = w.car82.aeroLedger
+    let lost = 0.5 * 1300.0 * (v0 * v0 - previous * previous)
+    let energyErr = abs(float(a.heat) - lost) / lost
+    echo &"S82 aero coast {$T} direction={direction:.0f}: v={previous:.6f} analytic={v0/(1.0+k*v0*10.0):.6f} max rel err={maxErr:.4e}; heat={float(a.heat):.4f} J lost KE={lost:.4f} J energy err={energyErr:.4e}; residual={worst:.4e}; absolute residual={a.absResidualMax:.4e} J"
+    let velocityTol = when T is float32: 2e-4 else: 1e-9
+    gate82(maxErr <= velocityTol, "S82 aero analytic coast-down")
+    gate82(monotonic and previous < v0 - 2.0, "S82 aero opposes motion without reversing")
+    let cumulativeTol = when T is float32: 2e-3 else: 1e-9
+    gate82(energyErr <= cumulativeTol, "S82 aero cumulative dissipation equals kinetic energy loss")
+    gate82(worst <= ledgerTol82[T](), "S82 aero per-step ledger")
+
+  # First-step force equals quadratic drag at the initial speed, to first order in h.
+  block forceCheck:
+    var w = flat82[T](air = true)
+    discard w.setBodyLinVel(w.car82.chassis, vec3(T(30), T(0), T(0)))
+    w.car82.aeroCdA = T(cdA) # zero density selects standard air
+    w.step(h)
+    let expectedForce = -0.5 * rho * cdA * 30.0 * 30.0
+    let force = float(w.car82.aeroLedger.force.x)
+    gate82(abs(force - expectedForce) / abs(expectedForce) < 1e-4, "S82 aero force magnitude and default air density")
+
+  # Disabled defaults and invalid configuration.
+  block defaults:
+    var w = flat82[T](air = true)
+    let saved = w.saveWorldBytes()
+    gate82(w.car82.aeroCdA == T(0) and saved.error == seOk and
+           ssVehicleAeroDrag notin snapshotSubsystems(saved.data), "S82 aero disabled snapshot unchanged")
+    let before = worldStateHash(w)
+    let bad = w.setVehicleAeroDrag(0, T(-1)) 
+    let bad2 = w.setVehicleAeroDrag(0, T(1), T(-1))
+    let bad3 = w.setVehicleAeroDrag(9, T(1))
+    gate82(not bad and not bad2 and not bad3 and worldStateHash(w) == before, "S82 aero rejects invalid settings")
+    discard w.setBodyLinVel(w.car82.chassis, vec3(T(30), T(0), T(0)))
+    w.step(h)
+    gate82(w.car82.aeroLedger.heat == T(0) and abs(w.speed82( ) - 30.0) == 0.0, "S82 aero default applies no drag")
+
+  # Snapshot continuation with drivetrain and drag.
+  block snapshots:
+    var w = hillWorld[T]()
+    for n in 0 ..< 2 * 240:
+      w.pedal82(T(1))
+      w.step(h)
+    let saved = w.saveWorldBytes()
+    var maxCombined = 0.0
+    for n in 0 ..< 240:
+      w.step(h)
+      maxCombined = maxLedgerResidual(maxCombined, float(w.train82.state.lastResidual))
+    let finalBytes = w.saveWorldBytes()
+    let finalHash = worldStateHash(w)
+    let restore = w.restoreWorldBytes(saved.data)
+    let roundTrip = restore == seOk and w.saveWorldBytes().data == saved.data
+    for n in 0 ..< 240:
+      w.step(h)
+    let continued = worldStateHash(w) == finalHash and w.saveWorldBytes().data == finalBytes.data
+    echo &"S82 aero snapshot {$T}: VDRG={ssVehicleAeroDrag in snapshotSubsystems(saved.data)} round trip={roundTrip}; continuation bit-identical={continued}; combined residual={maxCombined:.4e}"
+    gate82(saved.error == seOk and ssVehicleAeroDrag in snapshotSubsystems(saved.data) and
+           roundTrip and continued and maxCombined <= ledgerTol82[T](), "S82 aero snapshot continuation")
+
+    var plain = flat82[T](air = true)
+    let plainBytes = plain.saveWorldBytes()
+    let clearErr = w.restoreWorldBytes(plainBytes.data)
+    gate82(clearErr == seOk and w.car82.aeroCdA == T(0) and w.car82.aeroLedger.heat == T(0),
+           "S82 aero restore clears drag")
+
+    # Driven vehicle with drag: independent drivetrain reconstruction remains closed.
+    var driven = flat82[T]()
+    driven.attach82(defaultHatchbackDrivetrain[T]())
+    doAssert driven.setVehicleAeroDrag(0, T(0.8), T(1.225))
+    driven.pedal82(T(1))
+    var combinedWorst = 0.0
+    for n in 0 ..< 4 * 240:
+      driven.step(h)
+      combinedWorst = maxLedgerResidual(combinedWorst, float(driven.train82.state.lastResidual))
+    gate82(driven.car82.aeroLedger.heat > T(0) and
+           driven.vehicleDrivetrainState(0).aeroHeat == driven.car82.aeroLedger.heat and
+           combinedWorst <= ledgerTol82[T](), "S82 aero included with enabled drivetrain")
+
 proc allGates82[T: SomeFloat]() =
   template run(id: string; body: untyped) =
     test (id & " drive " & $T):
@@ -655,6 +802,7 @@ proc allGates82[T: SomeFloat]() =
   run("S82-6"): automatic82[T]()
   run("S82-7"): sweep82[T]()
   run("S82-8"): determinism82[T]()
+  run("S82-aero"): aero82[T]()
   run("S82-validation"): validation82[T]()
 
 suite "Build Slice 82 drivetrain float64":

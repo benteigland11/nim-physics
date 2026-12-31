@@ -36,8 +36,10 @@ type
     wheelJ*, wheelFree*, wheelCompliance*, wheelStart*, wheelVx*: array[MaxDrivetrainWheels, T]
     wheelHeld*, wheelDriven*: array[MaxDrivetrainWheels, bool]
     engineStart*, frictionTorque*, clutchSlipFree*: T
-    # Supplementary diagnostics; the frozen ledger and its normalization remain unchanged.
+    # Absolute residual [J] and supplementary residual relative to the largest energy term.
     ledgerAbsResidualMax*, ledgerFlowResidualMax*, lastFlowResidual*: float64
+    lastAbsResidual*: float64
+    lastLedgerBalance*, lastLedgerFlow*: float64
 
   DrivetrainReport*[T: SomeFloat] = object
     enabled*: bool
@@ -46,8 +48,9 @@ type
     clutchU*: T
     stuck*: bool
     engineTorque*, clutchTorque*: T
-    clutchHeat*, engineWork*, frictionWork*, driveWork*: T
+    clutchHeat*, engineWork*, frictionWork*, driveWork*, aeroHeat*: T
     ledgerResidualMax*: T
+    ledgerAbsResidualMax*: float64
     heldViolations*: int64
 
 func defaultHatchbackDrivetrain*[T: SomeFloat](): Drivetrain[T] =
