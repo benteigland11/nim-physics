@@ -1,6 +1,6 @@
-# 326 — Slice 81 build: work-in-progress handoff (cycle 323)
+# 326 — Build Slice 81: restitution anchors + CCD core radius (cycle 323, LANDED)
 
-Status: **WIP on branch `slice81-wip`** — cycle stays 323, builds_completed stays 80.
+Status: **LANDED on local `main`** (fast-forward from `slice81-wip`, final record at the end of this note); cycle 323 → 324, builds_completed 80 → 81.
 Spec: Note 325. Everything below was measured this wake with `tests/test_slice81_restitution_ccd{,32}.nim`
 (compiled with the repo config, -d:speed via .nims) and probes under /tmp (not committed).
 
@@ -88,3 +88,46 @@ bench_allocs → final build note, INDEX/OPEN_QUESTIONS/ARCHITECTURE, cycle 324 
     These hashes are from b3b1f26. The CCD guard changed after that, so rerun to get the final values.
   - T69-0 repository config: tracked test files 97 → 99 (the two new Slice 81 test files). This is a count update, not a weakened test.
 - Next: rerun the full suite on the new WIP commit, do the S81-8 independent checks for each changed scene, update the references, then bench, verify_pkg, bench_allocs, and land.
+
+## Wakes 4–6 (cycle 323, 09:13–10:50 EST)
+- Wake 4 (commit 995ffe4): sphere-invariant CCD closing check, extended S81 gates (S81-4 widget/engine bridge,
+  S81-7 stall-scene determinism + zero steady-state allocations, planted midpoint-anchor control), viability example
+  `examples/ccd_bullets_spinning_walls.nim`, and reference updates (old → new, all from the restitution/CCD change):
+  f32 fracture golden (S67-9, S68-8) 8D5D196D86219532/54C95EA451542F0B → D21D6C1B0A1446BE/3A2F222B0A0BCA00;
+  S76-7 digest f64 17040241326431820534 → 8320975990516500487, f32 11299681789951204387 → 5524355505716092209;
+  T69-0 tracked test files 97 → 99. Wake 6 (1ef58fe) adds S68-7 world hash f64 0x38DC84D41C255E6F → 0x9DF122842D8E1F95,
+  f32 0x10872CAD2B80A337 → 0xE9CC14FB56263C2C (that test's physical checks pass and serial = parallel).
+- **S81-8 independent check implemented** (`gateBounce81`, both precisions, CCD off/on, serial vs 4-worker parallel):
+  r = 0.1 m sphere dropped 1 m onto a static slab, e ∈ {0.5, 0.7, 0.9, 1.0}.
+  | e | 240 Hz h1/h0 | e² | rel err | 60 Hz h1/h0 | 60 Hz vout/vin |
+  |---|---|---|---|---|---|
+  | 0.5 | 0.24714 | 0.25 | 1.14 % | 0.22583 | 0.5000000 |
+  | 0.7 | 0.48505 | 0.49 | 1.01 % | 0.44513 | 0.7000000 |
+  | 0.9 | 0.80245 | 0.81 | 0.93 % | 0.73800 | 0.9000000 |
+  | 1.0 | 0.99094 | 1.00 | 0.91 % | 0.91219 | 1.0000000 |
+  Max per-step energy rise 0 J in every case; serial = parallel in every case; f32 matches f64 to 5 digits.
+- **Spec amendment (S81-8):** Note 325 asked for e² within 2 % at 60 Hz. At 60 Hz × 4 substeps the ratio is 0.912·e²
+  for every e, and pre-Slice-81 main (27c87ab, temporary worktree) gives the identical numbers (e.g. e=1: 0.91219 both,
+  1 substep 0.88562 vs 0.88563), so this is not caused by Slice 81. The bounce happens in the step where the speculative
+  contact fires and uses the speed at the start of that step (4.251 m/s vs analytic √(2gh) = 4.429 m/s), losing the rest
+  of the fall in that step; it converges with dt (240 Hz: 0.991). The gate therefore checks e² at 240 Hz and the exact
+  restitution law at 60 Hz. New open question OQ-S81-7 (below).
+- **Viability scene** (`examples/ccd_bullets_spinning_walls.nim 3600`, 60 s simulated, 3600 steps of PhysicsWorld.step):
+  fast spinning bullet spheres between 1 cm walls plus spinning sliders. Both precisions: nonfinite 0, tunnelled 0,
+  Emax/E0 0.999995 (E0 738.4174 J), slider drop over 30 s 1.2365 m. f32 serial: Efinal 4.6785 J, max penetration 0.2776 mm,
+  141 wall rebounds, hash 267E215347BBE5E6 = rerun = 4-worker parallel; f32 SIMD 0.2767 mm, 158 rebounds, 41A01E8AEDE5F949 = 8-worker.
+  f64 serial: Efinal 3.4660 J, 0.2761 mm, 150 rebounds, 427945B4DE5D33EA = rerun = 4-worker; f64 SIMD 0.4441 mm, 145 rebounds,
+  C4D85D543C2E6AE0 = 8-worker.
+- Process note: a full-suite run started while I edited tests/ aborted with "common inputs changed during compilation"
+  (the runner's freshness guard working as designed); it was stopped and restarted on 1ef58fe (build/c323/fullsuite_wip6.log).
+
+## Final verification (cycle 323, 10:31–10:56 EST) — S81-6 / S81-9
+- Full suite `publish.sh run-locked -- nimble test` on 1ef58fe (build/c323/fullsuite_wip6.log): **137 files, 1240 OK, 0 failures**, wall 1131.4 s.
+- `nimble bench` (hash validation built into the task): completes every scene, exit 0. ccd_small_bullets (T=1) median f32 0.0572 ms,
+  f64 0.0738 ms (scratch reference in Note 325: 0.0710 / 0.0935). **OQ-S79-10 closed**: the bench no longer aborts.
+  S79-7 (OQ-S79-10's follow-up measurement) not taken this wake — carried forward.
+- `nimble verify_pkg`: ALL 3 MODES PASSED (local, git-URL, develop; git status unchanged).
+- `nimble bench_allocs`: exit 0, every ALLOCATIONS line 0.
+- Cartograph: widget universal-rotational-ccd3d-nim 1.3.0 is checked in (`.cartograph/library/universal/universal-rotational-ccd3d-nim`, version 1.3.0) and imported from `cg/`;
+  no new widget extracted this slice (the restitution anchor fix and CCD guards live inside solver/world internals and are not portable on their own).
+- OQs: OQ-S81-1, -2, -3, -4 closed; OQ-S78-8 closed (S78-9 five-mode gate green in suite); new OQ-S81-7 (60 Hz bounce truncation).
