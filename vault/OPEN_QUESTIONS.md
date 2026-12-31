@@ -1,3 +1,14 @@
+## Build Slice 79 (odd, Hardening) — SELECTED: fix the three test files failing on GitHub CI
+Ben approved this on 2026-12-30 as the next hardening build, straight after Slice 78. It goes ahead of OQ-S77-11..14 and OQ-S76-9/10. Slice 78's own work is unaffected.
+- **OQ-S79-1:** `test_slice67_nonfinite_validation` (S67-9), `test_slice68_two_way_coupling` (S68-8) and `test_slice71_test_throughput` (T71-1/T71-2) pass on this box and fail on GitHub's Ubuntu runner. Evidence: CI run 52809874601 on `2f7cf96` (95 files, 1116 OK, 3 files failed).
+  - The visible failures are float64 hash mismatches against stored references: scenes `mpm`, `vehicle`, `combined` (S68-8 matches 17 of 20; S67-9 matches 51 of 60) and the `mooring` traces.
+  - In the printed S67-9 mismatches (`vehicle`, `combined`), serial and parallel agree with each other on CI. `vehicle` and `combined` give the same CI digests in S67-9 and S68-8. This points to a machine or toolchain difference, not a threading fault.
+  - Hypothesis, UNVERIFIED: libm functions (sin, cos, exp, pow, etc.) round differently. This box has glibc 2.41 and gcc 14.2.0; the runner image is ubuntu-26.04. Compiler version and CPU-specific libm paths are other candidates. Find the first diverging step and operation before choosing a fix.
+- **Fix rules:** never skip, weaken or loosen these tests, and do not simply replace the references with CI's values. Prefer making the engine give the same bits on both machines (for example, engine-owned deterministic math functions; search Cartograph first). If references must change because the math changed, record why and check accuracy against independent values, in f32 and f64.
+- **Acceptance:** the three files pass here and in an environment matching the runner, the full suite passes here, and the next GitHub CI run on `main` is green for them. Until that CI run is seen, report the CI result as pending.
+- **Also watch:** `test_slice43_ccd_and_scaling` SCALE-2 failed on CI at `5e988ec` but passed at `eec84ca` and `2f7cf96`, so it looks timing-sensitive.
+- Local `main` lacks PR #1 (tire fix, `2f7cf96`). Integrate it before measuring, as it touches vehicle code.
+
 ## Next: Build Slice 77 (Cycles 304–307 — Odd Hardening Track: Restore Full Test-Suite Time Budget)
 - **Selected (Cycle 304, Note 305):** bring the full suite back under 600 s without skipping, weakening or loosening any test. Slice 76 took 789.4 s (6189.0 worker-s; compile 1717.3 s, run 4471.7 s; 98.0 % utilization). Deferred: OQ-S76-9/10 (leading corrective physics for Slice 79), OQ-S75-6, and further external validation.
 - **Cycle 304 (Slot 0, Note 305) Done:** analyzed current and archived timing logs; explained `changed_files` = 114 (113 files depend on changed engine sources; 1 file has no changed recorded dependency; 6 Slice 74 files are uncacheable because they import `examples/` or `benchmarks/`). Draft API, gates S77-1..11 and Cartograph candidates recorded.
@@ -717,7 +728,7 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 - Soft-bias restitution inside `TGS_Soft` loses >50% of rebound height (`e = 1.0 -> h1/h0 = 0.463`); single-shot rigid-mass restitution gated by `vn0 < -1.0 m/s` hits `0.985` while resting stacks settle to `1.19e-27 J`.
 
 ## Discovered in Cycle 307 (Build Slice 77, Note 308)
-- **OQ-S77-11 (next hardening priority):** the new Slice 77 test costs 706.5 s (runner-integration fixtures T77-3..6 ≈ 658 s) vs the 60 worker-s gate. Share one verified runner build and fixture project; keep every check.
+- **OQ-S77-11 (hardening, after Slice 79):** the new Slice 77 test costs 706.5 s (runner-integration fixtures T77-3..6 ≈ 658 s) vs the 60 worker-s gate. Share one verified runner build and fixture project; keep every check.
 - **OQ-S77-12:** hunch, unverified — CPU oversubscription from nested runner processes doubled Slice 57 (452.5 → 944.1 s) and Slice 14 (122.3 → 234.9 s). Measure with the runner-integration test isolated.
 - **OQ-S77-13:** record S77-4, S77-6, S77-7, S77-8, S77-10 in one acceptance run.
 - **OQ-S77-14:** review the Cartograph contamination warnings that paused checkin of universal-mac-grid-poisson3d-nim 1.4.0 and universal-parallel-test-runner-nim 1.3.0; fix or justify before checking in.
