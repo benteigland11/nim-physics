@@ -1,0 +1,105 @@
+--- a/src/nim_physics/dynamics/solver.nim
++++ b/src/nim_physics/dynamics/solver.nim
+@@ -386,8 +386,8 @@
+       let pAcur = arena.sims[ia].pos + arena.states[ia].deltaPos
+       let pBcur = arena.sims[ib].pos + arena.states[ib].deltaPos
+       let midCur = (pAcur + c.points[pi].rA + pBcur + c.points[pi].rB) * T(0.5)
+-      let rA = midCur - pAcur
+-      let rB = midCur - pBcur
++      let rA = c.points[pi].rA
++      let rB = c.points[pi].rB
+       let vA = arena.states[ia].linVel + cross(arena.states[ia].angVel, rA)
+       let vB = arena.states[ib].linVel + cross(arena.states[ib].angVel, rB)
+       let vn = dot(vB - vA, n)
+--- a/src/nim_physics/dynamics/solver_simd.nim
++++ b/src/nim_physics/dynamics/solver_simd.nim
+@@ -423,8 +423,8 @@
+       and4(cmpGt4(restBias, zeroV), cmpGt4(w.points[pi].totalNormalImpulse, zeroV)),
+     )
+     let midCur = (pAcur + w.points[pi].rA + pBcur + w.points[pi].rB) * halfV
+-    let rA = midCur - pAcur
+-    let rB = midCur - pBcur
++    let rA = w.points[pi].rA
++    let rB = w.points[pi].rB
+     let vpA = vA + cross4(wA, rA)
+     let vpB = vB + cross4(wB, rB)
+     let vn = dot4(vpB - vpA, n)
+--- a/src/nim_physics/collision/rotational_ccd.nim
++++ b/src/nim_physics/collision/rotational_ccd.nim
+@@ -161,6 +161,21 @@
+     bestSq = max(bestSq, lengthSq(cross(transformPoint(localXf, v), u)))
+   sqrt(bestSq) + tri.convexRadius
+ 
++func coreAxisRadius*[T: SomeFloat](
++  s: ConvexShape[T]; localXf: Transform[T]; rot0: Quat[T]; omegaDirWorld: Vec3[T];
++): T =
++  ## Rounding shells are rotation-invariant: only the core moves the surface.
++  case s.kind
++  of skSphere: computeAxisRadius(s, localXf, rot0, omegaDirWorld) - s.radius
++  of skCapsule: computeAxisRadius(s, localXf, rot0, omegaDirWorld) - s.capsuleRadius
++  of skBox: computeAxisRadius(s, localXf, rot0, omegaDirWorld)
++  of skConvexHull: computeAxisRadius(s, localXf, rot0, omegaDirWorld) - s.convexRadius
++
++func coreAxisRadius*[T: SomeFloat](
++  tri: TriShape[T]; localXf: Transform[T]; rot0: Quat[T]; omegaDirWorld: Vec3[T];
++): T {.inline.} =
++  computeAxisRadius(tri, localXf, rot0, omegaDirWorld) - tri.convexRadius
++
+ func computeAxisBounds*[T: SomeFloat](
+   s: ConvexShape[T];
+   localXf: Transform[T];
+--- a/src/cg/universal_rotational_ccd3d_nim/src/rotational_ccd3d_lib.nim
++++ b/src/cg/universal_rotational_ccd3d_nim/src/rotational_ccd3d_lib.nim
+@@ -333,6 +333,21 @@
+       bestSq = max(bestSq, lengthSq(cross(transformPoint(localXf, v), u)))
+     sqrt(bestSq) + s.convexRadius
+ 
++func coreAxisRadius*[T: SomeFloat](
++  s: ConvexShape[T]; localXf: Transform[T]; rot0: Quat[T]; omegaDirWorld: Vec3[T];
++): T =
++  ## Rounding shells are rotation-invariant: only the core moves the surface.
++  case s.kind
++  of skSphere: computeAxisRadius(s, localXf, rot0, omegaDirWorld) - s.radius
++  of skCapsule: computeAxisRadius(s, localXf, rot0, omegaDirWorld) - s.capsuleRadius
++  of skBox: computeAxisRadius(s, localXf, rot0, omegaDirWorld)
++  of skConvexHull: computeAxisRadius(s, localXf, rot0, omegaDirWorld) - s.convexRadius
++
++func coreAxisRadius*[T: SomeFloat](
++  tri: TriShape[T]; localXf: Transform[T]; rot0: Quat[T]; omegaDirWorld: Vec3[T];
++): T {.inline.} =
++  computeAxisRadius(tri, localXf, rot0, omegaDirWorld) - tri.convexRadius
++
+ func computeAxisRadius*[T: SomeFloat](
+   tri: TriShape[T]; localXf: Transform[T]; rot0: Quat[T]; omegaDirWorld: Vec3[T];
+ ): T {.inline.} =
+@@ -664,8 +679,8 @@
+   let wLenB = length(mB.dTheta)
+   let uA = if wLenA > eps[T](): mA.dTheta * (T(1) / wLenA) else: zeroVec3[T]()
+   let uB = if wLenB > eps[T](): mB.dTheta * (T(1) / wLenB) else: zeroVec3[T]()
+-  let rBoundA = if wLenA > eps[T](): computeAxisRadius(sA, mA.localXf, mA.rot0, uA) else: T(0)
+-  let rBoundB = if wLenB > eps[T](): computeAxisRadius(sB, mB.localXf, mB.rot0, uB) else: T(0)
++  let rBoundA = if wLenA > eps[T](): coreAxisRadius(sA, mA.localXf, mA.rot0, uA) else: T(0)
++  let rBoundB = if wLenB > eps[T](): coreAxisRadius(sB, mB.localXf, mB.rot0, uB) else: T(0)
+ 
+   var t = T(0)
+   var warmDir = zeroVec3[T]()
+@@ -923,7 +938,7 @@
+ ): ToiResult[T] {.inline.} =
+   ## Q-APCA TOI on foreign shapes and motions (zero-copy). Uses mixin
+   ## supportWorld and computeAxisRadius.
+-  mixin supportWorld, computeAxisRadius
++  mixin supportWorld, computeAxisRadius, coreAxisRadius
+   type
+     X = typeof(mA.localXf)
+     Q = typeof(mA.rot0)
+@@ -938,8 +953,8 @@
+   let wLenB = length(wmB.dTheta)
+   let uA = if wLenA > eps[T](): wmA.dTheta * (T(1) / wLenA) else: zeroVec3[T]()
+   let uB = if wLenB > eps[T](): wmB.dTheta * (T(1) / wLenB) else: zeroVec3[T]()
+-  let rBoundA = if wLenA > eps[T](): computeAxisRadius(sA, mA.localXf, mA.rot0, V(x: uA.x, y: uA.y, z: uA.z)) else: T(0)
+-  let rBoundB = if wLenB > eps[T](): computeAxisRadius(sB, mB.localXf, mB.rot0, V(x: uB.x, y: uB.y, z: uB.z)) else: T(0)
++  let rBoundA = if wLenA > eps[T](): coreAxisRadius(sA, mA.localXf, mA.rot0, V(x: uA.x, y: uA.y, z: uA.z)) else: T(0)
++  let rBoundB = if wLenB > eps[T](): coreAxisRadius(sB, mB.localXf, mB.rot0, V(x: uB.x, y: uB.y, z: uB.z)) else: T(0)
+ 
+   var t = T(0)
+   var warmDir = zeroVec3[T]()
