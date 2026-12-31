@@ -1,3 +1,12 @@
+## Slice 82 (even, Creative) — vehicle drivetrain: engine, Karnopp clutch, gearbox, differential (Note 327)
+Opt-in `Vehicle.drivetrain`: engine speed DOF with torque curve, friction and rev limiter; Coulomb (Karnopp) clutch solved implicitly over a lossless driveline Jacobian J (gears + open diff); manual/auto transmission. Today drive torque is throttle × maxDriveTorque with no engine speed, so power is unbounded.
+- **OQ-S82-1:** spin compliance from `stepRelaxationAndWheelSpin` / BWR path without changing results; linear in drive torque between brake-clamp events?
+- **OQ-S82-2:** clutch then brake Gauss–Seidel ordering and pass count.
+- **OQ-S82-3:** exact discrete heat ledger form with the tire Jacobian in the wheel update.
+- **OQ-S82-4:** LSD/Torsen bias on top of the open Jacobian; power identity.
+- **OQ-S82-5:** auto launch without stalling on a grade; hill-start roll-back.
+- **Cycle 324 (Note 327) Done:** research, model, draft gates S82-1..9, viability scene (hatchback launch / 8 % hill / engine-braking descent, 60 s at 240 Hz). Cartograph: no drivetrain widget exists; plan to extract `universal-drivetrain-nim`. Next (cycle 325): probes for OQ-S82-1..3.
+
 ## Slice 80 (even, Creative) — unresolved CFD-DEM (Note 318)
 DEM grains (granular/dem.nim) and the MAC-grid fluid (fluid/eulerian_grid.nim) exchange momentum through void fraction. Checks: Stokes and Schiller–Naumann settling, Richardson–Zaki hindered settling, Ergun packed bed, fluidized-bed weight balance, Wen–Yu U_mf, momentum ledger with planted control, serial = parallel.
 - **OQ-S80-1:** constant-coefficient Poisson with ε source terms vs face-ε weighted Poisson; probe both on a column (cycle 317).

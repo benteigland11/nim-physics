@@ -734,3 +734,9 @@ Opt-in coupling between `granular/dem.nim` grains and `fluid/eulerian_grid.nim`:
 - **Restitution anchors (Note 323, Slice 81 candidate):** the end-of-step restitution pass must use the stored body-relative anchors rA/rB and the matching normalMass (Box2D v3), not lever arms rebuilt from the midpoint of the moved contact points; the rebuilt arms inject spin when a body slides along a static surface during the step.
 - **CCD approach bound (Note 324, Slice 81 candidate):** conservative rotational approach terms in toiQApca use the core axis radius (rounding shell removed: sphere, capsule, hull/triangle convexRadius), because the rounded shell is rotation-invariant; swept AABBs keep the full radius.
 - **Landed (Slice 81, Note 326):** restitution uses stored anchors; toiQApca runs in B-relative coordinates with core-radius approach bounds; a time-zero CCD hit is clamped only if the step's relative displacement at the contact closes more than 0.25× the dynamic body's inscribed radius (manifold normal when overlapping at the start pose); sphere-box speculative contacts use the analytic `collideSphereBox(..., margin)` (exact face normal, no GJK witness tilt).
+
+## Vehicle drivetrain (Slice 82 candidate, Note 327)
+- Opt-in per vehicle; disabled keeps today's throttle × maxDriveTorque path and every reference bit-identical.
+- Engine ω_e is a state DOF (no RPM clamp; rev limiter cuts torque, idle governor adds throttle) so the energy ledger stays exact.
+- Clutch = Karnopp stick–slip over the driveline Jacobian J_i = g·f_a·s_a/2: stick torque v*/K, clamp to u·C; O(N) per vehicle, inside the existing per-substep wheel loop; clutch heat booked per step.
+- Pure logic goes in a new widget universal-drivetrain-nim; world.nim gathers free wheel speeds and spin compliances and applies the result. Snapshot section DRVT.
