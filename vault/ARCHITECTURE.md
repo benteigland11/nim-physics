@@ -719,3 +719,6 @@ Source: MuJoCo documentation, "Computation" and "Overview".
 - Layer: `dynamics/thermal.nim` (re-exports the `cg/universal_thermal_network_nim` widget), `dynamics/world_thermal.nim` (public API) and `dynamics/snapshot_thermal.nim` (THRM section).
 - Each step: contact dissipation is booked to the ledger as heat (split by Blok effusivity), then implicit CG conduction, convection and radiation run. Components with joints or other ineligible forces book no dissipation heat; their energy change goes to `unaccounted`.
 - Deterministic across serial, parallel and tryStep. A world with no thermal bodies gives the same hash as before and adds 0 allocations.
+
+## Determinism boundary: libm (Note 313)
+`-ffp-contract=off` pins our own float arithmetic, not libm's. float64 transcendental functions from glibc differ by CPU code path (ifunc) and glibc version, so cross-machine bit-exact float64 references need engine-owned elementary functions (Slice 79). float32 libm results are identical across these paths today.
