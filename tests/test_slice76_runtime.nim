@@ -4,4 +4,4 @@ import nim_physics
 import ./slice76_gates
 
 suite "Slice 76 runtime float64":
-  test "S76-7 serial == parallel": check gateDeterminism76[float64]() == 17040241326431820534'u64
+  test "S76-7 serial == parallel": check gateDeterminism76[float64]() == 8320975990516500487'u64

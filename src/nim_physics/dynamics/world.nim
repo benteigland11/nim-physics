@@ -2525,15 +2525,31 @@ proc ccdHitClosingAtStart[T: SomeFloat](
   let p = (pointA + pointB) * T(0.5)
   let rA = p - w.arena.sims[ia].pos
   let rB = p - w.arena.sims[ib].pos
-  let dA = if dynA: w.arena.states[ia].deltaPos + cross(w.arena.states[ia].deltaRotVec, rA) else: zeroVec3[T]()
-  let dB = if dynB: w.arena.states[ib].deltaPos + cross(w.arena.states[ib].deltaRotVec, rB) else: zeroVec3[T]()
+  # A sphere centred on its body origin occupies the same volume whatever its
+  # rotation; only its centre translation can carry it into the partner.
+  let sphereA = w.arena.sims[ia].colliderKind == ckConvex and w.arena.sims[ia].shape.kind == skSphere
+  let sphereB = w.arena.sims[ib].colliderKind == ckConvex and w.arena.sims[ib].shape.kind == skSphere
+  var dA = zeroVec3[T]()
+  var dB = zeroVec3[T]()
+  if dynA:
+    dA = w.arena.states[ia].deltaPos
+    if not sphereA: dA = dA + cross(w.arena.states[ia].deltaRotVec, rA)
+  if dynB:
+    dB = w.arena.states[ib].deltaPos
+    if not sphereB: dB = dB + cross(w.arena.states[ib].deltaRotVec, rB)
   # Overlapping at the start pose: the Q-APCA witness normal is a degenerate guess there
   # (float32 slice43 CCD-2 saw n = (-0.013, -0.707, -0.707) for a sphere 1e-4 m into a
   # wall), so measure closing along the discrete manifold normal instead.
   var n = normalAB
   if w.arena.sims[ia].colliderKind == ckConvex and w.arena.sims[ib].colliderKind == ckConvex:
-    let m = collideShapes(w.arena.sims[ia].shape, transform(w.arena.sims[ia].rot, w.arena.sims[ia].pos),
-                          w.arena.sims[ib].shape, transform(w.arena.sims[ib].rot, w.arena.sims[ib].pos))
+    let xfA = transform(w.arena.sims[ia].rot, w.arena.sims[ia].pos)
+    let xfB = transform(w.arena.sims[ib].rot, w.arena.sims[ib].pos)
+    var m = collideShapes(w.arena.sims[ia].shape, xfA, w.arena.sims[ib].shape, xfB)
+    # Separated sphere-box pairs have an exact normal too; the witness-difference
+    # normal at a 1e-5 m float32 gap can tilt by ~0.1 rad.
+    if m.count == 0 and ((sphereA and w.arena.sims[ib].shape.kind == skBox) or
+                         (sphereB and w.arena.sims[ia].shape.kind == skBox)):
+      m = collideWithSpeculative(w.arena.sims[ia].shape, xfA, w.arena.sims[ib].shape, xfB, T(1e-3))
     if m.count > 0:
       n = m.normal
   let closing = -dot(dB - dA, n)

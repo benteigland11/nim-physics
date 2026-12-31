@@ -8,5 +8,5 @@ suite "Slice 76 ARC determinism":
   test "memory manager is ARC":
     const mm = when defined(gcArc): "ARC" elif defined(gcOrc): "ORC" else: "other"
     check mm == "ARC"
-  test "S76-7 ARC float64 digest": check gateDeterminism76[float64]() == 17040241326431820534'u64
-  test "S76-7 ARC float32 digest": check gateDeterminism76[float32]() == 11299681789951204387'u64
+  test "S76-7 ARC float64 digest": check gateDeterminism76[float64]() == 8320975990516500487'u64
+  test "S76-7 ARC float32 digest": check gateDeterminism76[float32]() == 5524355505716092209'u64
