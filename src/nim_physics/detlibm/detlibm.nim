@@ -7,8 +7,6 @@
 ## definitions take precedence over the shared libm, so every std/math float64 call in src/ and cg/ uses
 ## the same IEEE basic-operation code on every machine. float32 functions stay on the platform libm.
 ## Opt out (comparisons only) with -d:nimPhysicsSystemLibm.
-import std/os
-
 const detLibmEnabled* = not defined(nimPhysicsSystemLibm)
 
 func detLibmVersion*(): string =
@@ -16,35 +14,35 @@ func detLibmVersion*(): string =
   when detLibmEnabled: "openlibm-0.8.5-curated30" else: "system-libm"
 
 when detLibmEnabled:
-  const cdir = currentSourcePath.parentDir / "c"
-  const cflags = "-O2 -ffp-contract=off -fno-builtin -std=c99 -I" & cdir & " -I" & cdir / "include"
-  {.compile(cdir / "e_exp.c", cflags).}
-  {.compile(cdir / "e_log.c", cflags).}
-  {.compile(cdir / "e_log10.c", cflags).}
-  {.compile(cdir / "e_log2.c", cflags).}
-  {.compile(cdir / "e_pow.c", cflags).}
-  {.compile(cdir / "e_atan2.c", cflags).}
-  {.compile(cdir / "s_atan.c", cflags).}
-  {.compile(cdir / "e_acos.c", cflags).}
-  {.compile(cdir / "e_asin.c", cflags).}
-  {.compile(cdir / "s_sin.c", cflags).}
-  {.compile(cdir / "s_cos.c", cflags).}
-  {.compile(cdir / "s_tan.c", cflags).}
-  {.compile(cdir / "k_sin.c", cflags).}
-  {.compile(cdir / "k_cos.c", cflags).}
-  {.compile(cdir / "k_tan.c", cflags).}
-  {.compile(cdir / "e_rem_pio2.c", cflags).}
-  {.compile(cdir / "k_rem_pio2.c", cflags).}
-  {.compile(cdir / "s_tanh.c", cflags).}
-  {.compile(cdir / "e_sinh.c", cflags).}
-  {.compile(cdir / "e_cosh.c", cflags).}
-  {.compile(cdir / "s_expm1.c", cflags).}
-  {.compile(cdir / "s_log1p.c", cflags).}
-  {.compile(cdir / "s_erf.c", cflags).}
-  {.compile(cdir / "s_cbrt.c", cflags).}
-  {.compile(cdir / "e_hypot.c", cflags).}
-  {.compile(cdir / "k_exp.c", cflags).}
-  {.compile(cdir / "s_sincos.c", cflags).}
-  {.compile(cdir / "s_asinh.c", cflags).}
-  {.compile(cdir / "e_atanh.c", cflags).}
-  {.compile(cdir / "e_acosh.c", cflags).}
+  # Literal paths (relative to this module) and flags, so the test runner's binary cache can hash every C
+  # input exactly. The vendored sources include their headers with quotes from this same directory.
+  {.compile("c/e_exp.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/e_log.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/e_log10.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/e_log2.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/e_pow.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/e_atan2.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/s_atan.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/e_acos.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/e_asin.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/s_sin.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/s_cos.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/s_tan.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/k_sin.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/k_cos.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/k_tan.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/e_rem_pio2.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/k_rem_pio2.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/s_tanh.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/e_sinh.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/e_cosh.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/s_expm1.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/s_log1p.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/s_erf.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/s_cbrt.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/e_hypot.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/k_exp.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/s_sincos.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/s_asinh.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/e_atanh.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}
+  {.compile("c/e_acosh.c", "-O2 -ffp-contract=off -fno-builtin -std=c99").}

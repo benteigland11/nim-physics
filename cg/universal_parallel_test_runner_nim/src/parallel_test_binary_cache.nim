@@ -36,6 +36,7 @@ type
   SourceAnalysis* = object
     safety*: CacheSafety
     literalInputs*: seq[string]
+    cInputs*: seq[string]          ## literal {.compile("x.c", "flags").} sources, relative to the module
     reasons*: seq[string]
 
 func compileInputKey*(groups: openArray[InputGroup]): string =
@@ -361,7 +362,24 @@ proc analyzeSource*(text: string; rejectFileEmission = false): SourceAnalysis =
       else:
         unsafe("non-literal " & t.text)
     if t.pragma:
-      if t.text == "compile" or t.text == "link" or t.text == nimName("dynlib"):
+      if t.text == "compile":
+        # Exact only for literal forms: {.compile: "x.c".} or {.compile("x.c", "flags").}. The caller hashes
+        # the C file and the headers beside it as dependencies; anything computed stays uncached.
+        var literal = ""
+        if i + 2 < toks.len and toks[i + 1].kind == tkPunct and toks[i + 1].text == ":" and
+           toks[i + 2].kind == tkString:
+          literal = toks[i + 2].text
+        elif i + 3 < toks.len and toks[i + 1].kind == tkPunct and toks[i + 1].text == "(" and
+             toks[i + 2].kind == tkString and toks[i + 3].kind == tkPunct and toks[i + 3].text in [")", ","]:
+          literal = toks[i + 2].text
+          if toks[i + 3].text == "," and not (i + 5 < toks.len and toks[i + 4].kind == tkString and
+              toks[i + 5].kind == tkPunct and toks[i + 5].text == ")"):
+            literal = ""
+        if literal.len > 0 and '\\' notin literal and not literal.startsWith("/") and ".." notin literal:
+          result.cInputs.add literal
+        else:
+          unsafe("non-literal compile pragma")
+      elif t.text == "link" or t.text == nimName("dynlib"):
         unsafe("foreign pragma " & t.text)
       elif t.text == "header":
         var allowed = false
