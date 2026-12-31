@@ -145,6 +145,8 @@ proc decodeCfdDem[T: SomeFloat](d: openArray[byte]; sp: ChunkSpan; st: var Snaps
     s.fluidAccel = newSeq[Vec3[T]](nContact)
     s.grainStart = newSeq[Vec3[T]](nContact)
     s.cycleVel = newSeq[Vec3[T]](nContact)
+    s.exchangeSlip = newSeq[Vec3[T]](nContact)
+    s.exchangeSeen = newSeq[bool](nContact)
     for c in 0 ..< s.eps.len:
       if s.eps[c] < cfg.epsMin or s.eps[c] > T(1) or
          s.epsPrev[c] < cfg.epsMin or s.epsPrev[c] > T(1):

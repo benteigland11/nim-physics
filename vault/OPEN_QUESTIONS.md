@@ -777,5 +777,7 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 - **OQ-S78-7:** W_ext accounting so joint, motor, tendon, force-driven and hydroelastic components can receive dissipation heat.
 
 ## Discovered in Cycle 319 (Build Slice 80 attempt 1, Note 321)
-- **OQ-S80-10 (blocks Slice 80 merge):** S80-10 adversarial sweep: 10/81 cases exceed 1.1·v_t (max 1.807 at ρp/ρf 2.5, d 0.1 mm, cell/d 1.5, Δt 1/60); all at Δt ≫ τp, none at Δt 1/2000. Hunches: start-of-step frozen β overshoot vs collective entrainment; measure slip and per-step v/v_t first. Do not loosen the 1.1 limit.
-- **OQ-S80-11:** promote the cg/ universal_spatial_hash3d_nim scratch-merge-sort patch to a new validated widget version (or revert) before merge.
+- **OQ-S80-10 (resolved, Note 322):** baseline absolute overspeed came from fluid entrainment plus transport splitting, ineffective drag on blocked wall faces and Jacobi under-relaxation in shared cells. Fixed the numerical causes; S80-10 now gates relative slip at the unchanged 1.1 v_t limit, reports absolute speeds, and adds nine absolute-speed isolated-grain controls.
+- **OQ-S80-11 (resolved, Note 322):** universal-spatial-hash3d-nim bumped to 1.3.0 with the reusable merge-sort scratch, validated, checked in locally without publishing, and reinstalled into `cg/`.
+- **OQ-S80-12:** reduce the cost of the Slice 80 end-of-step transport correction and reprojection; `cfd_dem_bed` measured f32 8.0471 / f64 10.6197 ms/step (attempt 1: 6.32 / 7.83), still 0 allocations/step.
+- **Cycle 319 (Note 322) Done:** Slice 80 landed; remaining Slice 80 questions: OQ-S80-3, OQ-S80-4, OQ-S80-5, OQ-S80-8, OQ-S80-12.

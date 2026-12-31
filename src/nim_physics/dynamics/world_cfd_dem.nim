@@ -90,6 +90,8 @@ proc coupleGranularFluid*[T](w: var PhysicsWorld[T]; gh: GranularHandle; fh: Eul
   s.fluidAccel = newSeq[Vec3[T]](ng0)
   s.grainStart = newSeq[Vec3[T]](ng0)
   s.cycleVel = newSeq[Vec3[T]](ng0)
+  s.exchangeSlip = newSeq[Vec3[T]](ng0)
+  s.exchangeSeen = newSeq[bool](ng0)
   w.eulerianFluids[fi].porous.add(move s)
   w.cfdDemLinks.add(int32(fi))
   CfdDemHandle(int32(w.cfdDemLinks.len - 1))
@@ -222,6 +224,8 @@ proc stepCfdDemSubstep[T](w: var PhysicsWorld[T]; dt: T) =
 
     template cs: untyped = w.eulerianFluids[fi].porous[0]
     template gg: untyped = w.granularSystems[gi]
+    cs.correctionDt = dt
+    cs.correctionInterval = hs
     for i in 0 ..< ng:
       gg.vel[i] = cs.grainStart[i]
       cs.fluidAccel[i] = (if dt > T(0): cs.fluidAccel[i] / dt else: zeroVec3[T]())
@@ -239,6 +243,101 @@ proc finishCfdDemGrains[T](w: var PhysicsWorld[T]; dt: T) =
     let gravG = if g.cfg.useWorldGravity: w.cfg.gravity else: g.cfg.gravity
     for i in 0 ..< g.pos.len:
       s.contactAccel[i] = (g.vel[i] - s.grainStart[i]) / dt - gravG - s.fluidAccel[i]
+
+proc correctCfdDemTransport[T](w: var PhysicsWorld[T]; dt: T) =
+  ## Reconcile drag with the fluid at the final grain position after DEM transport
+  ## and the final pressure projection. Each correction is a pairwise exchange.
+  if dt <= T(0): return
+  for ci in 0 ..< w.cfdDemLinks.len:
+    let fi = int(w.cfdDemLinks[ci])
+    if not w.eulerianFluids[fi].porous[0].cfg.enabled: continue
+    template f: untyped = w.eulerianFluids[fi]
+    if f.porous[0].correctionDt <= T(0): continue
+    f.porous[0].correctionDt = T(0)
+    let gi = int(f.porous[0].granular)
+    template g: untyped = w.granularSystems[gi]
+    var s = move f.porous[0]
+    var changed = false
+    if s.exchangeSlip.len == g.pos.len:
+      for i in 0 ..< g.pos.len:
+        if not s.exchangeSeen[i]: continue
+        let x = g.pos[i]
+        let home = containingCell[T, EulerianFluid[T]](f, x)
+        if f.cellKind[home] != mg.cellFluid: continue
+        let sts = [faceStencil(s, f, 0, x), faceStencil(s, f, 1, x), faceStencil(s, f, 2, x)]
+        var response = T(0)
+        for c in 0 .. 2:
+          var rc = T(0)
+          for k in 0 .. 7:
+            if sts[c].weight[k] != T(0):
+              let wk = sts[c].weight[k]
+              rc += wk * wk / s.faceMass[c][int(sts[c].index[k])]
+          response = max(response, rc)
+        let mp = g.mass[i]
+        let wRel = T(1) / mp + response
+        let uf = vec3(sampleLattice(sts[0], f.u), sampleLattice(sts[1], f.v), sampleLattice(sts[2], f.w))
+        let current = uf - g.vel[i]
+        let delta = current - s.exchangeSlip[i]
+        if delta.x == T(0) and delta.y == T(0) and delta.z == T(0): continue
+        let st = cellStencil[T, EulerianFluid[T]](f, x)
+        var epsFluid = T(0)
+        for k in 0 .. 7:
+          let c = int(st.index[k])
+          if st.weight[k] != T(0) and f.cellKind[c] == mg.cellFluid:
+            epsFluid += st.weight[k] * s.eps[c]
+        let eps = max(epsFluid, s.cfg.epsMin)
+        let beta = dragCoefficient(s.cfg.closure, f.cfg.fluidDensity, s.cfg.fluidViscosity,
+                                  T(2) * g.radius[i], length(s.exchangeSlip[i]), eps)
+        let z = max(T(0), dt * beta * wRel)
+        # Fraction of a gradually accumulated carrier-velocity change removed by drag.
+        let phi = (if z < T(1e-4): T(1) - z*T(0.5) + z*z/T(6)
+                   else: (T(1) - exp(-z)) / z)
+        let alpha = T(1) - phi
+        let impulse = (delta * alpha) / wRel
+        var correctionEnergy = T(0)
+        let fluidImpulse = -impulse
+        for c in 0 .. 2:
+          let j = cdComponent(fluidImpulse, c)
+          var planted = false
+          for k in 0 .. 7:
+            if sts[c].weight[k] == T(0): continue
+            var wk = sts[c].weight[k]
+            if s.plantedControl and i == 0 and not planted:
+              wk *= T(1.001)
+              planted = true
+            let q = int(sts[c].index[k])
+            let m = s.faceMass[c][q]
+            let old = (case c
+              of 0: f.u[q]
+              of 1: f.v[q]
+              else: f.w[q])
+            let du = wk * j / m
+            correctionEnergy += m * (old * du + T(0.5) * du * du)
+        let delivered = s.spreadImpulse(f, x, fluidImpulse, plant = s.plantedControl and i == 0)
+        let vp = g.vel[i]
+        g.vel[i] = vp + impulse / mp
+        let dv = g.vel[i] - vp
+        correctionEnergy += dot(impulse, vp) + T(0.5) * mp * dot(dv, dv)
+        s.stats.exchangeEnergyChange += correctionEnergy
+        s.stats.momentumExchanged = s.stats.momentumExchanged + impulse
+        s.stats.fluidMomentumExchanged = s.stats.fluidMomentumExchanged + delivered
+        s.stats.dragWork += dot(impulse, (vp + g.vel[i]) * T(0.5))
+        changed = true
+
+    if changed:
+      let interval = (if s.correctionInterval > T(0): s.correctionInterval else: dt)
+      s.predicted = s.pressureValid
+      s.predictedDt = interval
+      f.porous[0] = move s
+      let before = (if f.porous[0].ledgerActive: cfdDemFluidMomentum(f.porous[0], f) else: zeroVec3[T]())
+      discard f.projectFluidPorous(interval)
+      f.porous[0].predicted = false
+      if f.porous[0].ledgerActive:
+        let after = cfdDemFluidMomentum(f.porous[0], f)
+        f.porous[0].fluidPressureImpulse = f.porous[0].fluidPressureImpulse + (after - before)
+      syncPorousAliases[T, EulerianFluid[T]](f)
+    else:
+      f.porous[0] = move s
 
 proc finishCfdDemMomentum[T](w: var PhysicsWorld[T]) =
   ## In a closed periodic box, restore the momentum lost by nonconservative transport

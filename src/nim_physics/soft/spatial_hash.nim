@@ -6,7 +6,7 @@
 ## - Strictly canonical sorted `(int32, int32)` pair output (`a < b`) for bitwise determinism
 ##
 ## Thin zero-duplication re-export wrapper over Cartograph widget
-## `cg/universal_spatial_hash3d_nim` v1.2.0 (Build Slice 47 Wave 2; safe conversions Build Slice 67).
+## `cg/universal_spatial_hash3d_nim` v1.3.0 (Build Slice 47 Wave 2; safe conversions Build Slice 67; reusable merge-sort scratch Build Slice 80).
 
 import ../math/vec3
 from cg/universal_spatial_hash3d_nim/src/spatial_hash3d_lib as cgHash import nil

@@ -12,3 +12,12 @@ grid.rebuild(pts, 0.6)
 var pairs: seq[SpatialHashPair] = @[]
 grid.queryPairs(pts, 0.55, pairs)
 echo "Found ", pairs.len, " neighbor pairs among ", pts.len, " points."
+
+# Subsequent steps reuse the same grid and output storage.
+for step in 1 .. 3:
+  for i in 0 ..< pts.len:
+    if i mod 2 == 0:
+      pts[i].y += 0.1
+  grid.rebuild(pts, 0.6)
+  grid.queryPairs(pts, 0.55, pairs)
+  echo &"Step {step}: {pairs.len} neighbor pairs"

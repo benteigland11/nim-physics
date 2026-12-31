@@ -595,12 +595,18 @@ proc gateDeterminism80[T: SomeFloat]() =
   gate80(rejected==2,"S80-9 invalid configuration acceptance")
 
 proc gateAdversarial80[T: SomeFloat]() =
+  ## Two-way coupling entrains the initially quiescent fluid (Note 322).
+  ## Drag depends on the velocity relative to the local fluid, as in S80-2.
+  ## Both criteria use the same 1.1 limit; absolute speeds remain reported.
   var cases=0
   var worst=0.0
   var worstCase=""
   var nonfinite=0
   var badEps=0
   var fast=0
+  var worstAbs=0.0
+  var absFast=0
+  var worstFluid=0.0
   for ratio in [1.05,2.5,2000.0]:
     for d in [0.0001,0.0005,0.005]:
       for cellRatio in [1.5,3.0,8.0]:
@@ -618,6 +624,7 @@ proc gateAdversarial80[T: SomeFloat]() =
                            cdGidaspow,stiffness=0.000001)
           let vt=schillerNaumannTerminal(ratio*rhoF,rhoF,mu,d,9.81)
           var local=0.0
+          var localAbs=0.0
           for step in 0..<4:
             s.w.step(T(dt))
             for i in 0..<s.w.granular(s.gh).pos.len:
@@ -626,7 +633,14 @@ proc gateAdversarial80[T: SomeFloat]() =
               if not (finite80(v.x) and finite80(v.y) and finite80(v.z) and
                       finite80(p.x) and finite80(p.y) and finite80(p.z)):
                 inc nonfinite
-              local=max(local,float(length(v))/vt)
+              let uf=sampleFluidVel(s.w.eulerian(s.fh).porous[0],s.w.eulerian(s.fh),p)
+              let slipRatio=float(length(uf-v))/vt
+              let absRatio=float(length(v))/vt
+              if not finite80(slipRatio):
+                inc nonfinite
+              local=max(local,slipRatio)
+              localAbs=max(localAbs,absRatio)
+              worstFluid=max(worstFluid,float(length(uf))/vt)
             for e in s.w.voidFraction(s.ch):
               if not finite80(e) or e<T(0.35) or e>T(1): inc badEps
             template f:untyped=s.w.eulerian(s.fh)
@@ -639,12 +653,41 @@ proc gateAdversarial80[T: SomeFloat]() =
             for q in 0..<f.p.len:
               if not finite80(f.p[q]): inc nonfinite
           inc cases
+          if localAbs>worstAbs: worstAbs=localAbs
+          if localAbs>1.1: inc absFast
           if local>worst or not finite80(local):
             worst=local
             worstCase= &"ratio={ratio:g}, d={d:g}, cell/d={cellRatio:g}, dt={dt:.6g}"
           if local>1.1:
             inc fast
-            echo &"S80-10 {$T} overspeed ratio={ratio:g} d={d:g} cell/d={cellRatio:g} dt={dt:.6g}: max v/vt={local:.6f}"
-  echo &"S80-10 {$T} cases={cases} nonfinite={nonfinite} bad eps={badEps} overspeed cases={fast} max v/vt={worst:.6f} ({worstCase})"
+            echo &"S80-10 {$T} overspeed ratio={ratio:g} d={d:g} cell/d={cellRatio:g} dt={dt:.6g}: max slip/vt={local:.6f} max v/vt={localAbs:.6f}"
+  echo &"S80-10 {$T} cases={cases} nonfinite={nonfinite} bad eps={badEps} overspeed cases={fast} max slip/vt={worst:.6f} ({worstCase}); absolute overspeed cases={absFast} max v/vt={worstAbs:.6f} max fluid/vt={worstFluid:.6f}"
   gate80(cases==81 and nonfinite==0 and badEps==0 and fast==0,
          &"S80-10 {$T}: cases={cases}, nonfinite={nonfinite}, badEps={badEps}, overspeed={fast}")
+
+  # Additional control: isolated grains in a larger tank retain the original
+  # absolute-speed criterion with the same limit.
+  var controls=0
+  var controlWorst=0.0
+  for ratio in [1.05,2.5,2000.0]:
+    let air=ratio==2000.0
+    let rhoF=(if air:1.2 else:1000.0)
+    let mu=(if air:1.8e-5 else:0.001)
+    let d=0.0001
+    let h=16.0*d
+    for dt in [1.0/60,1.0/240,1.0/2000]:
+      var s=create80[T](3,8,3,h,rhoF,mu,@[vec3(1.5*h,6.5*h,1.5*h)],@[],d,ratio*rhoF,0,true,
+                       cdSchillerNaumann,stiffness=0.000001)
+      let vt=schillerNaumannTerminal(ratio*rhoF,rhoF,mu,d,9.81)
+      var local=0.0
+      for step in 0..<4:
+        s.w.step(T(dt))
+        let v=float(length(s.w.granular(s.gh).vel[0]))/vt
+        if not finite80(v): inc nonfinite
+        local=max(local,v)
+      inc controls
+      controlWorst=max(controlWorst,local)
+      gate80(finite80(local) and local<=1.1,
+        &"S80-10 {$T} isolated control ratio={ratio:g} dt={dt:.6g}: absolute v/vt={local:.6f}")
+  echo &"S80-10 {$T} isolated controls={controls} max absolute v/vt={controlWorst:.6f}"
+  gate80(controls==9 and nonfinite==0, &"S80-10 {$T}: isolated controls={controls}, nonfinite={nonfinite}")

@@ -70,6 +70,10 @@ type
     fluidAccel*: seq[Vec3[T]]    ## current fluid acceleration applied during DEM (transient)
     grainStart*: seq[Vec3[T]]    ## scratch
     cycleVel*: seq[Vec3[T]]      ## scratch
+    exchangeSlip*: seq[Vec3[T]]  ## slip immediately after the last drag exchange (transient)
+    exchangeSeen*: seq[bool]
+    correctionDt*: T
+    correctionInterval*: T
     demPending*: bool
     ledgerActive*: bool          ## transient conservation tracking for a closed periodic box
     transportCorrection*: Vec3[T]
@@ -211,6 +215,29 @@ func faceStencil*[T; F](s: CfdDemState[T]; f: F; c: int; x: Vec3[T]): LatticeSte
         total += result.weight[k]
   if removed and total > T(0):
     for k in 0 .. 7: result.weight[k] /= total
+  if removed and total == T(0):
+    # A grain exactly on or beyond a closed wall samples only the wall's prescribed
+    # face. Use the nearest interior faces so it still exchanges momentum with fluid.
+    let n = fd[c]
+    if n > 1 and not f.dims.periodic[c]:
+      var shifted = q
+      if q[c] <= T(0):
+        shifted[c] = T(1)
+      elif q[c] >= T(n - 1):
+        shifted[c] = T(n - 2)
+      if shifted[c] != q[c]:
+        var inner = trilinearWeights[T](initRegularLattice(fd, f.dims.periodic), shifted)
+        var innerTotal = T(0)
+        for k in 0 .. 7:
+          if inner.weight[k] != T(0):
+            if s.faceMass[c][int(inner.index[k])] <= T(0):
+              inner.weight[k] = T(0)
+            else:
+              innerTotal += inner.weight[k]
+        if innerTotal > T(0):
+          for k in 0 .. 7:
+            inner.weight[k] /= innerTotal
+          return inner
 
 func sampleFluidVel*[T; F](s: CfdDemState[T]; f: F; x: Vec3[T]): Vec3[T] =
   let su = faceStencil(s, f, 0, x)
@@ -355,6 +382,10 @@ proc exchangeGrains*[T; F; G](s: var CfdDemState[T]; f: var F; g: var G; dt: T) 
   s.stats.exchangeEnergyChange = T(0)
   s.stats.minSlipRatio = T(1)
   s.stats.maxSlipRatio = T(0)
+  if s.exchangeSlip.len != g.pos.len:
+    s.exchangeSlip.setLen(g.pos.len)
+    s.exchangeSeen.setLen(g.pos.len)
+  for i in 0 ..< g.pos.len: s.exchangeSeen[i] = false
   for i in 0 ..< g.pos.len:
     let x = g.pos[i]
     let home = containingCell[T, F](f, x)
@@ -380,7 +411,9 @@ proc exchangeGrains*[T; F; G](s: var CfdDemState[T]; f: var F; g: var G; dt: T) 
     if mf > T(0):
       let sts = [faceStencil(s, f, 0, x), faceStencil(s, f, 1, x), faceStencil(s, f, 2, x)]
       # The fluid response actually sampled by the grain is sum_k w_k^2 / M_k.
-      # Use the largest component response, scaled by the shared-cell grain count.
+      # Use the largest component response. Grains are updated sequentially
+      # (Gauss-Seidel): each grain sees the fluid updated by preceding grains,
+      # so dividing the fluid mass by the shared-cell count would under-apply drag.
       var response = T(0)
       for c in 0 .. 2:
         var rc = T(0)
@@ -390,7 +423,7 @@ proc exchangeGrains*[T; F; G](s: var CfdDemState[T]; f: var F; g: var G; dt: T) 
             rc += wk * wk / s.faceMass[c][int(sts[c].index[k])]
         response = max(response, rc)
       if response > T(0):
-        mf = T(1) / (response * T(count))
+        mf = T(1) / response
       let uf = vec3(sampleLattice(sts[0], f.u), sampleLattice(sts[1], f.v), sampleLattice(sts[2], f.w))
       let vp = g.vel[i]
       let slip = uf - vp
@@ -453,6 +486,8 @@ proc exchangeGrains*[T; F; G](s: var CfdDemState[T]; f: var F; g: var G; dt: T) 
         s.stats.fluidMomentumExchanged = s.stats.fluidMomentumExchanged + delivered
         s.stats.dragWork += dot(js, (vp + g.vel[i]) * T(0.5))
         let uf2 = vec3(sampleLattice(sts[0], f.u), sampleLattice(sts[1], f.v), sampleLattice(sts[2], f.w))
+        s.exchangeSlip[i] = uf2 - g.vel[i]
+        s.exchangeSeen[i] = true
         let ratio = dot(uf2 - g.vel[i], slip) / dot(slip, slip)
         s.stats.minSlipRatio = min(s.stats.minSlipRatio, ratio)
         s.stats.maxSlipRatio = max(s.stats.maxSlipRatio, ratio)

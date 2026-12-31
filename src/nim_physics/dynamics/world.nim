@@ -7150,6 +7150,7 @@ proc stepPostSolveSubsystemsSubstep[T: SomeFloat](
   if w.granularSystems.len > 0: w.stepGranularSubstep(h)
   if w.cfdDemLinks.len > 0: w.finishCfdDemGrains(h)
   if w.eulerianFluids.len > 0: w.stepEulerianSubstep(h)
+  if w.cfdDemLinks.len > 0: w.correctCfdDemTransport(h)
   if w.cfdDemLinks.len > 0: w.finishCfdDemMomentum()
 
 func canRunIslandParallel[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
