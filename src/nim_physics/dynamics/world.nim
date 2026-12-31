@@ -5342,6 +5342,72 @@ proc makeFourWheelVehicle*[T: SomeFloat](
   )
   w.addVehicle(v)
 
+type
+  WheelKinematics[T: SomeFloat] = object
+    n, eX, eZ, rPatch: Vec3[T]
+    fz, vx, vz: T
+    soilIdx: int
+
+func wheelContactKinematics[T: SomeFloat](
+  w: PhysicsWorld[T]; vi, i, dIdx: int; h: T;
+  pos: Vec3[T]; rot: Quat[T]; chassisFwd, linVel, angVel: Vec3[T]
+): WheelKinematics[T] {.inline.} =
+  ## Shared, side-effect-free contact kinematics for the drivetrain pre-pass and final wheel pass.
+  let wc = unsafeAddr w.vehicleSystem.vehicles[vi].wheels[i]
+  let ws = unsafeAddr w.vehicleSystem.vehicles[vi].states[i]
+  let nSoils = w.vehicleSystem.soils.len
+  let n = ws[].contactNormal
+  let dirWorld = normalizeSafe(rotate(rot, wc[].suspDirLocal))
+  let cosSlope = max(T(0.0), dot(-dirWorld, n))
+  let fz = ws[].suspForce * cosSlope
+  if fz <= T(1e-9):
+    return WheelKinematics[T](n: n, fz: fz, soilIdx: -1)
+
+  let qSteer = quatFromAxisAngle(n, ws[].steerAngle)
+  let rawFwd = rotate(qSteer, chassisFwd)
+  var eX = rawFwd - n * dot(rawFwd, n)
+  let eXLen = length(eX)
+  if eXLen > T(1e-6):
+    eX = eX * (T(1.0) / eXLen)
+  else:
+    eX = vec3(T(1.0), T(0.0), T(0.0))
+  let eZ = normalizeSafe(cross(eX, n))
+
+  let rPatch = ws[].contactPoint - pos
+  let vBodyPreGrav = linVel - w.cfg.gravity * (w.arena.sims[dIdx].gravityScale * h)
+  let vPatch = vBodyPreGrav + cross(angVel, rPatch)
+  var vGnd = zeroVec3[T]()
+  if ws[].groundDenseIdx >= 0 and w.arena.sims[int(ws[].groundDenseIdx)].kind == btDynamic:
+    let gIdx = int(ws[].groundDenseIdx)
+    let gPose = emLivePose(w, gIdx)
+    vGnd = w.arena.states[gIdx].linVel + cross(w.arena.states[gIdx].angVel, ws[].contactPoint - gPose.pos)
+  let vRel = vPatch - vGnd
+  let vx = dot(vRel, eX)
+  let vz = dot(vRel, eZ)
+
+  var soilIdx = -1
+  for si in 0 ..< nSoils:
+    if w.vehicleSystem.soils[si].body == ws[].groundBody:
+      soilIdx = si
+      break
+
+  WheelKinematics[T](n: n, eX: eX, eZ: eZ, rPatch: rPatch, fz: fz, vx: vx, vz: vz, soilIdx: soilIdx)
+
+func groundScaledTire[T: SomeFloat](w: PhysicsWorld[T]; tire: PacejkaParams[T]; groundIdx: int32): PacejkaParams[T] {.inline.} =
+  result = tire
+  if groundIdx >= 0:
+    let mu = max(T(0), w.arena.sims[int(groundIdx)].friction)
+    result.pDx1 *= mu
+    result.pDx2 *= mu
+    result.pDy1 *= mu
+    result.pDy2 *= mu
+    result.cLowX *= mu
+    result.cLowY *= mu
+
+proc solveVehicleDrivetrain[T: SomeFloat](w: var PhysicsWorld[T]; vi, dIdx: int; h: T;
+  pos: Vec3[T]; rot: Quat[T]; chassisFwd, linVel, angVel: Vec3[T])
+proc finishVehicleDrivetrain[T: SomeFloat](w: var PhysicsWorld[T]; vi: int; h, forwardSpeed: T)
+
 proc stepVehiclesSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
   ## Advances all registered 3D vehicles by one substep h with zero steady-state heap allocations.
   ## Enforces parked-vehicle sleep, dynamic-ground wake, arbitrary wheel count scratch buffers,
@@ -5459,15 +5525,16 @@ proc stepVehiclesSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
         let (dL, dR) = evalAckermann(ctrl.steerAngle, wb, track, ax[].ackermannFactor)
         w.vehicleSystem.vehicles[vi].states[li].steerAngle = dL
         w.vehicleSystem.vehicles[vi].states[ri].steerAngle = dR
-      let totalDrive = ctrl.throttle * ctrl.maxDriveTorque * ax[].driveRatio
-      let (tL, tR) = evalDifferential(
-        ax[].diffKind, totalDrive,
-        w.vehicleSystem.vehicles[vi].states[li].omega,
-        w.vehicleSystem.vehicles[vi].states[ri].omega,
-        ax[].diffLockFactor, ax[].torsenBias,
-      )
-      w.vehicleSystem.scratchDriveTau[li] += tL
-      w.vehicleSystem.scratchDriveTau[ri] += tR
+      if not w.vehicleSystem.vehicles[vi].drivetrain.enabled:
+        let totalDrive = ctrl.throttle * ctrl.maxDriveTorque * ax[].driveRatio
+        let (tL, tR) = evalDifferential(
+          ax[].diffKind, totalDrive,
+          w.vehicleSystem.vehicles[vi].states[li].omega,
+          w.vehicleSystem.vehicles[vi].states[ri].omega,
+          ax[].diffLockFactor, ax[].torsenBias,
+        )
+        w.vehicleSystem.scratchDriveTau[li] += tL
+        w.vehicleSystem.scratchDriveTau[ri] += tR
       let bAxle = ctrl.brake * ctrl.maxBrakeTorque * ax[].brakeRatio +
                   ctrl.handbrake * ctrl.maxHandbrakeTorque * ax[].handbrakeRatio
       w.vehicleSystem.scratchBrakeTau[li] += T(0.5) * bAxle
@@ -5478,6 +5545,10 @@ proc stepVehiclesSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
     var tChassis = zeroVec3[T]()
     let chassisFwd = normalizeSafe(rotate(rot, vec3(T(1.0), T(0.0), T(0.0))))
     let nSoils = w.vehicleSystem.soils.len
+
+    let drivetrainOn = w.vehicleSystem.vehicles[vi].drivetrain.enabled
+    if drivetrainOn:
+      solveVehicleDrivetrain(w, vi, dIdx, h, pos, rot, chassisFwd, linVel, angVel)
 
     for i in 0 ..< nW:
       let wc = unsafeAddr w.vehicleSystem.vehicles[vi].wheels[i]
@@ -5498,41 +5569,18 @@ proc stepVehiclesSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
         ws[].spinAngle += wStar * h
         continue
 
-      let n = ws[].contactNormal
-      let dirWorld = normalizeSafe(rotate(rot, wc[].suspDirLocal))
-      let cosSlope = max(T(0.0), dot(-dirWorld, n))
-      let fz = ws[].suspForce * cosSlope
+      let kin = wheelContactKinematics(w, vi, i, dIdx, h, pos, rot, chassisFwd, linVel, angVel)
+      let fz = kin.fz
       ws[].normalLoad = fz
       if fz <= T(1e-9):
         continue
-
-      let qSteer = quatFromAxisAngle(n, ws[].steerAngle)
-      let rawFwd = rotate(qSteer, chassisFwd)
-      var eX = rawFwd - n * dot(rawFwd, n)
-      let eXLen = length(eX)
-      if eXLen > T(1e-6):
-        eX = eX * (T(1.0) / eXLen)
-      else:
-        eX = vec3(T(1.0), T(0.0), T(0.0))
-      let eZ = normalizeSafe(cross(eX, n))
-
-      let rPatch = ws[].contactPoint - pos
-      let vBodyPreGrav = linVel - w.cfg.gravity * (w.arena.sims[dIdx].gravityScale * h)
-      let vPatch = vBodyPreGrav + cross(angVel, rPatch)
-      var vGnd = zeroVec3[T]()
-      if ws[].groundDenseIdx >= 0 and w.arena.sims[int(ws[].groundDenseIdx)].kind == btDynamic:
-        let gIdx = int(ws[].groundDenseIdx)
-        let gPose = emLivePose(w, gIdx)
-        vGnd = w.arena.states[gIdx].linVel + cross(w.arena.states[gIdx].angVel, ws[].contactPoint - gPose.pos)
-      let vRel = vPatch - vGnd
-      let vx = dot(vRel, eX)
-      let vz = dot(vRel, eZ)
-
-      var soilIdx = -1
-      for si in 0 ..< nSoils:
-        if w.vehicleSystem.soils[si].body == ws[].groundBody:
-          soilIdx = si
-          break
+      let n = kin.n
+      let eX = kin.eX
+      let eZ = kin.eZ
+      let rPatch = kin.rPatch
+      let vx = kin.vx
+      let vz = kin.vz
+      let soilIdx = kin.soilIdx
 
       if soilIdx >= 0:
         let soil = w.vehicleSystem.soils[soilIdx].soil
@@ -5558,11 +5606,20 @@ proc stepVehiclesSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
         ws[].omega = wStar
         ws[].spinAngle += wStar * h
       else:
-        let outT = stepRelaxationAndWheelSpin(
-          ws[].transient, ws[].omega, wc[].tire,
-          fz, vx, vz, rE, iW, wc[].camberAngle,
-          dTau, bTau, h, gMag, wc[].clampEllipse,
-        )
+        var outT: TireOutput[T]
+        if drivetrainOn and w.vehicleSystem.vehicles[vi].drivetrain.useGroundFriction:
+          let scaledTire = groundScaledTire(w, wc[].tire, ws[].groundDenseIdx)
+          outT = stepRelaxationAndWheelSpin(
+            ws[].transient, ws[].omega, scaledTire,
+            fz, vx, vz, rE, iW, wc[].camberAngle,
+            dTau, bTau, h, gMag, wc[].clampEllipse,
+          )
+        else:
+          outT = stepRelaxationAndWheelSpin(
+            ws[].transient, ws[].omega, wc[].tire,
+            fz, vx, vz, rE, iW, wc[].camberAngle,
+            dTau, bTau, h, gMag, wc[].clampEllipse,
+          )
         ws[].spinAngle += ws[].omega * h
         ws[].fx = outT.fx
         ws[].fy = outT.fy
@@ -5573,6 +5630,9 @@ proc stepVehiclesSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       w.vehicleSystem.scratchWheelForce[i] = fWheel
       fChassis = fChassis + fWheel
       tChassis = tChassis + cross(rPatch, fWheel) + n * ws[].mz
+
+    if drivetrainOn:
+      finishVehicleDrivetrain(w, vi, h, dot(linVel, chassisFwd))
 
     # Apply exact Newton's 3rd law equal-and-opposite reactions to dynamic ground bodies
     # AFTER all wheels are evaluated so left/right wheels see symmetric ground velocities.
@@ -7210,6 +7270,7 @@ include ./world_tendon
 include ./world_hydroelastic
 include ./world_thermal
 include ./world_cfd_dem
+include ./world_drivetrain
 
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0 or

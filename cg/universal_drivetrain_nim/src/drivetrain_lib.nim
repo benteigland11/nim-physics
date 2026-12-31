@@ -218,5 +218,10 @@ func updateAutoTransmission*[T: SomeFloat](
     state.clutchU = launch
     state.releaseLeft = T(0)
 
-  if rpm < params.idleRpm * params.standstillRpmFactor and stoppedWheels:
+  # Hard braking may lock the driven wheels while the chassis is still skidding.
+  # Open the automatic clutch before the engine is dragged below idle in any gear.
+  let coastingNearIdle = throttle == T(0) and
+    state.driveRpm < params.idleRpm * params.standstillRpmFactor
+  if rpm < params.idleRpm * params.standstillRpmFactor and (stoppedWheels or coastingNearIdle or
+      state.driveRpm <= params.idleRpm * T(0.25)):
     state.clutchU = T(0)

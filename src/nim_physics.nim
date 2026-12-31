@@ -45,3 +45,5 @@ export pressure_field, hydroelastic
 import ./nim_physics/dynamics/thermal
 export thermal
 export dem
+import ./nim_physics/dynamics/drivetrain
+export drivetrain

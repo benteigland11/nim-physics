@@ -8,6 +8,8 @@ import cg/universal_vehicle_tire3d_nim/src/vehicle_tire3d_lib as vt_lib
 import ../math/vec3
 import ./arena
 import ../determinism
+import ./drivetrain
+export drivetrain
 
 export vt_lib.PacejkaParams, vt_lib.TireTransientState, vt_lib.TireOutput
 export vt_lib.SoilParams, vt_lib.TerramechOutput, vt_lib.DifferentialKind
@@ -84,6 +86,7 @@ type
     states*: seq[WheelState[T]]
     axles*: seq[AxleConfig[T]]
     controls*: VehicleControls[T]
+    drivetrain*: Drivetrain[T]
 
   VehicleSystem*[T: SomeFloat] = object
     vehicles*: seq[Vehicle[T]]
@@ -127,3 +130,5 @@ func hashVehicleSystem*[T: SomeFloat](h: var StateHasher; sys: VehicleSystem[T])
       h.update(ws[].fy)
       h.update(ws[].mz)
       h.update(ws[].sinkage)
+    if v[].drivetrain.enabled:
+      h.hashDrivetrain(v[].drivetrain)
