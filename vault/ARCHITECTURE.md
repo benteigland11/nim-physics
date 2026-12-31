@@ -740,3 +740,4 @@ Opt-in coupling between `granular/dem.nim` grains and `fluid/eulerian_grid.nim`:
 - Engine ω_e is a state DOF (no RPM clamp; rev limiter cuts torque, idle governor adds throttle) so the energy ledger stays exact.
 - Clutch = Karnopp stick–slip over the driveline Jacobian J_i = g·f_a·s_a/2: stick torque v*/K, clamp to u·C; O(N) per vehicle, inside the existing per-substep wheel loop; clutch heat booked per step.
 - Pure logic goes in a new widget universal-drivetrain-nim; world.nim gathers free wheel speeds and spin compliances and applies the result. Snapshot section DRVT.
+- **Probed (Note 328):** wheel compliance c_i = h/denomW comes straight from the tire widget's linearized implicit update (exactly linear in drive torque before the brake clamp); energy ledger uses step-average (midpoint) speeds for every work term, which closes to round-off.

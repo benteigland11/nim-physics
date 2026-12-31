@@ -6,6 +6,7 @@ Opt-in `Vehicle.drivetrain`: engine speed DOF with torque curve, friction and re
 - **OQ-S82-4:** LSD/Torsen bias on top of the open Jacobian; power identity.
 - **OQ-S82-5:** auto launch without stalling on a grade; hill-start roll-back.
 - **Cycle 324 (Note 327) Done:** research, model, draft gates S82-1..9, viability scene (hatchback launch / 8 % hill / engine-braking descent, 60 s at 240 Hz). Cartograph: no drivetrain widget exists; plan to extract `universal-drivetrain-nim`. Next (cycle 325): probes for OQ-S82-1..3.
+- **Cycle 325 (Note 328) Done:** probes. OQ-S82-1 answered (widget spin update exactly linear in drive torque, c = h/denomW until the brake clamp: f64 nonlinearity 5.5e−14). OQ-S82-3 answered (midpoint-power ledger closes: f64 ≤ 3.2e−13; clutch heat ≥ 0 to round-off). Engagement heat matches ½I_eff·Δω² to 1.6e−16; lock within 1 step. Locked launch vs Gillespie −0.07…−1.33 % (scales with tire slip 1–3.7 %); slipping launch vs C·g·f/r law −0.05…−0.18 %. Still open: OQ-S82-2 (brake), 4, 5. Next (cycle 326): spec freeze.
 
 ## Slice 80 (even, Creative) — unresolved CFD-DEM (Note 318)
 DEM grains (granular/dem.nim) and the MAC-grid fluid (fluid/eulerian_grid.nim) exchange momentum through void fraction. Checks: Stokes and Schiller–Naumann settling, Richardson–Zaki hindered settling, Ergun packed bed, fluidized-bed weight balance, Wen–Yu U_mf, momentum ledger with planted control, serial = parallel.
