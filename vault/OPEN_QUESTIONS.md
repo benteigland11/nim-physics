@@ -14,6 +14,11 @@ Ben approved this on 2026-12-30 as the next hardening build, straight after Slic
 - **OQ-S79-4:** pow is 4.7× slower in det libm; measure scene-level cost and consider strength-reducing constant exponents in hot kernels.
 - **Cycle 314 (Note 315) SPEC FROZEN:** src/nim_physics/detlibm (30 curated OpenLibm float64 files via {.compile.}, opt-out -d:nimPhysicsSystemLibm), widget universal-det-libm-nim, gates S79-1..9; merge origin/main (PR #1) first. Build next (cycle 315).
 - **OQ-S79-5:** keep -fno-builtin scoped to the vendored C only.
+- **Cycle 315 build attempt 1 (Note 316): NOT landed.** WIP on local branch slice79-wip (940abab); main has only the origin/main merge (6e0d282). test_slice79_detlibm 4/4 OK with a planted control; full suite 1226 OK / 8 failures. cycle stays 315, so the next wake continues the build.
+- **OQ-S79-6:** Cartograph Nim rules forbid {.compile.}/{.importc.}, so a det-libm widget needs a pure-Nim fdlibm port.
+- **OQ-S79-7 (blocker):** parallel_test_binary_cache.nim:365 refuses to cache files with a compile pragma ("foreign pragma"), which fails T71-3 and T77-3 and disables caching. Hash the C sources and headers as dependencies instead.
+- **OQ-S79-8:** slice19 MP-XSPH-3 f64 strict run no longer raises the expected NumericalError (angVel.x non-finite) under det libm; the expected blow-up looks trajectory-dependent.
+- **OQ-S79-9:** slice62 S62-8 period-input and Stokes variants of a non-converged case return sfBadInput under det libm; check how w.period from a failed solve is handled.
 - **Fix rules:** never skip, weaken or loosen these tests, and do not simply replace the references with CI's values. Prefer making the engine give the same bits on both machines (for example, engine-owned deterministic math functions; search Cartograph first). If references must change because the math changed, record why and check accuracy against independent values, in f32 and f64.
 - **Acceptance:** the three files pass here and in an environment matching the runner, the full suite passes here, and the next GitHub CI run on `main` is green for them. Until that CI run is seen, report the CI result as pending.
 - **Also watch:** `test_slice43_ccd_and_scaling` SCALE-2 failed on CI at `5e988ec` but passed at `eec84ca` and `2f7cf96`, so it looks timing-sensitive.
