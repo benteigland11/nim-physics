@@ -747,3 +747,8 @@ Opt-in coupling between `granular/dem.nim` grains and `fluid/eulerian_grid.nim`:
 ## Vehicle zero-allocation hardening (Slice 83 candidate, Note 331)
 - Tire friction-ellipse overload in `universal-vehicle-tire3d-nim` becomes a private module-level inline function with explicit arguments, replacing the nested capturing closure introduced in eec84ca. Both legacy and drivetrain wheel updates use this function. No public vehicle API, arithmetic or snapshot change.
 - Allocation regression tests must compile with `-d:nimAllocStats` and fail closed when instrumentation is absent. Extend `universal-bench-stats-nim` with a numeric per-step audit; make `nimble bench_allocs` fail on any steady-state vehicle allocation. Draft gates S83-1..9 and the 90 s six-car convoy scene are in Note 331; not frozen.
+
+## Engine-wide allocation regression gate (Slice 83 candidate, Note 332)
+- Proposed scope extends beyond vehicles: every steady simulation and kernel benchmark requires zero nimAllocStats allocations and deallocations on each measured step after a fixed, scene-specific warmup. Checkpoint operations, topology events and timing-only records are explicitly classified; every record must be present in a manifest.
+- Nim 2.4.4 nimAllocStats does not count normal-alignment `realloc`; a supplemental Linux diagnostic counts reallocations separately. The shared `universal-bench-stats-nim` audit uses equality as its allocation-free fast path.
+- One consolidated ORC test enables nimAllocStats in default `nimble test`; `nimble bench_allocs` enforces ARC and becomes a GitHub CI job. Slice 83 remains unfrozen; gates S83-10..14 and the mixed-physics viability scene are in Note 332.
