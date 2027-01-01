@@ -21,7 +21,7 @@ proc tvPut[A](w: var cgCodec.BinWriter; a: A) =
   elif A is object:
     for name, value in a.fieldPairs:
       # Slice 85 report-only / test-fault fields are not part of the TRKV v1 layout.
-      when name != "mzLateral" and name != "plantedLateralScale":
+      when name != "mzLateral" and name != "plantedLateralScale" and name != "yawControl" and name != "yawDamperTorque":
         tvPut(w, value)
   else:
     {.error: "unsupported TRKV snapshot field".}
@@ -55,7 +55,7 @@ proc tvGet[A](sr: var SnapReader; d: openArray[byte]; a: var A) =
       if not sr.ok(): return
   elif A is object:
     for name, value in a.fieldPairs:
-      when name != "mzLateral" and name != "plantedLateralScale":
+      when name != "mzLateral" and name != "plantedLateralScale" and name != "yawControl" and name != "yawDamperTorque":
         tvGet(sr, d, value)
         if not sr.ok(): return
   else:
@@ -63,8 +63,18 @@ proc tvGet[A](sr: var SnapReader; d: openArray[byte]; a: var A) =
 
 proc encodeTracked[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter) =
   let tok = w.beginChunk(TagTrkv)
-  w.putU32(1'u32)
+  w.putU32(2'u32)
   tvPut(w, wld.trackedSystem)
+  w.putU32(uint32(wld.trackedSystem.vehicles.len))
+  for vi in 0 ..< wld.trackedSystem.vehicles.len:
+    let c = unsafeAddr wld.trackedSystem.vehicles[vi].yawControl
+    tvPut(w, c[].soilResponseCode)
+    tvPut(w, trackedYawFlags(c[]))
+    tvPut(w, c[].yawDamperZeta)
+    tvPut(w, c[].filters[0].lateral)
+    tvPut(w, c[].filters[0].longitudinal)
+    tvPut(w, c[].filters[1].lateral)
+    tvPut(w, c[].ledgerCorrection)
   w.endChunk(tok)
 
 proc decodeTracked[T: SomeFloat](d: openArray[byte]; sp: ChunkSpan; st: var SnapshotStage[T];
@@ -72,7 +82,7 @@ proc decodeTracked[T: SomeFloat](d: openArray[byte]; sp: ChunkSpan; st: var Snap
   var sr: SnapReader
   sr.enterSpan(sp)
   let version = rdU32(sr, d)
-  if version != 1'u32:
+  if version != 1'u32 and version != 2'u32:
     if not sr.ok(): return sr.err
     return seUnsupportedVersion
   var sys: TrackedSystem[T]
@@ -99,5 +109,49 @@ proc decodeTracked[T: SomeFloat](d: openArray[byte]; sp: ChunkSpan; st: var Snap
         return seInconsistentState
     for x in [v[].controls.brakeLeft, v[].controls.brakeRight]:
       if x < T(0) or x > T(1): return seInconsistentState
+
+  if version == 1'u32:
+    for vi in 0 ..< sys.vehicles.len:
+      sys.vehicles[vi].yawControl = TrackedYawControl[T](soilResponseCode: 1'u8,
+        yawDamperZeta: T(0.5), yawDampingConfigured: true, hasAdvanced: true)
+  else:
+    let count = rdU32(sr, d)
+    if not sr.ok(): return seInconsistentState
+    if int(count) != sys.vehicles.len: return seInconsistentState
+    for vi in 0 ..< sys.vehicles.len:
+      let c = addr sys.vehicles[vi].yawControl
+      c[].soilResponseCode = rdU8(sr, d)
+      let flags = rdU8(sr, d)
+      c[].yawDampingConfigured = (flags and 1'u8) != 0
+      c[].hasAdvanced = (flags and 2'u8) != 0
+      tvGet(sr, d, c[].yawDamperZeta)
+      tvGet(sr, d, c[].filters[0].lateral)
+      tvGet(sr, d, c[].filters[0].longitudinal)
+      tvGet(sr, d, c[].filters[1].lateral)
+      tvGet(sr, d, c[].ledgerCorrection)
+      c[].filters[1].longitudinal = T(0)
+      if not sr.ok(): return seInconsistentState
+      if c[].soilResponseCode > 1'u8 or (flags and 0xFC'u8) != 0 or
+         not c[].yawDampingConfigured or c[].yawDamperZeta < T(0):
+        return seInconsistentState
+      if c[].soilResponseCode == 1'u8:
+        if c[].yawDamperZeta != T(0.5): return seInconsistentState
+        for side in 0 .. 1:
+          if c[].filters[side].lateral != T(0) or c[].filters[side].longitudinal != T(0):
+            return seInconsistentState
+        for x in c[].ledgerCorrection:
+          if x != 0.0: return seInconsistentState
+      else:
+        for side in 0 .. 1:
+          let ring = unsafeAddr sys.vehicles[vi].states[side].ring
+          if ring[].phase != T(0) or ring[].transitions != 0:
+            return seInconsistentState
+  let fin = sr.finishSpan()
+  if fin != seOk: return seInconsistentState
+  for vi in 0 ..< sys.vehicles.len:
+    for side in 0 .. 1:
+      sys.vehicles[vi].states[side].mzLateral = T(0)
+      sys.vehicles[vi].states[side].yawDamperTorque = T(0)
+    allocateTrackedYawBuffers(sys.vehicles[vi])
   st.tracked = move(sys)
-  sr.finishSpan()
+  seOk

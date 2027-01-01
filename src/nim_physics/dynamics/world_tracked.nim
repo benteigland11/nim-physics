@@ -65,6 +65,10 @@ proc addTrackedVehicle*[T: SomeFloat](w: var PhysicsWorld[T]; v: TrackedVehicle[
   let err = validateTrackedVehicle(v)
   if err.len > 0:
     raise newException(ValueError, "addTrackedVehicle: " & err)
+  if v.yawControl.soilResponseCode > 1'u8:
+    raise newException(ValueError, "addTrackedVehicle: unknown track soil response")
+  if not isFiniteBits(v.yawControl.yawDamperZeta) or v.yawControl.yawDamperZeta < T(0):
+    raise newException(ValueError, "addTrackedVehicle: yaw damping must be finite and nonnegative")
   var nv = v
   for side in 0 .. 1:
     var c = addr nv.tracks[side]
@@ -83,6 +87,15 @@ proc addTrackedVehicle*[T: SomeFloat](w: var PhysicsWorld[T]; v: TrackedVehicle[
     for i in 0 ..< nw: st.wheelGround[i] = InvalidBodyHandle
     st.shoePressure = newSeq[T](st.ring.n)
     nv.states[side] = move(st)
+  var yc = TrackedYawControl[T](soilResponseCode: v.yawControl.soilResponseCode,
+                                yawDamperZeta: v.yawControl.yawDamperZeta,
+                                yawDampingConfigured: true)
+  if yc.soilResponseCode == 1'u8:
+    yc.yawDamperZeta = T(0.5)
+  elif not v.yawControl.yawDampingConfigured and yc.yawDamperZeta == T(0):
+    yc.yawDamperZeta = T(0.5)
+  nv.yawControl = move(yc)
+  allocateTrackedYawBuffers(nv)
   let ke = trackedKineticEnergy(w.arena, di)
   nv.ledger = TrackedLedger[T](initialKE: ke, lastKE: ke, initialized: true,
     initialBeltKE: trackedBeltEnergy(nv))
@@ -130,6 +143,51 @@ proc makeCrawler*[T: SomeFloat](w: var PhysicsWorld[T]; pos: Vec3[T]; mass, leng
       maxBrakeTorque: T(2.0) * weightHalf * r,
       servoGain: T(1), damperZeta: T(0.5), damperTauF: T(0.5))
   w.addTrackedVehicle(v)
+
+func trackedSoilResponse*[T: SomeFloat](w: PhysicsWorld[T]; idx: int32): TrackSoilResponse =
+  if idx < 0 or int(idx) >= w.trackedSystem.vehicles.len:
+    raise newException(ValueError, "trackedSoilResponse: invalid vehicle index")
+  TrackSoilResponse(w.trackedSystem.vehicles[int(idx)].yawControl.soilResponseCode)
+
+proc setTrackedSoilResponse*[T: SomeFloat](w: var PhysicsWorld[T]; idx: int32;
+    mode: TrackSoilResponse; yawDamperZeta: T = T(0.5)) =
+  ## Select continuous or legacy track transport (before the first step) and set yaw damping.
+  if idx < 0 or int(idx) >= w.trackedSystem.vehicles.len:
+    raise newException(ValueError, "setTrackedSoilResponse: invalid vehicle index")
+  var modeByte: int
+  when sizeof(mode) == 1:
+    modeByte = int(cast[uint8](mode))
+  elif sizeof(mode) == 2:
+    modeByte = int(cast[uint16](mode))
+  elif sizeof(mode) == 4:
+    modeByte = int(cast[uint32](mode))
+  else:
+    modeByte = int(cast[int64](mode))
+  if modeByte != 0 and modeByte != 1:
+    raise newException(ValueError, "setTrackedSoilResponse: unknown track soil response")
+  if not isFiniteBits(yawDamperZeta) or yawDamperZeta < T(0):
+    raise newException(ValueError, "setTrackedSoilResponse: yaw damping must be finite and nonnegative")
+  let v = addr w.trackedSystem.vehicles[int(idx)]
+  let c = addr v[].yawControl
+  let code = uint8(modeByte)
+  if code != c[].soilResponseCode and c[].hasAdvanced:
+    raise newException(ValueError, "setTrackedSoilResponse: transport mode cannot change after the first step")
+  let zeta = if code == 1'u8: T(0.5) else: yawDamperZeta
+  let changed = code != c[].soilResponseCode or zeta != c[].yawDamperZeta or not c[].yawDampingConfigured
+  if code != c[].soilResponseCode:
+    c[].filters = default(array[2, YawDamper[T]])
+    c[].ledgerCorrection = default(array[11, float64])
+  if code == 1'u8:
+    c[].filters = default(array[2, YawDamper[T]])
+    c[].ledgerCorrection = default(array[11, float64])
+  elif zeta == T(0):
+    c[].filters = default(array[2, YawDamper[T]])
+  c[].soilResponseCode = code
+  c[].yawDamperZeta = zeta
+  c[].yawDampingConfigured = true
+  if changed:
+    let di = int(w.arena.denseIndex(v[].chassis))
+    if di >= 0: w.wakeIslandOf(di)
 
 proc setTrackedFirmGround*[T: SomeFloat](w: var PhysicsWorld[T]; idx: int32; mu: T; kShear: T = T(0.025)) =
   ## Switch to cohesionless firm ground: no sinkage and no compaction resistance.
@@ -196,6 +254,7 @@ func trackedState*[T: SomeFloat](w: PhysicsWorld[T]; idx: int32): TrackedReport[
       beltSpeed: st[].omega * c[].sprocketRadius, groundSpeed: ground, slip: st[].slip,
       normalLoad: st[].normalLoad, pitchMoment: st[].pitchMoment, sinkage: st[].sinkage,
       compactionForce: st[].compactionForce, fx: st[].fx, fy: st[].fy, mz: st[].mz, mzLateral: st[].mzLateral,
+      yawDamperTorque: st[].yawDamperTorque,
       motorTorque: st[].motorTorque, brakeTorque: st[].brakeTorque, contacts: contacts)
 
 func trackedCompactionYawMoment*[T: SomeFloat](w: PhysicsWorld[T]; idx: int32): T =
@@ -296,6 +355,7 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
     let chassis = v[].chassis
     let di = int(w.arena.denseIndex(chassis))
     if di < 0 or w.arena.sims[di].kind != btDynamic: continue
+    v[].yawControl.hasAdvanced = true
 
     let pose = emLivePose(w, di)
     let pos = pose.pos

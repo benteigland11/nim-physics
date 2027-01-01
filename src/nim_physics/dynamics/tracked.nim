@@ -21,6 +21,22 @@ export trackLib.mcSlope, trackLib.advanceFixedCells, trackLib.modalYawDamping
 export trackLib.updateYawFilter, trackLib.solveYawSystem, trackLib.addCompensatedTrackEnergy
 
 type
+  TrackSoilResponse* = enum
+    tsrContinuousYaw = 0       ## New default
+    tsrLegacyDiscrete = 1      ## Slice 84-86 behavior
+
+  TrackedYawControl*[T: SomeFloat] = object
+    soilResponseCode*: uint8   ## 0 continuous, 1 legacy
+    yawDamperZeta*: T
+    yawDampingConfigured*: bool
+    hasAdvanced*: bool
+    filters*: array[2, YawDamper[T]]
+    ledgerCorrection*: array[11, float64]
+    scratch*: array[2, FixedCellScratch[T]]
+    groundBodies*: seq[BodyHandle]
+    groundForce*: array[3, seq[Vec3[T]]]
+    groundTorque*: array[3, seq[Vec3[T]]]
+
   TrackConfig*[T: SomeFloat] = object
     side*: int8                     ## +1 left, -1 right
     roadWheels*: seq[Vec3[T]]       ## Hardpoints in chassis frame, front to back
@@ -47,6 +63,7 @@ type
     wheelPoint*, wheelNormal*: seq[Vec3[T]]
     shoePressure*: seq[T]
     reactionF*, reactionT*: seq[Vec3[T]]
+    yawDamperTorque*: T             ## Report only
 
   TrackedControls*[T: SomeFloat] = object
     speedLeft*, speedRight*: T      ## Commanded belt speeds [m/s]
@@ -75,6 +92,7 @@ type
     ledger*: TrackedLedger[T]
     plantedLeak*: bool              ## Test fault: 1 % extra shear force on the chassis, not booked
     plantedLateralScale*: T         ## Test fault: scale lateral shoe stress by (1 + this); 0 = off
+    yawControl*: TrackedYawControl[T]
 
   TrackedSystem*[T: SomeFloat] = object
     vehicles*: seq[TrackedVehicle[T]]
@@ -86,6 +104,7 @@ type
     mz*: T         ## Ground yaw moment of shoe shear + damper about the chassis centre; ~0 in any steady turn
     mzLateral*: T  ## Turning resistance: lateral-shear moment about this track's own contact centre
     contacts*: int
+    yawDamperTorque*: T  ## Report only
 
   TrackedReport*[T: SomeFloat] = object
     position*, linearVelocity*, angularVelocity*: Vec3[T]
@@ -192,11 +211,39 @@ func hashTrackedValue[A](h: var StateHasher; value: A) =
   elif A is object:
     for name, field in value.fieldPairs:
       # Slice 85 report-only / test-fault fields stay out of the state hash (and TRKV).
-      when name != "mzLateral" and name != "plantedLateralScale":
+      when name != "mzLateral" and name != "plantedLateralScale" and name != "yawControl" and name != "yawDamperTorque":
         h.hashTrackedValue(field)
   else:
     {.error: "unsupported tracked hash field".}
 
+func trackedYawFlags*[T: SomeFloat](c: TrackedYawControl[T]): uint8 {.inline.} =
+  (if c.yawDampingConfigured: 1'u8 else: 0'u8) or (if c.hasAdvanced: 2'u8 else: 0'u8)
+
 func hashTrackedSystem*[T: SomeFloat](h: var StateHasher; sys: TrackedSystem[T]) =
   h.updateUint64(0x54524B56'u64)
   h.hashTrackedValue(sys)
+  for vi in 0 ..< sys.vehicles.len:
+    let c = unsafeAddr sys.vehicles[vi].yawControl
+    if c[].soilResponseCode == 0'u8:
+      h.updateUint64(0x53383759'u64)
+      h.updateUint64(uint64(vi))
+      h.hashTrackedValue(c[].soilResponseCode)
+      h.hashTrackedValue(trackedYawFlags(c[]))
+      h.hashTrackedValue(c[].yawDamperZeta)
+      h.hashTrackedValue(c[].filters[0].lateral)
+      h.hashTrackedValue(c[].filters[0].longitudinal)
+      h.hashTrackedValue(c[].filters[1].lateral)
+      for i in 0 ..< 11:
+        h.hashTrackedValue(c[].ledgerCorrection[i])
+
+proc allocateTrackedYawBuffers*[T: SomeFloat](v: var TrackedVehicle[T]) =
+  ## Allocate per-track scratch and aggregate ground buffers for either mode.
+  var wheels = 0
+  for side in 0 .. 1:
+    v.yawControl.scratch[side] = initFixedCellScratch(v.states[side].ring)
+    wheels += v.tracks[side].roadWheels.len
+  v.yawControl.groundBodies = newSeq[BodyHandle](wheels)
+  for m in 0 .. 2:
+    v.yawControl.groundForce[m] = newSeq[Vec3[T]](wheels)
+    v.yawControl.groundTorque[m] = newSeq[Vec3[T]](wheels)
+
