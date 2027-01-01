@@ -8,6 +8,9 @@ Skid-steer tracked vehicles on deformable and firm ground via Lagrangian track-s
 - **Cycle 332 (Note 335) Done:** topic chosen; Jolt read; closed-form references derived; prototype with entry correction (5.3e−5 vs F(s)); Cartograph search (no track widget); draft gates S84-1..9 and 90 s dozer viability scene. Next (cycle 333): probes for OQ-S84-1, -3, -4.
 - **Cycle 333 (Note 336) Done:** OQ-S84-1 answered: high-pass slip-deviation damper (τ_f 0.5 s, default ζ 0.5, guard 2ζωh ≤ 1); Kelvin–Voigt and linearised backward Euler rejected (traction bias). OQ-S84-3 answered for traction (trapezoidal pressure; road-wheel peaking < 0.75 % on traction, kept open at P2 for compaction, where 3× peak gives 4.8× sinkage). OQ-S84-4 answered: braked spin = Coulomb integral to 2e−5; pivot gives 0.54–0.60 × μWL/4, so S84-4 is revised to braked-spin and free-pivot consistency gates.
 - **OQ-S84-6 [P1]:** in a free pivot the turning pole must shift to cancel the net lateral shear force; verify in the real step() scene and measure the steady yaw rate vs the model’s quasi-static moment. Next (cycle 334): spec freeze.
+- **OQ-S84-7 [P2, deferred]:** engine + gearbox + steering differential (clutch-brake or geared steer) through universal-drivetrain-nim; v1 is hydrostatic per-track drive only.
+- **OQ-S84-8 [P2, deferred]:** geometric sinkage/ruts in the heightfield and multi-pass compaction; v1 applies Bekker compaction as a resisting force only.
+- **Cycle 334 (Note 337) SPEC FROZEN:** API, per-substep algorithm, TRKV snapshot, ledger, gates S84-1..10 with fixed tolerances, 90 s dozer work-site viability scene, build order and slice84-wip fallback. Build next (cycle 335).
 
 ## Build Slice 83 (Cycles 328–331 — Odd Hardening Track: Vehicle Zero Allocations) — LANDED Cycle 331 (Note 334); OQ-S82-8 RESOLVED
 Remove steady-state vehicle allocations and add a fail-closed regression gate to the default test suite and `nimble bench_allocs`.
