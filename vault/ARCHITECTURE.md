@@ -790,3 +790,6 @@ A hydraulic cylinder couples into TGS as a compliant, velocity-affine actuator r
 - Frozen new default `tsrContinuousYaw`: fixed chassis cells transport normalized bristle shear with MUSCL-MC reconstruction, and an implicit solve damps each track's lateral yaw and the differential longitudinal slip (default ζ_y = 0.5). The solve includes dynamic-ground mobility and belt mobility when drives saturate or brake. Legacy `tsrLegacyDiscrete` retains Slice 84–86 behavior.
 - Per-vehicle configuration, filters, preallocated SoA scratch and ledger compensation live in `TrackedVehicle.yawControl`. Continuous mode uses Kahan summation for eleven accumulating ledger fields.
 - Extend Cartograph `universal-track-terramechanics-nim` from 1.0.0 to 1.1.0 and import it through the existing import in `src/nim_physics/dynamics/tracked.nim`. Write TRKV v2; read v1 as legacy. Legacy and non-tracked hashes remain unchanged.
+
+## Reduced flexible bodies (Slice 88 candidate, research — Note 357)
+- Planned: FFR flexible body (floating frame + Craig–Bampton modes from a built-in 3-D Euler–Bernoulli beam FE; inertia invariants precomputed in float64), geometric stiffening from inertial axial prestress, boundary nodes carrying joints/tendons/contact, implicit modal integration inside step(). Candidate widgets: universal-sym-eigen-nim, universal-flex-modal3d-nim.
