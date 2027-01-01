@@ -1,5 +1,12 @@
 ## Build Slice 84: skid-steer tracked vehicles. Included by world.nim.
 
+template bookTrackedWork(vehicle: untyped; field: untyped; corr: int; legacyExpr, rawExpr: untyped) =
+  ## Continuous vehicles use compensated accumulation; legacy keeps its original addition.
+  if vehicle.yawControl.soilResponseCode == 0'u8:
+    addCompensatedTrackEnergy(vehicle.ledger.field, vehicle.yawControl.ledgerCorrection[corr], float64(rawExpr))
+  else:
+    vehicle.ledger.field += legacyExpr
+
 func trackedGroundIndex[T: SomeFloat](w: PhysicsWorld[T]; body: BodyHandle): int {.inline.} =
   int(w.arena.denseIndex(body))
 
@@ -199,7 +206,7 @@ proc setTrackedFirmGround*[T: SomeFloat](w: var PhysicsWorld[T]; idx: int32; mu:
   v[].firm = true
   v[].soil = firmShoeLaw(mu, kShear)
   let after = trackedShearEnergy(v[])
-  v[].ledger.pressureWork += T(after - before)
+  bookTrackedWork(v[], pressureWork, 0, (T(after - before)), (after - before))
   v[].ledger.deltaUShear = T(after - v[].ledger.initialShear)
   v[].ledger.lastShear = after
   v[].ledger.residual = trackedLedgerResidual(v[].ledger)
@@ -319,6 +326,14 @@ func trackedShoePoint[T: SomeFloat](st: TrackState[T]; k: int): tuple[x: T, poin
   let x = T(0.5) * st.ring.length - st.ring.shoeXFromFront(k)
   (x: x, point: st.center + st.axisX * x)
 
+func trackedCellPoint[T: SomeFloat](v: TrackedVehicle[T]; side, k: int): tuple[x: T, point: Vec3[T]] {.inline.} =
+  let st = unsafeAddr v.states[side]
+  if v.yawControl.soilResponseCode == 0'u8:
+    let x = v.yawControl.scratch[side].x[k]
+    (x: x, point: st[].center + st[].axisX * x)
+  else:
+    trackedShoePoint(st[], k)
+
 func trackedSlipAt[T: SomeFloat](w: PhysicsWorld[T]; st: TrackState[T]; wheel: int;
                                 point, pos, linVel, angVel: Vec3[T]; belt: T): tuple[ux, uy: T] {.inline.} =
   # Physical velocity of the belt surface relative to the ground.
@@ -334,7 +349,7 @@ proc finishTrackedLedger[T: SomeFloat](w: var PhysicsWorld[T]) =
     let di = int(w.arena.denseIndex(v[].chassis))
     if di < 0: continue
     let ke = trackedKineticEnergy(w.arena, di)
-    v[].ledger.contactWork += T(ke - v[].ledger.lastKE)
+    bookTrackedWork(v[], contactWork, 2, (T(ke - v[].ledger.lastKE)), (ke - v[].ledger.lastKE))
     updateTrackedLedgerTotals(v[], ke)
 
 proc addTrackedReaction[T: SomeFloat](w: PhysicsWorld[T]; st: var TrackState[T]; wheel: int;
@@ -385,12 +400,12 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       if wake:
         # A sleeping body received no gravity this substep.
         let keSleep = trackedKineticEnergy(w.arena, di)
-        v[].ledger.contactWork += T(keSleep - v[].ledger.lastKE)
+        bookTrackedWork(v[], contactWork, 2, (T(keSleep - v[].ledger.lastKE)), (keSleep - v[].ledger.lastKE))
         v[].ledger.lastKE = keSleep
         w.wakeIslandOf(di)
       else:
         let keSleep = trackedKineticEnergy(w.arena, di)
-        v[].ledger.contactWork += T(keSleep - v[].ledger.lastKE)
+        bookTrackedWork(v[], contactWork, 2, (T(keSleep - v[].ledger.lastKE)), (keSleep - v[].ledger.lastKE))
         if keSleep != v[].ledger.lastKE:
           updateTrackedLedgerTotals(v[], keSleep)
         continue
@@ -499,10 +514,10 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
         let L = st[].ring.length
         let b = st[].ring.width
         for k in 0 ..< st[].ring.n:
-          let sp = trackedShoePoint(st[], k)
+          let sp = trackedCellPoint(v[], side, k)
           st[].shoePressure[k] = trapezoidPressure(load, pitchMom, L, b, sp.x)
         afterPressure = trackedShearEnergy(v[])
-        v[].ledger.pressureWork += T(afterPressure - beforePressure)
+        bookTrackedWork(v[], pressureWork, 0, (T(afterPressure - beforePressure)), (afterPressure - beforePressure))
 
         let peak = max(trapezoidPressure(load, pitchMom, L, b, -T(0.5)*L),
                        trapezoidPressure(load, pitchMom, L, b, T(0.5)*L))
@@ -519,8 +534,10 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
 
         # 3 and 5. Slip and explicit shoe stresses
         for k in 0 ..< st[].ring.n:
-          let sp = trackedShoePoint(st[], k)
+          let sp = trackedCellPoint(v[], side, k)
           let wheel = nearestTrackedWheel(st[], sp.point)
+          if v[].yawControl.soilResponseCode == 0'u8:
+            v[].yawControl.scratch[side].wheel[k] = int32(wheel)
           let u = w.trackedSlipAt(st[], wheel, sp.point, pos, linVel, angVel, belt)
           meanUx += u.ux
           meanUy += u.uy
@@ -592,7 +609,7 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
           let j = sqrt(st[].ring.jx[k]*st[].ring.jx[k] + st[].ring.jy[k]*st[].ring.jy[k])
           released += float64(st[].ring.width * st[].ring.pitch *
                               trackedElasticShearEnergy(v[].soil, st[].shoePressure[k], j))
-        v[].ledger.exitDissipation += T(released)
+        bookTrackedWork(v[], exitDissipation, 1, (T(released)), (released))
         for k in 0 ..< st[].ring.n:
           st[].ring.jx[k] = T(0)
           st[].ring.jy[k] = T(0)
@@ -648,8 +665,8 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       st[].motorTorque = motor
       st[].brakeTorque = brakeTorque
       let midOmega = T(0.5) * (omegaBefore[side] + nextOmega)
-      v[].ledger.motorWork += motor * midOmega * h
-      v[].ledger.brakeWork += -brakeTorque * midOmega * h
+      bookTrackedWork(v[], motorWork, 3, (motor * midOmega * h), (motor * midOmega * h))
+      bookTrackedWork(v[], brakeWork, 4, (-brakeTorque * midOmega * h), (-brakeTorque * midOmega * h))
 
     # Apply chassis impulses
     let totalF = fSusp + fShear + fDamp + fComp + fLeak
@@ -677,18 +694,17 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       if lengthSq(externalTorque) > T(0):
         startA = angVel - (sim0[].invInertiaWorld * externalTorque) * h
       let startKE = trackedKineticEnergyOf(w.arena, di, startV, startA)
-      v[].ledger.contactWork += T(startKE - v[].ledger.lastKE)
+      bookTrackedWork(v[], contactWork, 2, (T(startKE - v[].ledger.lastKE)), (startKE - v[].ledger.lastKE))
 
     let midV = (startV + postV) * T(0.5)
     let midA = (startA + postA) * T(0.5)
     if receivedExternal:
-      v[].ledger.externalGravityWork += T(float64(h) *
-        (float64(dot(externalF, midV)) + float64(dot(externalTorque, midA))))
+      bookTrackedWork(v[], externalGravityWork, 5, (T(float64(h) * (float64(dot(externalF, midV)) + float64(dot(externalTorque, midA))))), (float64(h) * (float64(dot(externalF, midV)) + float64(dot(externalTorque, midA)))))
 
     template mechanicalWork(f, tq: Vec3[T]): float64 =
       float64(h) * (float64(dot(f, midV)) + float64(dot(tq, midA)))
 
-    v[].ledger.suspensionWork += T(mechanicalWork(fSusp, tSusp))
+    bookTrackedWork(v[], suspensionWork, 6, (T(mechanicalWork(fSusp, tSusp))), (mechanicalWork(fSusp, tSusp)))
 
     var beltDampWork = 0.0
     for side in 0 .. 1:
@@ -697,9 +713,9 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       let midOmega = T(0.5) * (omegaBefore[side] + st[].omega)
       beltDampWork -= float64(st[].dampX * c[].sprocketRadius * midOmega * h)
 
-    v[].ledger.damperDissipation += T(-(mechanicalWork(fDamp, tDamp) + beltDampWork + groundDamp))
-    v[].ledger.compactionWork += T(-(mechanicalWork(fComp, tComp) + groundComp))
-    v[].ledger.groundWork += T(groundShear + groundDamp + groundComp)
+    bookTrackedWork(v[], damperDissipation, 7, (T(-(mechanicalWork(fDamp, tDamp) + beltDampWork + groundDamp))), (-(mechanicalWork(fDamp, tDamp) + beltDampWork + groundDamp)))
+    bookTrackedWork(v[], compactionWork, 8, (T(-(mechanicalWork(fComp, tComp) + groundComp))), (-(mechanicalWork(fComp, tComp) + groundComp)))
+    bookTrackedWork(v[], groundWork, 9, (T(groundShear + groundDamp + groundComp)), (groundShear + groundDamp + groundComp))
 
     # Newton-III reactions on dynamic ground bodies, after both tracks are evaluated.
     for side in 0 .. 1:
@@ -727,8 +743,10 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
         let area = st[].ring.width * st[].ring.pitch
         var slipDiss = 0.0
         for k in 0 ..< st[].ring.n:
-          let sp = trackedShoePoint(st[], k)
-          let wheel = nearestTrackedWheel(st[], sp.point)
+          let sp = trackedCellPoint(v[], side, k)
+          let wheel = if v[].yawControl.soilResponseCode == 0'u8:
+              int(v[].yawControl.scratch[side].wheel[k])
+            else: nearestTrackedWheel(st[], sp.point)
           let u = w.trackedSlipAt(st[], wheel, sp.point, pos, midV, midA, T(0.5) * (omegaBefore[side] + st[].omega) * c[].sprocketRadius)
           let p = st[].shoePressure[k]
           let oldX = st[].ring.jx[k]
@@ -749,57 +767,65 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
           let newJ = sqrt(st[].ring.jx[k]*st[].ring.jx[k] + st[].ring.jy[k]*st[].ring.jy[k])
           let dU = trackedElasticShearEnergy(v[].soil, p, newJ) - trackedElasticShearEnergy(v[].soil, p, oldJ)
           slipDiss += float64(area * (-(tau.tx*dx + tau.ty*dy) - dU))
-        v[].ledger.slipDissipation += T(slipDiss)
+        bookTrackedWork(v[], slipDissipation, 10, (T(slipDiss)), (slipDiss))
 
-        # Entry velocity at the leading edge of the patch.
-        let entryLocal = if belt >= T(0): T(0.5) * st[].ring.length else: -T(0.5) * st[].ring.length
-        let entryPoint = st[].center + st[].axisX * entryLocal
-        let entryWheel = nearestTrackedWheel(st[], entryPoint)
-        let entry = w.trackedSlipAt(st[], entryWheel, entryPoint, pos, postV, postA, belt)
-
-        # Energy carried out by leaving shoes.
-        var exitEnergy = 0.0
-        block countExits:
+        if v[].yawControl.soilResponseCode == 0'u8:
+          let lost = advanceFixedCells(st[].ring, belt, h, v[].soil, st[].shoePressure,
+                                       v[].yawControl.scratch[side])
           if belt != T(0):
-            let halfPitch = T(0.5) * st[].ring.pitch
-            var q = st[].ring.beltOffset() + belt * h
-            var count = 0
-            if belt > T(0):
-              while q >= halfPitch and count < st[].ring.n:
-                let k = st[].ring.n - 1 - count
-                let j = sqrt(st[].ring.jx[k]*st[].ring.jx[k] + st[].ring.jy[k]*st[].ring.jy[k])
-                exitEnergy += float64(area * trackedElasticShearEnergy(v[].soil, st[].shoePressure[k], j))
-                q -= st[].ring.pitch
-                inc count
-            else:
-              while q < -halfPitch and count < st[].ring.n:
-                let k = count
-                let j = sqrt(st[].ring.jx[k]*st[].ring.jx[k] + st[].ring.jy[k]*st[].ring.jy[k])
-                exitEnergy += float64(area * trackedElasticShearEnergy(v[].soil, st[].shoePressure[k], j))
-                q += st[].ring.pitch
-                inc count
+            addCompensatedTrackEnergy(v[].ledger.exitDissipation, v[].yawControl.ledgerCorrection[1], lost)
+          st[].ring.phase = T(0)
+          st[].ring.transitions = 0
+        else:
+          # Entry velocity at the leading edge of the patch.
+          let entryLocal = if belt >= T(0): T(0.5) * st[].ring.length else: -T(0.5) * st[].ring.length
+          let entryPoint = st[].center + st[].axisX * entryLocal
+          let entryWheel = nearestTrackedWheel(st[], entryPoint)
+          let entry = w.trackedSlipAt(st[], entryWheel, entryPoint, pos, postV, postA, belt)
 
-        var beforeAdv = 0.0
-        if exitEnergy != 0.0 or abs(belt) > T(0):
-          for k in 0 ..< st[].ring.n:
-            let j = sqrt(st[].ring.jx[k]*st[].ring.jx[k] + st[].ring.jy[k]*st[].ring.jy[k])
-            beforeAdv += float64(area * trackedElasticShearEnergy(v[].soil, st[].shoePressure[k], j))
-        st[].ring.advanceBelt(belt, h, entry.ux, entry.uy)
-        if st[].ring.transitions > 0:
-          let entered = min(st[].ring.transitions, st[].ring.n)
-          for e in 0 ..< entered:
-            let idx = if belt >= T(0): e else: st[].ring.n - 1 - e
-            let corrected = plasticShearStep(T(0), T(0), st[].ring.jx[idx], st[].ring.jy[idx],
-                                             T(1), v[].soil.kShear)
-            st[].ring.jx[idx] = corrected.x
-            st[].ring.jy[idx] = corrected.y
-          var afterAdv = 0.0
-          for k in 0 ..< st[].ring.n:
-            let j = sqrt(st[].ring.jx[k]*st[].ring.jx[k] + st[].ring.jy[k]*st[].ring.jy[k])
-            afterAdv += float64(area * trackedElasticShearEnergy(v[].soil, st[].shoePressure[k], j))
-          v[].ledger.exitDissipation += T(exitEnergy)
-          # Remaining change: energy of entering shoes and pressure differences as shoes move.
-          v[].ledger.pressureWork += T((afterAdv - beforeAdv) + exitEnergy)
+          # Energy carried out by leaving shoes.
+          var exitEnergy = 0.0
+          block countExits:
+            if belt != T(0):
+              let halfPitch = T(0.5) * st[].ring.pitch
+              var q = st[].ring.beltOffset() + belt * h
+              var count = 0
+              if belt > T(0):
+                while q >= halfPitch and count < st[].ring.n:
+                  let k = st[].ring.n - 1 - count
+                  let j = sqrt(st[].ring.jx[k]*st[].ring.jx[k] + st[].ring.jy[k]*st[].ring.jy[k])
+                  exitEnergy += float64(area * trackedElasticShearEnergy(v[].soil, st[].shoePressure[k], j))
+                  q -= st[].ring.pitch
+                  inc count
+              else:
+                while q < -halfPitch and count < st[].ring.n:
+                  let k = count
+                  let j = sqrt(st[].ring.jx[k]*st[].ring.jx[k] + st[].ring.jy[k]*st[].ring.jy[k])
+                  exitEnergy += float64(area * trackedElasticShearEnergy(v[].soil, st[].shoePressure[k], j))
+                  q += st[].ring.pitch
+                  inc count
+
+          var beforeAdv = 0.0
+          if exitEnergy != 0.0 or abs(belt) > T(0):
+            for k in 0 ..< st[].ring.n:
+              let j = sqrt(st[].ring.jx[k]*st[].ring.jx[k] + st[].ring.jy[k]*st[].ring.jy[k])
+              beforeAdv += float64(area * trackedElasticShearEnergy(v[].soil, st[].shoePressure[k], j))
+          st[].ring.advanceBelt(belt, h, entry.ux, entry.uy)
+          if st[].ring.transitions > 0:
+            let entered = min(st[].ring.transitions, st[].ring.n)
+            for e in 0 ..< entered:
+              let idx = if belt >= T(0): e else: st[].ring.n - 1 - e
+              let corrected = plasticShearStep(T(0), T(0), st[].ring.jx[idx], st[].ring.jy[idx],
+                                               T(1), v[].soil.kShear)
+              st[].ring.jx[idx] = corrected.x
+              st[].ring.jy[idx] = corrected.y
+            var afterAdv = 0.0
+            for k in 0 ..< st[].ring.n:
+              let j = sqrt(st[].ring.jx[k]*st[].ring.jx[k] + st[].ring.jy[k]*st[].ring.jy[k])
+              afterAdv += float64(area * trackedElasticShearEnergy(v[].soil, st[].shoePressure[k], j))
+            bookTrackedWork(v[], exitDissipation, 1, (T(exitEnergy)), (exitEnergy))
+            # Remaining change: energy of entering shoes and pressure differences as shoes move.
+            bookTrackedWork(v[], pressureWork, 0, (T((afterAdv - beforeAdv) + exitEnergy)), ((afterAdv - beforeAdv) + exitEnergy))
 
         let centerWheel = nearestTrackedWheel(st[], st[].center)
         let vg = w.trackedGroundVelocity(st[].wheelGround[centerWheel], st[].center)
@@ -807,8 +833,12 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
         let denom = max(abs(belt), abs(groundSpeed))
         st[].slip = if denom > T(1e-6): (belt - groundSpeed) / denom else: T(0)
       else:
-        let entryX = T(0)
-        st[].ring.advanceBelt(belt, h, entryX, T(0))
+        if v[].yawControl.soilResponseCode == 0'u8:
+          st[].ring.phase = T(0)
+          st[].ring.transitions = 0
+        else:
+          let entryX = T(0)
+          st[].ring.advanceBelt(belt, h, entryX, T(0))
         st[].slip = T(0)
 
     updateTrackedLedgerTotals(v[], trackedKineticEnergy(w.arena, di))
