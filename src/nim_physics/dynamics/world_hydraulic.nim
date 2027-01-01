@@ -1,0 +1,296 @@
+## World procedures for hydraulic cylinders (Slice 86). Included from world.nim.
+## Each cylinder is one soft axial row between a barrel body (or the world) and a rod body,
+## solved in the TGS substep loop after tendons (serial, team and island-parallel paths).
+
+func hasActiveHydraulics[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} = w.hydraulics.liveCount > 0
+
+func hyIndex[T](w: PhysicsWorld[T]; h: HydraulicHandle): int =
+  let i = int(h.index)
+  if i < w.hydraulics.slots.len and w.hydraulics.slots[i].alive and w.hydraulics.slots[i].gen == h.gen: i
+  else: -1
+
+func isHydraulicAlive*[T: SomeFloat](w: PhysicsWorld[T]; h: HydraulicHandle): bool = w.hyIndex(h) >= 0
+func hydraulicCount*[T: SomeFloat](w: PhysicsWorld[T]): int = w.hydraulics.liveCount
+
+func hyPoint[T](w: PhysicsWorld[T]; idx: int32; local: Vec3[T]): tuple[p, r: Vec3[T]] {.inline.} =
+  if idx < 0: return (local, zeroVec3[T]())
+  let xf = w.bodySubstepTransform(int(idx))
+  let r = rotate(xf.rotation, local)
+  (xf.translation + r, r)
+
+func hyDyn[T](w: PhysicsWorld[T]; idx: int32): bool {.inline.} =
+  idx >= 0 and w.arena.sims[idx].kind == btDynamic and not w.arena.isSleeping(int(idx))
+
+func hyPointVel[T](w: PhysicsWorld[T]; idx: int32; r: Vec3[T]): Vec3[T] {.inline.} =
+  if idx < 0: zeroVec3[T]()
+  else: w.arena.states[idx].linVel + cross(w.arena.states[idx].angVel, r)
+
+func hyRate[T](w: PhysicsWorld[T]; ri: int): T {.inline.} =
+  let r = w.hydraulics.slots[ri].addr
+  dot(r.n, w.hyPointVel(r.ib, r.rB) - w.hyPointVel(r.ia, r.rA))
+
+func hyExtAcc[T](w: PhysicsWorld[T]; idx: int32; r: Vec3[T]): Vec3[T] {.inline.} =
+  ## Point acceleration from gravity, applied force and torque (already integrated this substep).
+  if idx < 0 or w.arena.sims[idx].kind != btDynamic or w.arena.isSleeping(int(idx)): return zeroVec3[T]()
+  let s = w.arena.sims[idx].addr
+  result = w.cfg.gravity * s.gravityScale + s.force * w.arena.states[idx].invMass
+  if lengthSq(s.torque) > T(0):
+    result = result + cross(s.invInertiaWorld * s.torque, r)
+
+proc hyApply[T](w: var PhysicsWorld[T]; ri: int; imp: T) {.inline.} =
+  template r: untyped = w.hydraulics.slots[ri]
+  if w.hyDyn(r.ib):
+    let i = int(r.ib)
+    w.arena.states[i].linVel = w.arena.states[i].linVel + r.n * (imp * w.arena.states[i].invMass)
+    w.arena.states[i].angVel = w.arena.states[i].angVel + r.wB * imp
+  if w.hyDyn(r.ia):
+    let i = int(r.ia)
+    w.arena.states[i].linVel = w.arena.states[i].linVel - r.n * (imp * w.arena.states[i].invMass)
+    w.arena.states[i].angVel = w.arena.states[i].angVel - r.wA * imp
+
+proc hyResolve[T](w: PhysicsWorld[T]; ri: int): bool =
+  ## Refresh dense indices; false when a mount body no longer exists.
+  template r: untyped = w.hydraulics.slots[ri]
+  let ib = w.arena.denseIndex(r.def.bodyB)
+  if ib < 0: return false
+  var ia = -1'i32
+  if r.def.bodyA != InvalidBodyHandle:
+    ia = w.arena.denseIndex(r.def.bodyA)
+    if ia < 0: return false
+  let p = unsafeAddr w.hydraulics.slots[ri]
+  cast[ptr HydraulicRecord[T]](p).ia = ia
+  cast[ptr HydraulicRecord[T]](p).ib = ib
+  true
+
+proc hyWake[T](w: var PhysicsWorld[T]; ri: int) =
+  template r: untyped = w.hydraulics.slots[ri]
+  for idx in [r.ia, r.ib]:
+    if idx >= 0 and w.arena.sims[idx].kind == btDynamic and w.arena.isSleeping(int(idx)):
+      w.wakeIslandOf(int(idx))
+
+proc hyGeometry[T](w: PhysicsWorld[T]; r: HydraulicRecord[T]): tuple[x, volA, volB: T; n, rA, rB: Vec3[T]; ok: bool] =
+  let a = w.hyPoint(r.ia, r.def.anchorA)
+  let b = w.hyPoint(r.ib, r.def.anchorB)
+  let d = b.p - a.p
+  let L = length(d)
+  if not (L > T(1e-9)) or classify(L) == fcInf:
+    return (T(0), T(0), T(0), zeroVec3[T](), a.r, b.r, false)
+  let x = L - r.def.closedLength
+  let xc = min(max(x, T(0)), r.def.stroke)
+  (x, r.def.boreArea * xc + r.def.deadVolumeA, r.def.rodSideArea * (r.def.stroke - xc) + r.def.deadVolumeB,
+   d / L, a.r, b.r, true)
+
+proc addHydraulicCylinder*[T: SomeFloat](w: var PhysicsWorld[T]; def: HydraulicCylinderDef[T];
+                                        valve: ValveDef[T]; supply: HydraulicSupply[T]): HydraulicHandle =
+  ## Adds a valve-driven double-acting cylinder. Raises HydraulicError on invalid input.
+  validateHydraulic(def, valve, supply)
+  if w.arena.denseIndex(def.bodyB) < 0:
+    raise newException(HydraulicError, "bodyB must be a live body")
+  if def.bodyA != InvalidBodyHandle:
+    if w.arena.denseIndex(def.bodyA) < 0:
+      raise newException(HydraulicError, "bodyA must be a live body or InvalidBodyHandle (world)")
+    if def.bodyA == def.bodyB:
+      raise newException(HydraulicError, "bodyA and bodyB must differ")
+  var rec = HydraulicRecord[T](alive: true, def: def, valve: valve, supply: supply, island: -1)
+  if def.initialPressureA == T(0) and def.initialPressureB == T(0):
+    rec.pA = supply.tankPressure
+    rec.pB = supply.tankPressure
+  else:
+    rec.pA = def.initialPressureA
+    rec.pB = def.initialPressureB
+  var idx: int
+  if w.hydraulics.free.len > 0:
+    idx = int(w.hydraulics.free.pop())
+    rec.gen = w.hydraulics.slots[idx].gen + 1
+    w.hydraulics.slots[idx] = rec
+  else:
+    idx = w.hydraulics.slots.len
+    rec.gen = 1
+    w.hydraulics.slots.add rec
+  inc w.hydraulics.liveCount
+  discard w.hyResolve(idx)
+  let g = w.hyGeometry(w.hydraulics.slots[idx])
+  w.hydraulics.slots[idx].x = g.x
+  w.hydraulics.slots[idx].volA = g.volA
+  w.hydraulics.slots[idx].volB = g.volB
+  w.hydraulics.slots[idx].ledger.fluidStorage = fp.storageEnergy(g.volA, rec.pA, def.bulkModulus) +
+    fp.storageEnergy(g.volB, rec.pB, def.bulkModulus)
+  w.hyWake(idx)
+  HydraulicHandle(index: uint32(idx), gen: w.hydraulics.slots[idx].gen)
+
+proc hyRemoveIndex[T](w: var PhysicsWorld[T]; ri: int) =
+  w.hydraulics.slots[ri].alive = false
+  w.hydraulics.slots[ri].prepared = false
+  w.hydraulics.free.add uint32(ri)
+  dec w.hydraulics.liveCount
+
+proc removeHydraulicCylinder*[T: SomeFloat](w: var PhysicsWorld[T]; h: HydraulicHandle): bool =
+  let ri = w.hyIndex(h)
+  if ri < 0: return false
+  if w.hyResolve(ri): w.hyWake(ri)
+  w.hyRemoveIndex(ri)
+  true
+
+proc setValveCommand*[T: SomeFloat](w: var PhysicsWorld[T]; h: HydraulicHandle; command: T): bool =
+  ## Spool command in [-1, 1] (+ extends). Values outside are clamped; non-finite raises.
+  let ri = w.hyIndex(h)
+  if ri < 0: return false
+  if classify(command) in {fcNan, fcInf}:
+    raise newException(HydraulicError, "valve command must be finite")
+  let u = min(max(command, T(-1)), T(1))
+  if u != w.hydraulics.slots[ri].command:
+    w.hydraulics.slots[ri].command = u
+    if w.hyResolve(ri): w.hyWake(ri)
+  true
+
+func hydraulicState*[T: SomeFloat](w: PhysicsWorld[T]; h: HydraulicHandle): HydraulicState[T] =
+  let ri = w.hyIndex(h)
+  if ri < 0: raise newException(HydraulicError, "dead hydraulic handle")
+  let r = w.hydraulics.slots[ri]
+  HydraulicState[T](pressureA: r.pA, pressureB: r.pB, extension: r.x, extensionRate: r.rate,
+    force: r.force, command: r.command, cavitatingA: r.cavA, cavitatingB: r.cavB)
+
+func hydraulicLedger*[T: SomeFloat](w: PhysicsWorld[T]; h: HydraulicHandle): HydraulicLedger[T] =
+  let ri = w.hyIndex(h)
+  if ri < 0: raise newException(HydraulicError, "dead hydraulic handle")
+  w.hydraulics.slots[ri].ledger
+
+func hydraulicDef*[T: SomeFloat](w: PhysicsWorld[T]; h: HydraulicHandle): HydraulicCylinderDef[T] =
+  let ri = w.hyIndex(h)
+  if ri < 0: raise newException(HydraulicError, "dead hydraulic handle")
+  w.hydraulics.slots[ri].def
+
+proc prepareHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
+  template r: untyped = w.hydraulics.slots[ri]
+  r.prepared = false
+  if not r.alive: return
+  if not w.hyDyn(r.ia) and not w.hyDyn(r.ib): return
+  let g = w.hyGeometry(r)
+  if not g.ok: return
+  r.n = g.n; r.rA = g.rA; r.rB = g.rB; r.x = g.x; r.volA = g.volA; r.volB = g.volB
+  r.kInv = T(0)
+  r.wA = zeroVec3[T](); r.wB = zeroVec3[T]()
+  if w.hyDyn(r.ib):
+    let i = int(r.ib)
+    let rn = cross(r.rB, r.n)
+    r.wB = w.arena.sims[i].invInertiaWorld * rn
+    r.kInv += w.arena.states[i].invMass + dot(rn, r.wB)
+  if w.hyDyn(r.ia):
+    let i = int(r.ia)
+    let rn = cross(r.rA, r.n)
+    r.wA = w.arena.sims[i].invInertiaWorld * rn
+    r.kInv += w.arena.states[i].invMass + dot(rn, r.wA)
+  # theta-row start velocity: undo this substep's external kick (integrateBodyForces ran first),
+  # so the external impulse is part of the step's momentum balance as in the implicit row (Note 345)
+  r.vOld = w.hyRate(ri) - h * dot(r.n, w.hyExtAcc(r.ib, r.rB) - w.hyExtAcc(r.ia, r.rA))
+  let s = r.supply
+  var va = fp.valve43Areas(r.command, r.valve.maxArea, r.valve.overlap, r.valve.leakArea)
+  if s.reliefArea > T(0):
+    va.at += fp.reliefArea(r.pA, s.reliefCrack, s.reliefFull, s.reliefArea)
+    va.bt += fp.reliefArea(r.pB, s.reliefCrack, s.reliefFull, s.reliefArea)
+  r.flows = fp.chamberFlows(r.pA, r.pB, va, s.supplyPressure, s.tankPressure,
+                            r.valve.dischargeCoeff, s.fluidDensity, r.valve.transitionPressure)
+  let th = r.def.theta
+  var ca = fp.chamberCoeff(th, h, r.def.bulkModulus, r.volA, r.flows.qA, r.flows.gA, r.def.boreArea, T(1))
+  var cb = fp.chamberCoeff(th, h, r.def.bulkModulus, r.volB, r.flows.qB, r.flows.gB, r.def.rodSideArea, T(-1))
+  # active-set predictor: a chamber heading below the floor at the current rate is held there
+  let floorP = s.cavitationPressure
+  r.cavA = r.pA + ca.e + ca.k * r.vOld < floorP
+  r.cavB = r.pB + cb.e + cb.k * r.vOld < floorP
+  if r.cavA: ca = fp.fixedCoeff(r.pA, floorP)
+  if r.cavB: cb = fp.fixedCoeff(r.pB, floorP)
+  r.row = fp.actuatorRow(th, h, r.pA, r.pB, r.def.boreArea, r.def.rodSideArea, r.def.viscousFriction, r.vOld, ca, cb)
+  r.impulse = T(0)
+  r.prepared = true
+
+proc solveHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
+  template r: untyped = w.hydraulics.slots[ri]
+  if not r.prepared or r.kInv == T(0): return
+  let v = w.hyRate(ri)
+  let dl = (h * (r.row.f0 - r.row.c * v) - r.impulse) / (T(1) + h * r.row.c * r.kInv)
+  if classify(dl) in {fcNan, fcInf}: return
+  w.hyApply(ri, dl)
+  r.impulse += dl
+
+proc accumulateHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
+  template r: untyped = w.hydraulics.slots[ri]
+  if not r.prepared: return
+  let vNew = w.hyRate(ri)
+  let th = r.def.theta
+  let vb = fp.vBar(th, vNew, r.vOld)
+  let p = fp.pressuresAt(r.row, r.pA, r.pB, vb)
+  let floorP = r.supply.cavitationPressure
+  let pAn = max(p.pA, floorP)
+  let pBn = max(p.pB, floorP)
+  if classify(pAn) in {fcNan, fcInf} or classify(pBn) in {fcNan, fcInf}: return
+  let g = w.hyGeometry(r)
+  let (xn, volAn, volBn) = if g.ok: (g.x, g.volA, g.volB) else: (r.x, r.volA, r.volB)
+  let s = r.supply
+  let se = fp.stepEnergy(th, h, r.def.bulkModulus, r.flows, r.pA, r.pB, pAn, pBn, r.volA, r.volB, volAn, volBn,
+                         r.def.boreArea, r.def.rodSideArea, s.supplyPressure, s.tankPressure, vb)
+  r.ledger.pumpWork += se.supply
+  r.ledger.throttleLoss += se.throttle
+  r.ledger.compression += se.compression
+  r.ledger.floorLoss += se.floorLoss
+  r.ledger.mechanicalWork += se.rodWork
+  r.ledger.sealLoss += h * r.def.viscousFriction * vb * vb
+  r.ledger.fluidStorage = fp.storageEnergy(volAn, pAn, r.def.bulkModulus) + fp.storageEnergy(volBn, pBn, r.def.bulkModulus)
+  if s.reliefArea > T(0):
+    let cd = r.valve.dischargeCoeff
+    let pl = r.valve.transitionPressure
+    r.ledger.reliefFlowVolume += h * (
+      fp.orificeFlow(cd, fp.reliefArea(r.pA, s.reliefCrack, s.reliefFull, s.reliefArea), s.fluidDensity, r.pA - s.tankPressure, pl) +
+      fp.orificeFlow(cd, fp.reliefArea(r.pB, s.reliefCrack, s.reliefFull, s.reliefArea), s.fluidDensity, r.pB - s.tankPressure, pl))
+  r.cavA = p.pA < floorP
+  r.cavB = p.pB < floorP
+  r.pA = pAn
+  r.pB = pBn
+  r.x = xn
+  r.volA = volAn
+  r.volB = volBn
+  r.rate = vNew
+  r.force = r.impulse / h
+
+proc hyPrepareIslands[T](w: var PhysicsWorld[T]) =
+  for ri in 0 ..< w.hydraulics.slots.len:
+    if not w.hydraulics.slots[ri].alive: continue
+    if not w.hyResolve(ri):
+      w.hyRemoveIndex(ri)
+      continue
+    let ia = w.hydraulics.slots[ri].ia
+    let ib = w.hydraulics.slots[ri].ib
+    let dynA = ia >= 0 and w.arena.sims[ia].kind == btDynamic
+    let dynB = w.arena.sims[ib].kind == btDynamic
+    # a commanded valve keeps its bodies awake
+    if w.hydraulics.slots[ri].command != T(0) or (dynA and dynB and w.arena.isSleeping(int(ia)) != w.arena.isSleeping(int(ib))):
+      w.hyWake(ri)
+    if dynA and dynB:
+      w.scratch.islandEdges.add((ia, ib))
+
+proc hyPartition[T](w: var PhysicsWorld[T]) =
+  let nIsl = w.lastIslands.islandCount
+  if w.hydraulics.islandLists.len < nIsl: w.hydraulics.islandLists.setLen(nIsl)
+  for isl in 0 ..< w.hydraulics.islandLists.len: w.hydraulics.islandLists[isl].setLen(0)
+  w.hydraulics.nonDynamic.setLen(0)
+  for ri in 0 ..< w.hydraulics.slots.len:
+    template r: untyped = w.hydraulics.slots[ri]
+    if not r.alive: continue
+    let first = if r.ib >= 0 and w.arena.sims[r.ib].kind == btDynamic: r.ib
+                elif r.ia >= 0 and w.arena.sims[r.ia].kind == btDynamic: r.ia
+                else: -1'i32
+    if first < 0:
+      w.hydraulics.nonDynamic.add int32(ri)
+    else:
+      let isl = int(w.lastIslands.islandOf[first])
+      r.island = int32(isl)
+      w.hydraulics.islandLists[isl].add int32(ri)
+      w.scratch.islandWork[isl] += 6
+
+proc hyPrepareAll[T](w: var PhysicsWorld[T]; h: T) =
+  for ri in 0 ..< w.hydraulics.slots.len: w.prepareHydraulic(ri, h)
+
+proc hySolveAll[T](w: var PhysicsWorld[T]; h: T) =
+  for ri in 0 ..< w.hydraulics.slots.len: w.solveHydraulic(ri, h)
+
+proc hyAccumulateAll[T](w: var PhysicsWorld[T]; h: T) =
+  for ri in 0 ..< w.hydraulics.slots.len: w.accumulateHydraulic(ri, h)

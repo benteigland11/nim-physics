@@ -33,6 +33,9 @@ import ./variable_mass
 export variable_mass
 import ./tendon
 export tendon
+import ./hydraulic
+export hydraulic
+from cg/universal_fluid_power_nim/src/fluid_power_lib as fp import nil
 import ../soft/cosserat_rod
 import ../soft/mls_mpm
 import ../granular/dem
@@ -240,6 +243,7 @@ type
     fractureSystem*: BrittleFractureSystem[T]
     variableMassSystem*: VariableMassSystem[T]  ## Slice 72: variable-mass compound bodies (engines, tanks, slosh)
     tendonSystem: TendonSystem[T]  ## Slice 74: tendons, pulleys, winches and muscles
+    hydraulics: HydraulicSystem[T]  ## Slice 86: valve-driven hydraulic cylinders
     hydro*: HydroSystem[T]  ## Slice 76: hydroelastic (pressure-field) materials, patches and soft rows
     thermal*: ThermalSystem[T]  ## Slice 78: thermal rigid bodies (lumped temperatures, heat ledger)
     cfdDemLinks*: seq[int32]  ## Slice 80: CfdDemHandle -> fluid index holding the coupling
@@ -7287,6 +7291,7 @@ include ./world_cfd_dem
 include ./world_drivetrain
 include ./world_vehicle_aero
 include ./world_tracked
+include ./world_hydraulic
 
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0 or
@@ -7379,6 +7384,8 @@ proc prepareIslandsAndColors[T: SomeFloat](w: var PhysicsWorld[T]) =
 
   if w.tendonSystem.slots.len > 0:
     w.tdPrepareIslands()
+  if w.hydraulics.liveCount > 0:
+    w.hyPrepareIslands()
 
   buildIslandsInto(
     nBodies,
@@ -7461,6 +7468,8 @@ proc partitionIslandsForParallel[T: SomeFloat](w: var PhysicsWorld[T]) =
 
   if w.tendonSystem.slots.len > 0:
     w.tdPartition()
+  if w.hydraulics.liveCount > 0:
+    w.hyPartition()
 
 proc runSerialSubsteps[T: SomeFloat](
   w: var PhysicsWorld[T]; mode: SerialContactMode; substeps, velIters: int; h: T; soft: SoftCoeffs[T];
@@ -7478,6 +7487,8 @@ proc runSerialSubsteps[T: SomeFloat](
     w.stepPreSolveFieldsSubstep(h)
     let tendons = w.tendonSystem.intactCount > 0
     if tendons: w.tdPrepareAll(h)
+    let hydraulics = w.hydraulics.liveCount > 0
+    if hydraulics: w.hyPrepareAll(h)
 
     if w.cfg.enableWarmStarting:
       case mode
@@ -7505,6 +7516,7 @@ proc runSerialSubsteps[T: SomeFloat](
       if hydroRows: w.hydroSolve(h)
       solveJoints(w.arena, w.joints, h, true)
       if tendons: w.tdSolveAll(h, true)
+      if hydraulics: w.hySolveAll(h)
 
     for i in 0 ..< nBodies:
       integrateBodyPosition(w, i, h)
@@ -7517,9 +7529,11 @@ proc runSerialSubsteps[T: SomeFloat](
       if hydroRows: w.hydroRelax()
       solveJoints(w.arena, w.joints, h, false)
       if tendons: w.tdSolveAll(h, false)
+      if hydraulics: w.hySolveAll(h)
 
     accumulateJointSubstepImpulses(w.arena, w.joints)
     if tendons: w.tdAccumulateAll(h, s)
+    if hydraulics: w.hyAccumulateAll(h)
     w.stepPostSolveSubsystemsSubstep(h, velIters)
 
   if w.hydro.patches.len > 0: w.hydroFinish(h)
@@ -7864,6 +7878,7 @@ proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
         let nCon = w[].scratch.islandContacts[isl].len
         let nJnt = w[].scratch.islandJoints[isl].len
         let nTen = if isl < w[].scratch.islandTendons.len: w[].scratch.islandTendons[isl].len else: 0
+        let nHy = if isl < w[].hydraulics.islandLists.len: w[].hydraulics.islandLists[isl].len else: 0
 
         for s in 0 ..< substeps:
           if not w.numerical.freeSurfaceFault.isOk: break
@@ -7872,6 +7887,8 @@ proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
 
           for kt in 0 ..< nTen:
             w[].prepareTendon(int(w[].scratch.islandTendons[isl][kt]), h)
+          for kh in 0 ..< nHy:
+            w[].prepareHydraulic(int(w[].hydraulics.islandLists[isl][kh]), h)
 
           if warmStart:
             for k in 0 ..< nCon:
@@ -7901,6 +7918,8 @@ proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
               solveOneJoint(w[].arena, w[].joints[ji], h, true)
             for kt in 0 ..< nTen:
               w[].solveTendon(int(w[].scratch.islandTendons[isl][kt]), h, true)
+            for kh in 0 ..< nHy:
+              w[].solveHydraulic(int(w[].hydraulics.islandLists[isl][kh]), h)
 
           for m in 0 ..< nMem:
             integrateBodyPosition(w[], int(w[].lastIslands.members[isl][m]), h)
@@ -7914,6 +7933,8 @@ proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
               solveOneJoint(w[].arena, w[].joints[ji], h, false)
             for kt in 0 ..< nTen:
               w[].solveTendon(int(w[].scratch.islandTendons[isl][kt]), h, false)
+            for kh in 0 ..< nHy:
+              w[].solveHydraulic(int(w[].hydraulics.islandLists[isl][kh]), h)
 
           for k in 0 ..< nJnt:
             let ji = int(w[].scratch.islandJoints[isl][k])
@@ -7921,6 +7942,8 @@ proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
 
           for kt in 0 ..< nTen:
             w[].accumulateTendon(int(w[].scratch.islandTendons[isl][kt]), h, s)
+          for kh in 0 ..< nHy:
+            w[].accumulateHydraulic(int(w[].hydraulics.islandLists[isl][kh]), h)
 
         for k in 0 ..< nCon:
           let ci = int(w[].scratch.islandContacts[isl][k])
@@ -8068,7 +8091,7 @@ proc stepParallelUnchecked[T: SomeFloat](
     if w.tendonSystem.slots.len > 0:
       w.tdAdvanceNonDynamic(substeps, h)
   elif mode != scmCanonical and pool.threadCount() > 1 and w.scratch.contacts.len >= pCfg.minIntraIslandContacts and
-      w.hydro.count == 0:
+      w.hydro.count == 0 and w.hydraulics.liveCount == 0:
     let useWide4 = mode == scmColoredSimd
     if useWide4:
       packColorBucketsWide4(w.arena, w.scratch.contacts, w.lastColors, w.scratch.simdScratch)

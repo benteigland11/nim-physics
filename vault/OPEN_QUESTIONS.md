@@ -868,3 +868,4 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 - **OQ-S86-10 (resolved, Note 346 attempt 2: fluid side closes to 1e-15 for every θ and rate; mechanical side exact at θ = 0.5):** energy-consistent discrete fluid ledger. Naive θ-weighted orifice booking leaves 0.8–16e-3 residuals. Book p̄·q̄_lin, p̄·A·v̄ and p²ΔV/(2β) explicitly.
 - **OQ-S86-11 (resolved, Note 346: gate set to ωh ≤ 0.15, passes):** the S86-3 frequency gate must use ωh ≤ 0.15 (trapezoidal error is (ωh)²/12, 0.75 % at ωh = 0.3).
 - **OQ-S86-12 (Note 346):** the active-set cavitation floor injects energy (floorLoss −0.3 % at 240 Hz, −2 % at 60 Hz). An energy-consistent cavitation model would carry vapour/void volume as state.
+- **OQ-S86-13 (Note 346):** the intra-island team path (Kernel 2) is disabled while hydraulic cylinders exist (hydroelastic precedent). Add tid-0 serial-tail support, like tendons, if a benchmark needs it.

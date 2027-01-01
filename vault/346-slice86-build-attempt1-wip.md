@@ -89,3 +89,23 @@ The widget is created and in progress, not validated or checked in. It is not ye
   - The ledger gains `compression` and `floorLoss` lines.
 - Widget tests: 7 per precision, all **[OK]** in float64 and float32. `cartograph validate` reports success. `cartograph checkin --no-publish` registered universal-fluid-power-nim v1.0.0 in the local library; it is not published.
 - Next attempt: install the widget into `src/cg`, then build hydraulic.nim and world_hydraulic.nim per Note 345 §3 onward with θ default 0.6.
+
+## Attempt 3 (05:40 EST wake): engine integration through step(), serial + island-parallel
+- New `src/nim_physics/dynamics/hydraulic.nim`:
+  - types HydraulicCylinderDef, ValveDef, HydraulicSupply, HydraulicLedger, HydraulicState, HydraulicRecord and HydraulicSystem;
+  - `validateHydraulic`, `defaultValve`, `defaultSupply`.
+- New `world_hydraulic.nim` (included from world.nim):
+  - API: addHydraulicCylinder, removeHydraulicCylinder, setValveCommand, hydraulicState, hydraulicLedger, hydraulicDef, isHydraulicAlive, hydraulicCount;
+  - solver steps: prepare, solve (soft row, no warm start), accumulate (pressures from v̄, active-set floor predictor, exact StepEnergy ledger);
+  - island edges, island-partition lists, and removal of cylinders whose mount body is destroyed.
+- Wiring: the serial substep loop and the island-parallel worker run hydraulics after tendons in the same order. The intra-island team path is disabled when cylinders exist, the same precedent as hydroelastic patches. OQ-S86-13: team-path support.
+- **Bug found and fixed:** the row's start velocity was read *after* integrateBodyForces, which double-counted the external kick. The 50 kN sled's steady speed came out 3.85 % fast and the mechanical ledger was off by 8 %. Fix: vOld = rate − h·n·(external point acceleration B − A). Afterwards the steady speed matches the closed form to 3.7e-15 (f64) and 2.7e-8 (f32).
+- `tests/test_slice86_hydraulic.nim`, through real step() and stepParallel, 2 sleds / 2 islands, 60 Hz × 4 substeps, 32 checks OK:
+  - S86-2 steady speed, θ = 0.6: rel 3.7e-15 (f64), 2.7e-8 (f32), serial = parallel.
+  - S86-4 fluid ledger, 5 s valve profile: θ = 0.5 / 0.6 / 1 gives −2.5e-15 / 1.6e-15 / −3.3e-16 (f64) and 5.6e-6 / 7.5e-6 / 9.3e-6 (f32).
+  - Mechanical side (rod work − seal − load·Δx − KE): θ = 0.5 1.1e-4, from the symplectic load-work booking; θ = 0.6 1.56e-3; θ = 1 3.18e-3 (dissipation).
+- Still to do for Slice 86:
+  - stroke end stops;
+  - S86-1 Naya benchmark; S86-3 frequency in the world; S86-5 cavitation and relief; S86-6 sweep; S86-7 determinism and HYDR snapshot (snapshots do not carry cylinders yet);
+  - the S86-9 excavator scene;
+  - shards.json and T69-1 budget entries, the full suite, and verify_pkg.
