@@ -849,3 +849,8 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 - **OQ-S80-11 (resolved, Note 322):** universal-spatial-hash3d-nim bumped to 1.3.0 with the reusable merge-sort scratch, validated, checked in locally without publishing, and reinstalled into `cg/`.
 - **OQ-S80-12:** reduce the cost of the Slice 80 end-of-step transport correction and reprojection; `cfd_dem_bed` measured f32 8.0471 / f64 10.6197 ms/step (attempt 1: 6.32 / 7.83), still 0 allocations/step.
 - **Cycle 319 (Note 322) Done:** Slice 80 landed; remaining Slice 80 questions: OQ-S80-3, OQ-S80-4, OQ-S80-5, OQ-S80-8, OQ-S80-12.
+
+## Discovered in Cycle 339 (Build Slice 85, Note 342)
+- **Cycle 339 (Note 342) LANDED:** Slice 85 turning hardening; OQ-S84-9 resolved (metric error; `mzLateral` is the turning resistance); full suite 144 files / 1313 OK / 0 failures.
+- **OQ-S85-3 (hardening):** the full suite takes 693.9 s vs the 600 s budget; shard `test_slice77_suite_throughput` or cut its fixture cost within its spec.
+- **OQ-S85-4 (hardening):** low belt speed (< 0.5 m/s) yaw ripple: yaw CV up to 0.162 (gate 0.02) and yaw closure 1.21e-3 (gate 1e-3) in 18/18 S85-6 low-speed cases; a 20-shoe ring shoe-pass effect (probe `vault/prototypes/cycle339_lowspeed_ripple_probe.nim`). Held to a non-regression CV ceiling of 0.2 until fixed.

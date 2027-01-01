@@ -274,7 +274,7 @@ proc turning84[T: SomeFloat]() =
         fySum += float(r.tracks[0].fy + r.tracks[1].fy)
         for side in 0 .. 1:
           torque[side] += float(r.tracks[side].motorTorque)
-          momentSum += -float(r.tracks[side].mz)
+          momentSum += -float(r.tracks[side].mzLateral)
         if i mod 24 == 23:
           let poseRot = w.bodyRot(w.tv84.chassis)
           let fwd = rotate(poseRot, vec3(T(1), T(0), T(0)))
@@ -295,29 +295,29 @@ proc turning84[T: SomeFloat]() =
     var worst = 0.0
     var rawWorst = 0.0
     let qcnt = cnt
-    # The free, symmetric pivot has nearly zero sprocket torque: the 2D shear law is a
-    # conservative function of the accumulated displacement. Scale the 3 % tolerance by
-    # the sprocket torque needed to overcome Steeds' turning moment mu*W*L/4.
+    # Slice 85 (Note 339): the free pivot needs 5-7 kN m of sprocket torque per side
+    # (longitudinal couple = turning resistance). Gate the raw relative error, no fallback
+    # scale. The turning resistance is the lateral-shear moment (mzLateral), not the net
+    # chassis-centre mz, which Newton makes ~0 in any steady turn.
     let law = w.tv84.soil
     let mu = float(law.c) * 0.0 + tan(float(law.phi))
     let steed = mu * W * 2.67 / 4.0
-    let scale = steed / 2.2 * 0.3
     var pivotOk = true
     for side in 0 .. 1:
       torque[side] /= float(cnt)
       quasi[side] /= float(qcnt)
-      worst = max(worst, abs(torque[side]-quasi[side]) / max(abs(quasi[side]), scale))
+      worst = max(worst, abs(torque[side]-quasi[side]) / max(abs(quasi[side]), 1e-12))
       rawWorst = max(rawWorst, abs(torque[side]-quasi[side]) / max(abs(quasi[side]), 1e-12))
-      if abs(torque[side]-quasi[side]) > 0.03 * max(abs(quasi[side]), scale):
+      if abs(torque[side]-quasi[side]) > 0.03 * abs(quasi[side]):
         pivotOk = false
     let moment = momentSum / float(cnt)
-    echo &"S84-4b {$T}: yaw rate={mean:.5f} rad/s std/mean={cv:.4e} net Fy={fy:.2f} N ({fyRatio:.4e} W) torque=[{torque[0]:.2f}, {torque[1]:.2f}] quasi=[{quasi[0]:.2f}, {quasi[1]:.2f}] scaled rel={worst:.4e} raw rel={rawWorst:.4e} moment/(mu W L/4)={abs(moment)/steed:.4f}"
+    echo &"S84-4b {$T}: yaw rate={mean:.5f} rad/s std/mean={cv:.4e} net Fy={fy:.2f} N ({fyRatio:.4e} W) torque=[{torque[0]:.2f}, {torque[1]:.2f}] quasi=[{quasi[0]:.2f}, {quasi[1]:.2f}] raw rel={rawWorst:.4e} lateral moment/(mu W L/4)={abs(moment)/steed:.4f}"
     gate(finite84(cv) and cv <= 0.02, "S84-4b steady pivot")
     gate(finite84(fyRatio) and fyRatio <= 0.02, "S84-4b lateral force")
     gate(finite84(worst) and pivotOk, "S84-4b sprocket torque")
-    let wrong = abs((torque[0] + 0.10 * scale) - quasi[0])
-    let caught = wrong > 0.03 * max(abs(quasi[0]), scale)
-    echo &"S84-4b {$T}: planted torque offset={0.10*scale:.2f} N m caught={caught}"
+    let wrong = abs(torque[0] * 1.10 - quasi[0])
+    let caught = wrong > 0.03 * abs(quasi[0])
+    echo &"S84-4b {$T}: planted 10 % torque error caught={caught}"
     gate(caught, "S84-4b planted free-pivot torque error detected")
 
 proc slope84[T: SomeFloat]() =
@@ -692,5 +692,8 @@ suite "Build Slice 84 tracked vehicles":
   precisionTests84(float64, "f32")
   precisionTests84(float32, "f64")
 
-echo &"Slice 84 failed checks: {failures84}"
-if failures84 > 0: quit(1)
+# Sharded file (Slice 85): nothing may print outside test blocks on success, so the
+# failure count is reported only when nonzero; any failed gate still exits 1.
+if failures84 > 0:
+  echo &"Slice 84 failed checks: {failures84}"
+  quit(1)

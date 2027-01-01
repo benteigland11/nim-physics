@@ -35,6 +35,7 @@ type
     wheelContact*: seq[bool]
     normalLoad*, pitchMoment*, sinkage*, compactionForce*: T
     fx*, fy*, mz*: T
+    mzLateral*: T                   ## Lateral-shear moment about the track contact centre (report only)
     motorTorque*, brakeTorque*, slip*: T
     center*, normal*, axisX*, axisY*: Vec3[T]
     dampX*, dampY*, resistX*, resistY*: T
@@ -69,6 +70,7 @@ type
     firm*: bool
     ledger*: TrackedLedger[T]
     plantedLeak*: bool              ## Test fault: 1 % extra shear force on the chassis, not booked
+    plantedLateralScale*: T         ## Test fault: scale lateral shoe stress by (1 + this); 0 = off
 
   TrackedSystem*[T: SomeFloat] = object
     vehicles*: seq[TrackedVehicle[T]]
@@ -76,7 +78,9 @@ type
 
   TrackReport*[T: SomeFloat] = object
     beltSpeed*, groundSpeed*, slip*, normalLoad*, pitchMoment*: T
-    sinkage*, compactionForce*, fx*, fy*, mz*, motorTorque*, brakeTorque*: T
+    sinkage*, compactionForce*, fx*, fy*, motorTorque*, brakeTorque*: T
+    mz*: T         ## Ground yaw moment of shoe shear + damper about the chassis centre; ~0 in any steady turn
+    mzLateral*: T  ## Turning resistance: lateral-shear moment about this track's own contact centre
     contacts*: int
 
   TrackedReport*[T: SomeFloat] = object
@@ -97,6 +101,9 @@ func plasticShearStep*[T: SomeFloat](oldX, oldY, ux, uy, h, K: T): tuple[x, y: T
   ## Exact constant-slip update of the elastoplastic bristle state
   ## dz/dt = u/K - |u|/K z. The returned displacement is the equivalent
   ## Janosi-Hanamoto displacement, so shoeStress applies unchanged.
+  ## Range (Note 340): free-pivot turning moment within 1 % of Wong-Chiang (stress opposite
+  ## the sliding velocity) for K/L <= 0.01; the bristle forgets direction over ~K, so it
+  ## drifts to about -8 % at K/L 0.037 (OQ-S85-2).
   let speed = sqrt(ux * ux + uy * uy)
   if speed <= T(0) or h <= T(0) or K <= T(0):
     return (x: oldX, y: oldY)
@@ -179,8 +186,10 @@ func hashTrackedValue[A](h: var StateHasher; value: A) =
     for i in 0 ..< value.len:
       h.hashTrackedValue(value[i])
   elif A is object:
-    for field in value.fields:
-      h.hashTrackedValue(field)
+    for name, field in value.fieldPairs:
+      # Slice 85 report-only / test-fault fields stay out of the state hash (and TRKV).
+      when name != "mzLateral" and name != "plantedLateralScale":
+        h.hashTrackedValue(field)
   else:
     {.error: "unsupported tracked hash field".}
 

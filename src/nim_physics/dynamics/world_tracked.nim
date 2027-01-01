@@ -96,6 +96,8 @@ func crawlerRideHeight*[T: SomeFloat](): T =
 proc makeCrawler*[T: SomeFloat](w: var PhysicsWorld[T]; pos: Vec3[T]; mass, length, gauge, width: T;
                                soil: SoilParams[T]): int32 =
   ## Ready-made crawler with six road wheels per side. pos is the chassis centre.
+  ## The shoe law is the elastoplastic bristle (plasticShearStep); keep soil kShear/length
+  ## <= 0.01 for turning moments within 1 % of Wong-Chiang (Note 340).
   if not isFiniteBits(mass) or mass <= T(0) or not isFiniteBits(length) or length <= T(0) or
      not isFiniteBits(gauge) or gauge <= T(0) or not isFiniteBits(width) or width <= T(0):
     raise newException(ValueError, "makeCrawler: mass and dimensions must be positive")
@@ -193,8 +195,22 @@ func trackedState*[T: SomeFloat](w: PhysicsWorld[T]; idx: int32): TrackedReport[
     result.tracks[side] = TrackReport[T](
       beltSpeed: st[].omega * c[].sprocketRadius, groundSpeed: ground, slip: st[].slip,
       normalLoad: st[].normalLoad, pitchMoment: st[].pitchMoment, sinkage: st[].sinkage,
-      compactionForce: st[].compactionForce, fx: st[].fx, fy: st[].fy, mz: st[].mz,
+      compactionForce: st[].compactionForce, fx: st[].fx, fy: st[].fy, mz: st[].mz, mzLateral: st[].mzLateral,
       motorTorque: st[].motorTorque, brakeTorque: st[].brakeTorque, contacts: contacts)
+
+func trackedCompactionYawMoment*[T: SomeFloat](w: PhysicsWorld[T]; idx: int32): T =
+  ## Yaw moment (about the chassis centre, around each track's ground normal) of the
+  ## compaction resistance applied at the track contact centres in the last substep.
+  if idx < 0 or int(idx) >= w.trackedSystem.vehicles.len: return
+  let v = unsafeAddr w.trackedSystem.vehicles[int(idx)]
+  let di = int(w.arena.denseIndex(v[].chassis))
+  if di < 0: return
+  let pos = emLivePose(w, di).pos
+  for side in 0 .. 1:
+    let st = unsafeAddr v[].states[side]
+    if st[].normalLoad <= T(0): continue
+    let f = st[].axisX * st[].resistX + st[].axisY * st[].resistY
+    result += dot(cross(st[].center - pos, f), st[].normal)
 
 func trackedQuasiStatic*[T: SomeFloat](v: TrackedVehicle[T]; side: int; omegaYaw: T;
                                       lateral, longitudinal: T; samples: int = 80): tuple[fx, fy, mz: T] =
@@ -393,6 +409,7 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       st[].fx = T(0)
       st[].fy = T(0)
       st[].mz = T(0)
+      st[].mzLateral = T(0)
       st[].dampX = T(0)
       st[].dampY = T(0)
       st[].resistX = T(0)
@@ -452,11 +469,13 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
           let jm = sqrt(st[].ring.jx[k]*st[].ring.jx[k] + st[].ring.jy[k]*st[].ring.jy[k])
           kT += area * shoeTangentStiffness(v[].soil, p, jm)
           let sx = tau.tx * area
-          let sy = tau.ty * area
+          let sy = if v[].plantedLateralScale == T(0): tau.ty * area
+                   else: tau.ty * area * (T(1) + v[].plantedLateralScale)
           st[].fx += sx
           st[].fy += sy
           let lateral = dot(sp.point - pos, ey)
-          st[].mz += sp.x * sy - lateral * sx
+          st[].mz += dot(sp.point - pos, ex) * sy - lateral * sx
+          st[].mzLateral += sp.x * sy
           let force = ex * sx + ey * sy
           fShear = fShear + force
           tShear = tShear + cross(sp.point - pos, force)
@@ -505,7 +524,7 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
 
         st[].fx += st[].dampX
         st[].fy += st[].dampY
-        st[].mz -= dot(st[].center - pos, ey) * st[].dampX
+        st[].mz += dot(st[].center - pos, ex) * st[].dampY - dot(st[].center - pos, ey) * st[].dampX
       else:
         # Release stored shear when the track leaves the ground.
         var released = 0.0

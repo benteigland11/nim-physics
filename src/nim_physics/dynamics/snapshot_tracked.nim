@@ -20,7 +20,9 @@ proc tvPut[A](w: var cgCodec.BinWriter; a: A) =
     for i in 0 ..< a.len: tvPut(w, a[i])
   elif A is object:
     for name, value in a.fieldPairs:
-      tvPut(w, value)
+      # Slice 85 report-only / test-fault fields are not part of the TRKV v1 layout.
+      when name != "mzLateral" and name != "plantedLateralScale":
+        tvPut(w, value)
   else:
     {.error: "unsupported TRKV snapshot field".}
 
@@ -53,8 +55,9 @@ proc tvGet[A](sr: var SnapReader; d: openArray[byte]; a: var A) =
       if not sr.ok(): return
   elif A is object:
     for name, value in a.fieldPairs:
-      tvGet(sr, d, value)
-      if not sr.ok(): return
+      when name != "mzLateral" and name != "plantedLateralScale":
+        tvGet(sr, d, value)
+        if not sr.ok(): return
   else:
     {.error: "unsupported TRKV snapshot field".}
 

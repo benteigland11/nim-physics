@@ -117,5 +117,28 @@
   {"suite":"Slice 70 free surface float32","test":"S70-7 coupled exchange","seconds":0.009}
  ],
  "shards": [[4],[0,1,2,3,5,6]]
+},
+"test_slice84_tracked": {"source_sha256": "613c76cc1cd4a0635a724c24dbde6568dcd252f91f4467f4a84d786de56eb301",
+ "inventory": [
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-1 traction float64", "seconds": 0.082},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-2 drawbar float64", "seconds": 0.773},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-3 sinkage and towing float64", "seconds": 0.829},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-4 turning float64", "seconds": 1.856},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-5 slopes float64", "seconds": 5.391},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-6 ledger float64", "seconds": 4.667},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-7 adversarial sweep float64", "seconds": 38.035},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-8 determinism and snapshots float64", "seconds": 18.109},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "dynamic ground and sleep float64", "seconds": 0.172},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-1 traction float32", "seconds": 0.067},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-2 drawbar float32", "seconds": 0.758},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-3 sinkage and towing float32", "seconds": 0.82},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-4 turning float32", "seconds": 1.949},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-5 slopes float32", "seconds": 6.307},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-6 ledger float32", "seconds": 4.444},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-7 adversarial sweep float32", "seconds": 41.662},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "S84-8 determinism and snapshots float32", "seconds": 18.509},
+  {"suite": "Build Slice 84 tracked vehicles", "test": "dynamic ground and sleep float32", "seconds": 0.174}
+ ],
+ "shards": [[2,5,9,11,15,17],[1,3,4,6,8,12],[0,7,10,13,14,16]]
 }
 }}

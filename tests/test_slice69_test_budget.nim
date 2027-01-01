@@ -312,7 +312,8 @@ suite "Slice 69 test-suite wall-time budget":
       ("test_slice14_pbf_fluid", 2, 10),
       ("test_slice28", 2, 20),
       ("test_slice70_free_surface", 2, 7),
-      ("test_slice70_free_surface32", 2, 7)]
+      ("test_slice70_free_surface32", 2, 7),
+      ("test_slice84_tracked", 3, 18)]  # Slice 85 shards the tracked-vehicle suite (Note 341)
     check m.files.len == expected.len
     var total = 0
     for (n, shardCount, testCount) in expected:
@@ -333,7 +334,7 @@ suite "Slice 69 test-suite wall-time budget":
       check union == all
       check lptPartition(weights, shardCount) == plan.shards
       total += plan.inventory.len
-    check total == 89
+    check total == 107  # 89 + 18 (test_slice84_tracked)
     let weights = @[2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
     check lptPartition(weights, 3) == @[@[0, 3, 6], @[1, 4], @[2, 5]]
     for _ in 0 ..< 5:
