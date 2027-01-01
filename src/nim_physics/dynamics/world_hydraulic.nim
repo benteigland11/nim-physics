@@ -175,6 +175,17 @@ func hyReliefLinear[T: SomeFloat](s: HydraulicSupply[T]; v: ValveDef[T]; p, at, 
   let slope = max(T(0), dArea * unit + area * dUnit)
   ((area * unit + slope * (p - at)), slope / theta)
 
+func hyCavCoeff[T: SomeFloat](p, floorP, pFree, theta: T): fp.ChamberCoeff[T] =
+  ## A chamber that reaches the vapour floor during the step is pressurized for only
+  ## alpha of it. With a linear pressure path the time average is floor + alpha*(p-floor)/2.
+  ## Return an effective end pressure whose theta-weighted force equals that average.
+  if p <= floorP or pFree >= floorP:
+    return fp.fixedCoeff(p, floorP)
+  let alpha = clamp((p - floorP) / (p - pFree), T(0), T(1))
+  let pAvg = floorP + T(0.5) * alpha * (p - floorP)
+  let pEff = (pAvg - (T(1) - theta) * p) / theta
+  fp.fixedCoeff(p, min(pEff, floorP))
+
 proc prepareHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
   template r: untyped = w.hydraulics.slots[ri]
   r.prepared = false
@@ -209,13 +220,32 @@ proc prepareHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
   let floorP = s.cavitationPressure
   var reliefPA = r.pA
   var reliefPB = r.pB
-  var passes = 1
-  if s.reliefArea > T(0): passes = 8
+  let passes = if s.reliefArea > T(0): 8 else: 6
   let currentRate = w.hyRate(ri)
+  var fixA = false
+  var fixB = false
+  var nonlinear = false
+  var prevVb = currentRate
+  var predVA = r.pA
+  var predVB = r.pB
   for pass in 0 ..< passes:
     r.flows = fp.chamberFlows(r.pA, r.pB, baseValve, s.supplyPressure, s.tankPressure,
                               r.valve.dischargeCoeff, s.fluidDensity, r.valve.transitionPressure)
     r.reliefQA = T(0); r.reliefGA = T(0); r.reliefQB = T(0); r.reliefGB = T(0)
+    if nonlinear:
+      # Newton linearization of the orifice law at the predicted theta-weighted pressure,
+      # rewritten in the form q + theta*g*(pNew - p) used by the chamber row and ledger.
+      let atA = r.pA + th * (predVA - r.pA)
+      let atB = r.pB + th * (predVB - r.pB)
+      let f = fp.chamberFlows(atA, atB, baseValve, s.supplyPressure, s.tankPressure,
+                              r.valve.dischargeCoeff, s.fluidDensity, r.valve.transitionPressure)
+      r.flows = f
+      r.flows.qPA = f.qPA + th * f.gPA * (predVA - r.pA)
+      r.flows.qAT = f.qAT - th * f.gAT * (predVA - r.pA)
+      r.flows.qPB = f.qPB + th * f.gPB * (predVB - r.pB)
+      r.flows.qBT = f.qBT - th * f.gBT * (predVB - r.pB)
+      r.flows.qA = r.flows.qPA - r.flows.qAT
+      r.flows.qB = r.flows.qPB - r.flows.qBT
     if s.reliefArea > T(0):
       # Linearize the relief valve about the predicted pressure, so it opens in the
       # same substep in which a load drives the chamber past its cracking pressure.
@@ -227,35 +257,56 @@ proc prepareHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
       r.flows.qBT += lb.q; r.flows.gBT += lb.g
       r.flows.qA -= la.q; r.flows.gA -= la.g
       r.flows.qB -= lb.q; r.flows.gB -= lb.g
-    var ca = fp.chamberCoeff(th, h, r.def.bulkModulus, r.volA, r.flows.qA, r.flows.gA, r.def.boreArea, T(1))
-    var cb = fp.chamberCoeff(th, h, r.def.bulkModulus, r.volB, r.flows.qB, r.flows.gB, r.def.rodSideArea, T(-1))
-    # active-set predictor: a chamber heading below the floor at the current rate is held there
-    r.cavA = r.pA + ca.e + ca.k * r.vOld < floorP
-    r.cavB = r.pB + cb.e + cb.k * r.vOld < floorP
-    if r.cavA: ca = fp.fixedCoeff(r.pA, floorP)
-    if r.cavB: cb = fp.fixedCoeff(r.pB, floorP)
+    let freeA = fp.chamberCoeff(th, h, r.def.bulkModulus, r.volA, r.flows.qA, r.flows.gA, r.def.boreArea, T(1))
+    let freeB = fp.chamberCoeff(th, h, r.def.bulkModulus, r.volB, r.flows.qB, r.flows.gB, r.def.rodSideArea, T(-1))
+    if pass == 0:
+      fixA = r.pA + freeA.e + freeA.k * r.vOld < floorP
+      fixB = r.pB + freeB.e + freeB.k * r.vOld < floorP
+    var ca = freeA
+    var cb = freeB
+    if fixA:
+      ca = if pass == 0: fp.fixedCoeff(r.pA, floorP)
+           else: hyCavCoeff(r.pA, floorP, r.pA + freeA.e + freeA.k * prevVb, th)
+    if fixB:
+      cb = if pass == 0: fp.fixedCoeff(r.pB, floorP)
+           else: hyCavCoeff(r.pB, floorP, r.pB + freeB.e + freeB.k * prevVb, th)
+    r.cavA = fixA
+    r.cavB = fixB
     r.row = fp.actuatorRow(th, h, r.pA, r.pB, r.def.boreArea, r.def.rodSideArea, r.def.viscousFriction, r.vOld, ca, cb)
-    if s.reliefArea > T(0) and pass + 1 < passes:
-      let den = T(1) + h * r.row.c * r.kInv
-      if not finHy(den) or den <= T(0): break
-      let vp = (currentRate + h * r.row.f0 * r.kInv) / den
-      let pp = fp.pressuresAt(r.row, r.pA, r.pB, fp.vBar(th, vp, r.vOld))
-      if not finHy(pp.pA) or not finHy(pp.pB): break
-      let na = max(pp.pA, floorP)
-      let nb = max(pp.pB, floorP)
-      if pass == 0 and na <= s.reliefCrack and nb <= s.reliefCrack and
-         r.pA <= s.reliefCrack and r.pB <= s.reliefCrack:
-        break
-      let change = max(abs(na - reliefPA), abs(nb - reliefPB))
-      # Damped update after the first prediction limits oscillation across the ramp.
+    if pass + 1 >= passes: break
+    let den = T(1) + h * r.row.c * r.kInv
+    if not finHy(den) or den <= T(0): break
+    var vp = (currentRate + h * r.row.f0 * r.kInv) / den
+    vp = min(max(vp, -r.x / h), (r.def.stroke - r.x) / h)
+    let vb = fp.vBar(th, vp, r.vOld)
+    let pp = fp.pressuresAt(r.row, r.pA, r.pB, vb)
+    if not finHy(pp.pA) or not finHy(pp.pB): break
+    let na = max(pp.pA, floorP)
+    let nb = max(pp.pB, floorP)
+    let ua = r.pA + freeA.e + freeA.k * vb
+    let ub = r.pB + freeB.e + freeB.k * vb
+    let nextA = ua < floorP
+    let nextB = ub < floorP
+    let change = max(abs(na - predVA), abs(nb - predVB))
+    let reliefDone = s.reliefArea <= T(0) or
+      (pass == 0 and na <= s.reliefCrack and nb <= s.reliefCrack and r.pA <= s.reliefCrack and r.pB <= s.reliefCrack) or
+      (pass > 0 and max(abs(na - reliefPA), abs(nb - reliefPB)) < T(1))
+    if pass > 0 and nextA == fixA and nextB == fixB and change < T(1) and reliefDone:
+      break
+    if s.reliefArea > T(0):
       if pass == 0:
         reliefPA = na; reliefPB = nb
       else:
         reliefPA = T(0.5) * (reliefPA + na)
         reliefPB = T(0.5) * (reliefPB + nb)
-      if change < T(1): break
-    else:
-      break
+    predVA = na
+    predVB = nb
+    prevVb = vb
+    # Relief keeps its own linearization; ordinary valves use Newton iterations.
+    nonlinear = s.reliefArea <= T(0)
+    if pass < 3:
+      fixA = nextA
+      fixB = nextB
   r.impulse = T(0)
   r.limitImpulse = T(0)
   r.prepared = true
@@ -296,10 +347,7 @@ proc solveHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T; useBias = true) =
   r.impulse = newImpulse
   let dLimit = newLimit - r.limitImpulse
   if dLimit != T(0):
-    let before = w.hyRate(ri)
     w.hyApply(ri, dLimit)
-    let after = w.hyRate(ri)
-    r.ledger.endStopWork -= dLimit * T(0.5) * (before + after)
   r.limitImpulse = newLimit
 
 proc accumulateHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
@@ -310,20 +358,39 @@ proc accumulateHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
   let vb = fp.vBar(th, vNew, r.vOld)
   let p = fp.pressuresAt(r.row, r.pA, r.pB, vb)
   let floorP = r.supply.cavitationPressure
-  let pAn = max(p.pA, floorP)
-  let pBn = max(p.pB, floorP)
+  let pAn = if r.row.a.fixed: floorP else: max(p.pA, floorP)
+  let pBn = if r.row.b.fixed: floorP else: max(p.pB, floorP)
   if classify(pAn) in {fcNan, fcInf} or classify(pBn) in {fcNan, fcInf}: return
   let g = w.hyGeometry(r)
   let (xn, volAn, volBn) = if g.ok: (g.x, g.volA, g.volB) else: (r.x, r.volA, r.volB)
   let s = r.supply
-  let se = fp.stepEnergy(th, h, r.def.bulkModulus, r.flows, r.pA, r.pB, pAn, pBn, r.volA, r.volB, volAn, volBn,
+  var se = fp.stepEnergy(th, h, r.def.bulkModulus, r.flows, r.pA, r.pB, pAn, pBn, r.volA, r.volB, volAn, volBn,
                          r.def.boreArea, r.def.rodSideArea, s.supplyPressure, s.tankPressure, vb)
+  # Book the transition into cavitation at the same average pressure that drove the impulse.
+  template adjustCav(fixed: bool; effective, oldP, newP, qP, qT, gP, gT, signedArea: T) =
+    if fixed:
+      let avg = (T(1) - th) * oldP + th * effective
+      let delta = avg - T(0.5) * (oldP + newP)
+      if delta != T(0):
+        let net = (qP - th * gP * (newP - oldP)) - (qT + th * gT * (newP - oldP))
+        se.throttle -= h * delta * net
+        se.rodWork += h * delta * signedArea * vb
+        se.floorLoss += h * delta * (net - signedArea * vb)
+  adjustCav(r.row.a.fixed, p.pA, r.pA, pAn, r.flows.qPA, r.flows.qAT, r.flows.gPA, r.flows.gAT, r.def.boreArea)
+  adjustCav(r.row.b.fixed, p.pB, r.pB, pBn, r.flows.qPB, r.flows.qBT, r.flows.gPB, r.flows.gBT, -r.def.rodSideArea)
   r.ledger.pumpWork += se.supply
   r.ledger.throttleLoss += se.throttle
   r.ledger.compression += se.compression
   r.ledger.floorLoss += se.floorLoss
   r.ledger.mechanicalWork += se.rodWork
   r.ledger.sealLoss += h * r.def.viscousFriction * vb * vb
+  # Work over the whole substep, using the mean of its start and end axial velocities.
+  # This is independent of intermediate solver iterations.
+  let meanV = T(0.5) * (r.vOld + vNew)
+  r.ledger.endStopWork -= r.limitImpulse * meanV
+  let coupling = r.impulse * meanV - (se.rodWork - h * r.def.viscousFriction * vb * vb)
+  if coupling < T(0): r.ledger.numericalLoss -= coupling
+  else: r.ledger.numericalGain += coupling
   r.ledger.fluidStorage = fp.storageEnergy(volAn, pAn, r.def.bulkModulus) + fp.storageEnergy(volBn, pBn, r.def.bulkModulus)
   if s.reliefArea > T(0):
     let cd = r.valve.dischargeCoeff

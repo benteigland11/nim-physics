@@ -54,6 +54,8 @@ type
     pumpWork*, throttleLoss*, reliefFlowVolume*, fluidStorage*, compression*, floorLoss*: T
     mechanicalWork*, sealLoss*: T
     endStopWork*: T             ## energy absorbed by the stroke end stops (subset of mechanical/kinetic energy)
+    numericalLoss*: T           ## energy lost by the theta integration and the actuator impulse
+    numericalGain*: T           ## energy added by cavitation clamping or other impulse mismatch
 
   HydraulicState*[T: SomeFloat] = object
     pressureA*, pressureB*: T

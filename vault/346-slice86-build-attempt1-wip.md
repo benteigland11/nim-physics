@@ -109,3 +109,11 @@ The widget is created and in progress, not validated or checked in. It is not ye
   - S86-1 Naya benchmark; S86-3 frequency in the world; S86-5 cavitation and relief; S86-6 sweep; S86-7 determinism and HYDR snapshot (snapshots do not carry cylinders yet);
   - the S86-9 excavator scene;
   - shards.json and T69-1 budget entries, the full suite, and verify_pkg.
+
+## Continuation (06:16 EST wake): S86-1, S86-3, S86-5, S86-6
+
+- S86-1 Naya benchmark: the default 30 Hz soft hinge sagged and failed the 1e-6 m equilibrium hold (default hinge: 1.179 mm displacement error, 0.428 mm hold drift). With an ideal rigid hinge and 8 velocity iterations, max |Δs| = 0.00798 mm and max |Δp| = 0.1316 kPa in f64 (hold 7.46e-8 m); f32: 0.00735 mm and 0.1329 kPa (hold 2.98e-8 m). Added an open-centre valve and symmetric through-rod cylinders, which this benchmark requires.
+- S86-3, f64 and f32: frequency errors 0.1289 %, 0.0049 % and 0.1597 % at θ = 0.5; retained amplitude 1.0000. θ = 1 peak envelope decays monotonically.
+- S86-5: cavitation reversal error 0.5566 mm (θ = 0.5) and 1.958 mm (θ = 0.6), f64, all samples. Relief maximum 23.7048 MPa with relief flow 6.1952 L. Fixed cavitation flags, which reported false when the predictor held a chamber at the floor.
+- End stops: speculative limits solved together with the hydraulic row; measured penetration 0 mm in the end-stop test.
+- S86-6: 108 cases × 5 s per precision, each frame one integration step. f64 and f32: 0 failing, maximum end-stop penetration 0 mm, maximum energy gain 1.156e-2 of pump work. Maximum mechanical residual 1.241e-2 at 60 Hz and 1.590e-3 at ≥ 240 Hz (f64). The first sweep found two causes, recorded in OQ-S86-14 and fixed: end-stop work accumulated over intermediate solver iterations, and coarse-step linearization/cavitation errors.
