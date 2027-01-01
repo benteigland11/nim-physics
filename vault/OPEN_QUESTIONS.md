@@ -1,3 +1,11 @@
+## Build Slice 87 (Cycles 344–347 — Odd Hardening Track: Low-Speed Tracked Yaw Oscillation, Note 348)
+Selected OQ-S85-4; build at cycle 347. No candidate was queued before cycle 344.
+- **Cycle 344 (Note 348) Done:** research and baseline probes. Refining 20 → 80 shoes does not restore firm-ground low-speed steadiness (CV 0.0892 → 0.0855). Preferred candidate: distributed high-pass yaw damping; fixed-cell Eulerian transport is the alternative.
+- **OQ-S87-1 [P0]:** is the lateral yaw mode sufficient, or is differential longitudinal damping also needed? Prototype in cycle 345.
+- **OQ-S87-2 [P0]:** does the new damping preserve steady traction and turning moments and remain stable at 60 Hz (baseline CV 0.2041)? If not, evaluate fixed-cell transport.
+- **OQ-S87-3 [P1]:** freeze TRKV v2 migration, defaults for directly constructed TrackConfig, and f32 ledger limits in cycle 346.
+- **Deferred priority:** OQ-S85-3, full suite 952.1 s at Slice 86 against 600 s; leading alternative for the next hardening slice.
+
 ## Build Slice 84 (Cycles 332–335 — Even Creative Track: Tracked Vehicles, Note 335)
 Skid-steer tracked vehicles on deformable and firm ground via Lagrangian track-shoe shear memory.
 - **OQ-S84-1 [P0]:** the shoe shear spring (k₀ = τ_max A/K ≈ 2.4 MN/m per track for an 11 t vehicle) rings with no soil damping (prototype: 54 acceleration sign flips in a 9 s coast, f64). Choose Kelvin–Voigt shear damping (ζ = 0.3 → 12 flips, ζ = 1 → 0) vs a linearised implicit belt–shear solve; check stability h = 1/60…1/480 and drawbar accuracy.
@@ -480,6 +488,10 @@ Alternates with Creative Physics Exploration on even build slices (40, 42, 44, .
    - *Cycle 304 (Slot 0, Note 305):* **Regressed again at Slice 76 (789.4 s, 120 files, 1208 OK).** Selected as Build Slice 77 (Cycles 304–307).
 10. **[PARTIAL — Build Slice 73, Note 292: OQ-S70-8 closed; OQ-S70-9 closed for +x/+y/+z, negative directions open as OQ-S73-3] Free-surface rotating-body wall containment and displacement (OQ-S70-8, OQ-S70-9):** unmet frozen Slice 70 gates; address together as the next corrective physics hardening item.
 
+11. **[SELECTED — Build Slice 87, Cycle 344, Note 348] Steady low-speed tracked turning (OQ-S85-4):** all 18 S85-6 cases at 0.1 m/s miss yaw CV ≤ 0.02 and/or closure ≤ 1e-3. Damp the weakly damped yaw mode without biasing steady traction or turning, and restore the strict gates.
+12. **[OPEN — OQ-S85-3] Test-suite wall-time regression:** Slice 85 took 693.9 s and Slice 86 took 952.1 s (600 s target, 660 s limit). Leading alternative for the next hardening slice.
+
+
 ## Completed: Build Slice 58 (Cycles 228–231 — Even Creative Physics Track: 3D Ship Propulsion & Maneuvering)
 - Shipped per Note 231 (build record Note 232); all S58-1..10 + S58-A gates pass in f64/f32; widget `universal-marine-propulsion3d-nim` v1.0.0 checked in and live-imported; full suite 59 files / 880 OK / 0 failed. Follow-ups: island-parallel with propulsion active; S58-4 -1.5% AD/L offset vs 3-DOF reference.
 
@@ -853,7 +865,7 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 ## Discovered in Cycle 339 (Build Slice 85, Note 342)
 - **Cycle 339 (Note 342) LANDED:** Slice 85 turning hardening; OQ-S84-9 resolved (metric error; `mzLateral` is the turning resistance); full suite 144 files / 1313 OK / 0 failures.
 - **OQ-S85-3 (hardening):** the full suite takes 693.9 s vs the 600 s budget; shard `test_slice77_suite_throughput` or cut its fixture cost within its spec.
-- **OQ-S85-4 (hardening):** low belt speed (< 0.5 m/s) yaw ripple: yaw CV up to 0.162 (gate 0.02) and yaw closure 1.21e-3 (gate 1e-3) in 18/18 S85-6 low-speed cases; a 20-shoe ring shoe-pass effect (probe `vault/prototypes/cycle339_lowspeed_ripple_probe.nim`). Held to a non-regression CV ceiling of 0.2 until fixed.
+- **OQ-S85-4 (hardening):** low belt speed (< 0.5 m/s) yaw ripple: yaw CV up to 0.162 (gate 0.02) and yaw closure 1.21e-3 (gate 1e-3) in 18/18 S85-6 low-speed cases; a 20-shoe ring shoe-pass effect (probe `vault/prototypes/cycle339_lowspeed_ripple_probe.nim`). Held to a non-regression CV ceiling of 0.2 until fixed. **Selected for Build Slice 87 (Cycle 344, Note 348).**
 
 ## Slice 86 (even, Creative) — fluid-power hydraulic actuators (Note 343)
 - **OQ-S86-1:** take the β(p) model (with air fraction) from a citable source with constants, since Naya 2011 gives the form but not a and b. Also decide a default β, for example 1.2–1.5e9 Pa effective.
