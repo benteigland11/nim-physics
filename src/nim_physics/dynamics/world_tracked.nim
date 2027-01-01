@@ -627,6 +627,31 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
             fLeak = fLeak + leak
             tLeak = tLeak + cross(sp.point - pos, leak)
 
+        # Second-order sub-cell moment of the lateral stress (Note 355). A
+        # fixed cell applies its stress at the cell centre; a linear sub-cell
+        # profile with MC-limited slope s carries the extra moment area*s*dx/12,
+        # applied as a force couple at the cell faces and booked in the ledger.
+        if continuous and st[].ring.n >= 2:
+          let n = st[].ring.n
+          let ct = addr v[].yawControl.cellTau[side]
+          let dxk = v[].yawControl.scratch[side].x[1] - v[].yawControl.scratch[side].x[0]
+          for k in 0 ..< n:
+            let a = if k > 0: ct[][k-1].y elif belt > T(0): T(0) else: ct[][k].y
+            let c = if k < n-1: ct[][k+1].y elif belt < T(0): T(0) else: ct[][k].y
+            let sl = mcSlope(a, ct[][k].y, c)
+            if sl != T(0):
+              let F = area * sl / T(12)
+              ct[][k].z = F
+              let sp = trackedCellPoint(v[], side, k)
+              let pp = sp.point + ex * (T(0.5) * dxk)
+              let pm = sp.point - ex * (T(0.5) * dxk)
+              let fp = ey * F
+              tShear = tShear + cross(pp - pos, fp) - cross(pm - pos, fp)
+              st[].mz += F * dxk
+              st[].mzLateral += F * dxk
+              let wheel = int(v[].yawControl.scratch[side].wheel[k])
+              groundShear += w.addTrackedReaction(st[], wheel, pp, pos, fp, h)
+              groundShear += w.addTrackedReaction(st[], wheel, pm, pos, -fp, h)
         meanUx /= T(st[].ring.n)
         meanUy /= T(st[].ring.n)
 
@@ -822,6 +847,21 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
             let vg = w.trackedGroundVelocity(st[].wheelGround[wheel], sp.point)
             correctedGroundShear += -float64(dot(force, vg)) * float64(h)
           slipDiss += float64(area * (-(tau.tx*dx + tau.ty*dy) - dU))
+          if continuous and v[].yawControl.cellTau[side][k].z != T(0):
+            # Work of the sub-cell moment couple over the same mid-step slip.
+            let F = v[].yawControl.cellTau[side][k].z
+            let dxk = v[].yawControl.scratch[side].x[1] - v[].yawControl.scratch[side].x[0]
+            let pp = sp.point + st[].axisX * (T(0.5) * dxk)
+            let pm = sp.point - st[].axisX * (T(0.5) * dxk)
+            let mb = T(0.5) * (omegaBefore[side] + st[].omega) * c[].sprocketRadius
+            let up = w.trackedSlipAt(st[], wheel, pp, pos, midV, midA, mb)
+            let um = w.trackedSlipAt(st[], wheel, pm, pos, midV, midA, mb)
+            slipDiss += float64(-(F * (up.uy - um.uy)) * h)
+            if correctDynamicGround and wheel >= 0:
+              let fp = st[].axisY * F
+              let vgp = w.trackedGroundVelocity(st[].wheelGround[wheel], pp)
+              let vgm = w.trackedGroundVelocity(st[].wheelGround[wheel], pm)
+              correctedGroundShear += -float64(dot(fp, vgp) - dot(fp, vgm)) * float64(h)
         bookTrackedWork(v[], slipDissipation, 10, (T(slipDiss)), (slipDiss))
 
         if v[].yawControl.soilResponseCode == 0'u8:
