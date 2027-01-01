@@ -771,3 +771,4 @@ Opt-in coupling between `granular/dem.nim` grains and `fluid/eulerian_grid.nim`:
 - Shoe advection is Lagrangian (exact solution of ∂j/∂t + v_b ∂j/∂x = v_s); re-entering shoes are initialised with the exact sub-step entry displacement (removes a −0.5 % traction bias).
 - Soils reuse `universal-vehicle-tire3d-nim` `SoilParams` (Bekker sinkage/compaction, c, φ, K); engine/gearbox reuse `universal-drivetrain-nim`. Pure kernels go in new widget `universal-track-terramechanics-nim`.
 - Open: soil shear damping vs implicit belt–shear solve (OQ-S84-1), pressure distribution from road-wheel loads (OQ-S84-3).
+- Probes (Note 336): shoe shear damping uses a high-pass damper on slip deviation from a 0.5 s running slip (Kelvin–Voigt on raw slip and linearised backward Euler both bias the traction curve); pressure per track is trapezoidal from normal load and pitch moment; turning-moment gates use the braked-spin Coulomb integral, not μWL/4.
