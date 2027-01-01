@@ -356,7 +356,11 @@ proc accumulateHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
   let vNew = w.hyRate(ri)
   let th = r.def.theta
   let vb = fp.vBar(th, vNew, r.vOld)
-  let p = fp.pressuresAt(r.row, r.pA, r.pB, vb)
+  when defined(hydraulicPlantedMode2):
+    # S86-7(b) negative control only: recover pressures from v+ (forbidden mode 2).
+    let p = fp.pressuresAt(r.row, r.pA, r.pB, vNew)
+  else:
+    let p = fp.pressuresAt(r.row, r.pA, r.pB, vb)
   let floorP = r.supply.cavitationPressure
   let pAn = if r.row.a.fixed: floorP else: max(p.pA, floorP)
   let pBn = if r.row.b.fixed: floorP else: max(p.pB, floorP)
@@ -454,3 +458,33 @@ proc hySolveAll[T](w: var PhysicsWorld[T]; h: T; useBias = true) =
 
 proc hyAccumulateAll[T](w: var PhysicsWorld[T]; h: T) =
   for ri in 0 ..< w.hydraulics.slots.len: w.accumulateHydraulic(ri, h)
+
+proc hydraulicSystemView*[T: SomeFloat](w: PhysicsWorld[T]): lent HydraulicSystem[T] =
+  ## Internal snapshot access.
+  w.hydraulics
+
+proc restoreHydraulicSystem*[T: SomeFloat](w: var PhysicsWorld[T]; s: sink HydraulicSystem[T]) =
+  w.hydraulics = s
+
+proc hashHydraulicValue[A](hs: var StateHasher; a: A) =
+  when A is SomeFloat:
+    hs.update(a)
+  elif A is bool:
+    hs.updateUint64(if a: 1'u64 else: 0'u64)
+  elif A is SomeInteger:
+    hs.updateUint64(cast[uint64](int64(a)))
+  elif A is object:
+    for name, value in a.fieldPairs:
+      hashHydraulicValue(hs, value)
+  else:
+    {.error: "unsupported hydraulic hash field".}
+
+proc hashHydraulics[T](hs: var StateHasher; w: PhysicsWorld[T]) =
+  hs.updateUint64(uint64(w.hydraulics.slots.len))
+  hs.updateUint64(uint64(w.hydraulics.liveCount))
+  for r in w.hydraulics.slots:
+    for name, value in r.fieldPairs:
+      when name != "island": # island is a parallel partition cache, rebuilt every frame
+        hashHydraulicValue(hs, value)
+  for f in w.hydraulics.free:
+    hs.updateUint64(uint64(f))

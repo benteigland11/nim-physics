@@ -8300,4 +8300,6 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     hashVariableMassSystem(h, w.variableMassSystem)
   if w.tendonSystem.slots.len > 0:
     hashTendons(h, w)
+  if w.hydraulics.slots.len > 0:
+    hashHydraulics(h, w)
   h.finish()
