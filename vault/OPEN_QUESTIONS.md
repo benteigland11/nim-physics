@@ -1,13 +1,16 @@
-## Build Slice 87 (Cycles 344–347 — Odd Hardening Track: Low-Speed Tracked Yaw Oscillation, Notes 348–349)
-Selected OQ-S85-4; final spec freeze at cycle 346, build at cycle 347. No candidate was queued before cycle 344.
+## Build Slice 87 (Cycles 344–347 — Odd Hardening Track: Low-Speed Tracked Yaw Oscillation, Notes 348–350)
+Selected OQ-S85-4; spec frozen in cycle 346 (Note 350), build at cycle 347. No candidate was queued before cycle 344.
 - **Cycle 344 (Note 348) Done:** research and baseline probes. Refining 20 → 80 shoes does not restore firm-ground low-speed steadiness (CV 0.0892 → 0.0855).
 - **Cycle 345 (Note 349) Done:** isolated prototypes through real `step()`. Recommended: fixed-cell MUSCL transport of normalized bristle shear plus implicit lateral and differential-longitudinal high-pass damping (ζ_y = 0.5). Default CV falls from 0.08918 (legacy) to below 0.000005.
 - **OQ-S87-1 answered (Note 349):** damping alone at ζ_y = 0.5 leaves CV 0.03102 (lateral) or 0.02473 (both modes); neither meets 0.02. Continuous transport alone leaves CV 0.12720 at 60 Hz and K = 0.005 m; combining both gives below 0.000005.
 - **OQ-S87-2 answered for the prototype (Note 349):** MUSCL differs from the independent bristle reference by −0.230 %; combined mode is stable in the tested 60 Hz cases. Donor-cell transport of displacement j has larger bias.
-- **OQ-S87-3 [P1]:** freeze in cycle 346: combined method, API names, direct-construction defaults, TRKV v2 trailer and v1 legacy migration, dynamic-ground term in the implicit matrix, exact sweep and scene geometry. TRKV v1 baseline fixtures are committed in `tests/fixtures/`.
-- **OQ-S87-4 [P1]:** unoptimized combined prototype takes 1.45× legacy median step time against the 1.25× gate; optimize caching and fused transport during the build without relaxing the gate.
-- **OQ-S87-5 answered for the prototype (Note 349):** uncompensated f32 ledger reached 1.24e-4; compensated summation reduced it to 3.76e-8, retaining the 1e-4 gate.
+- **OQ-S87-3 resolved (Note 350):** frozen combined method, API, direct-construction defaults, TRKV v2 trailer and v1 legacy migration, dynamic-ground mobility, exact sweep and 190 s scene geometry.
+- **OQ-S87-4 [P1], resolved for prototype (Note 350):** fused transport and cached per-cell data reduced isolated prototype timing to 1.118–1.142× legacy, within 1.25×. Re-measure the complete production build; do not relax the gate.
+- **OQ-S87-5 resolved (Notes 349–350):** use persistent, hashed Kahan compensation for the eleven accumulating ledger fields in continuous mode, f32 and f64. Gate remains 1e-4 for f32 and 1e-10 for f64.
+- **OQ-S87-6 [P1], correction specified (Note 350):** previous prototype left the ground during an 8 m/s pivot at 60 Hz when sprocket motors saturated. Add belt mobility for saturated or braking drives; the corrected prototype remained supported. Include in build regressions.
+- **Cycle 346 (Note 350) Done:** Slice 87 spec frozen. Next wake builds Slice 87 and runs the full 190 s viability scene.
 - **Deferred priority:** OQ-S85-3, full suite 952.1 s at Slice 86 against 600 s; leading alternative for the next hardening slice.
+
 
 ## Build Slice 84 (Cycles 332–335 — Even Creative Track: Tracked Vehicles, Note 335)
 Skid-steer tracked vehicles on deformable and firm ground via Lagrangian track-shoe shear memory.
@@ -491,7 +494,7 @@ Alternates with Creative Physics Exploration on even build slices (40, 42, 44, .
    - *Cycle 304 (Slot 0, Note 305):* **Regressed again at Slice 76 (789.4 s, 120 files, 1208 OK).** Selected as Build Slice 77 (Cycles 304–307).
 10. **[PARTIAL — Build Slice 73, Note 292: OQ-S70-8 closed; OQ-S70-9 closed for +x/+y/+z, negative directions open as OQ-S73-3] Free-surface rotating-body wall containment and displacement (OQ-S70-8, OQ-S70-9):** unmet frozen Slice 70 gates; address together as the next corrective physics hardening item.
 
-11. **[SELECTED — Build Slice 87, Cycle 344, Note 348] Steady low-speed tracked turning (OQ-S85-4):** all 18 S85-6 cases at 0.1 m/s miss yaw CV ≤ 0.02 and/or closure ≤ 1e-3. Damp the weakly damped yaw mode without biasing steady traction or turning, and restore the strict gates.
+11. **[SELECTED — Build Slice 87, Cycle 344, Note 348; spec frozen Note 350] Steady low-speed tracked turning (OQ-S85-4):** all 18 S85-6 cases at 0.1 m/s miss yaw CV ≤ 0.02 and/or closure ≤ 1e-3. Damp the weakly damped yaw mode without biasing steady traction or turning, and restore the strict gates.
 12. **[OPEN — OQ-S85-3] Test-suite wall-time regression:** Slice 85 took 693.9 s and Slice 86 took 952.1 s (600 s target, 660 s limit). Leading alternative for the next hardening slice.
 
 
@@ -868,7 +871,7 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 ## Discovered in Cycle 339 (Build Slice 85, Note 342)
 - **Cycle 339 (Note 342) LANDED:** Slice 85 turning hardening; OQ-S84-9 resolved (metric error; `mzLateral` is the turning resistance); full suite 144 files / 1313 OK / 0 failures.
 - **OQ-S85-3 (hardening):** the full suite takes 693.9 s vs the 600 s budget; shard `test_slice77_suite_throughput` or cut its fixture cost within its spec.
-- **OQ-S85-4 (hardening):** low belt speed (< 0.5 m/s) yaw ripple: yaw CV up to 0.162 (gate 0.02) and yaw closure 1.21e-3 (gate 1e-3) in 18/18 S85-6 low-speed cases; a 20-shoe ring shoe-pass effect (probe `vault/prototypes/cycle339_lowspeed_ripple_probe.nim`). Held to a non-regression CV ceiling of 0.2 until fixed. **Selected for Build Slice 87 (Cycle 344, Note 348).**
+- **OQ-S85-4 (hardening):** low belt speed (< 0.5 m/s) yaw ripple: yaw CV up to 0.162 (gate 0.02) and yaw closure 1.21e-3 (gate 1e-3) in 18/18 S85-6 low-speed cases; a 20-shoe ring shoe-pass effect (probe `vault/prototypes/cycle339_lowspeed_ripple_probe.nim`). Held to a non-regression CV ceiling of 0.2 until fixed. **Selected for Build Slice 87 (Cycle 344, Note 348); spec frozen in Note 350, build in cycle 347.**
 
 ## Slice 86 (even, Creative) — fluid-power hydraulic actuators (Note 343)
 - **OQ-S86-1:** take the β(p) model (with air fraction) from a citable source with constants, since Naya 2011 gives the form but not a and b. Also decide a default β, for example 1.2–1.5e9 Pa effective.
