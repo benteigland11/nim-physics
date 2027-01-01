@@ -12,7 +12,7 @@ const BenchSelectors* = [
   "multiphysics_world_6way", "cosserat_rods_world", "public_api_queries_events",
   "mls_mpm_continuum", "ccd_small_bullets", "electromagnetics_world",
   "brittle_fracture_world", "aerodynamics_world", "vehicle_world",
-  "vehicle_drivetrain", "tracked_vehicle", "vehicle_aero", "orbital_world", "snapshot_save_restore",
+  "vehicle_drivetrain", "tracked_vehicle", "tracked_vehicle_legacy", "tracked_vehicle_lowspeed", "vehicle_aero", "orbital_world", "snapshot_save_restore",
   "snapshot_wave2_save_restore", "snapshot_wave3_save_restore", "snapshot_subsystems",
   "marine_world", "mooring_world", "propulsion_world", "steep_waves_eval",
   "granular_pour", "eulerian_smoke_32", "eulerian_two_way_32",

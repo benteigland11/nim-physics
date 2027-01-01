@@ -4,9 +4,22 @@ import std/[unittest, math, strformat]
 import nim_physics
 import ./slice87_common
 
+proc advanceKinematic87[T: SomeFloat](r: var Rig87[T]; h: T) =
+  ## Kinematic poses are prescribed by the caller in this engine.
+  if r.ground.isValid and r.w.bodyType(r.ground) == btKinematic:
+    let p = r.w.bodyPos(r.ground) + r.w.bodyLinVel(r.ground) * h
+    let omega = r.w.bodyAngVel(r.ground)
+    var q = r.w.bodyRot(r.ground)
+    let speed = length(omega)
+    if speed > T(0):
+      q = normalize(quatFromAxisAngle(omega * (T(1) / speed), speed * h) * q)
+    discard r.w.setBodyTransform(r.ground, p, q)
+
 proc settle87[T: SomeFloat](r: var Rig87[T]; hz = 240) =
   let h = T(1) / T(hz)
-  for i in 0 ..< hz: r.w.step(h)
+  for i in 0 ..< hz:
+    r.w.step(h)
+    r.advanceKinematic87(h)
 
 proc steadyRun87[T: SomeFloat](r: var Rig87[T]; left, right: float; a: var Audit87;
                                hz = 240; seconds = 0.0; ground = InvalidBodyHandle): Window87 =
@@ -17,6 +30,7 @@ proc steadyRun87[T: SomeFloat](r: var Rig87[T]; left, right: float; a: var Audit
   r.w.drive87(r.vi, left, right)
   for i in 0 ..< total:
     r.w.step(h)
+    r.advanceKinematic87(h)
     a.observe87(r.w, r.vi, full = false)
     if i >= total - 5 * hz:
       result.add87(r.w, r.vi, ground)
@@ -371,6 +385,9 @@ proc lowSpeed87[T: SomeFloat]() =
         let s = r.steadyRun87(-0.1, 0.1, a, seconds = 46.1, ground = r.ground)
         let br = refSteadyTurn(rlBristle, g, -0.1, 0.1)
         echo &"S87-5 {$T} {kind}: relative yaw={s.yaw:.6f} ref={br.yaw:.6f} cv={s.cv87:.3e} closure={s.mean87.closure87:.3e}"
+        if kind == btKinematic:
+          check r.w.bodyPos(r.ground).x > T(9)
+          check abs(float(r.w.bodyRot(r.ground).w)) < T(0.999)
         check a.good87
         check s.steadyOk87
         check s.mean87.closure87 <= 1e-3

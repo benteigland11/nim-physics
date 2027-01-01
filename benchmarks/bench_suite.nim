@@ -2070,6 +2070,7 @@ proc runTrackedVehicleBench[T: SomeFloat](
   opt: BenchCliOptions;
   records: var seq[BenchRecord];
   hashOk: var bool;
+  sceneName = "tracked_vehicle";
 ) =
   proc buildScene(): PhysicsWorld[T] =
     var cfg = defaultSolverConfig[T]()
@@ -2087,7 +2088,13 @@ proc runTrackedVehicleBench[T: SomeFloat](
         mass = T(11000.0), length = T(2.67), gauge = T(2.2), width = T(0.38),
         soil = sandyLoamSoil[T]())
       let left = if (k and 1) == 0: T(1.0) else: T(-0.5)
-      result.setTrackedControls(vi, TrackedControls[T](speedLeft: left, speedRight: T(1.2)))
+      if sceneName == "tracked_vehicle_legacy":
+        result.setTrackedSoilResponse(vi, tsrLegacyDiscrete)
+      if sceneName == "tracked_vehicle_lowspeed":
+        result.setTrackedFirmGround(vi, T(0.8), T(0.025))
+        result.setTrackedControls(vi, TrackedControls[T](speedLeft: T(-0.1), speedRight: T(0.1)))
+      else:
+        result.setTrackedControls(vi, TrackedControls[T](speedLeft: left, speedRight: T(1.2)))
 
   let dt = T(1.0 / 120.0)
   let warmup = max(opt.warmup, 10)
@@ -2115,12 +2122,12 @@ proc runTrackedVehicleBench[T: SomeFloat](
       w2.step(dt)
     let h2 = worldStateHash(w2)
     if h2 != refHash:
-      echo "HASH MISMATCH ", "tracked_vehicle", " (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      echo "HASH MISMATCH ", sceneName, " (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
       hashOk = false
 
   let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
   emitRecord(records, attachAudit(opt, BenchRecord(
-    name: "tracked_vehicle",
+    name: sceneName,
     prec: precName,
     threads: 1,
     stats: computeBenchStats(samples),
@@ -3680,7 +3687,7 @@ proc runHydroelasticStackBench[T: SomeFloat](
   ), benchAudit3280, benchWarm3280))
 
 const DispatchSelectors = [
-"rigid_pyramid", "rigid_ragdoll_islands", "bvh_scaling", "soft_snh_cube", "cloth_self_collision", "fields_yoshida4", "single_island_pile_simd", "cloth_swept_ccd", "cloth_swept_ccd_par", "terrain_heightfield", "compound_tables_8", "articulation_ragdolls_8", "rotational_ccd_blades", "pbf_dam_break_1728", "pbf_morton_mixed_16k", "pbf_morton_mixed_32k", "multiphysics_world_6way", "cosserat_rods_world", "public_api_queries_events", "mls_mpm_continuum", "ccd_small_bullets", "electromagnetics_world", "brittle_fracture_world", "aerodynamics_world", "vehicle_world", "vehicle_drivetrain", "tracked_vehicle", "vehicle_aero", "orbital_world", "snapshot_save_restore", "snapshot_wave2_save_restore", "snapshot_wave3_save_restore", "snapshot_subsystems", "marine_world", "mooring_world", "propulsion_world", "steep_waves_eval", "granular_pour", "eulerian_smoke_32", "eulerian_two_way_32", "eulerian_free_surface_32", "tendon_world", "free_surface_resting", "hydroelastic_stack", "cfd_dem_bed"
+"rigid_pyramid", "rigid_ragdoll_islands", "bvh_scaling", "soft_snh_cube", "cloth_self_collision", "fields_yoshida4", "single_island_pile_simd", "cloth_swept_ccd", "cloth_swept_ccd_par", "terrain_heightfield", "compound_tables_8", "articulation_ragdolls_8", "rotational_ccd_blades", "pbf_dam_break_1728", "pbf_morton_mixed_16k", "pbf_morton_mixed_32k", "multiphysics_world_6way", "cosserat_rods_world", "public_api_queries_events", "mls_mpm_continuum", "ccd_small_bullets", "electromagnetics_world", "brittle_fracture_world", "aerodynamics_world", "vehicle_world", "vehicle_drivetrain", "tracked_vehicle", "tracked_vehicle_legacy", "tracked_vehicle_lowspeed", "vehicle_aero", "orbital_world", "snapshot_save_restore", "snapshot_wave2_save_restore", "snapshot_wave3_save_restore", "snapshot_subsystems", "marine_world", "mooring_world", "propulsion_world", "steep_waves_eval", "granular_pour", "eulerian_smoke_32", "eulerian_two_way_32", "eulerian_free_surface_32", "tendon_world", "free_surface_resting", "hydroelastic_stack", "cfd_dem_bed"
 ]
 
 proc runAllForPrec[T: SomeFloat](
@@ -3780,6 +3787,10 @@ proc runAllForPrec[T: SomeFloat](
   if shouldRunScene(opt, "tracked_vehicle"):
     let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "tracked_vehicle", manifest) else: opt
     runTrackedVehicleBench[T](precName, sceneOpt, records, hashOk)
+  for trackedScene in ["tracked_vehicle_legacy", "tracked_vehicle_lowspeed"]:
+    if shouldRunScene(opt, trackedScene):
+      let sceneOpt = if opt.isStrict: applySceneDefaults(opt, trackedScene, manifest) else: opt
+      runTrackedVehicleBench[T](precName, sceneOpt, records, hashOk, sceneName = trackedScene)
   if shouldRunScene(opt, "orbital_world"):
     let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "orbital_world", manifest) else: opt
     runOrbitalWorldBench[T](precName, sceneOpt, records, hashOk)

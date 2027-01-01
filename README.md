@@ -96,6 +96,16 @@ nim-physics/
 └── README.md
 ```
 
+## Tracked vehicles
+
+Since Slice 87, tracked vehicles use continuous transport of track shear through fixed chassis cells, implicit yaw damping (default ratio 0.5) and compensated accumulation of the energy ledger. To use the previous discrete-shoe model, select legacy mode before the vehicle's first step:
+
+```nim
+w.setTrackedSoilResponse(idx, tsrLegacyDiscrete)
+```
+
+Snapshots write tracked vehicles as TRKV v2. Older TRKV v1 snapshots restore every tracked vehicle in legacy mode, preserving the behavior of the saved world. See `examples/crawler_precision_positioning.nim` for the 190 s precision-positioning scene and `benchmarks/bench_slice87_yaw.nim` for a comparison of the two modes.
+
 ## Snapshots & Deterministic Rollback (NPHY v1 / v2)
 
 `PhysicsWorld[T]` supports zero-allocation in-memory checkpoints (`saveCheckpoint` / `restoreCheckpoint`) and self-describing CRC-32C binary streams (`saveWorldBytes` / `restoreWorldBytes`, `saveWorldBytesInto`):

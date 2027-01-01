@@ -160,8 +160,9 @@ proc engineWorld*[T: SomeFloat](g: RefGeom; firm: bool; soil: SoilParams[T]): Ph
 proc runEngineCase*[T: SomeFloat](g: RefGeom; vL, vR: float; firm = true;
                                   soil = sandyLoamSoil[T](); seconds = 20.0; avgFrom = 10.0;
                                   plantedLateral = 0.0; workers = 0; legacy = false;
-                                  monitorLedger = false): EngineCase =
+                                  monitorLedger = false; substeps = 1): EngineCase =
   var w = engineWorld[T](g, firm, soil)
+  w.cfg.substeps = substeps
   if legacy: w.setTrackedSoilResponse(0'i32, tsrLegacyDiscrete)
   w.trackedSystem.vehicles[0].plantedLateralScale = T(plantedLateral)
   let h = T(1) / T(240)
