@@ -22,7 +22,7 @@ type
     bodyB*: BodyHandle          ## rod body
     anchorA*, anchorB*: Vec3[T] ## body-local mount points; the axis runs from A to B
     boreArea*: T                ## cap-side piston area (m^2)
-    rodSideArea*: T             ## annulus area (m^2), < boreArea
+    rodSideArea*: T             ## annulus area (m^2), <= boreArea; equal for a symmetric through-rod cylinder
     closedLength*: T            ## mount-to-mount length at zero extension (m)
     stroke*: T                  ## usable stroke (m)
     deadVolumeA*, deadVolumeB*: T ## hose + dead volume per chamber (m^3)
@@ -37,6 +37,8 @@ type
     leakArea*: T                ## closed-centre leakage area per edge (m^2)
     dischargeCoeff*: T          ## Cd, typically 0.6-0.7
     transitionPressure*: T      ## orifice regularization pressure (Pa)
+    openCenter*: bool           ## open-centre underlapped spool (Naya 2011): all four edges
+                                ## are half open at u = 0 and vary linearly with u
 
   HydraulicSupply*[T: SomeFloat] = object
     supplyPressure*, tankPressure*: T
@@ -110,7 +112,7 @@ proc validateHydraulic*[T: SomeFloat](d: HydraulicCylinderDef[T]; v: ValveDef[T]
             s.reliefCrack, s.reliefFull, s.reliefArea]:
     req(hyFinite(x), "hydraulic parameters must be finite")
   req(d.boreArea > T(0), "boreArea must be > 0")
-  req(d.rodSideArea > T(0) and d.rodSideArea < d.boreArea, "rodSideArea must be in (0, boreArea)")
+  req(d.rodSideArea > T(0) and d.rodSideArea <= d.boreArea, "rodSideArea must be in (0, boreArea]")
   req(d.closedLength > T(0) and d.stroke > T(0), "closedLength and stroke must be > 0")
   req(d.deadVolumeA > T(0) and d.deadVolumeB > T(0), "dead volumes must be > 0")
   req(d.bulkModulus > T(0), "bulkModulus must be > 0")

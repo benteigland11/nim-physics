@@ -9,6 +9,8 @@ proc expect(c: bool; msg: string) =
   inc checks86
   if not c: failures86.add msg
 
+include ./slice86_naya
+
 type Sled[T] = object
   w: PhysicsWorld[T]
   bodies: seq[BodyHandle]
@@ -89,6 +91,12 @@ run[float64]("f64 serial", nil)
 run[float64]("f64 parallel", addr pool)
 run[float32]("f32 serial", nil)
 run[float32]("f32 parallel", addr pool)
+let nayaRef = nayaReference()
+testNaya[float64]("f64 serial", nil, nayaRef)
+testNaya[float64]("f64 parallel", addr pool, nayaRef)
+testNaya[float32]("f32 serial", nil, nayaRef)
+testNaya[float32]("f32 parallel", addr pool, nayaRef)
+
 if failures86.len > 0:
   for f in failures86: echo "FAIL: ", f
   quit(1)

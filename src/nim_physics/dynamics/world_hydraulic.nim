@@ -185,6 +185,10 @@ proc prepareHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
   r.vOld = w.hyRate(ri) - h * dot(r.n, w.hyExtAcc(r.ib, r.rB) - w.hyExtAcc(r.ia, r.rA))
   let s = r.supply
   var va = fp.valve43Areas(r.command, r.valve.maxArea, r.valve.overlap, r.valve.leakArea)
+  if r.valve.openCenter:
+    let ext = T(0.5) * (T(1) + r.command) * r.valve.maxArea + r.valve.leakArea
+    let ret = T(0.5) * (T(1) - r.command) * r.valve.maxArea + r.valve.leakArea
+    va = fp.ValveAreas[T](pa: ext, at: ret, pb: ret, bt: ext)
   if s.reliefArea > T(0):
     va.at += fp.reliefArea(r.pA, s.reliefCrack, s.reliefFull, s.reliefArea)
     va.bt += fp.reliefArea(r.pB, s.reliefCrack, s.reliefFull, s.reliefArea)
@@ -241,8 +245,8 @@ proc accumulateHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
     r.ledger.reliefFlowVolume += h * (
       fp.orificeFlow(cd, fp.reliefArea(r.pA, s.reliefCrack, s.reliefFull, s.reliefArea), s.fluidDensity, r.pA - s.tankPressure, pl) +
       fp.orificeFlow(cd, fp.reliefArea(r.pB, s.reliefCrack, s.reliefFull, s.reliefArea), s.fluidDensity, r.pB - s.tankPressure, pl))
-  r.cavA = p.pA < floorP
-  r.cavB = p.pB < floorP
+  r.cavA = p.pA < floorP or r.row.a.fixed
+  r.cavB = p.pB < floorP or r.row.b.fixed
   r.pA = pAn
   r.pB = pBn
   r.x = xn
