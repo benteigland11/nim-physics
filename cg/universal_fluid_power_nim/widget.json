@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "id": "universal-fluid-power-nim",
+    "name": "Fluid Power",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "hydraulics",
+      "fluid-power",
+      "orifice-flow",
+      "valves",
+      "multibody-coupling"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency lumped fluid-power primitives over float32/float64 for coupling hydraulic cylinders to rigid-body solvers: regularized turbulent orifice flow with finite slope at zero pressure drop, proportional 4/3 valve areas with deadband and leakage, relief-valve opening ramp, theta-method chamber continuity coefficients and the resulting velocity-affine actuator row (impulse = h*(f0 - c*v)) with an active-set vapour-pressure floor, elastic storage energy, steady extension speed and locked-valve natural frequency. No allocations.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": ""
+}
