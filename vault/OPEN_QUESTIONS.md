@@ -1,9 +1,12 @@
-## Build Slice 87 (Cycles 344–347 — Odd Hardening Track: Low-Speed Tracked Yaw Oscillation, Note 348)
-Selected OQ-S85-4; build at cycle 347. No candidate was queued before cycle 344.
-- **Cycle 344 (Note 348) Done:** research and baseline probes. Refining 20 → 80 shoes does not restore firm-ground low-speed steadiness (CV 0.0892 → 0.0855). Preferred candidate: distributed high-pass yaw damping; fixed-cell Eulerian transport is the alternative.
-- **OQ-S87-1 [P0]:** is the lateral yaw mode sufficient, or is differential longitudinal damping also needed? Prototype in cycle 345.
-- **OQ-S87-2 [P0]:** does the new damping preserve steady traction and turning moments and remain stable at 60 Hz (baseline CV 0.2041)? If not, evaluate fixed-cell transport.
-- **OQ-S87-3 [P1]:** freeze TRKV v2 migration, defaults for directly constructed TrackConfig, and f32 ledger limits in cycle 346.
+## Build Slice 87 (Cycles 344–347 — Odd Hardening Track: Low-Speed Tracked Yaw Oscillation, Notes 348–349)
+Selected OQ-S85-4; final spec freeze at cycle 346, build at cycle 347. No candidate was queued before cycle 344.
+- **Cycle 344 (Note 348) Done:** research and baseline probes. Refining 20 → 80 shoes does not restore firm-ground low-speed steadiness (CV 0.0892 → 0.0855).
+- **Cycle 345 (Note 349) Done:** isolated prototypes through real `step()`. Recommended: fixed-cell MUSCL transport of normalized bristle shear plus implicit lateral and differential-longitudinal high-pass damping (ζ_y = 0.5). Default CV falls from 0.08918 (legacy) to below 0.000005.
+- **OQ-S87-1 answered (Note 349):** damping alone at ζ_y = 0.5 leaves CV 0.03102 (lateral) or 0.02473 (both modes); neither meets 0.02. Continuous transport alone leaves CV 0.12720 at 60 Hz and K = 0.005 m; combining both gives below 0.000005.
+- **OQ-S87-2 answered for the prototype (Note 349):** MUSCL differs from the independent bristle reference by −0.230 %; combined mode is stable in the tested 60 Hz cases. Donor-cell transport of displacement j has larger bias.
+- **OQ-S87-3 [P1]:** freeze in cycle 346: combined method, API names, direct-construction defaults, TRKV v2 trailer and v1 legacy migration, dynamic-ground term in the implicit matrix, exact sweep and scene geometry. TRKV v1 baseline fixtures are committed in `tests/fixtures/`.
+- **OQ-S87-4 [P1]:** unoptimized combined prototype takes 1.45× legacy median step time against the 1.25× gate; optimize caching and fused transport during the build without relaxing the gate.
+- **OQ-S87-5 answered for the prototype (Note 349):** uncompensated f32 ledger reached 1.24e-4; compensated summation reduced it to 3.76e-8, retaining the 1e-4 gate.
 - **Deferred priority:** OQ-S85-3, full suite 952.1 s at Slice 86 against 600 s; leading alternative for the next hardening slice.
 
 ## Build Slice 84 (Cycles 332–335 — Even Creative Track: Tracked Vehicles, Note 335)
