@@ -15,6 +15,32 @@ proc runSuite[T: SomeFloat](label: string) =
       check abs(trop.density - T(0.363918)) < T(1e-4)
       check abs(trop.temperature - T(216.65)) < tol
 
+    test "ISA 1976 geopotential layer bases, continuity and limits":
+      for (h, temp, pressure) in [(11000, 216.65, 22632.04),
+                                  (20000, 216.65, 5474.877),
+                                  (25000, 221.65, 2511.017),
+                                  (32000, 228.65, 868.016)]:
+        let air = evalIsa1976(T(h))
+        check abs(air.temperature - T(temp)) < T(0.0001)
+        check abs(air.pressure / T(pressure) - T(1)) < T(1e-5)
+      for h in [11000, 20000]:
+        let below = evalIsa1976(T(h) - T(0.1))
+        let above = evalIsa1976(T(h) + T(0.1))
+        check abs(above.temperature - below.temperature) < T(0.001)
+        check below.pressure > above.pressure
+        check below.pressure / above.pressure < T(1.00005)
+      var prev = evalIsa1976(T(20000))
+      for h in countup(20100, 32000, 100):
+        let air = evalIsa1976(T(h))
+        check air.temperature > prev.temperature
+        check air.pressure < prev.pressure
+        check air.density < prev.density
+        check air.dynViscosity > prev.dynViscosity
+        check air.speedOfSound > prev.speedOfSound
+        prev = air
+      check evalIsa1976(T(50000)) == prev
+      check evalIsa1976(T(-2000)) == evalIsa1976(T(-1000))
+
     test "360-degree airfoil polar, continuity, and strip drag":
       let p = AirfoilPolar[T](
         clAlpha: T(2.0 * PI), alphaZero: T(0.0), alphaStall: T(15.0 * PI / 180.0),

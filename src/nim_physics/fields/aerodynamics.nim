@@ -11,6 +11,7 @@ import ../determinism
 
 export aero_lib.IsaState, aero_lib.AirfoilPolar, aero_lib.WagnerState
 export aero_lib.RotorSpec, aero_lib.RotorHubLoads
+export aero_lib.IsaMinAltitudeM, aero_lib.IsaMaxAltitudeM
 export aero_lib.evalIsa1976, aero_lib.sutherlandViscosity
 export aero_lib.finiteWingLiftSlope, aero_lib.evalAirfoil360
 export aero_lib.wieselsbergerGroundFactor, aero_lib.stripDrag

@@ -40,10 +40,15 @@ func sutherlandViscosity*[T: SomeFloat](tempK: T): T =
   let t = max(tempK, T(1.0))
   T(1.458e-6) * t * sqrt(t) / (t + T(110.4))
 
+const
+  IsaMinAltitudeM* = -1000.0
+  IsaMaxAltitudeM* = 32000.0
+
 func evalIsa1976*[T: SomeFloat](altitudeM: T): IsaState[T] =
-  ## US Standard Atmosphere 1976 (troposphere + lower stratosphere),
-  ## altitude clamped to [-1000, 20000] m.
-  let hc = clamp(altitudeM, T(-1000.0), T(20000.0))
+  ## U.S. Standard Atmosphere 1976, first three layers. Input is
+  ## geopotential altitude in metres, clamped to [-1000, 32000].
+  ## https://www.pdas.com/atmosdef.html
+  let hc = clamp(altitudeM, T(IsaMinAltitudeM), T(IsaMaxAltitudeM))
   const
     t0 = 288.15
     lapse = 0.0065
@@ -53,6 +58,8 @@ func evalIsa1976*[T: SomeFloat](altitudeM: T): IsaState[T] =
     gammaAir = 1.4
     tropExp = g0 / (rAir * lapse)
     stratScale = g0 / (rAir * 216.65)
+    warming = 0.001  # K/m, 20 to 32 km
+    stratExp = -g0 / (rAir * warming)
   var temp, pres: T
   if hc <= T(11000.0):
     temp = T(t0) - T(lapse) * hc
@@ -60,7 +67,12 @@ func evalIsa1976*[T: SomeFloat](altitudeM: T): IsaState[T] =
   else:
     temp = T(216.65)
     let p11 = T(p0) * pow(temp / T(t0), T(tropExp))
-    pres = p11 * exp(-T(stratScale) * (hc - T(11000.0)))
+    let isothermalTop = min(hc, T(20000.0))
+    pres = p11 * exp(-T(stratScale) * (isothermalTop - T(11000.0)))
+    if hc > T(20000.0):
+      # Start at the computed 20 km pressure to keep the layers continuous.
+      temp = T(216.65) + T(warming) * (hc - T(20000.0))
+      pres *= pow(temp / T(216.65), T(stratExp))
   let dens = pres / (T(rAir) * temp)
   let sos = sqrt(T(gammaAir * rAir) * temp)
   let mu = sutherlandViscosity(temp)

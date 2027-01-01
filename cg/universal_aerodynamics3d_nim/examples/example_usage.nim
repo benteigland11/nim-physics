@@ -2,7 +2,7 @@ import std/[math, strformat]
 import ../src/aerodynamics3d_lib
 
 echo "=== ISA 1976 Atmosphere ==="
-for alt in [0.0, 5000.0, 11000.0, 15000.0]:
+for alt in [0.0, 5000.0, 11000.0, 15000.0, 20000.0, 25000.0, 32000.0]:
   let isa = evalIsa1976(alt)
   echo fmt"h={alt:7.1f} m: T={isa.temperature:6.2f} K, rho={isa.density:.6f} kg/m^3, a={isa.speedOfSound:.2f} m/s"
 

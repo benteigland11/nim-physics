@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-aerodynamics3d-nim",
     "name": "Aerodynamics3D",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "domain": "universal",
     "tags": [
       "aerodynamics",
@@ -12,7 +12,7 @@
       "flight-dynamics"
     ]
   },
-  "description": "Pure-Nim, zero-dependency generic 3D aerodynamics and rotorcraft BEMT library over float32/float64: ISA 1976 atmosphere and Sutherland viscosity, C0 360-degree Viterna-Corrigan airfoil polars with Prandtl finite-wing lift slope and Wieselsberger ground effect, R. T. Jones two-pole unsteady Wagner indicial lift lag, Glauert forward-flight momentum inflow with smoothed Johnson (2005) vortex-ring-state bridge, bounded-bisection azimuthal blade-element momentum theory (BEMT) rotor solver with Prandtl tip loss and Cheeseman-Bennett ground effect, and Morrison all-Reynolds sphere drag with Nathan/SHS Magnus lift.",
+  "description": "Pure-Nim, zero-dependency generic 3D aerodynamics and rotorcraft BEMT library over float32/float64: ISA 1976 atmosphere through 32 km geopotential altitude and Sutherland viscosity, C0 360-degree Viterna-Corrigan airfoil polars with Prandtl finite-wing lift slope and Wieselsberger ground effect, R. T. Jones two-pole unsteady Wagner indicial lift lag, Glauert forward-flight momentum inflow with smoothed Johnson (2005) vortex-ring-state bridge, bounded-bisection azimuthal blade-element momentum theory (BEMT) rotor solver with Prandtl tip loss and Cheeseman-Bennett ground effect, and Morrison all-Reynolds sphere drag with Nathan/SHS Magnus lift.",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -20,7 +20,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-25T09:18:32.180530+00:00",
+    "validated_at": "2027-01-01T18:04:22.963010+00:00",
     "runtime": "nim 2.4.4"
   }
 }
