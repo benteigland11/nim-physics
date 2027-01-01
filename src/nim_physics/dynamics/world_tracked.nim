@@ -361,6 +361,8 @@ proc addTrackedReaction[T: SomeFloat](w: PhysicsWorld[T]; st: var TrackState[T];
   let vg = w.trackedGroundVelocity(st.wheelGround[wheel], point)
   -float64(dot(force, vg)) * float64(h)
 
+include ./world_tracked_yaw
+
 proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
   ## Advances tracked vehicles by h. All buffers are allocated by addTrackedVehicle.
   if not w.trackedSystem.isActive() or h <= T(0): return
@@ -427,6 +429,59 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
     var omegaBefore: array[2, T]
     var groundShear, groundDamp, groundComp: float64
 
+    let continuous = v[].yawControl.soilResponseCode == 0'u8
+    template sprocketDrive(driveSide: int) =
+      let side = driveSide
+      let c = unsafeAddr v[].tracks[side]
+      let st = addr v[].states[side]
+      # 6. Hydrostatic sprocket drive and brake
+      let r = c[].sprocketRadius
+      let inertia = c[].beltInertia
+      let isLeft = c[].side > 0
+      let cmdSpeed = if isLeft: v[].controls.speedLeft else: v[].controls.speedRight
+      let brake = if isLeft: v[].controls.brakeLeft else: v[].controls.brakeRight
+      let free = if isLeft: v[].controls.freeLeft else: v[].controls.freeRight
+      omegaBefore[side] = st[].omega
+      var motor = T(0)
+      if not free:
+        let omegaCmd = cmdSpeed / r
+        # Feed-forward compensation of the soil reaction removes steady speed droop.
+        motor = st[].fx * r + c[].servoGain * inertia * (omegaCmd - st[].omega) / h
+        motor *= T(1) - brake
+        motor = clamp(motor, -c[].maxTorque, c[].maxTorque)
+        if c[].maxPower <= T(0):
+          motor = T(0)
+        else:
+          let powerSpeed = max(abs(st[].omega), abs(st[].omega + h * (motor - st[].fx*r) / inertia))
+          # Do not impose a larger limit than required by the current or predicted speed.
+          let checkSpeed = if motor * st[].omega >= T(0): powerSpeed else: abs(st[].omega)
+          if checkSpeed > T(0):
+            let powerTorque = c[].maxPower / checkSpeed
+            motor = clamp(motor, -powerTorque, powerTorque)
+
+      let predicted = st[].omega + h * (motor - st[].fx * r) / inertia
+      let brakeCap = brake * c[].maxBrakeTorque
+      var brakeTorque = T(0)
+      var nextOmega = predicted
+      if brakeCap > T(0):
+        if abs(predicted) <= h * brakeCap / inertia:
+          nextOmega = T(0)
+          brakeTorque = predicted * inertia / h
+        elif predicted > T(0):
+          brakeTorque = brakeCap
+          nextOmega = predicted - h * brakeCap / inertia
+        else:
+          brakeTorque = -brakeCap
+          nextOmega = predicted + h * brakeCap / inertia
+      st[].omega = nextOmega
+      st[].angle += nextOmega * h
+      st[].motorTorque = motor
+      st[].brakeTorque = brakeTorque
+      let midOmega = T(0.5) * (omegaBefore[side] + nextOmega)
+      bookTrackedWork(v[], motorWork, 3, (motor * midOmega * h), (motor * midOmega * h))
+      bookTrackedWork(v[], brakeWork, 4, (-brakeTorque * midOmega * h), (-brakeTorque * midOmega * h))
+
+
     for side in 0 .. 1:
       let c = unsafeAddr v[].tracks[side]
       let st = addr v[].states[side]
@@ -485,6 +540,7 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
       st[].fy = T(0)
       st[].mz = T(0)
       st[].mzLateral = T(0)
+      st[].yawDamperTorque = T(0)
       st[].dampX = T(0)
       st[].dampY = T(0)
       st[].resistX = T(0)
@@ -620,53 +676,19 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
         st[].compactionForce = T(0)
         st[].hp.ufx = T(0)
         st[].hp.ufy = T(0)
+        if continuous:
+          st[].yawDamperTorque = T(0)
+          v[].yawControl.filters[side].lateral = T(0)
+          v[].yawControl.filters[0].longitudinal = T(0)
 
-      # 6. Hydrostatic sprocket drive and brake
-      let r = c[].sprocketRadius
-      let inertia = c[].beltInertia
-      let isLeft = c[].side > 0
-      let cmdSpeed = if isLeft: v[].controls.speedLeft else: v[].controls.speedRight
-      let brake = if isLeft: v[].controls.brakeLeft else: v[].controls.brakeRight
-      let free = if isLeft: v[].controls.freeLeft else: v[].controls.freeRight
-      omegaBefore[side] = st[].omega
-      var motor = T(0)
-      if not free:
-        let omegaCmd = cmdSpeed / r
-        # Feed-forward compensation of the soil reaction removes steady speed droop.
-        motor = st[].fx * r + c[].servoGain * inertia * (omegaCmd - st[].omega) / h
-        motor *= T(1) - brake
-        motor = clamp(motor, -c[].maxTorque, c[].maxTorque)
-        if c[].maxPower <= T(0):
-          motor = T(0)
-        else:
-          let powerSpeed = max(abs(st[].omega), abs(st[].omega + h * (motor - st[].fx*r) / inertia))
-          # Do not impose a larger limit than required by the current or predicted speed.
-          let checkSpeed = if motor * st[].omega >= T(0): powerSpeed else: abs(st[].omega)
-          if checkSpeed > T(0):
-            let powerTorque = c[].maxPower / checkSpeed
-            motor = clamp(motor, -powerTorque, powerTorque)
+      if not continuous:
+        sprocketDrive(side)
 
-      let predicted = st[].omega + h * (motor - st[].fx * r) / inertia
-      let brakeCap = brake * c[].maxBrakeTorque
-      var brakeTorque = T(0)
-      var nextOmega = predicted
-      if brakeCap > T(0):
-        if abs(predicted) <= h * brakeCap / inertia:
-          nextOmega = T(0)
-          brakeTorque = predicted * inertia / h
-        elif predicted > T(0):
-          brakeTorque = brakeCap
-          nextOmega = predicted - h * brakeCap / inertia
-        else:
-          brakeTorque = -brakeCap
-          nextOmega = predicted + h * brakeCap / inertia
-      st[].omega = nextOmega
-      st[].angle += nextOmega * h
-      st[].motorTorque = motor
-      st[].brakeTorque = brakeTorque
-      let midOmega = T(0.5) * (omegaBefore[side] + nextOmega)
-      bookTrackedWork(v[], motorWork, 3, (motor * midOmega * h), (motor * midOmega * h))
-      bookTrackedWork(v[], brakeWork, 4, (-brakeTorque * midOmega * h), (-brakeTorque * midOmega * h))
+    if continuous:
+      if v[].yawControl.yawDamperZeta > T(0):
+        applyTrackedYawDamping(w, v[], di, pos, rot, linVel, angVel, h, fDamp, tDamp, groundDamp)
+      for driveSide in 0 .. 1:
+        sprocketDrive(driveSide)
 
     # Apply chassis impulses
     let totalF = fSusp + fShear + fDamp + fComp + fLeak
