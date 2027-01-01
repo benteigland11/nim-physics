@@ -10,6 +10,7 @@ proc expect(c: bool; msg: string) =
   if not c: failures86.add msg
 
 include ./slice86_naya
+include ./slice86_dynamics
 
 type Sled[T] = object
   w: PhysicsWorld[T]
@@ -96,6 +97,18 @@ testNaya[float64]("f64 serial", nil, nayaRef)
 testNaya[float64]("f64 parallel", addr pool, nayaRef)
 testNaya[float32]("f32 serial", nil, nayaRef)
 testNaya[float32]("f32 parallel", addr pool, nayaRef)
+
+let cavRef = cavReference()
+template dynamicTests(T: typedesc; label: string; pl: ptr ForkJoinPool) =
+  testFrequency[T](label, pl)
+  testCavitation[T](label, pl, cavRef)
+  testRelief[T](label, pl)
+  testEndStops[T](label, pl)
+
+dynamicTests(float64, "f64 serial", nil)
+dynamicTests(float64, "f64 parallel", addr pool)
+dynamicTests(float32, "f32 serial", nil)
+dynamicTests(float32, "f32 parallel", addr pool)
 
 if failures86.len > 0:
   for f in failures86: echo "FAIL: ", f

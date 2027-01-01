@@ -7529,7 +7529,7 @@ proc runSerialSubsteps[T: SomeFloat](
       if hydroRows: w.hydroRelax()
       solveJoints(w.arena, w.joints, h, false)
       if tendons: w.tdSolveAll(h, false)
-      if hydraulics: w.hySolveAll(h)
+      if hydraulics: w.hySolveAll(h, false)
 
     accumulateJointSubstepImpulses(w.arena, w.joints)
     if tendons: w.tdAccumulateAll(h, s)
@@ -7934,7 +7934,7 @@ proc islandTaskWorker[T: SomeFloat](startIdx, endIdx: int; ctx: pointer) {.nimca
             for kt in 0 ..< nTen:
               w[].solveTendon(int(w[].scratch.islandTendons[isl][kt]), h, false)
             for kh in 0 ..< nHy:
-              w[].solveHydraulic(int(w[].hydraulics.islandLists[isl][kh]), h)
+              w[].solveHydraulic(int(w[].hydraulics.islandLists[isl][kh]), h, false)
 
           for k in 0 ..< nJnt:
             let ji = int(w[].scratch.islandJoints[isl][k])

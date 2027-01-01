@@ -53,6 +53,7 @@ type
     ## delivered to the bodies (theta = 0.5 exact; theta > 0.5 adds numerical dissipation).
     pumpWork*, throttleLoss*, reliefFlowVolume*, fluidStorage*, compression*, floorLoss*: T
     mechanicalWork*, sealLoss*: T
+    endStopWork*: T             ## energy absorbed by the stroke end stops (subset of mechanical/kinetic energy)
 
   HydraulicState*[T: SomeFloat] = object
     pressureA*, pressureB*: T
@@ -60,6 +61,8 @@ type
     force*: T                   ## mean axial force over the last substep (N, + extends)
     command*: T
     cavitatingA*, cavitatingB*: bool
+    endStop*: int32
+    endStopEvents*: uint32
 
   HydraulicRecord*[T: SomeFloat] = object
     alive*: bool
@@ -82,7 +85,11 @@ type
     impulse*: T
     island*: int32
     cavA*, cavB*: bool
+    reliefQA*, reliefGA*, reliefQB*, reliefGB*: T ## linearized relief outflow
     rate*, force*: T
+    limitImpulse*: T            ## accumulated end-stop impulse this substep (+ extends)
+    endStop*: int32             ## -1 retracted stop, +1 extended stop, 0 free (last substep)
+    endStopEvents*: uint32      ## number of end-stop engagements
     ledger*: HydraulicLedger[T]
 
   HydraulicSystem*[T: SomeFloat] = object

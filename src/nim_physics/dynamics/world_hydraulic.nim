@@ -148,7 +148,7 @@ func hydraulicState*[T: SomeFloat](w: PhysicsWorld[T]; h: HydraulicHandle): Hydr
   if ri < 0: raise newException(HydraulicError, "dead hydraulic handle")
   let r = w.hydraulics.slots[ri]
   HydraulicState[T](pressureA: r.pA, pressureB: r.pB, extension: r.x, extensionRate: r.rate,
-    force: r.force, command: r.command, cavitatingA: r.cavA, cavitatingB: r.cavB)
+    force: r.force, command: r.command, cavitatingA: r.cavA, cavitatingB: r.cavB, endStop: r.endStop, endStopEvents: r.endStopEvents)
 
 func hydraulicLedger*[T: SomeFloat](w: PhysicsWorld[T]; h: HydraulicHandle): HydraulicLedger[T] =
   let ri = w.hyIndex(h)
@@ -159,6 +159,21 @@ func hydraulicDef*[T: SomeFloat](w: PhysicsWorld[T]; h: HydraulicHandle): Hydrau
   let ri = w.hyIndex(h)
   if ri < 0: raise newException(HydraulicError, "dead hydraulic handle")
   w.hydraulics.slots[ri].def
+
+func finHy[T](x: T): bool {.inline.} = classify(x) notin {fcNan, fcInf}
+
+func hyReliefLinear[T: SomeFloat](s: HydraulicSupply[T]; v: ValveDef[T]; p, at, theta: T): tuple[q, g: T] =
+  ## Tangent of the relief outflow at pressure `at`, rewritten as q + theta*g*(pNew - p).
+  let area = fp.reliefArea(at, s.reliefCrack, s.reliefFull, s.reliefArea)
+  if area <= T(0):
+    return (T(0), T(0))
+  let unit = fp.orificeFlow(v.dischargeCoeff, T(1), s.fluidDensity, at - s.tankPressure, v.transitionPressure)
+  let dUnit = fp.orificeConductance(v.dischargeCoeff, T(1), s.fluidDensity, at - s.tankPressure, v.transitionPressure)
+  var dArea = T(0)
+  if at < s.reliefFull:
+    dArea = s.reliefArea / (s.reliefFull - s.reliefCrack)
+  let slope = max(T(0), dArea * unit + area * dUnit)
+  ((area * unit + slope * (p - at)), slope / theta)
 
 proc prepareHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
   template r: untyped = w.hydraulics.slots[ri]
@@ -189,32 +204,103 @@ proc prepareHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
     let ext = T(0.5) * (T(1) + r.command) * r.valve.maxArea + r.valve.leakArea
     let ret = T(0.5) * (T(1) - r.command) * r.valve.maxArea + r.valve.leakArea
     va = fp.ValveAreas[T](pa: ext, at: ret, pb: ret, bt: ext)
-  if s.reliefArea > T(0):
-    va.at += fp.reliefArea(r.pA, s.reliefCrack, s.reliefFull, s.reliefArea)
-    va.bt += fp.reliefArea(r.pB, s.reliefCrack, s.reliefFull, s.reliefArea)
-  r.flows = fp.chamberFlows(r.pA, r.pB, va, s.supplyPressure, s.tankPressure,
-                            r.valve.dischargeCoeff, s.fluidDensity, r.valve.transitionPressure)
+  let baseValve = va
   let th = r.def.theta
-  var ca = fp.chamberCoeff(th, h, r.def.bulkModulus, r.volA, r.flows.qA, r.flows.gA, r.def.boreArea, T(1))
-  var cb = fp.chamberCoeff(th, h, r.def.bulkModulus, r.volB, r.flows.qB, r.flows.gB, r.def.rodSideArea, T(-1))
-  # active-set predictor: a chamber heading below the floor at the current rate is held there
   let floorP = s.cavitationPressure
-  r.cavA = r.pA + ca.e + ca.k * r.vOld < floorP
-  r.cavB = r.pB + cb.e + cb.k * r.vOld < floorP
-  if r.cavA: ca = fp.fixedCoeff(r.pA, floorP)
-  if r.cavB: cb = fp.fixedCoeff(r.pB, floorP)
-  r.row = fp.actuatorRow(th, h, r.pA, r.pB, r.def.boreArea, r.def.rodSideArea, r.def.viscousFriction, r.vOld, ca, cb)
+  var reliefPA = r.pA
+  var reliefPB = r.pB
+  var passes = 1
+  if s.reliefArea > T(0): passes = 8
+  let currentRate = w.hyRate(ri)
+  for pass in 0 ..< passes:
+    r.flows = fp.chamberFlows(r.pA, r.pB, baseValve, s.supplyPressure, s.tankPressure,
+                              r.valve.dischargeCoeff, s.fluidDensity, r.valve.transitionPressure)
+    r.reliefQA = T(0); r.reliefGA = T(0); r.reliefQB = T(0); r.reliefGB = T(0)
+    if s.reliefArea > T(0):
+      # Linearize the relief valve about the predicted pressure, so it opens in the
+      # same substep in which a load drives the chamber past its cracking pressure.
+      let la = hyReliefLinear(s, r.valve, r.pA, reliefPA, th)
+      let lb = hyReliefLinear(s, r.valve, r.pB, reliefPB, th)
+      r.reliefQA = la.q; r.reliefGA = la.g
+      r.reliefQB = lb.q; r.reliefGB = lb.g
+      r.flows.qAT += la.q; r.flows.gAT += la.g
+      r.flows.qBT += lb.q; r.flows.gBT += lb.g
+      r.flows.qA -= la.q; r.flows.gA -= la.g
+      r.flows.qB -= lb.q; r.flows.gB -= lb.g
+    var ca = fp.chamberCoeff(th, h, r.def.bulkModulus, r.volA, r.flows.qA, r.flows.gA, r.def.boreArea, T(1))
+    var cb = fp.chamberCoeff(th, h, r.def.bulkModulus, r.volB, r.flows.qB, r.flows.gB, r.def.rodSideArea, T(-1))
+    # active-set predictor: a chamber heading below the floor at the current rate is held there
+    r.cavA = r.pA + ca.e + ca.k * r.vOld < floorP
+    r.cavB = r.pB + cb.e + cb.k * r.vOld < floorP
+    if r.cavA: ca = fp.fixedCoeff(r.pA, floorP)
+    if r.cavB: cb = fp.fixedCoeff(r.pB, floorP)
+    r.row = fp.actuatorRow(th, h, r.pA, r.pB, r.def.boreArea, r.def.rodSideArea, r.def.viscousFriction, r.vOld, ca, cb)
+    if s.reliefArea > T(0) and pass + 1 < passes:
+      let den = T(1) + h * r.row.c * r.kInv
+      if not finHy(den) or den <= T(0): break
+      let vp = (currentRate + h * r.row.f0 * r.kInv) / den
+      let pp = fp.pressuresAt(r.row, r.pA, r.pB, fp.vBar(th, vp, r.vOld))
+      if not finHy(pp.pA) or not finHy(pp.pB): break
+      let na = max(pp.pA, floorP)
+      let nb = max(pp.pB, floorP)
+      if pass == 0 and na <= s.reliefCrack and nb <= s.reliefCrack and
+         r.pA <= s.reliefCrack and r.pB <= s.reliefCrack:
+        break
+      let change = max(abs(na - reliefPA), abs(nb - reliefPB))
+      # Damped update after the first prediction limits oscillation across the ramp.
+      if pass == 0:
+        reliefPA = na; reliefPB = nb
+      else:
+        reliefPA = T(0.5) * (reliefPA + na)
+        reliefPB = T(0.5) * (reliefPB + nb)
+      if change < T(1): break
+    else:
+      break
   r.impulse = T(0)
+  r.limitImpulse = T(0)
   r.prepared = true
 
-proc solveHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
+proc solveHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T; useBias = true) =
   template r: untyped = w.hydraulics.slots[ri]
   if not r.prepared or r.kInv == T(0): return
   let v = w.hyRate(ri)
+  var vMax = (r.def.stroke - r.x) / h
+  var vMin = -r.x / h
+  if not useBias and (r.limitImpulse != T(0) or r.x < T(0) or r.x > r.def.stroke):
+    let g = w.hyGeometry(r)
+    if g.ok:
+      # Relaxation removes the corrective velocity used to recover penetration.
+      if r.limitImpulse < T(0) or g.x >= r.def.stroke:
+        vMax = T(0)
+      if r.limitImpulse > T(0) or g.x <= T(0):
+        vMin = T(0)
   let dl = (h * (r.row.f0 - r.row.c * v) - r.impulse) / (T(1) + h * r.row.c * r.kInv)
   if classify(dl) in {fcNan, fcInf}: return
-  w.hyApply(ri, dl)
-  r.impulse += dl
+  if r.limitImpulse == T(0):
+    let vn = v + r.kInv * dl
+    if vn <= vMax and vn >= vMin:
+      w.hyApply(ri, dl)
+      r.impulse += dl
+      return
+
+  # Solve the hydraulic row and the two speculative end stops together (same axis).
+  let vFree = v - r.kInv * (r.impulse + r.limitImpulse)
+  let vu = (vFree + h * r.kInv * r.row.f0) / (T(1) + h * r.row.c * r.kInv)
+  let vf = min(max(vu, vMin), vMax)
+  let newImpulse = h * (r.row.f0 - r.row.c * vf)
+  let newLimit =
+    if vu > vMax or vu < vMin: (vf - vFree) / r.kInv - newImpulse
+    else: T(0)
+  if not finHy(newImpulse) or not finHy(newLimit): return
+  w.hyApply(ri, newImpulse - r.impulse)
+  r.impulse = newImpulse
+  let dLimit = newLimit - r.limitImpulse
+  if dLimit != T(0):
+    let before = w.hyRate(ri)
+    w.hyApply(ri, dLimit)
+    let after = w.hyRate(ri)
+    r.ledger.endStopWork -= dLimit * T(0.5) * (before + after)
+  r.limitImpulse = newLimit
 
 proc accumulateHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
   template r: untyped = w.hydraulics.slots[ri]
@@ -243,8 +329,8 @@ proc accumulateHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
     let cd = r.valve.dischargeCoeff
     let pl = r.valve.transitionPressure
     r.ledger.reliefFlowVolume += h * (
-      fp.orificeFlow(cd, fp.reliefArea(r.pA, s.reliefCrack, s.reliefFull, s.reliefArea), s.fluidDensity, r.pA - s.tankPressure, pl) +
-      fp.orificeFlow(cd, fp.reliefArea(r.pB, s.reliefCrack, s.reliefFull, s.reliefArea), s.fluidDensity, r.pB - s.tankPressure, pl))
+      r.reliefQA + th * r.reliefGA * (pAn - r.pA) +
+      r.reliefQB + th * r.reliefGB * (pBn - r.pB))
   r.cavA = p.pA < floorP or r.row.a.fixed
   r.cavB = p.pB < floorP or r.row.b.fixed
   r.pA = pAn
@@ -254,6 +340,9 @@ proc accumulateHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
   r.volB = volBn
   r.rate = vNew
   r.force = r.impulse / h
+  let side = if r.limitImpulse < T(0): 1'i32 elif r.limitImpulse > T(0): -1'i32 else: 0'i32
+  if side != 0 and side != r.endStop: inc r.endStopEvents
+  r.endStop = side
 
 proc hyPrepareIslands[T](w: var PhysicsWorld[T]) =
   for ri in 0 ..< w.hydraulics.slots.len:
@@ -293,8 +382,8 @@ proc hyPartition[T](w: var PhysicsWorld[T]) =
 proc hyPrepareAll[T](w: var PhysicsWorld[T]; h: T) =
   for ri in 0 ..< w.hydraulics.slots.len: w.prepareHydraulic(ri, h)
 
-proc hySolveAll[T](w: var PhysicsWorld[T]; h: T) =
-  for ri in 0 ..< w.hydraulics.slots.len: w.solveHydraulic(ri, h)
+proc hySolveAll[T](w: var PhysicsWorld[T]; h: T; useBias = true) =
+  for ri in 0 ..< w.hydraulics.slots.len: w.solveHydraulic(ri, h, useBias)
 
 proc hyAccumulateAll[T](w: var PhysicsWorld[T]; h: T) =
   for ri in 0 ..< w.hydraulics.slots.len: w.accumulateHydraulic(ri, h)
