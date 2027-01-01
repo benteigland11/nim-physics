@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-sym-eigen-nim",
+    "name": "Sym Eigen",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "eigen",
+      "cholesky",
+      "jacobi",
+      "linear-algebra",
+      "modal-analysis"
+    ]
+  },
+  "description": "Solves dense symmetric generalized eigenvalue problems Kx = lambda Mx using equilibrated Cholesky factorization and cyclic Jacobi iterations.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2027-01-01T21:19:00.213226+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

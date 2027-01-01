@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-beam-fe3d-nim",
+    "name": "Beam FE3D",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "beam",
+      "finite-element",
+      "euler-bernoulli",
+      "structural",
+      "geometric-stiffness"
+    ]
+  },
+  "description": "Builds 12-DOF 3D Euler-Bernoulli beam stiffness, consistent mass, and centrifugal and axial geometric stiffness matrices.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2027-01-01T21:19:58.245200+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

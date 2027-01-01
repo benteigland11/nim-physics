@@ -21,6 +21,7 @@
 
 import std/math
 from cg/universal_fluid_coupling3d_nim/src/fluid_coupling3d_lib as cgFc import nil
+from cg/universal_sym_eigen_nim/src/sym_eigen_lib as cgEigen import nil
 import ../math/[vec3, mat3, quat, transform, aabb, simd4]
 import ../determinism
 import ../collision/[shapes, analytic]
@@ -3269,33 +3270,8 @@ proc assembleArtCrbaEff*[T: SomeFloat](
         projectUp(i, vOff + k, f)
         outA[(vOff + k) * nd + (vOff + k)] += link.armature
 
-proc factorDenseCholesky*[T: SomeFloat](A: openArray[T]; n: int; L: var seq[T]): bool =
-  ## Lower-triangular Cholesky A = L * L^T (zero-alloc, row-major n x n).
-  for i in 0 ..< n * n: L[i] = T(0)
-  for i in 0 ..< n:
-    for j in 0 .. i:
-      var s = A[i * n + j]
-      for k in 0 ..< j:
-        s -= L[i * n + k] * L[j * n + k]
-      if i == j:
-        if s <= T(1e-24):
-          return false
-        L[i * n + j] = sqrt(s)
-      else:
-        L[i * n + j] = s / L[j * n + j]
-  true
-
-proc solveDenseCholesky*[T: SomeFloat](
-  L: openArray[T]; n: int; rhs: openArray[T]; yBuf, outX: var seq[T]
-) =
-  for i in 0 ..< n:
-    var s = rhs[i]
-    for k in 0 ..< i: s -= L[i * n + k] * yBuf[k]
-    yBuf[i] = s / L[i * n + i]
-  for i in countdown(n - 1, 0):
-    var s = yBuf[i]
-    for k in i + 1 ..< n: s -= L[k * n + i] * outX[k]
-    outX[i] = s / L[i * n + i]
+# The original dense Cholesky now lives in the shared symmetric eigensolver widget.
+export cgEigen.factorDenseCholesky, cgEigen.solveDenseCholesky
 
 type
   MpDot3Ctx[T: SomeFloat] = object
@@ -3696,7 +3672,7 @@ proc applyMonolithicViscousPcg*[T: SomeFloat](
     if nd <= 32:
       assembleArtCrbaEff(arts[a], c.aDLinkSp[a], c.aIcBuf[a], c.aCrbaA[a])
       if useArtCholesky:
-        c.aUseChol[a] = factorDenseCholesky(c.aCrbaA[a], nd, c.aCholL[a])
+        c.aUseChol[a] = cgEigen.factorDenseCholesky(c.aCrbaA[a], nd, c.aCholL[a])
       else:
         c.aUseChol[a] = false
       for k in 0 ..< nd:
@@ -3906,7 +3882,7 @@ proc applyMonolithicViscousPcg*[T: SomeFloat](
       let nd = artTotalDof(arts[a])
       if nd > 0:
         if c.aUseChol[a]:
-          solveDenseCholesky(c.aCholL[a], nd, inA[a], c.aCholY[a], outA[a])
+          cgEigen.solveDenseCholesky(c.aCholL[a], nd, inA[a], c.aCholY[a], outA[a])
         else:
           for k in 0 ..< nd: outA[a][k] = inA[a][k] * c.aDiagInv[a][k]
 

@@ -35,6 +35,8 @@ import ./tendon
 export tendon
 import ./hydraulic
 export hydraulic
+import ../flex/flex_body
+export flex_body
 from cg/universal_fluid_power_nim/src/fluid_power_lib as fp import nil
 import ../soft/cosserat_rod
 import ../soft/mls_mpm
@@ -243,6 +245,7 @@ type
     fractureSystem*: BrittleFractureSystem[T]
     variableMassSystem*: VariableMassSystem[T]  ## Slice 72: variable-mass compound bodies (engines, tanks, slosh)
     tendonSystem: TendonSystem[T]  ## Slice 74: tendons, pulleys, winches and muscles
+    flex: FlexSystem[T]  ## Slice 88: floating-frame reduced beams
     hydraulics: HydraulicSystem[T]  ## Slice 86: valve-driven hydraulic cylinders
     hydro*: HydroSystem[T]  ## Slice 76: hydroelastic (pressure-field) materials, patches and soft rows
     thermal*: ThermalSystem[T]  ## Slice 78: thermal rigid bodies (lumped temperatures, heat ledger)
@@ -275,6 +278,12 @@ proc reserveTendonScratch[T: SomeFloat](w: var PhysicsWorld[T])
 proc tdFinishFrame[T](w: var PhysicsWorld[T]; dt: T)
 func tdIslandDriven[T](w: PhysicsWorld[T]; isl: int): bool
 # Slice 78 thermal hooks; implementations in world_thermal.nim.
+proc beginFlexSubstep[T: SomeFloat](w: var PhysicsWorld[T])
+proc stepFlexSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T)
+proc finishFlexFrame[T: SomeFloat](w: var PhysicsWorld[T])
+proc fxDestroyBody[T](w: var PhysicsWorld[T]; h: BodyHandle)
+proc fxKinematicChanged[T](w: var PhysicsWorld[T]; h: BodyHandle)
+proc hashFlex[T](hs: var StateHasher; w: PhysicsWorld[T])
 proc thermalPreStep[T: SomeFloat](w: var PhysicsWorld[T])
 proc thermalPostStep[T: SomeFloat](w: var PhysicsWorld[T]; dt: T)
 func tdInvalidGeometry[T](w: PhysicsWorld[T]): NumericalDiagnostic
@@ -678,6 +687,8 @@ proc destroyBody*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle): bool =
     return false
   if w.tendonSystem.slots.len > 0:
     w.tdDestroyBody(h)
+  if w.flex.liveCount > 0:
+    w.fxDestroyBody(h)
   let hydroIdx = int(h.index)
   if hydroIdx < w.hydro.slots.len and w.hydro.slots[hydroIdx].active and w.hydro.slots[hydroIdx].handle == h:
     w.hydro.slots[hydroIdx].active = false
@@ -998,6 +1009,7 @@ proc setBodyLinVel*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; vel: Ve
   w.requireApi(nsBody, d, "linVel", vel)
   let tendonChanged = w.tendonSystem.slots.len > 0 and w.arena.sims[d].kind == btKinematic and
     w.arena.states[d].linVel != vel
+  if w.flex.liveCount > 0: w.fxKinematicChanged(h)
   w.arena.states[d].linVel = vel
   if tendonChanged: w.tdKinematicChanged(h)
   if w.arena.sims[d].kind == btDynamic and lengthSq(vel) > T(0):
@@ -1010,6 +1022,7 @@ proc setBodyAngVel*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle; vel: Ve
   w.requireApi(nsBody, d, "angVel", vel)
   let tendonChanged = w.tendonSystem.slots.len > 0 and w.arena.sims[d].kind == btKinematic and
     w.arena.states[d].angVel != vel
+  if w.flex.liveCount > 0: w.fxKinematicChanged(h)
   w.arena.states[d].angVel = vel
   if tendonChanged: w.tdKinematicChanged(h)
   if w.arena.sims[d].kind == btDynamic and lengthSq(vel) > T(0):
@@ -3328,6 +3341,7 @@ proc stepBrittleFracture[T: SomeFloat](w: var PhysicsWorld[T]) =
 proc finishTrackedLedger[T: SomeFloat](w: var PhysicsWorld[T])
 
 proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
+  if w.flex.liveCount > 0: w.finishFlexFrame()
   let nBodies = w.arena.len
 
   # 4. Opt-in Bilateral Rotational Swept CCD (Q-APCA)
@@ -3420,6 +3434,13 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
         w.arena.metas[i].sleepSpheresInit = w.sleepTrackers[i].initialized
         if not canSleep:
           islandCanSleep = false
+      if hasAwakeDyn and islandCanSleep and w.flex.liveCount > 0:
+        for fi in 0 ..< w.flex.slots.len:
+          if w.flex.slots[fi].alive:
+            let fd = int(w.arena.denseIndex(w.flex.slots[fi].body.def.host))
+            if fd >= 0 and w.arena.metas[fd].islandId == isl:
+              islandCanSleep = false
+              break
       if hasAwakeDyn and islandCanSleep and w.tendonSystem.slots.len > 0:
         if w.tdIslandDriven(isl):
           islandCanSleep = false
@@ -7292,8 +7313,10 @@ include ./world_drivetrain
 include ./world_vehicle_aero
 include ./world_tracked
 include ./world_hydraulic
+include ./world_flex
 
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
+  w.flex.liveCount > 0 or
   w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0 or
     w.granularSystems.len > 0 or w.eulerianFluids.len > 0 or w.mooringSystem.isActive()
 
@@ -7302,6 +7325,7 @@ proc stepPostSolveSubsystemsSubstep[T: SomeFloat](
 ) {.inline.} =
   if w.articulations.len > 0: w.stepArticulationsSubstep(h, velIters)
   if w.cosseratRods.len > 0: w.stepCosseratRodsSubstep(h)
+  if w.flex.liveCount > 0: w.stepFlexSubstep(h)
   if w.mooringSystem.isActive(): w.stepMooringSubstep(h)
   if w.mpmSystems.len > 0: w.stepMlsMpmSubstep(h)
   if w.cfdDemLinks.len > 0: w.stepCfdDemSubstep(h)
@@ -7482,6 +7506,7 @@ proc runSerialSubsteps[T: SomeFloat](
 
   for s in 0 ..< substeps:
     if not w.numerical.freeSurfaceFault.isOk: break
+    if w.flex.liveCount > 0: w.beginFlexSubstep()
     for i in 0 ..< nBodies:
       integrateBodyForces(w, i, h)
     w.stepPreSolveFieldsSubstep(h)
@@ -7799,6 +7824,10 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
       let bLo = (tid * nBodies) div numThreads
       let bHi = ((tid + 1) * nBodies) div numThreads
 
+      if w[].flex.liveCount > 0:
+        if tid == 0:
+          w[].beginFlexSubstep()
+        bar[].wait(sense)
       for i in bLo ..< bHi:
         integrateBodyForces(w[], i, h)
       bar[].wait(sense)
@@ -8071,6 +8100,8 @@ proc stepParallelUnchecked[T: SomeFloat](
   if w.hydro.count > 0 or w.hydro.infos.len > 0: w.buildHydroPatches(dt)
   w.prepareIslandsAndColors()
 
+  if w.flex.liveCount > 1 and pool.threadCount() > 1:
+    w.flex.poolPtr = cast[pointer](addr pool)
   # 3. Dispatch: island-parallel (Kernel 3), intra-island team (Kernel 2) or serial (Kernel 1)
   let mode = resolveSerialContactMode[T](w.cfg.solveOrder)
   var islandParallel = false
@@ -8118,6 +8149,7 @@ proc stepParallelUnchecked[T: SomeFloat](
     w.runSerialSubsteps(mode, substeps, velIters, h, soft)
 
 
+  w.flex.poolPtr = nil
   w.finishStepPostSolve(dt)
 
 proc numericalPreflight[T: SomeFloat](w: var PhysicsWorld[T]; dt: T): NumericalDiagnostic =
@@ -8302,4 +8334,6 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     hashTendons(h, w)
   if w.hydraulics.slots.len > 0:
     hashHydraulics(h, w)
+  if w.flex.slots.len > 0:
+    hashFlex(h, w)
   h.finish()

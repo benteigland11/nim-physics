@@ -162,6 +162,7 @@ type
     ssVehicleAeroDrag ## bit 19 -> VDRG (Slice 82); AERO is the existing flight subsystem
     ssTracked        ## bit 20 -> TRKV (Slice 84)
     ssHydraulics     ## bit 21 -> HCYL (Slice 86); HYDR already belongs to hydroelastic
+    ssFlex           ## bit 22 -> FLXB (Slice 88)
 
   SnapshotSubsystems* = set[SnapshotSubsystem]
 
@@ -211,6 +212,7 @@ type
     vehicle: VehicleSystem[T]
     tracked: TrackedSystem[T]
     hydraulics: HydraulicSystem[T]
+    flex: FlexSystem[T]
     fracture: BrittleFractureSystem[T]
     # Slice 63
     articulations: seq[Articulation[T]]
@@ -287,7 +289,8 @@ const
   TagVdrg = ['V', 'D', 'R', 'G']
   TagTrkv = ['T', 'R', 'K', 'V']
   TagHcyl = ['H', 'C', 'Y', 'L']
-  NumChunkRanks = 31
+  TagFlxb = ['F', 'L', 'X', 'B']
+  NumChunkRanks = 32
   ## Every bit that names a SnapshotSubsystem (0x1FFF since Slice 65).
   SubsystemMaskBits = (1'u32 shl (ord(high(SnapshotSubsystem)) + 1)) - 1'u32
 
@@ -615,6 +618,7 @@ func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
 
   if w.trackedSystem.isActive(): result.incl(ssTracked)
   if w.hydraulicSystemView().slots.len > 0: result.incl(ssHydraulics)
+  if w.flexSystemView().slots.len > 0: result.incl(ssFlex)
 
 func subsystemMaskOf(subs: SnapshotSubsystems): uint32 {.inline.} =
   for s in subs: result = result or (1'u32 shl ord(s))
@@ -714,6 +718,7 @@ proc encodeDrivetrain[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWrit
 proc encodeVehicleAero[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeTracked[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 proc encodeHydraulics[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
+proc encodeFlex[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter)
 
 proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter;
                                   slotSnap: var cgArena.GenSlotTableSnapshot;
@@ -965,6 +970,7 @@ proc encodeSnapshot[T: SomeFloat](wld: PhysicsWorld[T]; w: var cgCodec.BinWriter
   if ssVehicleAeroDrag in subs: encodeVehicleAero(wld, w)
   if ssTracked in subs: encodeTracked(wld, w)
   if ssHydraulics in subs: encodeHydraulics(wld, w)
+  if ssFlex in subs: encodeFlex(wld, w)
 
   let total = w.len
   w.patchU32(8, uint32(total - SnapshotHeaderSize))
@@ -1731,6 +1737,7 @@ func tagRank(tag: array[4, char]): int =
   elif cgCodec.tagEquals(tag, "VDRG"): 28
   elif cgCodec.tagEquals(tag, "TRKV"): 29
   elif cgCodec.tagEquals(tag, "HCYL"): 30
+  elif cgCodec.tagEquals(tag, "FLXB"): 31
   else: -1
 
 func walkChunks(d: openArray[byte]; h: HeaderInfo; spans: var array[NumChunkRanks, ChunkSpan]): SnapshotError =
@@ -3596,6 +3603,7 @@ include ./snapshot_drivetrain
 include ./snapshot_vehicle_aero
 include ./snapshot_tracked
 include ./snapshot_hydraulic
+include ./snapshot_flex
 
 proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
                                   st: var SnapshotStage[T]): SnapshotError =
@@ -3767,6 +3775,11 @@ proc decodeSnapshot[T: SomeFloat](d: openArray[byte]; limits: SnapshotLimits;
     if e != seOk: return e
   else:
     st.hydraulics = HydraulicSystem[T]()
+  if spans[31].present:
+    e = decodeFlex[T](d, spans[31], st, limits)
+    if e != seOk: return e
+  else:
+    st.flex = FlexSystem[T]()
   seOk
 
 func vmGeometryMatches[T: SomeFloat](st: SnapshotStage[T]; w: PhysicsWorld[T]): bool =
@@ -3982,6 +3995,10 @@ proc applySubsystems[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage
     w.restoreHydraulicSystem(move(st.hydraulics))
   elif not legacyPartial:
     w.restoreHydraulicSystem(HydraulicSystem[T]())
+  if ssFlex in st.subsystems:
+    w.restoreFlexSystem(move(st.flex))
+  elif not legacyPartial:
+    w.restoreFlexSystem(FlexSystem[T]())
   if ssFracture in st.subsystems:
     swap(w.fractureSystem, st.fracture)
     w.fractureSystem.scratch = default(BrittleFractureScratch[T])

@@ -272,7 +272,7 @@ suite "Slice 39 — Gate 3: Tier A Zero-Duplication & Adversarial Sweeps":
     check run32A.topY > 2.0'f32 and run32A.topY < 3.0'f32
 
 suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
-  test "all 65 cg/ widgets accounted for; 63 active src/ + 1 bench + 1 tools = 65 live-imported (100.0%), 0 deferred":
+  test "all 67 cg/ widgets accounted for; 65 active src/ + 1 bench + 1 tools = 67 live-imported (100.0%), 0 deferred":
     let cgDir = RepoRoot / "cg"
     var allWidgets: seq[string] = @[]
     for kind, path in walkDir(cgDir):
@@ -281,7 +281,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
         if name.startsWith("universal_") and name.endsWith("_nim"):
           allWidgets.add(name)
     allWidgets.sort()
-    check allWidgets.len == 65
+    check allWidgets.len == 67
 
     # Scan src/ for live cg/universal_*_nim imports
     var srcFiles = walkNimFiles(RepoRoot / "src" / "nim_physics")
@@ -302,7 +302,7 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
     check benchImported
     # Build Slice 59: tools/run_tests.nim (the default nimble test runner) imports the test-runner widget
     check readFile(RepoRoot / "tools" / "run_tests.nim").contains("universal_parallel_test_runner_nim/src/")
-    check activeSrc.len == 63
+    check activeSrc.len == 65
 
     const ExpectedActiveSrc = [
       "universal_acoustic_probe3d_nim",
@@ -388,7 +388,10 @@ suite "Slice 39 — Gate 4: Cartograph Widget Coverage Ledger":
       # Build Slice 82: engine, clutch and transmission
       "universal_drivetrain_nim",
       # Build Slice 86: hydraulic cylinders and valves
-      "universal_fluid_power_nim"
+      "universal_fluid_power_nim",
+      # Build Slice 88: flexible beams
+      "universal_sym_eigen_nim",
+      "universal_beam_fe3d_nim"
     ]
     for w in ExpectedActiveSrc:
       check w in activeSrc

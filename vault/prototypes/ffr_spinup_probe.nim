@@ -2,7 +2,7 @@
 ## vs an independent geometrically nonlinear discrete-chain reference.
 ## Benchmark (Cuadrado & Lugris 2007, after Kane et al. 1987): L=10, A=4e-4, I=2e-7,
 ## rho=3000, E=7e10, Ts=15 s, ws=6 rad/s, no gravity.
-import std/[math, strformat, os, strutils]
+import std/[math, strformat, os, strutils, osproc]
 
 const L = 10.0
 const A = 4e-4
@@ -205,6 +205,8 @@ proc ffr(ne, nm: int; stiffen: bool; dt: float; tEnd: float; outEvery: float): s
     q = q1; qd = qd1; qdd = qdd1; t = t1
 
 # ---------- independent reference: planar discrete elastica chain, inertial frame ----------
+var fixtureSampling = false
+
 proc chain(ns: int; dt: float; tEnd: float; outEvery: float): seq[(float, float)] =
   let le = L / ns.float
   let m = rho*A*le
@@ -215,15 +217,18 @@ proc chain(ns: int; dt: float; tEnd: float; outEvery: float): seq[(float, float)
   var t = 0.0
   var next = 0.0
   var step = 0
-  while t <= tEnd + 1e-12:
+  var nextSample = 0
+  while t <= tEnd + 1e-12 and (not fixtureSampling or step <= int(round(20.0/dt))):
     let (th, thd, _) = theta(t)
     # clamp: nodes 0 and 1 prescribed
     x[0] = 0; y[0] = 0; x[1] = le*cos(th); y[1] = le*sin(th)
     vx[1] = -le*sin(th)*thd; vy[1] = le*cos(th)*thd
-    if t >= next - 1e-12:
+    let sampleNow = if fixtureSampling: step == nextSample * int(round(outEvery/dt)) else: t >= next - 1e-12
+    if sampleNow:
       let tip = -sin(th)*x[ns] + cos(th)*y[ns]
       result.add((t, tip))
       next += outEvery
+      inc nextSample
     for i in 0..ns: fx[i] = 0; fy[i] = 0
     for i in 0..<ns:
       let dx = x[i+1]-x[i]; let dy = y[i+1]-y[i]
@@ -251,6 +256,43 @@ proc chain(ns: int; dt: float; tEnd: float; outEvery: float): seq[(float, float)
     inc step
 
 let mode = if paramCount() > 0: paramStr(1) else: "all"
+if mode == "fixture-part":
+  fixtureSampling = true
+  let fine = paramStr(2) == "200"
+  # A tiny extension captures the final sample despite accumulated time roundoff.
+  let c = if fine: chain(200, 2e-6, 20.000001, 0.5) else: chain(100, 4e-6, 20.000002, 0.5)
+  var lines: seq[string]
+  for item in c: lines.add $item[1]
+  writeFile(paramStr(3), lines.join($chr(10)))
+  quit(0)
+if mode == "fixture":
+  # Independent reference fixture: chain(100, 4e-6) and chain(200, 2e-6), 0..20 s.
+  let path = if paramCount() > 1: paramStr(2) else: "tests/fixtures/kane_spinup_chain_ref.csv"
+  let tmp1 = path & ".part100"
+  let tmp2 = path & ".part200"
+  let self = getAppFilename()
+  var p1 = startProcess(self, args = ["fixture-part", "100", tmp1], options = {poParentStreams})
+  var p2 = startProcess(self, args = ["fixture-part", "200", tmp2], options = {poParentStreams})
+  let e1 = p1.waitForExit()
+  let e2 = p2.waitForExit()
+  p1.close(); p2.close()
+  doAssert e1 == 0 and e2 == 0
+  var c1, c2: seq[(float, float)]
+  for line in readFile(tmp1).splitLines():
+    if line.len > 0: c1.add((c1.len.float*0.5, parseFloat(line)))
+  for line in readFile(tmp2).splitLines():
+    if line.len > 0: c2.add((c2.len.float*0.5, parseFloat(line)))
+  removeFile(tmp1); removeFile(tmp2)
+  doAssert c1.len == 41 and c2.len == 41
+  var csv = "# Generator: nim c -d:release -o:/tmp/ffr_spinup_probe vault/prototypes/ffr_spinup_probe.nim && /tmp/ffr_spinup_probe fixture tests/fixtures/kane_spinup_chain_ref.csv" & chr(10)
+  csv.add "# Independent planar elastica chain; dt=4e-6 s (100 segments), dt=2e-6 s (200 segments); extrapolated = 2*chain200 - chain100; metres." & chr(10)
+  csv.add "t,chain100,chain200,extrapolated" & chr(10)
+  for k in 0 ..< c1.len:
+    let a = c1[k][1]
+    let b = c2[k][1]
+    csv.add $(k.float * 0.5) & "," & $a & "," & $b & "," & $(2.0*b - a) & chr(10)
+  writeFile(path, csv)
+  quit(0)
 let tEnd = 20.0
 let outE = 0.5
 echo "FE cantilever check (ne=10):"

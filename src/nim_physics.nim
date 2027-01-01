@@ -47,3 +47,6 @@ export thermal
 export dem
 import ./nim_physics/dynamics/drivetrain
 export drivetrain
+
+import ./nim_physics/flex/[beam_fe3d, sym_eigen, flex_body]
+export beam_fe3d, sym_eigen, flex_body
