@@ -2065,6 +2065,69 @@ proc runVehicleDrivetrainBench[T: SomeFloat](
     hashHex: toHex(refHash, 16),
   ), benchAudit1877, benchWarm1877))
 
+proc runTrackedVehicleBench[T: SomeFloat](
+  precName: string;
+  opt: BenchCliOptions;
+  records: var seq[BenchRecord];
+  hashOk: var bool;
+) =
+  proc buildScene(): PhysicsWorld[T] =
+    var cfg = defaultSolverConfig[T]()
+    cfg.gravity = vec3(T(0.0), T(-9.81), T(0.0))
+    cfg.substeps = 2
+    var sc = defaultSleepConfig[T]()
+    sc.timeBeforeSleep = T(1e9)
+    result = initWorld[T](cfg, sc)
+    discard result.createBody(defaultBodyDef[T](
+      boxShape(vec3(T(500.0), T(1.0), T(500.0))), btStatic, pos = vec3(T(0.0), T(-1.0), T(0.0))
+    ))
+    for k in 0 ..< 4:
+      let vi = result.makeCrawler(
+        vec3(T(0.0), crawlerRideHeight[T](), T(k) * T(4.0) - T(6.0)),
+        mass = T(11000.0), length = T(2.67), gauge = T(2.2), width = T(0.38),
+        soil = sandyLoamSoil[T]())
+      let left = if (k and 1) == 0: T(1.0) else: T(-0.5)
+      result.setTrackedControls(vi, TrackedControls[T](speedLeft: left, speedRight: T(1.2)))
+
+  let dt = T(1.0 / 120.0)
+  let warmup = max(opt.warmup, 10)
+  let frames = opt.frames
+
+  var w = buildScene()
+  var benchWarmTracked = initAllocAudit()
+  var benchAuditTracked = initAllocAudit()
+  benchWarmup(opt, benchWarmTracked, warmup):
+    for _ in 0 ..< warmup:
+      w.step(dt)
+  var samples = newSeq[float64](frames)
+  var allocs: AllocDelta
+  benchMeasure(opt, allocs, benchAuditTracked, frames):
+    for fr in 0 ..< frames:
+      let t0 = getMonoTime()
+      w.step(dt)
+      let t1 = getMonoTime()
+      samples[fr] = float64(inNanoseconds(t1 - t0)) * 1e-6
+  let refHash = worldStateHash(w)
+
+  if opt.validateHashes:
+    var w2 = buildScene()
+    for _ in 0 ..< (warmup + frames):
+      w2.step(dt)
+    let h2 = worldStateHash(w2)
+    if h2 != refHash:
+      echo "HASH MISMATCH ", "tracked_vehicle", " (", precName, "): ", toHex(h2, 16), " != ", toHex(refHash, 16)
+      hashOk = false
+
+  let allocPerStep = if opt.allocAudit: float64(allocs.allocs) / float64(max(1, frames)) else: -1.0
+  emitRecord(records, attachAudit(opt, BenchRecord(
+    name: "tracked_vehicle",
+    prec: precName,
+    threads: 1,
+    stats: computeBenchStats(samples),
+    allocsPerStep: allocPerStep,
+    hashHex: toHex(refHash, 16),
+  ), benchAuditTracked, benchWarmTracked))
+
 proc runOrbitalWorldBench[T: SomeFloat](
   precName: string;
   opt: BenchCliOptions;
@@ -3617,7 +3680,7 @@ proc runHydroelasticStackBench[T: SomeFloat](
   ), benchAudit3280, benchWarm3280))
 
 const DispatchSelectors = [
-"rigid_pyramid", "rigid_ragdoll_islands", "bvh_scaling", "soft_snh_cube", "cloth_self_collision", "fields_yoshida4", "single_island_pile_simd", "cloth_swept_ccd", "cloth_swept_ccd_par", "terrain_heightfield", "compound_tables_8", "articulation_ragdolls_8", "rotational_ccd_blades", "pbf_dam_break_1728", "pbf_morton_mixed_16k", "pbf_morton_mixed_32k", "multiphysics_world_6way", "cosserat_rods_world", "public_api_queries_events", "mls_mpm_continuum", "ccd_small_bullets", "electromagnetics_world", "brittle_fracture_world", "aerodynamics_world", "vehicle_world", "vehicle_drivetrain", "vehicle_aero", "orbital_world", "snapshot_save_restore", "snapshot_wave2_save_restore", "snapshot_wave3_save_restore", "snapshot_subsystems", "marine_world", "mooring_world", "propulsion_world", "steep_waves_eval", "granular_pour", "eulerian_smoke_32", "eulerian_two_way_32", "eulerian_free_surface_32", "tendon_world", "free_surface_resting", "hydroelastic_stack", "cfd_dem_bed"
+"rigid_pyramid", "rigid_ragdoll_islands", "bvh_scaling", "soft_snh_cube", "cloth_self_collision", "fields_yoshida4", "single_island_pile_simd", "cloth_swept_ccd", "cloth_swept_ccd_par", "terrain_heightfield", "compound_tables_8", "articulation_ragdolls_8", "rotational_ccd_blades", "pbf_dam_break_1728", "pbf_morton_mixed_16k", "pbf_morton_mixed_32k", "multiphysics_world_6way", "cosserat_rods_world", "public_api_queries_events", "mls_mpm_continuum", "ccd_small_bullets", "electromagnetics_world", "brittle_fracture_world", "aerodynamics_world", "vehicle_world", "vehicle_drivetrain", "tracked_vehicle", "vehicle_aero", "orbital_world", "snapshot_save_restore", "snapshot_wave2_save_restore", "snapshot_wave3_save_restore", "snapshot_subsystems", "marine_world", "mooring_world", "propulsion_world", "steep_waves_eval", "granular_pour", "eulerian_smoke_32", "eulerian_two_way_32", "eulerian_free_surface_32", "tendon_world", "free_surface_resting", "hydroelastic_stack", "cfd_dem_bed"
 ]
 
 proc runAllForPrec[T: SomeFloat](
@@ -3714,6 +3777,9 @@ proc runAllForPrec[T: SomeFloat](
   if opt.isStrict and shouldRunScene(opt, "vehicle_aero"):
     let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "vehicle_aero", manifest) else: opt
     runVehicleDrivetrainBench[T](precName, sceneOpt, records, hashOk, aero = true)
+  if shouldRunScene(opt, "tracked_vehicle"):
+    let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "tracked_vehicle", manifest) else: opt
+    runTrackedVehicleBench[T](precName, sceneOpt, records, hashOk)
   if shouldRunScene(opt, "orbital_world"):
     let sceneOpt = if opt.isStrict: applySceneDefaults(opt, "orbital_world", manifest) else: opt
     runOrbitalWorldBench[T](precName, sceneOpt, records, hashOk)

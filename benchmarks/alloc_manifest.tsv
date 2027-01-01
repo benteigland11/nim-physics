@@ -43,6 +43,7 @@ brittle_fracture_world	brittle_fracture_world	both	fixed:1	steady	1	60	60	20	-
 aerodynamics_world	aerodynamics_world	both	fixed:1	steady	1	60	60	20	-
 vehicle_world	vehicle_world	both	fixed:1	steady	1	60	60	20	-
 vehicle_drivetrain	vehicle_drivetrain	both	fixed:1	steady	1	60	60	20	-
+tracked_vehicle	tracked_vehicle	both	fixed:1	steady	1	60	60	20	-
 vehicle_aero	vehicle_aero	both	fixed:1	steady	1	60	60	20	-
 orbital_world	orbital_world	both	fixed:1	steady	1	60	60	20	-
 snapshot_save_restore	snapshot_save_restore_100_save	both	fixed:1	checkpoint	1	60	60	20	-

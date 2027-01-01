@@ -10,6 +10,9 @@ Skid-steer tracked vehicles on deformable and firm ground via Lagrangian track-s
 - **OQ-S84-6 [P1]:** in a free pivot the turning pole must shift to cancel the net lateral shear force; verify in the real step() scene and measure the steady yaw rate vs the model’s quasi-static moment. Next (cycle 334): spec freeze.
 - **OQ-S84-7 [P2, deferred]:** engine + gearbox + steering differential (clutch-brake or geared steer) through universal-drivetrain-nim; v1 is hydrostatic per-track drive only.
 - **OQ-S84-8 [P2, deferred]:** geometric sinkage/ruts in the heightfield and multi-pass compaction; v1 applies Bekker compaction as a resisting force only.
+- **Cycle 335 (Note 338) Done:** Build Slice 84 landed (tracked vehicles v1); OQ-S84-6 answered in step(): free pivot steady yaw 0.414 rad/s, net lateral shear ≈ 0, torque vs quasi-static 4.9e-4.
+- **OQ-S84-9 [P2]:** S84-4b free-pivot resisting moment is 0.0054 × μWL/4, far below the 0.54–0.60 × μWL/4 of the Note 336 prototype; S84-4b is only self-consistent. Check the ratio definition and validate the absolute pivot moment against Wong–Chiang / the prototype (research wake, odd/hardening candidate).
+- **OQ-S84-10 [P3]:** test_slice84_tracked ≈ 144 s in the runner (over the 120 s per-file warning) and the full suite is at 668.7 s (> 600 s target); shard or trim.
 - **Cycle 334 (Note 337) SPEC FROZEN:** API, per-substep algorithm, TRKV snapshot, ledger, gates S84-1..10 with fixed tolerances, 90 s dozer work-site viability scene, build order and slice84-wip fallback. Build next (cycle 335).
 
 ## Build Slice 83 (Cycles 328–331 — Odd Hardening Track: Vehicle Zero Allocations) — LANDED Cycle 331 (Note 334); OQ-S82-8 RESOLVED

@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-track-terramechanics-nim",
+    "name": "Track Terramechanics",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "tracked-vehicles",
+      "terramechanics",
+      "janosi-hanamoto",
+      "bekker",
+      "skid-steer"
+    ]
+  },
+  "description": "Pure-Nim, zero-dependency generic tracked-vehicle terramechanics over float32/float64: Lagrangian shoe ring with exact sub-step entry correction in both travel directions, two-dimensional Janosi-Hanamoto shear stress and energy, trapezoidal contact pressure, Bekker sinkage and compaction resistance, and a high-pass slip filter. No allocations after ring initialization.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2027-01-01T01:45:05.073382+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

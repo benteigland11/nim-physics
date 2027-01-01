@@ -26,6 +26,8 @@ import ./joints
 import ./spatial
 import ./articulation
 import ./vehicle
+import ./tracked
+export tracked
 import cg/universal_aerodynamics3d_nim/src/aerodynamics3d_lib as vehicleAero
 import ./variable_mass
 export variable_mass
@@ -230,6 +232,7 @@ type
     emSystem*: EmSystem[T]
     aeroSystem*: AeroSystem[T]
     vehicleSystem*: VehicleSystem[T]
+    trackedSystem*: TrackedSystem[T]
     orbitalSystem*: OrbitalSystem[T]
     marineSystem*: MarineSystem[T]
     mooringSystem*: MooringSystem[T]
@@ -3318,6 +3321,8 @@ proc stepBrittleFracture[T: SomeFloat](w: var PhysicsWorld[T]) =
       generation: childGen,
     ))
 
+proc finishTrackedLedger[T: SomeFloat](w: var PhysicsWorld[T])
+
 proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   let nBodies = w.arena.len
 
@@ -3425,6 +3430,8 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
 
   # 9. Slice 78: opt-in thermal pass (heat ledger, conduction, convection, radiation)
   if w.thermal.count > 0: w.thermalPostStep(dt)
+
+  if w.trackedSystem.isActive(): w.finishTrackedLedger()
 
 
 # --- Graph-Colored Scalar & Wide-4 SIMD Contact Dispatch Helpers ---
@@ -5465,8 +5472,7 @@ proc stepVehiclesSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
         let curLen = hitDist - wc[].radius
         let comp = max(T(0.0), wc[].restLength - curLen)
         let compVel = if wasContact: (comp - ws[].compression) / h else: T(0.0)
-        let dampC = if compVel >= T(0.0): wc[].bumpDamp else: wc[].reboundDamp
-        var fSusp = wc[].springK * comp + dampC * compVel
+        var fSusp = suspensionSpringDamper(comp, compVel, wc[].springK, wc[].bumpDamp, wc[].reboundDamp)
         if curLen < wc[].minLength:
           let xBs = wc[].minLength - curLen
           fSusp += wc[].bumpStopK * xBs
@@ -6963,7 +6969,7 @@ func resolveSerialContactMode[T: SomeFloat](order: SolveOrder): SerialContactMod
     if useWide4Kernel(T): scmColoredSimd else: scmColoredScalar
 
 func hasActivePreSolveFields[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
-  w.emSystem.isActive() or w.aeroSystem.isActive() or w.vehicleSystem.isActive() or
+  w.emSystem.isActive() or w.aeroSystem.isActive() or w.vehicleSystem.isActive() or w.trackedSystem.isActive() or
     w.orbitalSystem.isActive() or w.marineSystem.isActive() or w.variableMassSystem.isActive()
 
 proc stepVariableMassSubstep[T](w: var PhysicsWorld[T]; h: T)
@@ -6972,10 +6978,13 @@ proc fsPrepareGeometry[T](w: var PhysicsWorld[T]; fi: int)
 proc fsPredict[T](w: var PhysicsWorld[T]; fi: int; h: T)
 proc stepFreeSurfaceWorld[T](w: var PhysicsWorld[T]; fi: int; h: T)
 
+proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T)
+
 proc stepPreSolveFieldsSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T) {.inline.} =
   if w.emSystem.isActive(): w.stepEmSubstep(h)
   if w.aeroSystem.isActive(): w.stepAeroSubstep(h)
   if w.vehicleSystem.isActive(): w.stepVehiclesSubstep(h)
+  if w.trackedSystem.isActive(): w.stepTrackedSubstep(h)
   if w.orbitalSystem.isActive(): w.stepOrbitalSubstep(h)
   if w.marineSystem.isActive(): w.stepMarineSubstep(h)
   if w.variableMassSystem.isActive(): w.stepVariableMassSubstep(h)
@@ -7277,6 +7286,7 @@ include ./world_thermal
 include ./world_cfd_dem
 include ./world_drivetrain
 include ./world_vehicle_aero
+include ./world_tracked
 
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.articulations.len > 0 or w.cosseratRods.len > 0 or w.mpmSystems.len > 0 or
@@ -8251,6 +8261,8 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     hashAeroSystem(h, w.aeroSystem)
   if w.vehicleSystem.isActive():
     hashVehicleSystem(h, w.vehicleSystem)
+  if w.trackedSystem.isActive():
+    hashTrackedSystem(h, w.trackedSystem)
   if w.orbitalSystem.isActive():
     hashOrbitalSystem(h, w.orbitalSystem)
   if w.marineSystem.isActive():
