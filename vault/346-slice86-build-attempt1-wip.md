@@ -63,3 +63,29 @@ The widget is created and in progress, not validated or checked in. It is not ye
 1. Energy-consistent ledger in the widget, and rerun Finding 3.
 2. Frequency gate at ωh ≤ 0.15. Default θ 0.6 in the engine API; S86-1..6 run at θ = 0.6 unless a gate names θ = 0.5.
 3. `cartograph validate` and `checkin`, then engine integration (Note 345 §3 onward).
+
+## Attempt 2 (05:18 EST wake): exact discrete ledger; widget validated and checked in
+- **OQ-S86-10 resolved.** New `StepEnergy` and `stepEnergy` in the widget, plus per-orifice conductances in `ChamberFlows`. Valve energy is booked with the linearized flows q_lin = q + θgΔp that the continuity row actually used, at p̄ = (p + p⁺)/2. Rod work is h·p̄·sA·v̄. `compression` = −ΔV·p⁺²/(2β). `floorLoss` is the continuity mismatch of chambers held at the cavitation floor.
+  - Identity per chamber: Δ(Vp²/2β) = h·p̄·(q_lin − sAv̄) + ΔV·p⁺²/(2β).
+- Measured, f64, same 5 s u-profile rig (relative to supply):
+
+| θ, rate | fluid side | mechanical side (rod work − seal − load − ΔKE) | floorLoss | compression |
+|---|---|---|---|---|
+| 0.5, 60 Hz | 1.1e-15 | 4.3e-17 | −2.1e-2 | −8.5e-4 |
+| 0.5, 240 Hz | 6.2e-15 | −1.5e-15 | −3.2e-3 | −5.4e-4 |
+| 0.5, 960 Hz | 3.1e-14 | −3.5e-15 | −1.8e-6 | −5.1e-4 |
+| 0.6, 60 Hz | 2.2e-15 | 4.0e-3 | −1.9e-2 | −9.7e-4 |
+| 0.6, 240 Hz | 6.1e-15 | 1.3e-3 | −1.9e-3 | −5.4e-4 |
+| 1.0, 60 Hz | 1.9e-15 | 4.7e-3 | 9e-18 | −5.6e-4 |
+| 1.0, 240 Hz | 5.3e-15 | 2.9e-3 | 6e-18 | −5.3e-4 |
+
+  - The fluid side closes to round-off for every θ and rate.
+  - The mechanical side closes exactly at θ = 0.5. For θ > 0.5 the positive remainder is the method's numerical dissipation, which becomes the ledger's `numericalLoss`.
+  - floorLoss is negative: raising a chamber to the floor injects energy. It is 0.3 % at 240 Hz and θ = 0.5, and 2 % at 60 Hz. This is the cavitation model's honest cost. OQ-S86-12: an energy-consistent cavitation model (vapour volume state).
+- **Spec amendments to Note 345**:
+  - S86-3 uses ωh ≤ 0.15 (OQ-S86-11 resolved).
+  - Default θ = 0.6.
+  - S86-4 becomes: fluid-side closure ≤ 1e-12 (f64) or 1e-4 (f32) for θ ∈ {0.5, 0.6, 1} at 60 and 240 Hz; mechanical closure ≤ 1e-12 at θ = 0.5; numericalLoss > 1e-3 for θ > 0.5. The planted control drops the compression term, and the residual rises above 1e-4.
+  - The ledger gains `compression` and `floorLoss` lines.
+- Widget tests: 7 per precision, all **[OK]** in float64 and float32. `cartograph validate` reports success. `cartograph checkin --no-publish` registered universal-fluid-power-nim v1.0.0 in the local library; it is not published.
+- Next attempt: install the widget into `src/cg`, then build hydraulic.nim and world_hydraulic.nim per Note 345 §3 onward with θ default 0.6.

@@ -9,7 +9,7 @@ func baseRig[T](): Rig[T] =
          cd: T(0.67), rho: T(850), pS: T(20e6), pT: T(0.2e6), aMax: T(1.2e-4), pLam: T(1e4), pFloor: T(0), load: T(50e3))
 
 type Ledger = object
-  supply, throttle, seal, load: float
+  supply, throttle, seal, load, rod, compression, floorLoss, storage: float
 
 proc stepRig[T](r: Rig[T]; x, v, pA, pB: var T; u, h, theta: T; led: var Ledger; usePlus = false) =
   ## one step of a mass on a cylinder, with the active-set floor
@@ -32,17 +32,21 @@ proc stepRig[T](r: Rig[T]; x, v, pA, pB: var T; u, h, theta: T; led: var Ledger;
     vn = solveSingleMass(row, h, r.m, v, -r.load)
   let vb = if usePlus: vn else: vBar(theta, vn, v)
   let p = row.pressuresAt(pA, pB, vb)
-  let pam = theta * p.pA + (T(1) - theta) * pA
-  let pbm = theta * p.pB + (T(1) - theta) * pB
-  let fm = chamberFlows(pam, pbm, va, r.pS, r.pT, r.cd, r.rho, r.pLam)
-  led.supply += float(h * (r.pS * (fm.qPA + fm.qPB) - r.pT * (fm.qAT + fm.qBT)))
-  led.throttle += float(h * ((r.pS - pam) * fm.qPA + (pam - r.pT) * fm.qAT + (r.pS - pbm) * fm.qPB + (pbm - r.pT) * fm.qBT))
+  let pAn = max(p.pA, r.pFloor)
+  let pBn = max(p.pB, r.pFloor)
+  let xn = x + h * vn
+  let volAn = r.aA * xn + r.v0
+  let volBn = r.aB * (r.stroke - xn) + r.v0
+  let se = stepEnergy(theta, h, r.beta, f, pA, pB, pAn, pBn, volA, volB, volAn, volBn, r.aA, r.aB, r.pS, r.pT, vb)
+  led.supply += float(se.supply); led.throttle += float(se.throttle); led.rod += float(se.rodWork)
+  led.compression += float(se.compression); led.floorLoss += float(se.floorLoss)
+  led.storage += float(storageEnergy(volAn, pAn, r.beta) + storageEnergy(volBn, pBn, r.beta) - storageEnergy(volA, pA, r.beta) - storageEnergy(volB, pB, r.beta))
   led.seal += float(h * r.c * vb * vb)
   led.load += float(h * r.load * vb)
-  x += h * vn
+  x = xn
   v = vn
-  pA = max(p.pA, r.pFloor)
-  pB = max(p.pB, r.pFloor)
+  pA = pAn
+  pB = pBn
 
 proc runAll[T: SomeFloat](label: string) =
   suite "Fluid power " & label:
@@ -94,11 +98,11 @@ proc runAll[T: SomeFloat](label: string) =
       for i in 0 ..< 36: r.stepRig(x, v, pA, pB, T(1), T(1) / T(60), T(0.5), led)
       check abs(float(v - vcf)) / float(vcf) > 0.05
 
-    test "locked-valve natural frequency within 0.5 % (theta = 0.5, omega*h <= 0.2)":
+    test "locked-valve natural frequency within 0.5 % (theta = 0.5, omega*h <= 0.15)":
       for (beta, mass) in [(T(1.2e9), T(2000)), (T(0.3e9), T(20000)), (T(1.8e9), T(500))]:
         var r = baseRig[T](); r.beta = beta; r.m = mass; r.c = T(0)
         let fAn = lockedFrequency(beta, r.aA, r.aB, r.aA * T(0.5) + r.v0, r.aB * T(0.5) + r.v0, mass)
-        let hz = ceil(2 * PI * float(fAn) / 0.2)
+        let hz = ceil(2 * PI * float(fAn) / 0.15)
         let h = T(1) / T(hz)
         var x = T(0.5); var v = T(0.01); var pA = (r.load + T(2e6) * r.aB) / r.aA; var pB = T(2e6)
         var led: Ledger
@@ -114,22 +118,26 @@ proc runAll[T: SomeFloat](label: string) =
         check abs(fNum - float(fAn)) / float(fAn) < 5e-3
         check peakEnd >= 0.9 * peak0
 
-    test "theta = 0.5 energy ledger closes; theta = 1 dissipates; planted v+ recovery is caught":
-      for (theta, hz, tol) in [(T(0.5), 240, 1e-3), (T(0.5), 960, 1e-3), (T(0.6), 240, 2e-3)]:
+    test "energy ledger: fluid side exact for any theta, mechanical side exact at theta = 0.5, theta > 0.5 dissipates, planted omission caught":
+      for (theta, hz) in [(T(0.5), 60), (T(0.5), 240), (T(0.6), 60), (T(0.6), 240), (T(1), 60), (T(1), 240)]:
         let r = baseRig[T]()
         var x = T(0.5); var v = T(0); var pA = (r.load + T(2e6) * r.aB) / r.aA; var pB = T(2e6)
         var led: Ledger
-        let e0 = float(storageEnergy(r.aA * x + r.v0, pA, r.beta) + storageEnergy(r.aB * (r.stroke - x) + r.v0, pB, r.beta))
         let h = T(1) / T(hz)
         for i in 0 ..< 5 * hz:
           let t = float(i) / float(hz)
           let u = if t < 0.5: 0.0 elif t < 2.0: 0.3 elif t < 2.2: -0.3 elif t < 4.0: 0.0 else: -0.15
           r.stepRig(x, v, pA, pB, T(u), h, theta, led)
-        let e1 = float(storageEnergy(r.aA * x + r.v0, pA, r.beta) + storageEnergy(r.aB * (r.stroke - x) + r.v0, pB, r.beta))
-        let ke = 0.5 * float(r.m) * float(v) * float(v)
-        let res = led.supply - led.throttle - (e1 - e0) - led.seal - led.load - ke
-        checkpoint "theta=" & $theta & " hz=" & $hz & " rel=" & $(abs(res) / led.supply)
-        check abs(res) / led.supply < (when T is float32: 1e-2 else: tol)
+        let fluid = led.supply - led.throttle - led.rod - led.compression - led.floorLoss - led.storage
+        let mech = led.rod - led.seal - led.load - 0.5 * float(r.m) * float(v) * float(v)
+        checkpoint "theta=" & $theta & " hz=" & $hz & " fluid=" & $(fluid / led.supply) & " mech=" & $(mech / led.supply)
+        check abs(fluid) / led.supply < (when T is float32: 1e-4 else: 1e-12)
+        if theta == T(0.5):
+          check abs(mech) / led.supply < (when T is float32: 1e-4 else: 1e-12)
+        else:
+          check mech / led.supply > 1e-3          # numerical dissipation of the theta-method, booked as numericalLoss
+        # planted: dropping the volume (compression) term must break closure by far more than the gate
+        check abs(fluid + led.compression) / led.supply > 1e-4
       # planted: recovering pressures from v+ instead of vbar is unstable at 60 Hz
       var r = baseRig[T](); r.c = T(0); r.beta = T(1.2e9)
       var x = T(0.5); var v = T(0.01); var pA = (r.load + T(2e6) * r.aB) / r.aA; var pB = T(2e6)

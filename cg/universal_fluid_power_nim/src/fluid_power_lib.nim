@@ -21,6 +21,14 @@ type
     qA*, gA*: T                  ## net inflow to A and d(qA)/d(pA) (<= 0)
     qB*, gB*: T
     qPA*, qAT*, qPB*, qBT*: T    ## individual orifice flows (signed, positive in the named direction)
+    gPA*, gAT*, gPB*, gBT*: T    ## individual orifice conductances d(q)/d(dp) (>= 0)
+
+  StepEnergy*[T: SomeFloat] = object
+    ## Energy-consistent booking of one step (joules). supply - throttle = fluid inflow energy;
+    ## supply - throttle - rodWork - compression - floorLoss = storage change, to round-off.
+    ## compression = -dV*p+^2/(2 beta) (the V p^2/2beta storage form's volume term); floorLoss =
+    ## energy discarded when a chamber is held at the cavitation floor (zero otherwise).
+    supply*, throttle*, rodWork*, compression*, floorLoss*: T
 
   ChamberCoeff*[T: SomeFloat] = object
     e*, k*: T                    ## pressure change over the step = e + k * vbar
@@ -69,8 +77,12 @@ func chamberFlows*[T: SomeFloat](pA, pB: T; v: ValveAreas[T]; pSupply, pTank, cd
   result.qBT = orificeFlow(cd, v.bt, rho, pB - pTank, pLam)
   result.qA = result.qPA - result.qAT
   result.qB = result.qPB - result.qBT
-  result.gA = -(orificeConductance(cd, v.pa, rho, pSupply - pA, pLam) + orificeConductance(cd, v.at, rho, pA - pTank, pLam))
-  result.gB = -(orificeConductance(cd, v.pb, rho, pSupply - pB, pLam) + orificeConductance(cd, v.bt, rho, pB - pTank, pLam))
+  result.gPA = orificeConductance(cd, v.pa, rho, pSupply - pA, pLam)
+  result.gAT = orificeConductance(cd, v.at, rho, pA - pTank, pLam)
+  result.gPB = orificeConductance(cd, v.pb, rho, pSupply - pB, pLam)
+  result.gBT = orificeConductance(cd, v.bt, rho, pB - pTank, pLam)
+  result.gA = -(result.gPA + result.gAT)
+  result.gB = -(result.gPB + result.gBT)
 
 func chamberCoeff*[T: SomeFloat](theta, h, beta, volume, q, g, area, sign: T): ChamberCoeff[T] {.inline.} =
   ## Linearized theta-method continuity for one chamber:
@@ -134,3 +146,26 @@ func steadyExtensionSpeed*[T: SomeFloat](cd, openArea, rho, pSupply, pTank, area
     let mid = T(0.5) * (lo + hi)
     if resid(mid) > T(0): lo = mid else: hi = mid
   T(0.5) * (lo + hi)
+
+func chamberEnergy[T: SomeFloat](theta, h, beta, vol, volNew, p, pNew, qP, qT, gP, gT, pSupply, pTank, area, sign, vbar: T;
+                                 acc: var StepEnergy[T]) =
+  let dp = pNew - p
+  let pm = T(0.5) * (p + pNew)
+  let qPl = qP - theta * gP * dp          # supply-side inflow, linearized as the continuity row used it
+  let qTl = qT + theta * gT * dp          # outflow to tank
+  acc.supply += h * (pSupply * qPl - pTank * qTl)
+  acc.throttle += h * ((pSupply - pm) * qPl + (pm - pTank) * qTl)
+  acc.rodWork += h * pm * sign * area * vbar
+  acc.compression -= (volNew - vol) * pNew * pNew / (T(2) * beta)
+  # a chamber held at the floor does not satisfy continuity: the mismatch is the cavitation loss
+  let storage = storageEnergy(volNew, pNew, beta) - storageEnergy(vol, p, beta)
+  let booked = h * pm * (qPl - qTl) - h * pm * sign * area * vbar + (volNew - vol) * pNew * pNew / (T(2) * beta)
+  acc.floorLoss += booked - storage
+
+func stepEnergy*[T: SomeFloat](theta, h, beta: T; f: ChamberFlows[T]; pA, pB, pANew, pBNew: T;
+                              volA, volB, volANew, volBNew, areaA, areaB, pSupply, pTank, vbar: T): StepEnergy[T] =
+  ## Exact discrete energy booking for one theta-step (chamber volumes at step start in the
+  ## continuity row, flows linearized at the old pressures). Identity per chamber:
+  ## V/beta*dp = h*(q_lin - s*A*vbar)  =>  d(V p^2/2beta) = h*pm*(q_lin - s*A*vbar) + dV*p+^2/(2beta).
+  chamberEnergy(theta, h, beta, volA, volANew, pA, pANew, f.qPA, f.qAT, f.gPA, f.gAT, pSupply, pTank, areaA, T(1), vbar, result)
+  chamberEnergy(theta, h, beta, volB, volBNew, pB, pBNew, f.qPB, f.qBT, f.gPB, f.gBT, pSupply, pTank, areaB, T(-1), vbar, result)
