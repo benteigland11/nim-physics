@@ -43,9 +43,17 @@ proc runAllGates[T: SomeFloat](label: string) =
       let trop = evalIsa1976(T(11000.0))
       check abs(trop.density - T(0.363918)) < T(1e-5)
       check abs(trop.temperature - T(216.65)) < looseTol
-      # Clamping outside [-1000, 20000]
+      # Geopotential altitude at 85,000 ft, independently evaluated in SI.
+      let high = evalIsa1976(T(25908))
+      check abs(high.temperature - T(222.558)) < looseTol
+      check abs(high.pressure - T(2183.704)) < T(0.02)
+      check abs(high.density - T(0.03418130)) < T(1e-6)
+      check abs(high.speedOfSound * T(3.2) - T(957.01016)) < T(0.001)
+      check abs(high.dynViscosity - T(1.45389447e-5)) < T(1e-10)
+      check IsaMinAltitudeM == -1000 and IsaMaxAltitudeM == 32000
+      # Clamping outside [-1000, 32000]
       check abs(evalIsa1976(T(-5000.0)).density - evalIsa1976(T(-1000.0)).density) < analyticTol
-      check abs(evalIsa1976(T(50000.0)).density - evalIsa1976(T(20000.0)).density) < analyticTol
+      check abs(evalIsa1976(T(50000.0)).density - evalIsa1976(T(32000.0)).density) < analyticTol
 
       let p = AirfoilPolar[T](
         clAlpha: T(2.0 * PI), alphaZero: T(0.0), alphaStall: T(15.0 * PI / 180.0),
