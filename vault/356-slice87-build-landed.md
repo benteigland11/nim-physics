@@ -37,4 +37,4 @@ Cycle 347 (Slot 3), finished in the 13:45 ET wake on 2027-01-01. Spec: Note 350.
 - No production deployment, release or merge.
 
 ## New open questions
-OQ-S87-3: test-suite BUDGET overruns (see OPEN_QUESTIONS).
+OQ-S87-8: test-suite BUDGET overruns (see OPEN_QUESTIONS).
