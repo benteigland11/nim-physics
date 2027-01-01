@@ -854,3 +854,10 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 - **Cycle 339 (Note 342) LANDED:** Slice 85 turning hardening; OQ-S84-9 resolved (metric error; `mzLateral` is the turning resistance); full suite 144 files / 1313 OK / 0 failures.
 - **OQ-S85-3 (hardening):** the full suite takes 693.9 s vs the 600 s budget; shard `test_slice77_suite_throughput` or cut its fixture cost within its spec.
 - **OQ-S85-4 (hardening):** low belt speed (< 0.5 m/s) yaw ripple: yaw CV up to 0.162 (gate 0.02) and yaw closure 1.21e-3 (gate 1e-3) in 18/18 S85-6 low-speed cases; a 20-shoe ring shoe-pass effect (probe `vault/prototypes/cycle339_lowspeed_ripple_probe.nim`). Held to a non-regression CV ceiling of 0.2 until fixed.
+
+## Slice 86 (even, Creative) — fluid-power hydraulic actuators (Note 343)
+- **OQ-S86-1:** take the β(p) model (with air fraction) from a citable source with constants, since Naya 2011 gives the form but not a and b. Also decide a default β, for example 1.2–1.5e9 Pa effective.
+- **OQ-S86-2:** in a cylinder the soft row is 1-DOF along the prismatic axis, but a real excavator has cylinders on ball or hinge joints (a two-body "distance actuator"). Should it use an existing distance-joint axis, or a new jkActuator row between two anchor points?
+- **OQ-S86-3:** the cavitation floor is applied after the solve. The adversarial implicit error rises again at 15,360 Hz (0.25 mm vs 0.038 mm at 3840 Hz). Model it as a one-sided inequality in the row.
+- **OQ-S86-4:** the orifice law near Δp = 0. Use the Borutzky et al. 2002 laminar/turbulent form with a documented transition, not an ad-hoc p_lam.
+- **OQ-S86-5:** validation beyond self-consistency. Look for published measured excavator cylinder-pressure data (for example Sci. Rep. 2025 doi 10.1038/s41598-025-29412-5, or a mini-excavator validation in J. Phys. Conf. Ser.) with enough parameters to reproduce.
