@@ -1,7 +1,11 @@
 ## Build Slice 89 (Cycles 352–355 — Odd Hardening Track: Lagged Flex–Host Coupling, OQ-S88-10, Note 361)
 Selected OQ-S88-10 over OQ-S87-8/OQ-S85-3 (suite time) and OQ-S88-11: silent energy growth in a shipped default ranks above test wall time.
 - **Cycle 352 (Note 361) Done:** coupling number κ = ρ(M⁻¹A_d) derived and probed; it explains the rotational-inertia dependence, but the 1% line falls between κ 0.60 and 0.77 depending on host and duration. Recommended fix A: condensed (M − A_d) host velocity update with predicted modal reaction (reuse `solveAddedMass6x6Cholesky` from universal-marine-hydro3d-nim, `cyclicJacobi` from universal-sym-eigen-nim for κ). Candidate viability scene: flexible-array satellite slew, ≥ 120 s.
-- **OQ-S89-1 [P1]:** does fix A remove growth for free hosts while the velocity-dependent terms stay lagged? Prototype in cycle 353.
+- **Cycle 353 (Note 362) Done:** fix A prototyped in a patched copy: the reaction prediction is accurate to 2–3e-5, but energy still grows (compact ratio 1, 20 s: 853× spin 0, 1.48× spin 2). Lagged default at 20 s: **5.1e16** (Slice 88's 5 s sweep hid this). One-mode model: the cause is a discretization mismatch, fixed by momentum-form implicit midpoint plus condensation (E/E0 1.000000 for κ up to 0.97).
+- **OQ-S88-10 → P0:** the default diverges on compact hosts from mass ratio 1.
+- **OQ-S89-4 [P1]:** fold ω-dependent terms (centrifugal stiffness, gyroscopic, prestress ledger) into the condensed midpoint step with energy consistency; prototype in 3D in cycle 354 before the spec freeze.
+- **OQ-S89-5:** gate the compact-host sweep at 20 s and 60 s, spin 0/0.5/2 rad/s, once fixed.
+- **OQ-S89-1 [ANSWERED Note 362 — insufficient alone]:** does fix A remove growth for free hosts while the velocity-dependent terms stay lagged? Prototype in cycle 353.
 - **OQ-S89-2 [P1]:** jointed hosts: the constraint solver still sees rigid M. Is fix A enough for a light revolute hub with heavy blades, or is the solver's 6×6 inverse mass (fix B) needed?
 - **OQ-S89-3:** A_d is constant in host coordinates; decide on caching it per beam vs per-substep assembly, and keep the hot path at zero allocations.
 
