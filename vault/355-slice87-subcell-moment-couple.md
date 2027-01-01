@@ -35,4 +35,4 @@ Ledger relative residual ≤ 4.2e-16 in all cases. The correction slightly overs
 No new widget. The couple and the midpoint stress use engine state (wheel ground bodies, ledger), and the generic slope kernel already exists in universal-track-terramechanics-nim 1.1.0 (`mcSlope`), which is reused here. No deployment, release or merge.
 
 ## Remaining before landing
-A full suite was started at the end of this wake; log /workspace/nim-physics-cycle347/fulltest2.log. Next: confirm it is green, run nimble verify_pkg / nimble install, write the landed build note, mark OQ-S85-4 and OQ-S87-1 resolved, and increment cycle and builds_completed.
+A full suite was started at the end of this wake; log /workspace/nim-physics-cycle347/fulltest2.log. Next: confirm it is green, run nimble verify_pkg / nimble install, write the landed build note, mark OQ-S85-4 and OQ-S87-2 resolved, and increment cycle and builds_completed.
