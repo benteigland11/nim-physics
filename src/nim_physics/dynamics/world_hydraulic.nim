@@ -257,6 +257,10 @@ proc prepareHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
       r.flows.qBT += lb.q; r.flows.gBT += lb.g
       r.flows.qA -= la.q; r.flows.gA -= la.g
       r.flows.qB -= lb.q; r.flows.gB -= lb.g
+    if r.plantedFault == 2'u8:
+      # S86-4 negative control: 1% extra supply flow into chamber A, omitted from the booked flows.
+      r.flows.qA += T(0.01) * r.flows.qPA
+      r.flows.gA -= T(0.01) * r.flows.gPA
     let freeA = fp.chamberCoeff(th, h, r.def.bulkModulus, r.volA, r.flows.qA, r.flows.gA, r.def.boreArea, T(1))
     let freeB = fp.chamberCoeff(th, h, r.def.bulkModulus, r.volB, r.flows.qB, r.flows.gB, r.def.rodSideArea, T(-1))
     if pass == 0:
@@ -350,6 +354,15 @@ proc solveHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T; useBias = true) =
     w.hyApply(ri, dLimit)
   r.limitImpulse = newLimit
 
+func hyFloorMismatch[T](th, h, beta, vol, volNew, oldP, newP, qP, qT, gP, gT, signedArea, vb: T): T {.inline.} =
+  let dp = newP - oldP
+  let pm = T(0.5) * (oldP + newP)
+  let qPl = qP - th * gP * dp
+  let qTl = qT + th * gT * dp
+  let storage = fp.storageEnergy(volNew, newP, beta) - fp.storageEnergy(vol, oldP, beta)
+  h * pm * (qPl - qTl) - h * pm * signedArea * vb +
+    (volNew - vol) * newP * newP / (T(2) * beta) - storage
+
 proc accumulateHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
   template r: untyped = w.hydraulics.slots[ri]
   if not r.prepared: return
@@ -360,7 +373,10 @@ proc accumulateHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
     # S86-7(b) negative control only: recover pressures from v+ (forbidden mode 2).
     let p = fp.pressuresAt(r.row, r.pA, r.pB, vNew)
   else:
-    let p = fp.pressuresAt(r.row, r.pA, r.pB, vb)
+    var p = fp.pressuresAt(r.row, r.pA, r.pB, vb)
+  if r.plantedFault == 1'u8:
+    # S86-7(b) negative control: recover pressures from v+ (forbidden mode 2).
+    p = fp.pressuresAt(r.row, r.pA, r.pB, vNew)
   let floorP = r.supply.cavitationPressure
   let pAn = if r.row.a.fixed: floorP else: max(p.pA, floorP)
   let pBn = if r.row.b.fixed: floorP else: max(p.pB, floorP)
@@ -370,6 +386,14 @@ proc accumulateHydraulic[T](w: var PhysicsWorld[T]; ri: int; h: T) =
   let s = r.supply
   var se = fp.stepEnergy(th, h, r.def.bulkModulus, r.flows, r.pA, r.pB, pAn, pBn, r.volA, r.volB, volAn, volBn,
                          r.def.boreArea, r.def.rodSideArea, s.supplyPressure, s.tankPressure, vb)
+  # Only cavitation is a floor loss. Any other continuity mismatch must remain visible
+  # as a ledger residual instead of being absorbed by floorLoss.
+  if not r.row.a.fixed and p.pA >= floorP:
+    se.floorLoss -= hyFloorMismatch(th, h, r.def.bulkModulus, r.volA, volAn, r.pA, pAn,
+      r.flows.qPA, r.flows.qAT, r.flows.gPA, r.flows.gAT, r.def.boreArea, vb)
+  if not r.row.b.fixed and p.pB >= floorP:
+    se.floorLoss -= hyFloorMismatch(th, h, r.def.bulkModulus, r.volB, volBn, r.pB, pBn,
+      r.flows.qPB, r.flows.qBT, r.flows.gPB, r.flows.gBT, -r.def.rodSideArea, vb)
   # Book the transition into cavitation at the same average pressure that drove the impulse.
   template adjustCav(fixed: bool; effective, oldP, newP, qP, qT, gP, gT, signedArea: T) =
     if fixed:
@@ -488,3 +512,9 @@ proc hashHydraulics[T](hs: var StateHasher; w: PhysicsWorld[T]) =
         hashHydraulicValue(hs, value)
   for f in w.hydraulics.free:
     hs.updateUint64(uint64(f))
+
+proc plantHydraulicFault*[T: SomeFloat](w: var PhysicsWorld[T]; h: HydraulicHandle; fault: uint8) =
+  ## For negative-control tests only. 0 restores normal operation.
+  let ri = w.hyIndex(h)
+  if ri < 0 or fault > 2'u8: raise newException(HydraulicError, "invalid hydraulic fault control")
+  w.hydraulics.slots[ri].plantedFault = fault

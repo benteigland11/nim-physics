@@ -93,6 +93,7 @@ type
     endStop*: int32             ## -1 retracted stop, +1 extended stop, 0 free (last substep)
     endStopEvents*: uint32      ## number of end-stop engagements
     ledger*: HydraulicLedger[T]
+    plantedFault*: uint8        ## negative controls only: 1 = mode-2 pressure recovery, 2 = 1% unbooked inflow
 
   HydraulicSystem*[T: SomeFloat] = object
     slots*: seq[HydraulicRecord[T]]

@@ -42,7 +42,7 @@ type FreqResult = object
   omegaH, frequency: float
   peaks: int
 
-proc frequencyRun[T](pool: ptr ForkJoinPool; beta, m, theta, maxOmegaH: float): FreqResult =
+proc frequencyRun[T](pool: ptr ForkJoinPool; beta, m, theta, maxOmegaH: float; fault: uint8 = 0): FreqResult =
   let va = 0.0126 * 0.5 + 2e-4
   let vb = 0.0069 * 0.5 + 2e-4
   let omega = sqrt(beta * (0.0126 * 0.0126 / va + 0.0069 * 0.0069 / vb) / m)
@@ -51,6 +51,7 @@ proc frequencyRun[T](pool: ptr ForkJoinPool; beta, m, theta, maxOmegaH: float): 
   # Step every substep as its own frame so that every velocity sample is observable.
   let subHz = 240.0 * float(nSub)
   var r = makeRig[T](m, beta, theta, substeps = 1, friction = 0.0, balanced = true)
+  if fault != 0'u8: r.w.plantHydraulicFault(r.c, fault)
   let amp0 = 0.0005
   let v0 = amp0 * omega
   discard r.w.setBodyLinVel(r.b, vec3(T(v0), T(0), T(0)))
@@ -95,10 +96,10 @@ proc frequencyRun[T](pool: ptr ForkJoinPool; beta, m, theta, maxOmegaH: float): 
   if peaks.len > 0:
     result.retained = peaks[^1] / v0
 
-proc testFrequency[T](label: string; pool: ptr ForkJoinPool) =
+proc testFrequency[T](label: string; pool: ptr ForkJoinPool; fault: uint8 = 0) =
   for (beta, m) in [(1.2e9, 2000.0), (0.3e9, 20000.0), (1.8e9, 500.0)]:
-    let a = frequencyRun[T](pool, beta, m, 0.5, 0.15)
-    let b = frequencyRun[T](pool, beta, m, 1.0, 0.15)
+    let a = frequencyRun[T](pool, beta, m, 0.5, 0.15, fault)
+    let b = frequencyRun[T](pool, beta, m, 1.0, 0.15, fault)
     echo &"[{label}] S86-3 beta={beta:.2e} m={m:.0f}: theta0.5 f={a.frequency:.4f} Hz err={a.freqError*100:.4f}% retained={a.retained:.4f} omegaH={a.omegaH:.4f}; theta1 f={b.frequency:.4f} Hz err={b.freqError*100:.4f}% retained={b.retained:.6f} monotonic={b.monotonic} peaks={b.peaks}"
     expect(a.finite and b.finite, &"{label} S86-3 non-finite")
     expect(a.omegaH <= 0.15 + 1e-12, &"{label} S86-3 omegaH")

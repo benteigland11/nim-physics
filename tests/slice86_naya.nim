@@ -71,7 +71,7 @@ proc nayaReference(): NayaRef =
       for d in 0..3: x[d] += h / 6 * (k1[d] + 2 * k2[d] + 2 * k3[d] + k4[d])
     result.samples[i] = [nayaGeo(x[0]).s, x[2], x[3]]
 
-proc testNaya[T](label: string; pool: ptr ForkJoinPool; rf: NayaRef; theta = 0.6) =
+proc testNaya[T](label: string; pool: ptr ForkJoinPool; rf: NayaRef; theta = 0.6; fault: uint8 = 0) =
   ## The benchmark pin is ideal: a rigid hinge (hertz = 0) needs converged iterations.
   var cfg = defaultSolverConfig[T]()
   cfg.substeps = 4
@@ -103,6 +103,7 @@ proc testNaya[T](label: string; pool: ptr ForkJoinPool; rf: NayaRef; theta = 0.6
   var supply = defaultSupply[T](T(7.6e6))
   supply.tankPressure = T(0.1e6)
   let cyl = w.addHydraulicCylinder(d, valve, supply)
+  if fault != 0'u8: w.plantHydraulicFault(cyl, fault)
   let dt = T(1) / T(240)
   let s0 = nayaGeo(th0).s
   var maxS, maxP, hold, maxPin = 0.0
