@@ -139,6 +139,7 @@ type
     fx*, torque*, slip*: array[2, float]
     ratio*: float
     ledgerRel*: float
+    ledgerOk*: bool
     sprocketRadius*: float
     hash*: uint64
 
@@ -158,8 +159,10 @@ proc engineWorld*[T: SomeFloat](g: RefGeom; firm: bool; soil: SoilParams[T]): Ph
 
 proc runEngineCase*[T: SomeFloat](g: RefGeom; vL, vR: float; firm = true;
                                   soil = sandyLoamSoil[T](); seconds = 20.0; avgFrom = 10.0;
-                                  plantedLateral = 0.0; workers = 0): EngineCase =
+                                  plantedLateral = 0.0; workers = 0; legacy = false;
+                                  monitorLedger = false): EngineCase =
   var w = engineWorld[T](g, firm, soil)
+  if legacy: w.setTrackedSoilResponse(0'i32, tsrLegacyDiscrete)
   w.trackedSystem.vehicles[0].plantedLateralScale = T(plantedLateral)
   let h = T(1) / T(240)
   var pool: ForkJoinPool
@@ -174,10 +177,22 @@ proc runEngineCase*[T: SomeFloat](g: RefGeom; vL, vR: float; firm = true;
   var n, ncv = 0
   var ysum, ysum2, ycv, ycv2: float
   result.finite = true
+  result.ledgerOk = true
   let v = addr w.trackedSystem.vehicles[0]
   result.sprocketRadius = float(v[].tracks[0].sprocketRadius)
   for i in 0 ..< total:
     adv()
+    if monitorLedger:
+      let l = v[].ledger
+      let residual = abs(float64(trackedLedgerResidual(l)))
+      let flow = float64(trackedLedgerEnergyFlow(l))
+      let a = when T is float32: 1e-2 else: 1e-8
+      let rt = when T is float32: 1e-4 else: 1e-10
+      let dtol = when T is float32: 1e-4 else: 1e-6
+      if not (residual <= max(a, rt * flow)) or
+         not (float64(l.damperDissipation) >= -max(a, dtol * flow)) or
+         not (float64(l.exitDissipation) >= -max(a, dtol * flow)):
+        result.ledgerOk = false
     if i >= first:
       let r = w.trackedState(0)
       let yaw = float(r.yawRate)

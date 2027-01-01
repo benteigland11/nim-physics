@@ -196,3 +196,161 @@ proc fixedCellTests[T: SomeFloat](label: string) =
 
 fixedCellTests[float64]("f64")
 fixedCellTests[float32]("f32")
+
+import ./slice87_common
+
+proc api87[T: SomeFloat](label: string) =
+  let g = geom87("G11")
+  let h = T(1) / T(240)
+  suite "S87-0 registration and setter " & label:
+    test "registration defaults and explicit damping":
+      var r = rig87[T](g)
+      check r.w.trackedSoilResponse(r.vi) == tsrContinuousYaw
+      check r.veh87.yawControl.yawDamperZeta == T(0.5)
+      check r.veh87.yawControl.yawDampingConfigured
+      check not r.veh87.yawControl.hasAdvanced
+      for s in 0 .. 1:
+        check r.veh87.yawControl.scratch[s].x.len == 20
+
+      var direct = r.veh87
+      direct.yawControl = TrackedYawControl[T](yawDamperZeta: T(0.8), hasAdvanced: true)
+      direct.yawControl.filters[0].lateral = T(0.3)
+      direct.yawControl.ledgerCorrection[2] = 1e-9
+      let a = r.w.addTrackedVehicle(direct)
+      check r.w.trackedSystem.vehicles[a].yawControl.yawDamperZeta == T(0.8)
+      check r.w.trackedSystem.vehicles[a].yawControl.yawDampingConfigured
+      check not r.w.trackedSystem.vehicles[a].yawControl.hasAdvanced
+      check r.w.trackedSystem.vehicles[a].yawControl.filters[0].lateral == T(0)
+      check r.w.trackedSystem.vehicles[a].yawControl.ledgerCorrection[2] == 0
+
+      direct.yawControl = TrackedYawControl[T](yawDampingConfigured: true, yawDamperZeta: T(0))
+      let b = r.w.addTrackedVehicle(direct)
+      check r.w.trackedSystem.vehicles[b].yawControl.yawDamperZeta == T(0)
+      check r.w.trackedSystem.vehicles[b].yawControl.yawDampingConfigured
+      r.w.setTrackedSoilResponse(b, tsrContinuousYaw, T(0))
+      check r.w.trackedSystem.vehicles[b].yawControl.yawDamperZeta == T(0)
+
+      direct.yawControl = TrackedYawControl[T](soilResponseCode: 1, yawDamperZeta: T(0.9))
+      direct.yawControl.filters[1].lateral = T(1)
+      let c = r.w.addTrackedVehicle(direct)
+      check r.w.trackedSoilResponse(c) == tsrLegacyDiscrete
+      check r.w.trackedSystem.vehicles[c].yawControl.yawDamperZeta == T(0.5)
+      check r.w.trackedSystem.vehicles[c].yawControl.yawDampingConfigured
+      check r.w.trackedSystem.vehicles[c].yawControl.filters[1].lateral == T(0)
+      for s in 0 .. 1:
+        check r.w.trackedSystem.vehicles[c].yawControl.scratch[s].x.len == 20
+      check r.veh87.yawControl.groundBodies.len == 12
+
+    test "invalid setter and registration inputs leave the world unchanged":
+      var r = rig87[T](g)
+      var before = r.w.worldStateHash()
+      for idx in [-1'i32, 1'i32]:
+        expect ValueError:
+          r.w.setTrackedSoilResponse(idx, tsrContinuousYaw)
+        expect ValueError:
+          discard r.w.trackedSoilResponse(idx)
+        check r.w.worldStateHash() == before
+      for code in [2, 255]:
+        var mode: TrackSoilResponse
+        when sizeof(TrackSoilResponse) == 1:
+          mode = cast[TrackSoilResponse](uint8(code))
+        elif sizeof(TrackSoilResponse) == 2:
+          mode = cast[TrackSoilResponse](uint16(code))
+        elif sizeof(TrackSoilResponse) == 4:
+          mode = cast[TrackSoilResponse](uint32(code))
+        else:
+          mode = cast[TrackSoilResponse](int64(code))
+        expect ValueError:
+          r.w.setTrackedSoilResponse(r.vi, mode)
+        check r.w.worldStateHash() == before
+        var bad = r.veh87
+        bad.yawControl.soilResponseCode = uint8(code)
+        expect ValueError:
+          discard r.w.addTrackedVehicle(bad)
+        check r.w.worldStateHash() == before
+      for z in [NaN, Inf, -Inf, -0.1]:
+        expect ValueError:
+          r.w.setTrackedSoilResponse(r.vi, tsrContinuousYaw, T(z))
+        check r.w.worldStateHash() == before
+        expect ValueError:
+          r.w.setTrackedSoilResponse(r.vi, tsrLegacyDiscrete, T(z))
+        check r.w.worldStateHash() == before
+        var bad = r.veh87
+        bad.yawControl.yawDamperZeta = T(z)
+        expect ValueError:
+          discard r.w.addTrackedVehicle(bad)
+        check r.w.worldStateHash() == before
+
+    test "mode switching and filters before and after the first step":
+      var r = rig87[T](g)
+      r.w.trackedSystem.vehicles[0].yawControl.filters[0].lateral = T(0.2)
+      r.w.step(T(0))
+      check not r.veh87.yawControl.hasAdvanced
+      r.w.setTrackedSoilResponse(r.vi, tsrLegacyDiscrete)
+      check r.w.trackedSoilResponse(r.vi) == tsrLegacyDiscrete
+      check r.veh87.yawControl.yawDamperZeta == T(0.5)
+      check r.veh87.yawControl.filters[0].lateral == T(0)
+      r.w.setTrackedSoilResponse(r.vi, tsrContinuousYaw)
+      check r.w.trackedSoilResponse(r.vi) == tsrContinuousYaw
+      r.w.step(h)
+      check r.veh87.yawControl.hasAdvanced
+      let before = r.w.worldStateHash()
+      expect ValueError:
+        r.w.setTrackedSoilResponse(r.vi, tsrLegacyDiscrete)
+      check r.w.worldStateHash() == before
+
+      r.w.drive87(r.vi, -0.1, 0.1)
+      for i in 0 ..< 480: r.w.step(h)
+      let filters = r.veh87.yawControl.filters
+      check filters[0].lateral != T(0) or filters[1].lateral != T(0) or filters[0].longitudinal != T(0)
+      r.w.setTrackedSoilResponse(r.vi, tsrContinuousYaw, T(0.7))
+      check r.veh87.yawControl.yawDamperZeta == T(0.7)
+      check r.veh87.yawControl.filters == filters
+      check abs(float(r.w.trackedState(r.vi).tracks[0].yawDamperTorque -
+                      r.veh87.states[0].yawDamperTorque)) == 0
+      r.w.setTrackedSoilResponse(r.vi, tsrContinuousYaw, T(0))
+      for s in 0 .. 1:
+        check r.veh87.yawControl.filters[s].lateral == T(0)
+        check r.veh87.yawControl.filters[s].longitudinal == T(0)
+      for i in 0 ..< 20: r.w.step(h)
+      for s in 0 .. 1:
+        check r.veh87.yawControl.filters[s].lateral == T(0)
+        check r.veh87.states[s].yawDamperTorque == T(0)
+
+      # A vehicle added to an already-running world can be configured before its first step.
+      let late = r.w.addCrawlerAt87(g, vec3(T(20), crawlerRideHeight[T](), T(0)))
+      check not r.w.trackedSystem.vehicles[late].yawControl.hasAdvanced
+      r.w.setTrackedSoilResponse(late, tsrLegacyDiscrete)
+      check r.w.trackedSoilResponse(late) == tsrLegacyDiscrete
+      r.w.setTrackedSoilResponse(late, tsrContinuousYaw, T(0.4))
+      r.w.setTrackedSoilResponse(late, tsrLegacyDiscrete)
+      r.w.step(h)
+      check r.w.trackedSystem.vehicles[late].yawControl.hasAdvanced
+      expect ValueError:
+        r.w.setTrackedSoilResponse(late, tsrContinuousYaw)
+
+    test "sleeping first step and waking on configuration change":
+      for legacy in [false, true]:
+        var r = rig87[T](g, legacy = legacy, sleep = true)
+        # Force the chassis asleep before its first tracked substep.
+        let di = int(r.w.arena.denseIndex(r.veh87.chassis))
+        r.w.arena.states[di].flags = r.w.arena.states[di].flags or BodyFlagSleeping
+        r.w.stepTrackedSubstep(h)
+        check r.veh87.yawControl.hasAdvanced
+        expect ValueError:
+          r.w.setTrackedSoilResponse(r.vi, if legacy: tsrContinuousYaw else: tsrLegacyDiscrete)
+
+      var r = rig87[T](g, sleep = true)
+      r.w.drive87(r.vi, 0, 0, 1)
+      for i in 0 ..< 240 * 5: r.w.step(h)
+      let di = int(r.w.arena.denseIndex(r.veh87.chassis))
+      check r.w.arena.isSleeping(di)
+      let before = r.w.worldStateHash()
+      r.w.setTrackedSoilResponse(r.vi, tsrContinuousYaw, T(0.5))
+      check r.w.arena.isSleeping(di)
+      check r.w.worldStateHash() == before
+      r.w.setTrackedSoilResponse(r.vi, tsrContinuousYaw, T(0.8))
+      check not r.w.arena.isSleeping(di)
+
+api87[float64]("f64")
+api87[float32]("f32")

@@ -75,11 +75,14 @@ template turningTests(T: typedesc) {.dirty.} =
     var g = g11
     g.K = 0.1
     let e = runEngineCase[T](g, -0.6, 0.6)
+    let legacy = runEngineCase[T](g, -0.6, 0.6, legacy = true)
     let wc = refSteadyTurn(rlWongChiang, g, -0.6, 0.6)
     let br = refSteadyTurn(rlBristle, g, -0.6, 0.6)
     let gap = (wc.ratio - e.ratio) / wc.ratio
-    echo &"S85-4 {tn}: engine={e.ratio:.5f} WC={wc.ratio:.5f} bristle={br.ratio:.5f} gap={gap:.4f}"
-    gate(gap >= 0.05 and gap <= 0.10, "S85-4 K 0.1 gap pinned to 5-10 %")
+    let legacyGap = (wc.ratio - legacy.ratio) / wc.ratio
+    echo &"S85-4 {tn}: engine={e.ratio:.5f} WC={wc.ratio:.5f} bristle={br.ratio:.5f} gap={gap:.4f}; legacy={legacy.ratio:.5f} legacy gap={legacyGap:.4f}"
+    gate(legacy.finite and legacyGap >= 0.05 and legacyGap <= 0.10, "S85-4 legacy K 0.1 gap pinned to 5-10 %")
+    gate(e.finite and fin(gap), "S85-4 default gap is finite")
     gate(abs(e.ratio - br.ratio) <= 3e-3, "S85-4 engine still matches the bristle reference")
 
   test "S85-5 planted errors are caught " & $T:
