@@ -598,7 +598,16 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
           meanUx += u.ux
           meanUy += u.uy
           let p = st[].shoePressure[k]
-          let tau = shoeStress(v[].soil, p, st[].ring.jx[k], st[].ring.jy[k])
+          # Continuous mode samples the stress at the substep midpoint of the
+          # constant-slip bristle update; sampling the start-of-step shear lags
+          # the fixed-cell transport by O(|u| h / K) (Note 353).
+          let tau = if continuous:
+              let hj = plasticShearStep(st[].ring.jx[k], st[].ring.jy[k], u.ux, u.uy,
+                                        T(0.5) * h, v[].soil.kShear)
+              shoeStress(v[].soil, p, hj.x, hj.y)
+            else: shoeStress(v[].soil, p, st[].ring.jx[k], st[].ring.jy[k])
+          if continuous:
+            v[].yawControl.cellTau[side][k] = vec3(tau.tx, tau.ty, T(0))
           let jm = sqrt(st[].ring.jx[k]*st[].ring.jx[k] + st[].ring.jy[k]*st[].ring.jy[k])
           kT += area * shoeTangentStiffness(v[].soil, p, jm)
           let sx = tau.tx * area
@@ -788,7 +797,9 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
           let p = st[].shoePressure[k]
           let oldX = st[].ring.jx[k]
           let oldY = st[].ring.jy[k]
-          let tau = shoeStress(v[].soil, p, oldX, oldY)
+          let tau = if continuous:
+              (tx: v[].yawControl.cellTau[side][k].x, ty: v[].yawControl.cellTau[side][k].y)
+            else: shoeStress(v[].soil, p, oldX, oldY)
           let nextShear = plasticShearStep(oldX, oldY, u.ux, u.uy, h, v[].soil.kShear)
           st[].ring.jx[k] = nextShear.x
           st[].ring.jy[k] = nextShear.y

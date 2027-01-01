@@ -1093,10 +1093,10 @@ proc manifestCliGate() =
   let b1 = run("zero",vehicle,0)
   check "RECORD vehicle_world (f32" in b1
   check "RECORD vehicle_world (f64" in b1
-  discard run("expand",@["--scene=ci","--prec=both","--threads=4"],0,runtime=false,contains="expanded=126 selectors=37")
-  discard run("expand",@["--scene=all"],0,runtime=false,contains="expanded=171 selectors=45")
+  discard run("expand",@["--scene=ci","--prec=both","--threads=4"],0,runtime=false,contains="expanded=130 selectors=39")  # Slice 87 adds tracked_vehicle_legacy and tracked_vehicle_lowspeed
+  discard run("expand",@["--scene=all"],0,runtime=false,contains="expanded=175 selectors=47")
   let manifest = loadAllocManifest()
-  check manifest.len == 84
+  check manifest.len == 86  # Slice 87: +2 tracked scenes
 
   # B2
   for scene in ["unknown","", "vehicle_world,","vehicle_world,vehicle_world","all,vehicle_world"]:

@@ -33,6 +33,7 @@ type
     filters*: array[2, YawDamper[T]]
     ledgerCorrection*: array[11, float64]
     scratch*: array[2, FixedCellScratch[T]]
+    cellTau*: array[2, seq[Vec3[T]]]  ## Scratch (x = tx, y = ty): midpoint cell stress used for force and ledger (Note 353)
     groundBodies*: seq[BodyHandle]
     groundForce*: array[3, seq[Vec3[T]]]
     groundTorque*: array[3, seq[Vec3[T]]]
@@ -241,6 +242,7 @@ proc allocateTrackedYawBuffers*[T: SomeFloat](v: var TrackedVehicle[T]) =
   var wheels = 0
   for side in 0 .. 1:
     v.yawControl.scratch[side] = initFixedCellScratch(v.states[side].ring)
+    v.yawControl.cellTau[side] = newSeq[Vec3[T]](v.states[side].ring.n)
     wheels += v.tracks[side].roadWheels.len
   v.yawControl.groundBodies = newSeq[BodyHandle](wheels)
   for m in 0 .. 2:
