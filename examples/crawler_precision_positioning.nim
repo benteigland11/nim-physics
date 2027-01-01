@@ -182,6 +182,11 @@ proc runPositioning*[T: SomeFloat](workers = 0; legacy = false; smoke = false;
   let h = T(1) / T(SceneHz)
   var start = 0
   if restoreFrom.len > 0:
+    # The serial run grows its transient contact buffers during the first
+    # (unaudited) second. A fresh world that is restored has not stepped, so
+    # reserve them first, as a zero-allocation user would. reserveScratch
+    # clears the contact cache, so it must run before the restore.
+    sc.w.reserveScratch(maxBodies = 64, maxPairs = 256, maxContacts = 1024)
     let e = sc.w.restoreWorldBytes(restoreFrom)
     if e != seOk:
       result.failures.add "restore failed: " & $e

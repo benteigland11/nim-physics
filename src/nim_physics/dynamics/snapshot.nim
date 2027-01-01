@@ -4077,6 +4077,16 @@ proc applySubsystems[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage
     w.eulerianFluids.setLen(0)
     w.cfdDemLinks.setLen(0)
 
+proc adoptKeepingCapacity[X](dst, src: var seq[X]) =
+  ## Move decoded transient contact data into dst. When dst already has the
+  ## capacity (e.g. after reserveScratch), copy into it, so the first step after
+  ## a restore does not regrow an exact-length buffer (Slice 87, Note 354).
+  if dst.capacity >= src.len and dst.capacity > 0:
+    dst.setLen(src.len)
+    for i in 0 ..< src.len: dst[i] = src[i]
+  else:
+    swap(dst, src)
+
 proc applyStage[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) =
   w.cfg = st.cfg
   w.sleepCfg = st.sleepCfg
@@ -4086,15 +4096,15 @@ proc applyStage[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage[T]) 
   swap(w.arena.sims, st.arenaSims)
   swap(w.arena.metas, st.arenaMetas)
   swap(w.sleepTrackersMut(), st.sleep)
-  swap(w.cache.prev, st.cachePrev)
+  adoptKeepingCapacity(w.cache.prev, st.cachePrev)
   swap(w.joints, st.joints)
   swap(w.lastBrokenJoints, st.broken)
-  swap(w.pairEventTracker.prev, st.pairPrev)
-  swap(w.lastContactEvents.beginEvents, st.evBegin)
-  swap(w.lastContactEvents.persistEvents, st.evPersist)
-  swap(w.lastContactEvents.endEvents, st.evEnd)
-  swap(w.lastContactEvents.hitEvents, st.evHit)
-  swap(w.lastActiveContacts, st.evActive)
+  adoptKeepingCapacity(w.pairEventTracker.prev, st.pairPrev)
+  adoptKeepingCapacity(w.lastContactEvents.beginEvents, st.evBegin)
+  adoptKeepingCapacity(w.lastContactEvents.persistEvents, st.evPersist)
+  adoptKeepingCapacity(w.lastContactEvents.endEvents, st.evEnd)
+  adoptKeepingCapacity(w.lastContactEvents.hitEvents, st.evHit)
+  adoptKeepingCapacity(w.lastActiveContacts, st.evActive)
   if st.hasStatic:
     swap(w.staticMeshes, st.meshes)
     swap(w.heightFields, st.heightFields)
