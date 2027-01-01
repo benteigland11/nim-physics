@@ -27,3 +27,26 @@ for slip in [0.02, 0.05, 0.1, 0.2, 0.4]:
     force += shoeStress(law, pressure, ring.jx[k], ring.jy[k]).tx * width * ring.pitch
   let reference = janosiHanamotoTraction(soil.c, soil.phi, soil.kShear, load, length * width, slip, length)
   echo &"slip {slip:.2f}: traction {force:.1f} N, reference {reference:.1f} N, drawbar {force - compaction:.1f} N"
+
+# Continuous transport between fixed cells and implicit modal yaw damping.
+var fixed = initShoeRing(length, width, length / 20)
+var scratch = initFixedCellScratch(fixed)
+var pressures = newSeq[float64](fixed.n)
+var filtered = 0.0
+var energyLoss = 0.0
+var correction = 0.0
+for k in 0 ..< fixed.n:
+  pressures[k] = pressure
+for step in 0 ..< 240:
+  for k in 0 ..< fixed.n:
+    fixed.accumulateSlip(k, -0.02, 0.01 * scratch.x[k], 1.0 / 240)
+  let lost = fixed.advanceFixedCells(1.0, 1.0 / 240, law, pressures, scratch)
+  energyLoss.addCompensatedTrackEnergy(correction, lost)
+let rate = 0.2
+let c = modalYawDamping(0.5, 1000.0, 1000.0, 2000.0)
+var system = [[1.0 + c / 240.0 / 2000.0, 0.0, 0.0, -c * (rate - filtered)],
+              [0.0, 1.0, 0.0, 0.0],
+              [0.0, 0.0, 1.0, 0.0]]
+let damping = solveYawSystem(system)
+filtered.updateYawFilter(rate, 1.0 / 240, 0.5)
+echo &"fixed-cell transport loss {energyLoss:.2f} J, yaw damping {damping[0]:.2f}, filtered rate {filtered:.5f}"

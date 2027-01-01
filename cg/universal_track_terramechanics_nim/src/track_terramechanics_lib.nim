@@ -222,3 +222,184 @@ func highPassGuardZeta*[T: SomeFloat](zeta, omega, h: T): T =
   if omega <= T(0) or h <= T(0):
     return zeta
   min(zeta, T(0.5) / (omega * h))
+
+type
+  YawDamper*[T: SomeFloat] = object
+    lateral*, longitudinal*: T       ## Low-passed modal slip rates [1/s]
+
+  FixedCellScratch*[T: SomeFloat] = object
+    x*: seq[T]                       ## n fixed cell centres along the track
+    zx*, zy*: seq[T]                 ## n + 3 padded oriented transport arrays
+    limit*, weight*, slipY*, basis*: seq[T]  ## length n each
+    wheel*: seq[int32]               ## length n; nearest contacting wheel, -1 if none
+
+func initFixedCellScratch*[T: SomeFloat](r: ShoeRing[T]): FixedCellScratch[T] =
+  ## Allocates all buffers used by fixed-cell transport and modal damping.
+  let n = r.n
+  result.x = newSeq[T](n)
+  result.zx = newSeq[T](n + 3)
+  result.zy = newSeq[T](n + 3)
+  result.limit = newSeq[T](n)
+  result.weight = newSeq[T](n)
+  result.slipY = newSeq[T](n)
+  result.basis = newSeq[T](n)
+  result.wheel = newSeq[int32](n)
+  for k in 0 ..< n:
+    result.x[k] = T(0.5) * r.length - (T(k) + T(0.5)) * r.pitch
+    result.wheel[k] = -1
+
+func bristleToNormalized*[T: SomeFloat](x, y, kShear: T): tuple[x, y: T] {.inline.} =
+  ## Bounded normalized shear z = j (1 - exp(-|j| / K)) / |j|.
+  let m = sqrt(x * x + y * y)
+  if m <= T(0): return (x: T(0), y: T(0))
+  let f = (T(1) - exp(-m / kShear)) / m
+  (x: x * f, y: y * f)
+
+func normalizedToBristle*[T: SomeFloat](x, y, kShear: T): tuple[x, y: T] {.inline.} =
+  ## Inverse of bristleToNormalized, clamped below saturation for this precision.
+  let m = sqrt(x * x + y * y)
+  if m <= T(0): return (x: T(0), y: T(0))
+  let lim = when T is float32: T(0.99999) else: T(0.999999999)
+  let j = -kShear * ln(T(1) - min(m, lim))
+  (x: x / m * j, y: y / m * j)
+
+func mcSlope*[T: SomeFloat](a, b, c: T): T {.inline.} =
+  ## Monotonized-central slope; zero at extrema and plateaus.
+  let dl = b - a
+  let dr = c - b
+  if dl > T(0) and dr > T(0):
+    min(T(0.5) * abs(c - a), min(T(2) * dl, T(2) * dr))
+  elif dl < T(0) and dr < T(0):
+    -min(T(0.5) * abs(c - a), min(T(2) * abs(dl), T(2) * abs(dr)))
+  else:
+    T(0)
+
+proc advanceFixedCells*[T: SomeFloat](r: var ShoeRing[T]; vBelt, h: T; law: ShoeLaw[T];
+    pressure: openArray[T]; scratch: var FixedCellScratch[T]): float64 =
+  ## Transports normalized shear through fixed cells with a whole-cell shift and a
+  ## fractional MUSCL step. Returns elastic shear energy before transport minus
+  ## energy after transport [J]. Inputs are finite and law.kShear > 0.
+  let n = r.n
+  assert pressure.len == n and r.jx.len == n and r.jy.len == n, "fixed-cell transport length mismatch"
+  assert scratch.x.len == n and scratch.zx.len == n + 3 and scratch.zy.len == n + 3 and
+         scratch.limit.len == n and scratch.weight.len == n and scratch.slipY.len == n and
+         scratch.basis.len == n and scratch.wheel.len == n, "fixed-cell scratch length mismatch"
+  assert law.kShear > T(0), "fixed-cell transport requires positive shear modulus"
+  if vBelt == T(0) or h <= T(0) or n == 0:
+    return 0.0
+  let K = law.kShear
+  let area = r.width * r.pitch
+  let cour = abs(vBelt) * h / r.pitch
+  let whole = int(floor(min(cour, T(n))))
+  let frac = if cour >= T(n): T(0) else: cour - T(whole)
+  let fwd = vBelt > T(0)
+  let tanPhi = tan(law.phi)
+  var before, after = 0.0
+  scratch.zx[0] = T(0)
+  scratch.zy[0] = T(0)
+  scratch.zx[1] = T(0)
+  scratch.zy[1] = T(0)
+  var exitX = T(0)
+  var exitY = T(0)
+  for q in 0 ..< n:
+    let k = if fwd: q else: n - 1 - q
+    let x = r.jx[k]
+    let y = r.jy[k]
+    let p = pressure[k]
+    let tm = if p <= T(0): T(0) else: max(T(0), law.c + p * tanPhi)
+    scratch.limit[k] = tm
+    if frac == T(0) and q == n - whole:
+      exitX = x
+      exitY = y
+    var zx, zy = T(0)
+    let m = sqrt(x * x + y * y)
+    if m > T(0):
+      let f = (T(1) - exp(-m / K)) / m
+      zx = x * f
+      zy = y * f
+      before += float64(area * T(0.5) * tm * K * (zx * zx + zy * zy))
+    let dst = q + whole
+    if dst < n:
+      scratch.zx[dst + 2] = zx
+      scratch.zy[dst + 2] = zy
+    if q < whole:
+      scratch.zx[q + 2] = T(0)
+      scratch.zy[q + 2] = T(0)
+  scratch.zx[n + 2] = scratch.zx[n + 1]
+  scratch.zy[n + 2] = scratch.zy[n + 1]
+
+  var prevX, prevY = T(0)
+  let half = T(0.5) * (T(1) - frac)
+  let lim = when T is float32: T(0.99999) else: T(0.999999999)
+  for q in 0 ..< n:
+    let k = if fwd: q else: n - 1 - q
+    let t = q + 2
+    let x = scratch.zx[t]
+    let y = scratch.zy[t]
+    var ox = x
+    var oy = y
+    if frac > T(0):
+      let fx = x + half * mcSlope(scratch.zx[t - 1], x, scratch.zx[t + 1])
+      let fy = y + half * mcSlope(scratch.zy[t - 1], y, scratch.zy[t + 1])
+      ox = x + frac * (prevX - fx)
+      oy = y + frac * (prevY - fy)
+      prevX = fx
+      prevY = fy
+    let m = sqrt(ox * ox + oy * oy)
+    if m > T(0):
+      let j = -K * ln(T(1) - min(m, lim))
+      r.jx[k] = ox / m * j
+      r.jy[k] = oy / m * j
+      if m > lim:
+        let scale = lim / m
+        ox *= scale
+        oy *= scale
+      after += float64(area * T(0.5) * scratch.limit[k] * K * (ox * ox + oy * oy))
+    else:
+      r.jx[k] = T(0)
+      r.jy[k] = T(0)
+  if frac > T(0):
+    let e = normalizedToBristle(prevX, prevY, K)
+    exitX = e.x
+    exitY = e.y
+  r.exitX = exitX
+  r.exitY = exitY
+  r.phase = T(0)
+  r.transitions = 0
+  before - after
+
+func modalYawDamping*[T: SomeFloat](zeta, stiffness, totalStiffness, inertia: T): T {.inline.} =
+  if zeta <= T(0) or stiffness <= T(0) or totalStiffness <= T(0) or inertia <= T(0):
+    return T(0)
+  T(2) * zeta * stiffness * sqrt(inertia / totalStiffness)
+
+func updateYawFilter*[T: SomeFloat](value: var T; rate, h, tauF: T) {.inline.} =
+  if tauF > T(0):
+    value += (rate - value) * min(T(1), h / tauF)
+  else:
+    value = rate
+
+func solveYawSystem*[T: SomeFloat](a: var array[3, array[4, T]]): array[3, T] =
+  ## Gauss-Jordan elimination with partial pivoting; pivot ties keep the lowest row.
+  for col in 0 .. 2:
+    var piv = col
+    for row in col + 1 .. 2:
+      if abs(a[row][col]) > abs(a[piv][col]): piv = row
+    if piv != col: swap(a[col], a[piv])
+    let d = a[col][col]
+    assert d != T(0) and classify(d) notin {fcNan, fcInf, fcNegInf}, "yaw system pivot must be finite and nonzero"
+    for j in col .. 3: a[col][j] /= d
+    for row in 0 .. 2:
+      if row != col:
+        let f = a[row][col]
+        for j in col .. 3:
+          a[row][j] -= f * a[col][j]
+  for i in 0 .. 2: result[i] = a[i][3]
+
+func addCompensatedTrackEnergy*[T: SomeFloat](sum: var T; correction: var float64;
+    increment: float64) {.inline.} =
+  ## Kahan accumulation with a double-precision correction.
+  let y = increment - correction
+  let t = T(float64(sum) + y)
+  correction = (float64(t) - float64(sum)) - y
+  sum = t

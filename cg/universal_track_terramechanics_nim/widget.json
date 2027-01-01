@@ -2,7 +2,7 @@
   "meta": {
     "id": "universal-track-terramechanics-nim",
     "name": "Track Terramechanics",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "domain": "universal",
     "tags": [
       "tracked-vehicles",
@@ -20,7 +20,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2027-01-01T01:45:05.073382+00:00",
+    "validated_at": "2027-01-01T15:53:42.877142+00:00",
     "runtime": "nim 2.4.4"
   }
 }

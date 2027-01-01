@@ -15,6 +15,10 @@ export trackLib.bekkerTrackSinkage, trackLib.bekkerTrackCompaction
 export trackLib.highPassGuardZeta, trackLib.firmShoeLaw, trackLib.shoeLawFromSoil
 export trackLib.shoeTangentStiffness, trackLib.initHighPass, trackLib.updateHighPass
 export trackLib.tauLimit, trackLib.beltOffset
+export trackLib.YawDamper, trackLib.FixedCellScratch
+export trackLib.initFixedCellScratch, trackLib.bristleToNormalized, trackLib.normalizedToBristle
+export trackLib.mcSlope, trackLib.advanceFixedCells, trackLib.modalYawDamping
+export trackLib.updateYawFilter, trackLib.solveYawSystem, trackLib.addCompensatedTrackEnergy
 
 type
   TrackConfig*[T: SomeFloat] = object
