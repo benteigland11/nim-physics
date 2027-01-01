@@ -1,3 +1,10 @@
+## Build Slice 89 (Cycles 352–355 — Odd Hardening Track: Lagged Flex–Host Coupling, OQ-S88-10, Note 361)
+Selected OQ-S88-10 over OQ-S87-8/OQ-S85-3 (suite time) and OQ-S88-11: silent energy growth in a shipped default ranks above test wall time.
+- **Cycle 352 (Note 361) Done:** coupling number κ = ρ(M⁻¹A_d) derived and probed; it explains the rotational-inertia dependence, but the 1% line falls between κ 0.60 and 0.77 depending on host and duration. Recommended fix A: condensed (M − A_d) host velocity update with predicted modal reaction (reuse `solveAddedMass6x6Cholesky` from universal-marine-hydro3d-nim, `cyclicJacobi` from universal-sym-eigen-nim for κ). Candidate viability scene: flexible-array satellite slew, ≥ 120 s.
+- **OQ-S89-1 [P1]:** does fix A remove growth for free hosts while the velocity-dependent terms stay lagged? Prototype in cycle 353.
+- **OQ-S89-2 [P1]:** jointed hosts: the constraint solver still sees rigid M. Is fix A enough for a light revolute hub with heavy blades, or is the solver's 6×6 inverse mass (fix B) needed?
+- **OQ-S89-3:** A_d is constant in host coordinates; decide on caching it per beam vs per-substep assembly, and keep the hot path at zero allocations.
+
 ## Build Slice 87 (Cycles 344–347 — Odd Hardening Track: Low-Speed Tracked Yaw Oscillation, Notes 348–350)
 Selected OQ-S85-4; spec frozen in cycle 346 (Note 350), build at cycle 347. No candidate was queued before cycle 344.
 - **Cycle 344 (Note 348) Done:** research and baseline probes. Refining 20 → 80 shoes does not restore firm-ground low-speed steadiness (CV 0.0892 → 0.0855).
@@ -904,7 +911,7 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 - **OQ-S88-8 — RESOLVED (Note 359):** the chain-200 run halves the gap (2.01e-3 m). The Richardson-extrapolated reference agrees with the FFR within 5.1e-4 m. The gate is 1.0% of peak against the extrapolated fixture.
 - **OQ-S88-9:** out of scope for Slice 88: contact on flexible geometry, constraint modes for extra boundary nodes, O(q) inertia variation, BEMT aero loads on flex blades.
 - **Cycle 351 (Note 360) Build Slice 88:** implemented the frozen FFR beam subsystem; the turbine scene passes in f32 and f64.
-- **OQ-S88-10:** coupling stability depends on rotational inertia as well as mass ratio. A host with I/m = 150 m² stays within 1% energy growth through mass ratio 3 and first exceeds it at ratio 5; a compact host with I/m = 10 m² exceeded 1% energy growth from mass ratio 1, without a coupling warning. Investigate implicit or iterated coupling for free and jointed hosts, and base coupling warnings on rotational coupling too.
+- **OQ-S88-10 [SELECTED for Slice 89, Note 361]:** coupling stability depends on rotational inertia as well as mass ratio. A host with I/m = 150 m² stays within 1% energy growth through mass ratio 3 and first exceeds it at ratio 5; a compact host with I/m = 10 m² exceeded 1% energy growth from mass ratio 1, without a coupling warning. Investigate implicit or iterated coupling for free and jointed hosts, and base coupling warnings on rotational coupling too.
 - **OQ-S88-11:** the float32 hinge joint's accumulated angular impulse was inaccurate in the 180 s turbine run (net motor work 2145 J versus 859 J reconstructed from angular momentum). Should the joint solver accumulate motor impulses and motor work in float64?
 - **OQ-S88-12:** out of scope for Slice 88: curved, tapered or general solid finite elements, and mean-axis floating frames. Turbine blades in the viability scene are uniform.
 - **OQ-S88-13:** extract `universal-flex-modal3d-nim` once the flexible-body API settles (deferred by Note 359).
