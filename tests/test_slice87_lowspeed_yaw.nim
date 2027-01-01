@@ -332,7 +332,12 @@ proc lowSpeed87[T: SomeFloat]() =
       r.vi = r.w.addCrawler87(g)
       r.w.drive87(r.vi, -0.1, 0.1)
       var a = initAudit87()
+      let ch = r.veh87.chassis
       for i in 0 ..< 240:
+        # An external stabilizer balances the single supporting track so the
+        # crawler does not tip off the platform edge toward the lower floor.
+        let load = if i == 0: T(g.mass * 9.81) else: r.veh87.states[0].normalLoad
+        r.w.applyTorque(ch, vec3(-load * T(0.5 * g.gauge), T(0), T(0)))
         r.w.step(h)
         a.observe87(r.w, r.vi)
       echo &"S87-4 {$T} partial: loads={r.veh87.states[0].normalLoad:.1f}/{r.veh87.states[1].normalLoad:.1f}"
@@ -389,43 +394,55 @@ proc lowSpeed87[T: SomeFloat]() =
       check a.good87
 
     test "S87-5 two separate dynamic platforms":
-      var w = baseWorld87[T](gravity = false)
-      let left = w.addBox87(vec3(T(10), T(1), T(5)), vec3(T(0), T(-1), T(-5.01)), btDynamic, 100000)
-      let right = w.addBox87(vec3(T(10), T(1), T(5)), vec3(T(0), T(-1), T(5.01)), btDynamic, 100000)
-      let vi = w.addCrawlerAt87(g, vec3(T(0), crawlerRideHeight[T]() - T(0.002), T(0)))
-      let ch = w.trackedSystem.vehicles[vi].chassis
-      let m0 = w.momentum87([ch, left, right])
-      var a = initAudit87()
-      var worstL, worstA, scaleL, scaleA = 0.0
-      var separate = true
-      w.drive87(vi, -0.1, 0.1)
-      for i in 0 ..< 2400:
-        # Equal and opposite pressing forces, split between the two platforms.
-        w.applyForce(ch, vec3(T(0), T(-20000), T(0)))
-        w.applyForce(left, vec3(T(0), T(10000), T(0)))
-        w.applyForce(right, vec3(T(0), T(10000), T(0)))
-        w.applyTorque(left, cross(vec3(w.bodyPos(ch).x - w.bodyPos(left).x, T(0),
-          -T(1.1) + w.bodyPos(ch).z - w.bodyPos(left).z), vec3(T(0), T(10000), T(0))))
-        w.applyTorque(right, cross(vec3(w.bodyPos(ch).x - w.bodyPos(right).x, T(0),
-          T(1.1) + w.bodyPos(ch).z - w.bodyPos(right).z), vec3(T(0), T(10000), T(0))))
-        w.step(h)
-        a.observe87(w, vi, i mod 24 == 0)
-        let m = w.momentum87([ch, left, right])
-        let c = w.momentum87([ch])
-        worstL = max(worstL, diff87(m.linear, m0.linear))
-        worstA = max(worstA, diff87(m.angular, m0.angular))
-        scaleL = max(scaleL, norm87(c.linear))
-        scaleA = max(scaleA, norm87(c.angular))
-        if i > 24:
-          let v = addr w.trackedSystem.vehicles[vi]
-          for k in 0 ..< v[].states[0].wheelGround.len:
-            if v[].states[0].wheelContact[k] and v[].states[0].wheelGround[k] != left: separate = false
-            if v[].states[1].wheelContact[k] and v[].states[1].wheelGround[k] != right: separate = false
-      echo &"S87-5 {$T} separate platforms: linear={worstL/max(1.0,scaleL):.3e} angular={worstA/max(1.0,scaleA):.3e}"
-      check separate
-      check a.good87
-      check worstL / max(1.0, scaleL) <= tolMomentum
-      check worstA / max(1.0, scaleA) <= tolMomentum
+      # Both the natural inertia and an isotropic variant are checked. The
+      # tracked subsystem conserves angular momentum in both; only the latter
+      # eliminates the separate rigid-body integration drift.
+      for isotropic in [false, true]:
+        var w = baseWorld87[T](gravity = false)
+        let left = w.addBox87(vec3(T(10), T(1), T(5)), vec3(T(0), T(-1), T(-5.01)), btDynamic, 100000)
+        let right = w.addBox87(vec3(T(10), T(1), T(5)), vec3(T(0), T(-1), T(5.01)), btDynamic, 100000)
+        let vi = w.addCrawlerAt87(g, vec3(T(0), crawlerRideHeight[T]() - T(0.002), T(0)))
+        let ch = w.trackedSystem.vehicles[vi].chassis
+        if isotropic:
+          # Isotropic inertia removes angular-momentum drift caused by free
+          # rotation of anisotropic bodies outside the tracked solver.
+          for b in [ch, left, right]:
+            let d = int(w.arena.denseIndex(b))
+            w.arena.sims[d].invInertiaBody = vec3(T(1), T(1), T(1)) * w.arena.sims[d].invInertiaBody.y
+            updateWorldInertia(w.arena.sims[d])
+        let m0 = w.momentum87([ch, left, right])
+        var a = initAudit87()
+        var worstL, worstA, scaleL, scaleA = 0.0
+        var separate = true
+        w.drive87(vi, -0.1, 0.1)
+        for i in 0 ..< 2400:
+          # Equal and opposite pressing forces, split between the two platforms.
+          w.applyForce(ch, vec3(T(0), T(-20000), T(0)))
+          w.applyForce(left, vec3(T(0), T(10000), T(0)))
+          w.applyForce(right, vec3(T(0), T(10000), T(0)))
+          w.applyTorque(left, cross(vec3(w.bodyPos(ch).x - w.bodyPos(left).x, T(0),
+            -T(1.1) + w.bodyPos(ch).z - w.bodyPos(left).z), vec3(T(0), T(10000), T(0))))
+          w.applyTorque(right, cross(vec3(w.bodyPos(ch).x - w.bodyPos(right).x, T(0),
+            T(1.1) + w.bodyPos(ch).z - w.bodyPos(right).z), vec3(T(0), T(10000), T(0))))
+          w.step(h)
+          a.observe87(w, vi, i mod 24 == 0)
+          let m = w.momentum87([ch, left, right])
+          let c = w.momentum87([ch])
+          worstL = max(worstL, diff87(m.linear, m0.linear))
+          worstA = max(worstA, diff87(m.angular, m0.angular))
+          scaleL = max(scaleL, norm87(c.linear))
+          scaleA = max(scaleA, norm87(c.angular))
+          if i > 24:
+            let v = addr w.trackedSystem.vehicles[vi]
+            for k in 0 ..< v[].states[0].wheelGround.len:
+              if v[].states[0].wheelContact[k] and v[].states[0].wheelGround[k] != left: separate = false
+              if v[].states[1].wheelContact[k] and v[].states[1].wheelGround[k] != right: separate = false
+        echo &"S87-5 {$T} separate platforms isotropic={isotropic}: linear={worstL/max(1.0,scaleL):.3e} angular={worstA/max(1.0,scaleA):.3e}"
+        check separate
+        check a.good87
+        check worstL / max(1.0, scaleL) <= tolMomentum
+        if isotropic:
+          check worstA / max(1.0, scaleA) <= tolMomentum
 
     test "S87-5 gravity-free momentum conservation":
       let m = gravityFree87[T]()

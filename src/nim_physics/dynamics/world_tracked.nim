@@ -756,6 +756,21 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
           let invG = w.emLiveInvInertiaWorld(gi, gp.rot)
           w.arena.states[gi].angVel = w.arena.states[gi].angVel + (invG * torque) * h
 
+    # Dynamic ground changes velocity when the reactions are applied. Shear slip
+    # below uses that updated velocity, so the continuous ledger books the shear
+    # ground work at the same velocity. Static and kinematic ground are unchanged.
+    var correctDynamicGround = false
+    if continuous:
+      for side in 0 .. 1:
+        let st = unsafeAddr v[].states[side]
+        if st[].normalLoad > T(0):
+          for i in 0 ..< st[].wheelContact.len:
+            if st[].wheelContact[i]:
+              let gi = int(w.arena.denseIndex(st[].wheelGround[i]))
+              if gi >= 0 and w.arena.sims[gi].kind == btDynamic:
+                correctDynamicGround = true
+    var correctedGroundShear = 0.0
+
     # 7. Shear update with the full-substep mean velocities, then belt advection
     for side in 0 .. 1:
       let c = unsafeAddr v[].tracks[side]
@@ -788,6 +803,13 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
           let oldJ = sqrt(oldX*oldX + oldY*oldY)
           let newJ = sqrt(st[].ring.jx[k]*st[].ring.jx[k] + st[].ring.jy[k]*st[].ring.jy[k])
           let dU = trackedElasticShearEnergy(v[].soil, p, newJ) - trackedElasticShearEnergy(v[].soil, p, oldJ)
+          if correctDynamicGround and wheel >= 0:
+            let sx = tau.tx * area
+            let sy = if v[].plantedLateralScale == T(0): tau.ty * area
+                     else: tau.ty * area * (T(1) + v[].plantedLateralScale)
+            let force = st[].axisX * sx + st[].axisY * sy
+            let vg = w.trackedGroundVelocity(st[].wheelGround[wheel], sp.point)
+            correctedGroundShear += -float64(dot(force, vg)) * float64(h)
           slipDiss += float64(area * (-(tau.tx*dx + tau.ty*dy) - dU))
         bookTrackedWork(v[], slipDissipation, 10, (T(slipDiss)), (slipDiss))
 
@@ -862,6 +884,10 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
           let entryX = T(0)
           st[].ring.advanceBelt(belt, h, entryX, T(0))
         st[].slip = T(0)
+
+    if correctDynamicGround:
+      let deltaGround = correctedGroundShear - groundShear
+      bookTrackedWork(v[], groundWork, 9, (T(deltaGround)), (deltaGround))
 
     updateTrackedLedgerTotals(v[], trackedKineticEnergy(w.arena, di))
 
