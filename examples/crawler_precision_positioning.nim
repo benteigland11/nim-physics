@@ -59,6 +59,8 @@ type
     medianMs*, p95Ms*: float
     ratio*: float
     created*, removed*: int
+    boxHandles*: array[2, BodyHandle]   ## handles at creation (kept in snapshots)
+    boxStart*, creepDir*: array[2, V]
     finalHash*: uint64
     failures*: seq[string]
     report*: JsonNode
@@ -158,7 +160,11 @@ func jnum(x: float): JsonNode =
   if fin87(x): %x else: newJNull()
 
 proc runPositioning*[T: SomeFloat](workers = 0; legacy = false; smoke = false;
-    name = "serial"; restoreFrom = newSeq[byte]()): SceneRun {.discardable.} =
+    name = "serial"; restoreFrom = newSeq[byte]();
+    source = SceneRun()): SceneRun {.discardable.} =
+  ## When restoreFrom is given, source is the run that saved it. If that
+  ## snapshot was taken after the boxes were created (smoke schedule), their
+  ## handles, start positions and creep directions are taken from source.
   result.precision = when T is float32: "f32" else: "f64"
   result.name = name
   result.legacy = legacy
@@ -194,6 +200,17 @@ proc runPositioning*[T: SomeFloat](workers = 0; legacy = false; smoke = false;
   var samples = newSeqOfCap[float](total)
   var boxStart: array[2, V]
   var creepDir: array[2, V]
+  if restoreFrom.len > 0 and start > createAt and start <= removeAt:
+    for k in 0 ..< 2:
+      sc.boxes[k] = source.boxHandles[k]
+      boxStart[k] = source.boxStart[k]
+      creepDir[k] = source.creepDir[k]
+      if not sc.boxes[k].isValid:
+        result.failures.add "restored box " & $k & " handle missing"
+    result.boxHandles = source.boxHandles
+    result.boxStart = source.boxStart
+    result.creepDir = source.creepDir
+    result.created = source.created
   let marks = [3, 49, 98, 101, 121, 167, 190]
 
   template groundOf(k: int): BodyHandle =
@@ -239,6 +256,9 @@ proc runPositioning*[T: SomeFloat](workers = 0; legacy = false; smoke = false;
             cross(sc.w.bodyAngVel(sc.platform), def.pos - gp)
         sc.boxes[k] = sc.w.createBody(def)
         boxStart[k] = relBox(sc, k)
+        result.boxHandles[k] = sc.boxes[k]
+        result.boxStart[k] = boxStart[k]
+        result.creepDir[k] = creepDir[k]
         inc result.created
       result.record(sc, "boxes created")
     if i == removeAt:
@@ -490,7 +510,8 @@ proc smokePositioning*[T: SomeFloat](): bool =
     {.error: "smokePositioning requires -d:nimAllocStats".}
   var serial = runPositioning[T](name = "smoke serial", smoke = true)
   var parallel = runPositioning[T](workers = 4, name = "smoke parallel", smoke = true)
-  var restored = runPositioning[T](name = "restored", smoke = true, restoreFrom = serial.snapshot)
+  var restored = runPositioning[T](name = "restored", smoke = true, restoreFrom = serial.snapshot,
+                                  source = serial)
   evaluate[T](serial)
   evaluate[T](parallel)
   evaluate[T](restored)
