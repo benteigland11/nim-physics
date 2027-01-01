@@ -895,10 +895,11 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 ## Slice 88 (even, Creative) — reduced flexible bodies in a floating frame (Note 357)
 - **Cycle 348 (Note 357) Done:** selected FFR flexible bodies; read Chrono FFRF manual and Trindade & Sampaio; no Cartograph eigen or modal widget exists.
 - **OQ-S88-1 — RESOLVED (Note 358):** read Cuadrado & Lugrís 2007 (Kane spin-up benchmark parameters) and Holzinger et al. 2026 (K + ω²K_g). Decision: ω²-scaled prestress geometric stiffness from the inertial axial force. The planar prototype matches an independent chain reference within 0.66% of peak; the linear FFR diverges as expected.
-- **OQ-S88-2:** tangent (clamped) versus mean-axis frame for joint-attached bodies. Probe the coupling terms and the conditioning in step().
-- **OQ-S88-3:** integration of modal coordinates inside the existing substep and solver (implicit θ/HHT coupled to frame acceleration versus a staggered scheme). Measure stability at 60 Hz with stiff modes (ωh ≫ 1) and whether high modes need truncation or implicit damping.
+- **OQ-S88-2 — RESOLVED for Slice 88 (Note 359):** tangent/clamped frame = host rigid body frame; mean-axis deferred.
+- **OQ-S88-3 — DECIDED (Note 359):** Newmark average acceleration on modal coordinates with the substep-end frame state; the reaction reaches the host as a lagged impulse at the start of the next substep. The mass-ratio failure point will be measured in the build.
 - **OQ-S88-4:** how joints, tendons and contact attach at boundary nodes, and how the rigid solver sees the reduced body's effective inertia at a node.
 - **OQ-S88-5:** an independent reference for the rotating-beam frequency: a separate fine FE with centrifugal tension, or a full-resolution Cosserat rod.
-- **OQ-S88-6:** realistic viability scene: tower-crane slew with payload versus wind-turbine blade spin-up. Pick one in slot 2 with measurable gates.
-- **OQ-S88-7:** general 3-D frame motion. K_g must come from the actual inertial load (Σ ω_iω_j K_g^{ij} plus linear-acceleration terms), not spin about one axis. Decide whether to precompute 6+3 matrices per body or to rebuild the prestress from the rigid-frame state each substep.
-- **OQ-S88-8:** refine the chain reference (200+ segments, and a clamp that does not make the first segment rigid) so the spin-up gate can tighten from 1.5% to 1.0% of peak.
+- **OQ-S88-6 — RESOLVED (Note 359):** viability scene is a 3-blade wind turbine spin-up (180 s, gravity, motor ramp, hold, brake).
+- **OQ-S88-7 — RESOLVED for straight beams (Note 359):** prestress = (|ω|² − ω_x²)·G1 − a₀ₓ·G2. Two precomputed matrices cover centrifugal and axial base acceleration/gravity. Curved bodies remain open.
+- **OQ-S88-8 — RESOLVED (Note 359):** the chain-200 run halves the gap (2.01e-3 m). The Richardson-extrapolated reference agrees with the FFR within 5.1e-4 m. The gate is 1.0% of peak against the extrapolated fixture.
+- **OQ-S88-9:** out of scope for Slice 88: contact on flexible geometry, constraint modes for extra boundary nodes, O(q) inertia variation, BEMT aero loads on flex blades.

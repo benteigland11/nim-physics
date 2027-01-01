@@ -793,5 +793,7 @@ A hydraulic cylinder couples into TGS as a compliant, velocity-affine actuator r
 
 ## Reduced flexible bodies (Slice 88 candidate, research — Note 357)
 
+**Spec frozen (Note 359):** new `src/nim_physics/flex/` layer (beam_fe3d, sym_eigen, flex_body) plus `dynamics/world_flex.nim` and `snapshot_flex.nim` (FLXB v1). Flexible beams attach to a host rigid body (tangent frame) and advance per substep after the rigid solve, like the Cosserat rods. Precompute is f64; the runtime is generic in T.
+
 **Update (Note 358):** the stiffening model is chosen: ω²-scaled prestress geometric stiffness, reduced as Φᵀ M Φ q̈ + [k + θ̇²(g − m)] q = θ̈ fθ in the tangent frame. It was verified in a planar prototype against an independent elastica chain (0.66% of peak). The linear FFR is kept as a negative control. Shared numerics: Cholesky + Jacobi generalized eigen solve, and Hermite beam K/M/G.
 - Planned: FFR flexible body (floating frame + Craig–Bampton modes from a built-in 3-D Euler–Bernoulli beam FE; inertia invariants precomputed in float64), geometric stiffening from inertial axial prestress, boundary nodes carrying joints/tendons/contact, implicit modal integration inside step(). Candidate widgets: universal-sym-eigen-nim, universal-flex-modal3d-nim.
