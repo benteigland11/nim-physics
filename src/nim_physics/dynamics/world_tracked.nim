@@ -588,6 +588,9 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
         let area = b * st[].ring.pitch
         var meanUx, meanUy, kT: T
 
+        let tanPhiT = tan(v[].soil.phi)
+        let kShearT = v[].soil.kShear
+        let halfH = T(0.5) * h
         # 3 and 5. Slip and explicit shoe stresses
         for k in 0 ..< st[].ring.n:
           let sp = trackedCellPoint(v[], side, k)
@@ -601,11 +604,27 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
           # Continuous mode samples the stress at the substep midpoint of the
           # constant-slip bristle update; sampling the start-of-step shear lags
           # the fixed-cell transport by O(|u| h / K) (Note 353).
-          let tau = if continuous:
-              let hj = plasticShearStep(st[].ring.jx[k], st[].ring.jy[k], u.ux, u.uy,
-                                        T(0.5) * h, v[].soil.kShear)
-              shoeStress(v[].soil, p, hj.x, hj.y)
-            else: shoeStress(v[].soil, p, st[].ring.jx[k], st[].ring.jy[k])
+          var tau: tuple[tx, ty: T]
+          if continuous:
+            # Stress tm * z at the half-substep constant-slip bristle state.
+            let jx0 = st[].ring.jx[k]
+            let jy0 = st[].ring.jy[k]
+            let tm = if p <= T(0): T(0) else: max(T(0), v[].soil.c + p * tanPhiT)
+            var zx, zy = T(0)
+            let jm0 = sqrt(jx0*jx0 + jy0*jy0)
+            if jm0 > T(0):
+              let f = (T(1) - exp(-jm0 / kShearT)) / jm0
+              zx = jx0 * f
+              zy = jy0 * f
+            let us = sqrt(u.ux*u.ux + u.uy*u.uy)
+            if us > T(0):
+              let decay = exp(-us * halfH / kShearT)
+              let grow = (T(1) - decay) / us
+              zx = zx * decay + u.ux * grow
+              zy = zy * decay + u.uy * grow
+            tau = (tx: -tm * zx, ty: -tm * zy)
+          else:
+            tau = shoeStress(v[].soil, p, st[].ring.jx[k], st[].ring.jy[k])
           if continuous:
             v[].yawControl.cellTau[side][k] = vec3(tau.tx, tau.ty, T(0))
           let jm = sqrt(st[].ring.jx[k]*st[].ring.jx[k] + st[].ring.jy[k]*st[].ring.jy[k])
@@ -631,27 +650,33 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
         # fixed cell applies its stress at the cell centre; a linear sub-cell
         # profile with MC-limited slope s carries the extra moment area*s*dx/12,
         # applied as a force couple at the cell faces and booked in the ledger.
+        v[].yawControl.subcellCouple[side] = T(0)
         if continuous and st[].ring.n >= 2:
           let n = st[].ring.n
           let ct = addr v[].yawControl.cellTau[side]
           let dxk = v[].yawControl.scratch[side].x[1] - v[].yawControl.scratch[side].x[0]
+          var slopeSum = T(0)
+          var prev = if belt > T(0): T(0) else: ct[][0].y
+          var cur = ct[][0].y
           for k in 0 ..< n:
-            let a = if k > 0: ct[][k-1].y elif belt > T(0): T(0) else: ct[][k].y
-            let c = if k < n-1: ct[][k+1].y elif belt < T(0): T(0) else: ct[][k].y
-            let sl = mcSlope(a, ct[][k].y, c)
-            if sl != T(0):
-              let F = area * sl / T(12)
-              ct[][k].z = F
-              let sp = trackedCellPoint(v[], side, k)
-              let pp = sp.point + ex * (T(0.5) * dxk)
-              let pm = sp.point - ex * (T(0.5) * dxk)
-              let fp = ey * F
-              tShear = tShear + cross(pp - pos, fp) - cross(pm - pos, fp)
-              st[].mz += F * dxk
-              st[].mzLateral += F * dxk
-              let wheel = int(v[].yawControl.scratch[side].wheel[k])
-              groundShear += w.addTrackedReaction(st[], wheel, pp, pos, fp, h)
-              groundShear += w.addTrackedReaction(st[], wheel, pm, pos, -fp, h)
+            let nxt = if k < n-1: ct[][k+1].y elif belt < T(0): T(0) else: cur
+            slopeSum += mcSlope(prev, cur, nxt)
+            prev = cur
+            cur = nxt
+          if slopeSum != T(0):
+            # Sum of per-cell couples area*s*dx/12, applied as one couple at the
+            # contact centre (same ground body as the shear damper).
+            let Fc = area * slopeSum / T(12)
+            v[].yawControl.subcellCouple[side] = Fc
+            let pp = st[].center + ex * (T(0.5) * dxk)
+            let pm = st[].center - ex * (T(0.5) * dxk)
+            let fp = ey * Fc
+            tShear = tShear + cross(pp - pos, fp) - cross(pm - pos, fp)
+            st[].mz += Fc * dxk
+            st[].mzLateral += Fc * dxk
+            let cw = nearestTrackedWheel(st[], st[].center)
+            groundShear += w.addTrackedReaction(st[], cw, pp, pos, fp, h)
+            groundShear += w.addTrackedReaction(st[], cw, pm, pos, -fp, h)
         meanUx /= T(st[].ring.n)
         meanUy /= T(st[].ring.n)
 
@@ -847,21 +872,22 @@ proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
             let vg = w.trackedGroundVelocity(st[].wheelGround[wheel], sp.point)
             correctedGroundShear += -float64(dot(force, vg)) * float64(h)
           slipDiss += float64(area * (-(tau.tx*dx + tau.ty*dy) - dU))
-          if continuous and v[].yawControl.cellTau[side][k].z != T(0):
-            # Work of the sub-cell moment couple over the same mid-step slip.
-            let F = v[].yawControl.cellTau[side][k].z
-            let dxk = v[].yawControl.scratch[side].x[1] - v[].yawControl.scratch[side].x[0]
-            let pp = sp.point + st[].axisX * (T(0.5) * dxk)
-            let pm = sp.point - st[].axisX * (T(0.5) * dxk)
-            let mb = T(0.5) * (omegaBefore[side] + st[].omega) * c[].sprocketRadius
-            let up = w.trackedSlipAt(st[], wheel, pp, pos, midV, midA, mb)
-            let um = w.trackedSlipAt(st[], wheel, pm, pos, midV, midA, mb)
-            slipDiss += float64(-(F * (up.uy - um.uy)) * h)
-            if correctDynamicGround and wheel >= 0:
-              let fp = st[].axisY * F
-              let vgp = w.trackedGroundVelocity(st[].wheelGround[wheel], pp)
-              let vgm = w.trackedGroundVelocity(st[].wheelGround[wheel], pm)
-              correctedGroundShear += -float64(dot(fp, vgp) - dot(fp, vgm)) * float64(h)
+        if continuous and v[].yawControl.subcellCouple[side] != T(0):
+          # Work of the sub-cell moment couple over the same mid-step slip.
+          let Fc = v[].yawControl.subcellCouple[side]
+          let dxk = v[].yawControl.scratch[side].x[1] - v[].yawControl.scratch[side].x[0]
+          let cw = nearestTrackedWheel(st[], st[].center)
+          let pp = st[].center + st[].axisX * (T(0.5) * dxk)
+          let pm = st[].center - st[].axisX * (T(0.5) * dxk)
+          let mb = T(0.5) * (omegaBefore[side] + st[].omega) * c[].sprocketRadius
+          let up = w.trackedSlipAt(st[], cw, pp, pos, midV, midA, mb)
+          let um = w.trackedSlipAt(st[], cw, pm, pos, midV, midA, mb)
+          slipDiss += float64(-(Fc * (up.uy - um.uy)) * h)
+          if correctDynamicGround and cw >= 0:
+            let fp = st[].axisY * Fc
+            let vgp = w.trackedGroundVelocity(st[].wheelGround[cw], pp)
+            let vgm = w.trackedGroundVelocity(st[].wheelGround[cw], pm)
+            correctedGroundShear += -float64(dot(fp, vgp) - dot(fp, vgm)) * float64(h)
         bookTrackedWork(v[], slipDissipation, 10, (T(slipDiss)), (slipDiss))
 
         if v[].yawControl.soilResponseCode == 0'u8:

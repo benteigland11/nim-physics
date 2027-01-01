@@ -34,6 +34,7 @@ type
     ledgerCorrection*: array[11, float64]
     scratch*: array[2, FixedCellScratch[T]]
     cellTau*: array[2, seq[Vec3[T]]]  ## Scratch (x = tx, y = ty): midpoint cell stress used for force and ledger (Note 353)
+    subcellCouple*: array[2, T]       ## Scratch: summed sub-cell lateral-stress couple force [N] (Note 355)
     groundBodies*: seq[BodyHandle]
     groundForce*: array[3, seq[Vec3[T]]]
     groundTorque*: array[3, seq[Vec3[T]]]
