@@ -765,3 +765,9 @@ Opt-in coupling between `granular/dem.nim` grains and `fluid/eulerian_grid.nim`:
 - `benchmarks/alloc_manifest.tsv` + `benchmarks/bench_alloc_gate.nim`: strict manifest of every benchmark record (169 full / 124 CI); missing, duplicate, unexpected or unmeasured records exit 2, allocation or hash violations exit 1. Only `snapshot_wave2_save_restore` has a ratchet (≤ 340 per combined iteration). `nimble bench_allocs` (ARC) is fail-closed and runs as the GitHub `allocation-audit` CI job.
 - Default suite: `tests/test_slice83_allocs.nim` is the single ORC + nimAllocStats test (20 checks). Limitation: nimAllocStats does not count ordinary reallocs (OQ-S83-5).
 - Viability scene `examples/vehicle_alloc_convoy.nim`: 90 s, six cars, 10,800 steps; checkpoint/stream hashes are reference fixtures in `tests/fixtures/slice83_reference.tsv`.
+
+## Tracked vehicles (Slice 84 candidate, Note 335)
+- Each track: one belt-speed DOF (as in Jolt's TrackedVehicleController) plus a ring of N kinematic shoe stations on the ground patch carrying 2D shear displacement; stress τ = τ_max(p)(1 − e^{−|j|/K}) opposite ĵ gives traction and skid-steer yaw resistance from one law.
+- Shoe advection is Lagrangian (exact solution of ∂j/∂t + v_b ∂j/∂x = v_s); re-entering shoes are initialised with the exact sub-step entry displacement (removes a −0.5 % traction bias).
+- Soils reuse `universal-vehicle-tire3d-nim` `SoilParams` (Bekker sinkage/compaction, c, φ, K); engine/gearbox reuse `universal-drivetrain-nim`. Pure kernels go in new widget `universal-track-terramechanics-nim`.
+- Open: soil shear damping vs implicit belt–shear solve (OQ-S84-1), pressure distribution from road-wheel loads (OQ-S84-3).

@@ -1,3 +1,12 @@
+## Build Slice 84 (Cycles 332–335 — Even Creative Track: Tracked Vehicles, Note 335)
+Skid-steer tracked vehicles on deformable and firm ground via Lagrangian track-shoe shear memory.
+- **OQ-S84-1 [P0]:** the shoe shear spring (k₀ = τ_max A/K ≈ 2.4 MN/m per track for an 11 t vehicle) rings with no soil damping (prototype: 54 acceleration sign flips in a 9 s coast, f64). Choose Kelvin–Voigt shear damping (ζ = 0.3 → 12 flips, ζ = 1 → 0) vs a linearised implicit belt–shear solve; check stability h = 1/60…1/480 and drawbar accuracy.
+- **OQ-S84-2 [P1]:** energy ledger must include stored shear energy (Σ ∫τ dj) and damping; prototype left 118 kJ unaccounted. Also f32 velocity resolution at high speed hid coast dynamics: judge f32 gates relative to state magnitude.
+- **OQ-S84-3 [P1]:** pressure distribution along the patch: uniform vs road-wheel-peaked (from per-wheel suspension loads); effect on drawbar and turning moment.
+- **OQ-S84-4 [P2]:** 2D shear vector in turning: verify pivot-turn moment vs μ_t W L/4 (firm ground) and steady turn radius trends vs Wong–Chiang.
+- **OQ-S84-5 [P3, later hardening]:** external validation vs Chrono::Vehicle M113 (SBEL TR-2016-08) or published drawbar data.
+- **Cycle 332 (Note 335) Done:** topic chosen; Jolt read; closed-form references derived; prototype with entry correction (5.3e−5 vs F(s)); Cartograph search (no track widget); draft gates S84-1..9 and 90 s dozer viability scene. Next (cycle 333): probes for OQ-S84-1, -3, -4.
+
 ## Build Slice 83 (Cycles 328–331 — Odd Hardening Track: Vehicle Zero Allocations) — LANDED Cycle 331 (Note 334); OQ-S82-8 RESOLVED
 Remove steady-state vehicle allocations and add a fail-closed regression gate to the default test suite and `nimble bench_allocs`.
 - **OQ-S83-1:** answered for flat ground and the hill-climb scene (Note 331): nested capturing `overload` closure in the tire widget, introduced by eec84ca. Hoisting it to an inline helper removed all measured allocations without changing hashes.
