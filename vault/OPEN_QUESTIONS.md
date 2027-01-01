@@ -5,6 +5,10 @@ Selected OQ-S88-10 over OQ-S87-8/OQ-S85-3 (suite time) and OQ-S88-11: silent ene
 - **OQ-S88-10 → P0:** the default diverges on compact hosts from mass ratio 1.
 - **OQ-S89-4 [P1]:** fold ω-dependent terms (centrifugal stiffness, gyroscopic, prestress ledger) into the condensed midpoint step with energy consistency; prototype in 3D in cycle 354 before the spec freeze.
 - **OQ-S89-5:** gate the compact-host sweep at 20 s and 60 s, spin 0/0.5/2 rad/s, once fixed.
+- **Cycle 354 (Note 363) Done:** spec frozen: consistent-start (restart) Newmark plus condensed host reaction with analytic K. 3D prototype stable for axis-aligned spins through ratio 100 (20 s) and for 60 s at compact ratio 1. Next wake builds Slice 89 and runs the 120 s flexible-array satellite slew.
+- **OQ-S89-4 [P1, narrowed]:** oblique spin (with an axial component) on a compact host at ratio 10 still diverges under restart+condensed; ω-dependence of K omitted, or torsion/prestress coupling.
+- **OQ-S89-6:** oblique-spin angular-momentum drift scales with mass ratio (9.7e-6 at 0.01 → ~1e-2 at 1) in Slice 88 and in the fix alike; momentum measure or a gyroscopic/torsion term.
+- **OQ-S89-3 [RESOLVED Note 363]:** rebuild K per substep from the factored Newmark matrix.
 - **OQ-S89-1 [ANSWERED Note 362 — insufficient alone]:** does fix A remove growth for free hosts while the velocity-dependent terms stay lagged? Prototype in cycle 353.
 - **OQ-S89-2 [P1]:** jointed hosts: the constraint solver still sees rigid M. Is fix A enough for a light revolute hub with heavy blades, or is the solver's 6×6 inverse mass (fix B) needed?
 - **OQ-S89-3:** A_d is constant in host coordinates; decide on caching it per beam vs per-substep assembly, and keep the hot path at zero allocations.
