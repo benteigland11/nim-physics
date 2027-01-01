@@ -894,9 +894,11 @@ Answered in `019-fields-dihedral-and-slice5-preflight.md`. Singularity-free sign
 
 ## Slice 88 (even, Creative) — reduced flexible bodies in a floating frame (Note 357)
 - **Cycle 348 (Note 357) Done:** selected FFR flexible bodies; read Chrono FFRF manual and Trindade & Sampaio; no Cartograph eigen or modal widget exists.
-- **OQ-S88-1:** read the geometric-stiffening treatment (Sharf; Kane et al. 1987) or find an accessible primary source. Decide between prestress K_G from inertial axial stress and quadratic modal coupling. Verify any spin-up benchmark numbers before using them.
+- **OQ-S88-1 — RESOLVED (Note 358):** read Cuadrado & Lugrís 2007 (Kane spin-up benchmark parameters) and Holzinger et al. 2026 (K + ω²K_g). Decision: ω²-scaled prestress geometric stiffness from the inertial axial force. The planar prototype matches an independent chain reference within 0.66% of peak; the linear FFR diverges as expected.
 - **OQ-S88-2:** tangent (clamped) versus mean-axis frame for joint-attached bodies. Probe the coupling terms and the conditioning in step().
 - **OQ-S88-3:** integration of modal coordinates inside the existing substep and solver (implicit θ/HHT coupled to frame acceleration versus a staggered scheme). Measure stability at 60 Hz with stiff modes (ωh ≫ 1) and whether high modes need truncation or implicit damping.
 - **OQ-S88-4:** how joints, tendons and contact attach at boundary nodes, and how the rigid solver sees the reduced body's effective inertia at a node.
 - **OQ-S88-5:** an independent reference for the rotating-beam frequency: a separate fine FE with centrifugal tension, or a full-resolution Cosserat rod.
 - **OQ-S88-6:** realistic viability scene: tower-crane slew with payload versus wind-turbine blade spin-up. Pick one in slot 2 with measurable gates.
+- **OQ-S88-7:** general 3-D frame motion. K_g must come from the actual inertial load (Σ ω_iω_j K_g^{ij} plus linear-acceleration terms), not spin about one axis. Decide whether to precompute 6+3 matrices per body or to rebuild the prestress from the rigid-frame state each substep.
+- **OQ-S88-8:** refine the chain reference (200+ segments, and a clamp that does not make the first segment rigid) so the spin-up gate can tighten from 1.5% to 1.0% of peak.

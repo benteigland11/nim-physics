@@ -792,4 +792,6 @@ A hydraulic cylinder couples into TGS as a compliant, velocity-affine actuator r
 - Extend Cartograph `universal-track-terramechanics-nim` from 1.0.0 to 1.1.0 and import it through the existing import in `src/nim_physics/dynamics/tracked.nim`. Write TRKV v2; read v1 as legacy. Legacy and non-tracked hashes remain unchanged.
 
 ## Reduced flexible bodies (Slice 88 candidate, research — Note 357)
+
+**Update (Note 358):** the stiffening model is chosen: ω²-scaled prestress geometric stiffness, reduced as Φᵀ M Φ q̈ + [k + θ̇²(g − m)] q = θ̈ fθ in the tangent frame. It was verified in a planar prototype against an independent elastica chain (0.66% of peak). The linear FFR is kept as a negative control. Shared numerics: Cholesky + Jacobi generalized eigen solve, and Hermite beam K/M/G.
 - Planned: FFR flexible body (floating frame + Craig–Bampton modes from a built-in 3-D Euler–Bernoulli beam FE; inertia invariants precomputed in float64), geometric stiffening from inertial axial prestress, boundary nodes carrying joints/tendons/contact, implicit modal integration inside step(). Candidate widgets: universal-sym-eigen-nim, universal-flex-modal3d-nim.
