@@ -492,6 +492,17 @@ func flexMomentum*[T: SomeFloat](b: FlexBody[T]; omega: Fv[T]): tuple[linear, an
   for a in 0 ..< b.nm: twist += b.torsion[a]*v[a]
   for k in 0 ..< 3: result.angular[k] += b.axes[0][k]*twist
 
+func flexParticipation*[T: SomeFloat](b: FlexBody[T]; mode: int): array[6, T] =
+  ## Host-frame linear and angular momentum (about the host origin) of unit modal velocity
+  ## in the undeformed configuration: [∫φ dm; ∫ r×φ dm + torsion]. Slice 89 coupling.
+  var z: array[MaxFlexModes, T]
+  z[mode] = T(1)
+  let lin = sumVec(b, z.toOpenArray(0, b.nm-1))
+  let ang = tensorCross(transposeM(corrPos(b, z.toOpenArray(0, b.nm-1))))
+  for k in 0 ..< 3:
+    result[k] = lin[k]
+    result[3+k] = ang[k] + b.axes[0][k]*b.torsion[mode]
+
 func flexDeflectionMoment*[T: SomeFloat](b: FlexBody[T]): Vec3[T] =
   ## Integrated deformation displacement ∫ u dm, host coordinates.
   toVec(sumVec(b, b.state.q))
@@ -639,13 +650,23 @@ proc markGrowth*[T: SomeFloat](b: var FlexBody[T]) =
   if not b.state.modalGrowth: inc b.state.growthCount
   b.state.modalGrowth = true
 
-proc advanceFlex*[T: SomeFloat](b: var FlexBody[T]; f: FlexFrame[T]; h: T): tuple[force, torque: Fv[T]] =
+proc advanceFlex*[T: SomeFloat](b: var FlexBody[T]; f: FlexFrame[T]; h: T; restart = false): tuple[force, torque: Fv[T]] =
   ## One Newmark average-acceleration substep (beta = 1/4, gamma = 1/2).
   let n = b.nm
   b.assembleOperators(f)
   let (cent, axial) = b.prestressCoeffs(f)
   let h2 = h*h
 
+  if restart and b.state.started:
+    # Slice 89: re-evaluate the start acceleration with the current frame, so the
+    # trapezoid sees one host acceleration over the step (equivalent to implicit
+    # midpoint in momentum form; Note 363). The work ledger starts from these forces.
+    b.categoryForces(f, b.state.q)
+    for i in 0 ..< n:
+      var acc = T(0)
+      for g in 0 ..< 5: acc += b.forces[g*n+i]
+      b.state.qdd[i] = acc
+    for i in 0 ..< 5*n: b.state.prevForces[i] = b.forces[i]
   if not b.state.started:
     b.categoryForces(f, b.state.q)
     for i in 0 ..< n:
@@ -764,6 +785,24 @@ type
     lin*, ang*: Vec3[T]
     pos*: Vec3[T]
     momentum*, angular*, offset*: Vec3[T]  ## world-space deformation momentum before the pending impulse
+    predF*, predT*: Vec3[T]   ## condensed reaction already applied to a dynamic host this substep (Slice 89)
+    hasPred*: bool
+    condensed*: bool          ## beam advances with the consistent-start (restart) Newmark step
+    constrained*: bool        ## host has joints or contacts: lagged Slice 88 coupling is kept
+    kappa*: T                 ## coupling number rho(M^-1 K) of the host at the last prediction
+
+  FlexDry*[T: SomeFloat] = object
+    ## Preallocated copy of the mutable modal state for the condensed-coupling dry run,
+    ## plus the host-frame unit-mass modal participation [∫φ dm; ∫r×φ dm] per mode.
+    q*, qd*, qdd*, prevForces*: seq[T]
+    ledger*: FlexLedger
+    frame*: FlexFrame[T]
+    prevCent*, prevAxial*: T
+    started*, modalGrowth*, pending*, hasPrev*: bool
+    growthCount*: uint32
+    pendingForce*, pendingTorque*, prevLin*, prevAng*: Vec3[T]
+    part*: seq[array[6, T]]
+    kfd*: array[6, array[6, float64]]   ## per-beam finite-difference sensitivity (verification mode)
 
 
   FlexSystem*[T: SomeFloat] = object
@@ -771,4 +810,7 @@ type
     liveCount*: int
     couplingWarnings*: uint32
     capture*: seq[FlexCapture[T]]
+    dry*: seq[FlexDry[T]]       ## transient, rebuilt on add and restore
+    fdSensitivity*: bool         ## verification only: finite-difference reaction sensitivity
+    lagged*: bool                ## verification only: Slice 88 one-substep-lagged coupling for every host
     poolPtr*: pointer

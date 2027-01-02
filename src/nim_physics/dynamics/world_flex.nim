@@ -19,8 +19,22 @@ func isFlexBeamAlive*[T: SomeFloat](w: PhysicsWorld[T]; h: FlexHandle): bool =
 func flexBeamCount*[T: SomeFloat](w: PhysicsWorld[T]): int = w.flex.liveCount
 
 proc fxReserve[T](w: var PhysicsWorld[T]) =
+  ## Sizes transient per-slot buffers; called on add and restore only (allocates here, never in step).
   if w.flex.capture.len < w.flex.slots.len:
     w.flex.capture.setLen(w.flex.slots.len)
+  if w.flex.dry.len < w.flex.slots.len:
+    w.flex.dry.setLen(w.flex.slots.len)
+  for i in 0 ..< w.flex.slots.len:
+    if not w.flex.slots[i].alive: continue
+    let b = addr w.flex.slots[i].body
+    let n = b.nm
+    let dr = addr w.flex.dry[i]
+    dr.q.setLen(n)
+    dr.qd.setLen(n)
+    dr.qdd.setLen(n)
+    dr.prevForces.setLen(5*n)
+    dr.part.setLen(n)
+    for m in 0 ..< n: dr.part[m] = b[].flexParticipation(m)
 
 proc fxWakeHost[T](w: var PhysicsWorld[T]; host: BodyHandle) =
   let d = int(w.arena.denseIndex(host))
@@ -216,8 +230,10 @@ proc flexRelativeMomentum*[T: SomeFloat](w: PhysicsWorld[T]; h: FlexHandle): tup
   let m = w.flex.slots[i].body.flexMomentum(fv(om))
   (rotate(xf.rotation, toVec(m.linear)), rotate(xf.rotation, toVec(m.angular)))
 
-proc beginFlexSubstep[T: SomeFloat](w: var PhysicsWorld[T]) =
-  ## Capture host velocities, then apply the reactions computed in the previous substep.
+proc fxPredict[T: SomeFloat](w: var PhysicsWorld[T]; h: T)
+proc beginFlexSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
+  ## Capture host velocities, apply the residual reactions owed from the previous substep,
+  ## then apply the condensed predicted reaction for dynamic hosts (Slice 89, Note 363).
   for i in 0 ..< w.flex.slots.len:
     if not w.flex.slots[i].alive: continue
     let b = addr w.flex.slots[i].body
@@ -282,6 +298,8 @@ proc beginFlexSubstep[T: SomeFloat](w: var PhysicsWorld[T]) =
         float64(j.z)*float64(v.z) + float64(l.x)*float64(a.x) + float64(l.y)*float64(a.y) +
         float64(l.z)*float64(a.z))
 
+  w.fxPredict(h)
+
 proc fxAdvanceOne[T: SomeFloat](w: ptr PhysicsWorld[T]; i: int; h: T) {.gcsafe.} =
   if not w.flex.slots[i].alive: return
   let b = addr w.flex.slots[i].body
@@ -307,7 +325,7 @@ proc fxAdvanceOne[T: SomeFloat](w: ptr PhysicsWorld[T]; i: int; h: T) {.gcsafe.}
   for k in 0 ..< 3:
     f.a0[k] = acom[k] + euler[k] + centri[k] - g[k]
     f.aCom[k] = acom[k] - g[k]
-  let r = b[].advanceFlex(f, h)
+  let r = b[].advanceFlex(f, h, w.flex.capture[i].condensed)
   var jf = rotate(xf.rotation, toVec(r.force))*h
   var jt = rotate(xf.rotation, toVec(r.torque))*h
   if w[].arena.sims[d].kind == btDynamic:
@@ -323,6 +341,10 @@ proc fxAdvanceOne[T: SomeFloat](w: ptr PhysicsWorld[T]; i: int; h: T) {.gcsafe.}
          cross(xf.translation - c.pos, c.momentum)
     # Gravity acts on the displaced mass; the undeformed part is carried by the host.
     jt = jt + cross((c.offset + u1)*T(0.5), w[].cfg.gravity)*h
+    # Only the part not already delivered by the condensed prediction is still owed.
+    if c.hasPred:
+      jf = jf - c.predF
+      jt = jt - c.predT
 
   if flexFinite(jf) and flexFinite(jt):
     b.state.pendingForce = jf
@@ -348,35 +370,285 @@ proc stepFlexSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
     for i in 0 ..< w.flex.slots.len:
       fxAdvanceOne(addr w, i, h)
 
-  # Deterministic serial diagnostics of the lagged coupling.
+  # Deterministic serial diagnostics. After Slice 89 the condensed coupling is verified for
+  # free hosts spinning about axes normal to the beams; a large coupling number combined with a
+  # spin component along a beam axis remains outside the verified regime (OQ-S89-4).
   for i in 0 ..< w.flex.slots.len:
     if not w.flex.slots[i].alive: continue
     let b = addr w.flex.slots[i].body
     let d = int(w.arena.denseIndex(b.def.host))
     if d < 0 or w.arena.sims[d].kind != btDynamic: continue
-    var attached = T(0)
-    for j in 0 ..< w.flex.slots.len:
-      if w.flex.slots[j].alive and w.flex.slots[j].body.def.host == b.def.host:
-        attached += w.flex.slots[j].body.mass
-    let hostMass = if w.arena.states[d].invMass > T(0): T(1)/w.arena.states[d].invMass else: T(0)
-    # Compare against the host's own mass excluding the attached beams when possible.
-    let bare = hostMass - attached
-    let ratioMass = if bare > T(1e-6)*hostMass: attached/bare else: attached/max(hostMass, T(1e-30))
-    let dv = b.state.pendingForce*w.arena.states[d].invMass
-    let dw = w.arena.sims[d].invInertiaWorld*b.state.pendingTorque
-    var warn = ratioMass > T(3)
-    # A reaction that changes the host velocity abruptly relative to the modal motion.
-    let tipLen = b.def.L
-    var modalSpeed = T(0)
-    for m in 0 ..< b.nm: modalSpeed += b.state.qd[m]*b.state.qd[m]
-    modalSpeed = sqrt(modalSpeed/max(b.mass, T(1e-30)))
-    let kick = length(dv) + length(dw)*tipLen
-    let frameSpeed = length(w.arena.states[d].angVel)*tipLen
-    if kick > T(0.5)*(modalSpeed + frameSpeed) + T(1e-5) and kick > T(0):
-      if ratioMass > T(1): warn = true
-    if warn:
+    let c = w.flex.capture[i]
+    if c.kappa <= T(0.5): continue
+    if c.constrained or not c.hasPred:
       inc b.state.couplingWarnings
       inc w.flex.couplingWarnings
+      continue
+    let om = w.arena.states[d].angVel
+    let wn = length(om)
+    if wn <= T(0): continue
+    let ax = rotate(w.bodySubstepTransform(d).rotation, toVec(b.axes[0]))
+    if abs(dot(om, ax)) > T(0.05)*wn:
+      inc b.state.couplingWarnings
+      inc w.flex.couplingWarnings
+
+proc fxSaveDry[T: SomeFloat](w: var PhysicsWorld[T]; i: int) =
+  let s = addr w.flex.slots[i].body.state
+  let dr = addr w.flex.dry[i]
+  for m in 0 ..< s.q.len:
+    dr.q[m] = s.q[m]
+    dr.qd[m] = s.qd[m]
+    dr.qdd[m] = s.qdd[m]
+  for m in 0 ..< s.prevForces.len: dr.prevForces[m] = s.prevForces[m]
+  dr.ledger = s.ledger
+  dr.frame = s.frame
+  dr.prevCent = s.prevCent
+  dr.prevAxial = s.prevAxial
+  dr.started = s.started
+  dr.modalGrowth = s.modalGrowth
+  dr.growthCount = s.growthCount
+  dr.pending = s.pending
+  dr.pendingForce = s.pendingForce
+  dr.pendingTorque = s.pendingTorque
+  dr.hasPrev = s.hasPrev
+  dr.prevLin = s.prevLin
+  dr.prevAng = s.prevAng
+
+proc fxRestoreDry[T: SomeFloat](w: var PhysicsWorld[T]; i: int) =
+  let s = addr w.flex.slots[i].body.state
+  let dr = addr w.flex.dry[i]
+  for m in 0 ..< s.q.len:
+    s.q[m] = dr.q[m]
+    s.qd[m] = dr.qd[m]
+    s.qdd[m] = dr.qdd[m]
+  for m in 0 ..< s.prevForces.len: s.prevForces[m] = dr.prevForces[m]
+  s.ledger = dr.ledger
+  s.frame = dr.frame
+  s.prevCent = dr.prevCent
+  s.prevAxial = dr.prevAxial
+  s.started = dr.started
+  s.modalGrowth = dr.modalGrowth
+  s.growthCount = dr.growthCount
+  s.pending = dr.pending
+  s.pendingForce = dr.pendingForce
+  s.pendingTorque = dr.pendingTorque
+  s.hasPrev = dr.hasPrev
+  s.prevLin = dr.prevLin
+  s.prevAng = dr.prevAng
+
+proc fxDryReaction[T: SomeFloat](w: var PhysicsWorld[T]; i, d: int; h: T; dv, dw: Vec3[T]): array[6, float64] =
+  ## Reaction impulse the beam would deliver if the host velocity changed by (dv, dw) this substep.
+  let v0 = w.arena.states[d].linVel
+  let a0 = w.arena.states[d].angVel
+  w.arena.states[d].linVel = v0 + dv
+  w.arena.states[d].angVel = a0 + dw
+  w.fxSaveDry(i)
+  let hp = w.flex.capture[i].hasPred
+  w.flex.capture[i].hasPred = false
+  fxAdvanceOne(addr w, i, h)
+  let st = addr w.flex.slots[i].body.state
+  if st.pending:
+    result = [float64(st.pendingForce.x), float64(st.pendingForce.y), float64(st.pendingForce.z),
+              float64(st.pendingTorque.x), float64(st.pendingTorque.y), float64(st.pendingTorque.z)]
+  w.fxRestoreDry(i)
+  w.flex.capture[i].hasPred = hp
+  w.arena.states[d].linVel = v0
+  w.arena.states[d].angVel = a0
+
+func fxM3[T](m: Mat3[T]; r, c: int): float64 {.inline.} =
+  let col = m.cols[c]
+  float64(if r == 0: col.x elif r == 1: col.y else: col.z)
+
+proc fxAnalyticK[T: SomeFloat](w: PhysicsWorld[T]; i: int; h: T; rot: Quat[T]; k: var array[6, array[6, float64]]) =
+  ## Sensitivity of the reaction impulse to the host velocity change: sum_m c_m b_m b_m^T with
+  ## world-frame unit-mass participation b_m and c_m = (1 + 1/(1 + h^2 w_m^2/4))/2 (restart Newmark).
+  let b = unsafeAddr w.flex.slots[i].body
+  let hh = float64(h)
+  for m in 0 ..< b.nm:
+    let p = w.flex.dry[i].part[m]
+    let l = rotate(rot, vec3(p[0], p[1], p[2]))
+    let a = rotate(rot, vec3(p[3], p[4], p[5]))
+    let bw = [float64(l.x), float64(l.y), float64(l.z), float64(a.x), float64(a.y), float64(a.z)]
+    let lam = max(float64(b.lambda[m]), 0.0)
+    let cm = 0.5*(1.0 + 1.0/(1.0 + 0.25*hh*hh*lam))
+    for r in 0 ..< 6:
+      for c in 0 ..< 6: k[r][c] += cm*bw[r]*bw[c]
+
+func fxSpectralRadius(mi, k: array[6, array[6, float64]]): float64 =
+  ## rho(Minv K) by power iteration; the eigenvalues are real and non-negative (similar to a PSD matrix).
+  var g: array[6, array[6, float64]]
+  for r in 0 ..< 6:
+    for c in 0 ..< 6:
+      for j in 0 ..< 6: g[r][c] += mi[r][j]*k[j][c]
+  var x = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5]
+  for it in 0 ..< 100:
+    var y: array[6, float64]
+    var nrm = 0.0
+    for r in 0 ..< 6:
+      for c in 0 ..< 6: y[r] += g[r][c]*x[c]
+      nrm += y[r]*y[r]
+    nrm = sqrt(nrm)
+    if not (nrm > 0.0): return 0.0
+    result = nrm
+    for r in 0 ..< 6: x[r] = y[r]/nrm
+
+proc fxHostConstrained[T: SomeFloat](w: PhysicsWorld[T]; d: int): bool =
+  for j in 0 ..< w.joints.len:
+    if w.joints[j].alive and not w.joints[j].broken and
+       (int(w.joints[j].idxA) == d or int(w.joints[j].idxB) == d): return true
+  for c in 0 ..< w.scratch.contacts.len:
+    if int(w.scratch.contacts[c].bodyA) == d or int(w.scratch.contacts[c].bodyB) == d: return true
+  false
+
+proc fxPredict[T: SomeFloat](w: var PhysicsWorld[T]; h: T) =
+  ## Condensed flex-host coupling: solve (I - M^-1 K) delta = M^-1 J0 per dynamic host, where J0 is the
+  ## beams' reaction for the host's external velocity change this substep, and apply delta now.
+  for i in 0 ..< w.flex.slots.len:
+    w.flex.capture[i].hasPred = false
+    w.flex.capture[i].condensed = false
+    w.flex.capture[i].constrained = false
+    w.flex.capture[i].kappa = T(0)
+  if w.flex.lagged: return
+  for i0 in 0 ..< w.flex.slots.len:
+    if not w.flex.slots[i0].alive: continue
+    let host = w.flex.slots[i0].body.def.host
+    let d = int(w.arena.denseIndex(host))
+    if d < 0 or w.arena.sims[d].kind != btDynamic or w.arena.isSleeping(d): continue
+    var seen = false
+    for j in 0 ..< i0:
+      if w.flex.slots[j].alive and w.flex.slots[j].body.def.host == host:
+        seen = true
+        break
+    if seen: continue
+    let im = w.arena.states[d].invMass
+    let II = w.arena.sims[d].invInertiaWorld
+    let rot = w.bodySubstepTransform(d).rotation
+    # Coupling number from the analytic sensitivity (also for constrained hosts, for the warning).
+    var mi: array[6, array[6, float64]]
+    for k in 0 ..< 3: mi[k][k] = float64(im)
+    for r in 0 ..< 3:
+      for c in 0 ..< 3: mi[3+r][3+c] = fxM3(II, r, c)
+    var kA: array[6, array[6, float64]]
+    for i in i0 ..< w.flex.slots.len:
+      if w.flex.slots[i].alive and w.flex.slots[i].body.def.host == host:
+        w.fxAnalyticK(i, h, rot, kA)
+    let kap = fxSpectralRadius(mi, kA)
+    let constrained = w.fxHostConstrained(d)
+    for i in i0 ..< w.flex.slots.len:
+      if w.flex.slots[i].alive and w.flex.slots[i].body.def.host == host:
+        w.flex.capture[i].kappa = T(kap)
+        w.flex.capture[i].constrained = constrained
+        w.flex.capture[i].condensed = not constrained
+    if constrained: continue   # joints/contacts: keep the lagged coupling (OQ-S89-2)
+    let dvExt = (w.cfg.gravity*w.arena.sims[d].gravityScale + w.arena.sims[d].force*im)*h
+    let dwExt = if lengthSq(w.arena.sims[d].torque) > T(0): (II*w.arena.sims[d].torque)*h else: zeroVec3[T]()
+    var J: array[6, float64]
+    var K: array[6, array[6, float64]]
+    for i in i0 ..< w.flex.slots.len:
+      if not w.flex.slots[i].alive or w.flex.slots[i].body.def.host != host: continue
+      let j0 = w.fxDryReaction(i, d, h, dvExt, dwExt)
+      w.flex.capture[i].predF = vec3(T(j0[0]), T(j0[1]), T(j0[2]))
+      w.flex.capture[i].predT = vec3(T(j0[3]), T(j0[4]), T(j0[5]))
+      for r in 0 ..< 6: J[r] += j0[r]
+      if w.flex.fdSensitivity:
+        const eps = 1e-3
+        for c in 0 ..< 6:
+          var dv = dvExt
+          var dw = dwExt
+          case c
+          of 0: dv.x += T(eps)
+          of 1: dv.y += T(eps)
+          of 2: dv.z += T(eps)
+          of 3: dw.x += T(eps)
+          of 4: dw.y += T(eps)
+          else: dw.z += T(eps)
+          let jc = w.fxDryReaction(i, d, h, dv, dw)
+          for r in 0 ..< 6:
+            let kv = (jc[r] - j0[r])/eps
+            w.flex.dry[i].kfd[r][c] = kv
+            K[r][c] += kv
+      else:
+        w.fxAnalyticK(i, h, rot, K)
+    var a: array[6, array[7, float64]]
+    var g: array[6, array[6, float64]]   # Minv K
+    for r in 0 ..< 6:
+      for c in 0 ..< 6:
+        var s = 0.0
+        for k in 0 ..< 6: s += mi[r][k]*K[k][c]
+        g[r][c] = s
+        a[r][c] = (if r == c: 1.0 else: 0.0) - s
+      var s = 0.0
+      for k in 0 ..< 6: s += mi[r][k]*J[k]
+      a[r][6] = s
+    var ok = true
+    for p in 0 ..< 6:
+      var best = p
+      for r in p+1 ..< 6:
+        if abs(a[r][p]) > abs(a[best][p]): best = r
+      if not (abs(a[best][p]) > 1e-12): ok = false; break
+      if best != p: swap(a[p], a[best])
+      for r in 0 ..< 6:
+        if r != p:
+          let f = a[r][p]/a[p][p]
+          if f != 0.0:
+            for c in p .. 6: a[r][c] -= f*a[p][c]
+    if not ok: continue      # fall back to the lagged reaction for this host
+    var delta: array[6, float64]
+    for r in 0 ..< 6: delta[r] = a[r][6]/a[r][r]
+    if not (delta[0] == delta[0]) or abs(delta[0]) == Inf: continue
+    # Per-beam predicted impulses and application to the host.
+    w.fxWakeHost(host)
+    let v0 = w.arena.states[d].linVel
+    let a0 = w.arena.states[d].angVel
+    let v1 = v0 + vec3(T(delta[0]), T(delta[1]), T(delta[2]))
+    let a1 = a0 + vec3(T(delta[3]), T(delta[4]), T(delta[5]))
+    w.arena.states[d].linVel = v1
+    w.arena.states[d].angVel = a1
+    let vm = (v0+v1)*T(0.5)
+    let am = (a0+a1)*T(0.5)
+    for i in i0 ..< w.flex.slots.len:
+      if not w.flex.slots[i].alive or w.flex.slots[i].body.def.host != host: continue
+      var jf = w.flex.capture[i].predF
+      var jt = w.flex.capture[i].predT
+      # The delivered prediction must be exactly J0_i + K_i delta so that the host's velocity change
+      # M delta equals the sum of the booked impulses (momentum is conserved to round-off).
+      block:
+        var ki: array[6, array[6, float64]]
+        if w.flex.fdSensitivity: ki = w.flex.dry[i].kfd
+        else: w.fxAnalyticK(i, h, rot, ki)
+        var e: array[6, float64]
+        for r in 0 ..< 6:
+          for c in 0 ..< 6: e[r] += ki[r][c]*delta[c]
+        jf = jf + vec3(T(e[0]), T(e[1]), T(e[2]))
+        jt = jt + vec3(T(e[3]), T(e[4]), T(e[5]))
+      let c = addr w.flex.capture[i]
+      c.predF = jf
+      c.predT = jt
+      c.hasPred = true
+      let b = addr w.flex.slots[i].body
+      b.state.ledger.reactionAngularImpulse[0].add(float64(jt.x))
+      b.state.ledger.reactionAngularImpulse[1].add(float64(jt.y))
+      b.state.ledger.reactionAngularImpulse[2].add(float64(jt.z))
+      b.state.ledger.reactionWork.add(float64(jf.x)*float64(vm.x) + float64(jf.y)*float64(vm.y) +
+        float64(jf.z)*float64(vm.z) + float64(jt.x)*float64(am.x) + float64(jt.y)*float64(am.y) +
+        float64(jt.z)*float64(am.z))
+
+proc setFlexVerificationCoupling*[T: SomeFloat](w: var PhysicsWorld[T]; lagged = false; fdSensitivity = false) =
+  ## Verification controls only. lagged = true restores the Slice 88 one-substep-lagged coupling for
+  ## every host (unstable for large coupling numbers; used as a negative control). fdSensitivity = true
+  ## builds the condensed sensitivity by finite differences instead of the analytic form.
+  w.flex.lagged = lagged
+  w.flex.fdSensitivity = fdSensitivity
+
+proc flexCouplingNumber*[T: SomeFloat](w: PhysicsWorld[T]; host: BodyHandle): T =
+  ## Coupling number rho(M^-1 K) of a dynamic host with its flexible beams, as of the last
+  ## substep (0 for static, kinematic, sleeping or beam-free hosts). Values near 1 mean the
+  ## beams' modal mass dominates the host; the condensed coupling keeps such hosts stable.
+  for i in 0 ..< w.flex.slots.len:
+    if w.flex.slots[i].alive and w.flex.slots[i].body.def.host == host and
+       i < w.flex.capture.len:
+      return w.flex.capture[i].kappa
+  T(0)
 
 proc finishFlexFrame[T: SomeFloat](w: var PhysicsWorld[T]) =
   for i in 0 ..< w.flex.slots.len:

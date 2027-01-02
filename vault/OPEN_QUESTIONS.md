@@ -1,3 +1,9 @@
+## Build Slice 89 — LANDED Cycle 355 (Note 364); OQ-S88-10 RESOLVED for free, unconstrained hosts
+- **OQ-S89-7 [P1, cost]:** J0 still uses one dry run per beam; the satellite scene costs 2.4× the lagged path (G5 missed there; turbine 1.18× met). Get J0 from the factored Newmark matrix.
+- **OQ-S89-8:** κ uses a 6×6 power iteration, not universal-sym-eigen-nim; switch to the widget on the symmetrised matrix and extract universal-condensed-coupling6-nim once J0 is analytic.
+- **OQ-S89-9:** turbine hashes changed while every printed physical quantity is identical to Slice 88; explain it. Small flex scenes run slower at 8 workers than serially.
+- OQ-S89-2 (jointed hosts), OQ-S89-4 (oblique compact ratio 10: finite, warning fires, E/E0 11.8 f64) and OQ-S89-6 (oblique dL) remain open.
+
 ## Dogfight film primitives (Ben's focus for the next couple of days, from Jan 1, 2027) — Note 364
 Roadmap for flight dynamics, pilot G, structural/creak events, weapons, flares, terrain masking, damage, and the flight-track handoff to nim_animation: `vault/364-dogfight-primitives-roadmap.md` (slices DF-1..DF-12, open questions OQ-DF-1..OQ-DF-12). Ben asked for this focus; whether it pauses the normal odd/even alternation is OQ-DF-12.
 

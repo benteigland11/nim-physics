@@ -278,7 +278,7 @@ proc reserveTendonScratch[T: SomeFloat](w: var PhysicsWorld[T])
 proc tdFinishFrame[T](w: var PhysicsWorld[T]; dt: T)
 func tdIslandDriven[T](w: PhysicsWorld[T]; isl: int): bool
 # Slice 78 thermal hooks; implementations in world_thermal.nim.
-proc beginFlexSubstep[T: SomeFloat](w: var PhysicsWorld[T])
+proc beginFlexSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T)
 proc stepFlexSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T)
 proc finishFlexFrame[T: SomeFloat](w: var PhysicsWorld[T])
 proc fxDestroyBody[T](w: var PhysicsWorld[T]; h: BodyHandle)
@@ -7506,7 +7506,7 @@ proc runSerialSubsteps[T: SomeFloat](
 
   for s in 0 ..< substeps:
     if not w.numerical.freeSurfaceFault.isOk: break
-    if w.flex.liveCount > 0: w.beginFlexSubstep()
+    if w.flex.liveCount > 0: w.beginFlexSubstep(h)
     for i in 0 ..< nBodies:
       integrateBodyForces(w, i, h)
     w.stepPreSolveFieldsSubstep(h)
@@ -7826,7 +7826,7 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
 
       if w[].flex.liveCount > 0:
         if tid == 0:
-          w[].beginFlexSubstep()
+          w[].beginFlexSubstep(h)
         bar[].wait(sense)
       for i in bLo ..< bHi:
         integrateBodyForces(w[], i, h)

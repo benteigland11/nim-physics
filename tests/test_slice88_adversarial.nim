@@ -34,10 +34,9 @@ proc adversarialTests[T: SomeFloat](label: string) =
         let failed = not r.finite or r.maxRatio > 1.01
         if failed and firstFailure < 0.0: firstFailure = ratio
         if r.warnings > 0 and firstWarning < 0.0: firstWarning = ratio
-        if ratio <= 3.0:
-          check not failed
-        else:
-          check r.warnings > 0
+        # Slice 89 (Note 363): the condensed coupling removed the lagged-coupling failure, so every
+        # ratio through 100 must now stay within 1% (previously only ratios <= 3 were required).
+        check not failed
       if firstFailure < 0.0:
         echo &"S88 mass ratio {label}: no energy failure observed up to ratio 100"
       else:
@@ -54,6 +53,7 @@ proc adversarialTests[T: SomeFloat](label: string) =
         echo &"S88 compact host {label}: no failure up to ratio 3"
       else:
         echo &"S88 compact host {label}: first failure at ratio {first:.2f}"
+      check first < 0.0   # Slice 89: no failure up to ratio 3 on the compact host
       check sweep[T](0.01, 5.0, 10.0).maxRatio <= 1.01
 
     test "stiff modes remain bounded up to omega*h = 1000":
