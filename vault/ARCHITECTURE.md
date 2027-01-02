@@ -834,3 +834,8 @@ A hydraulic cylinder couples into TGS as a compliant, velocity-affine actuator r
 ### DF-1b flight take and events (Cycle 360, Note 370, proposed)
 - `vault/370-df1b-flight-take-events-research.md` proposes an opt-in world recorder and JSON `flight_take.json` 1.0 with pinned revision, explicit coordinates, provenance, and a sim-clock event stream. Ticks are integer multiples of outer steps at 48 kHz; events are detected per substep and committed after the guarded outer step succeeds.
 - Recording is observational and excluded from world hashes. The playback take is separate from the proposed FLGT continuation snapshot. Proposed Slice 91 scope is export, events, and FLGT rollback; remaining deferred flight work moves to DF-1c after DF-2, pending the spec freeze.
+
+### DF-1b FLGT snapshots and rollback (Cycle 361, Note 371, proposed)
+- `vault/371-df1b-flgt-snapshot-rollback-research.md` proposes `ssFlight` bit 23 and `FLGT` rank 32 in NPHY v2. Snapshots containing FLGT preserve exact bits of every finite float, including rigid bodies; other snapshots retain canonical zero encoding.
+- FLGT embeds deduplicated aircraft datasets with provenance and saves controller, actuator, schedule, and persistent scratch state (`started`, `controllerFlags`, `entry`), plus numerical configuration. Recorder history stays in separate continuation bundles; each world checkpoint stores only a cursor and incremental prefix fingerprint.
+- Existing `worldStateHash` remains unchanged; a separate exact continuation hash supports bit-level tests. Pending the Cycle 362 spec freeze.

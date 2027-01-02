@@ -1,8 +1,10 @@
-## Build Slice 91 / DF-1b — Research started Cycle 360 (Note 370)
+## Build Slice 91 / DF-1b — Research continued Cycle 361 (Notes 370–371)
 - **OQ-DF-25 [P1]:** confirm the proposed DF-1b schema: save every outer step by default (60 Hz), preserve native-precision values, and use linear position plus shortest-arc SLERP, with optional cubic Hermite. Does the consumer need other default channels or interpolation?
 - **OQ-DF-26 [P1]:** proposed Slice 91 scope is export and events first, then FLGT snapshots and rollback. Should fuel burn, climbing-turn trim, legacy tables, FlightWorld facade, and threaded evaluation move to DF-1c after DF-2, so the Cobra film scene is not delayed?
 - **OQ-DF-27:** event `tick` is proposed as the outer-step end for existing sound/image synchronization, with an additional `detection_tick` for the substep. Which timestamp should nim_animation use for sound? Propagation delay remains OQ-DF-9.
-- **OQ-DF-28:** the existing binary snapshot codec normalizes −0.0 to +0.0, while flight `arctan2` distinguishes their signs. Verify whether FLGT and the underlying rigid-body snapshot preserve bit-identical continuation; use exact bit storage for FLGT and, if needed, address the base world state separately.
+- **OQ-DF-28 [P1]:** Cycle 361 confirmed that changing −0 to +0 in reverse airflow changes aerodynamic forces (note 371 §3). Proposed resolution: every snapshot containing FLGT preserves exact finite float bits, including base-world fields; snapshots without FLGT keep canonical encoding. Freeze in Cycle 362 and verify with world-level test S3.
+- **OQ-DF-29 [P1]:** confirm restoring a recorded FLGT snapshot into a world without a matching recorder prefix fails atomically, with continuation bundles for fresh processes and an explicit physics-only detach option (note 371 §6).
+- **OQ-DF-30:** confirm FLGT restores the saved numerical configuration and requires embedded static geometry, while non-flight snapshots retain existing restore behavior (note 371 §5).
 
 ## Build Slice 90 / DF-1 — LANDED Cycle 359 (Note 369)
 - **OQ-DF-18 [P1]:** DF-1 is landed and refuses saves and rollback for flight worlds. DF-1b still needs to implement `flight_take.json` export first, then FLGT snapshots and exact rollback/continuation.
