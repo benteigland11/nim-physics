@@ -820,3 +820,9 @@ A hydraulic cylinder couples into TGS as a compliant, velocity-affine actuator r
 - Build aircraft compounds with explicit aircraft mass and principal axes rather than inertia derived from collider geometry; rotate children so colliders remain aligned with aerodynamic axes.
 - Close the float64 flight energy ledger at the end of each substep and after restitution/CCD. Keep discrete impulse work separate from physical continuous work.
 - Persist flight state in optional snapshot chunk `FLGT` (bit 23, rank 32). Default `step` latches numerical faults; only `tryStepRollback` / `tryStepParallelRollback` restore checkpoints. See `vault/367-df1-flight-substeps-energy-trim-control.md`.
+
+### Frozen DF-1 build specification (Cycle 358, Note 368)
+- `vault/368-df1-spec-freeze.md` is authoritative for the Cycle 359 build. DF-1 implements atmosphere, reduced F-16 forces, constant wind, world integration, energy ledger, level/turn trim, and a minimal 60 Hz autopilot.
+- Serial and parallel-team kernels run the same flight hooks; island-parallel stepping is disabled while aircraft are active. Aircraft compounds use an explicit mass and principal-axis inertia override.
+- Flight state is hashed and faults latch. DF-1 refuses snapshots and rollback checkpoints for worlds with flight state; flight snapshots, `flight_take.json` export, and the FlightWorld facade move to DF-1b.
+- Embedded F-16 values use original Nim code with attribution in `src/nim_physics/flight/THIRD_PARTY_F16.md`; the reduced tables have no explicit upstream license.
