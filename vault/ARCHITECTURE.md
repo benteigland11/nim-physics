@@ -813,3 +813,10 @@ A hydraulic cylinder couples into TGS as a compliant, velocity-affine actuator r
 - Bodies store diagonal principal inertia: diagonalize the aircraft tensor (including Ixz) at creation and keep a fixed rotation between aerodynamic and principal axes, with the collider aligned to the aerodynamic axes. Set zero damping and keep aircraft awake; flight worlds use Y up and g = 9.80665.
 - Flight state participates in hashing, snapshots, numerical rollback, and body destruction. Worlds without aircraft keep their existing behavior and hashes.
 - DF-1 reference data: reduced Stevens–Lewis F-16 model from the Caltech Fortran and NASA DAVE-ML, with NASA TP-1538 mass properties. Atmosphere default: geometric-to-geopotential conversion followed by the existing `evalIsa1976` widget. See `vault/366-df1-f16-data-and-flight-integration.md`.
+
+### Flight substep phases and ledger (Cycle 357, Note 367, proposed)
+- Activate flight in both `stepPreSolveFieldsSubstep` and `hasActivePreSolveFields`; the latter enables the intra-island team call and disables island-parallel stepping, which lacks subsystem hooks.
+- `beginFlightSubstep` runs before `integrateBodyForces` in serial and team kernels: wake aircraft, update the flight clock and 60 Hz controller, and capture energy state. Flight then runs first among pre-solve subsystems, applying direct impulses with live inertia. Gyroscopic motion is already integrated by the world beforehand.
+- Build aircraft compounds with explicit aircraft mass and principal axes rather than inertia derived from collider geometry; rotate children so colliders remain aligned with aerodynamic axes.
+- Close the float64 flight energy ledger at the end of each substep and after restitution/CCD. Keep discrete impulse work separate from physical continuous work.
+- Persist flight state in optional snapshot chunk `FLGT` (bit 23, rank 32). Default `step` latches numerical faults; only `tryStepRollback` / `tryStepParallelRollback` restore checkpoints. See `vault/367-df1-flight-substeps-energy-trim-control.md`.

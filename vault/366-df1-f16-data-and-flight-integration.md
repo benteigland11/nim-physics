@@ -198,10 +198,10 @@ Bank angle = acos(1/n). Left turns mirror right turns.
 | 2 | 600 | 10000 | 60.00 | 5.232 | −3.190 | 0.363 | 5.32 | 1969 |
 | 3 | 700 | 5000 | 70.53 | 4.750 | −3.208 | 0.464 | 7.45 | 1641 |
 | 4 | 800 | 3000 | 75.52 | 4.467 | −3.191 | 0.574 | 8.92 | 1565 |
-| 6 | 850 | 3000 | 80.41 | 6.385 | −4.088 | 0.925 | 12.83 | 1157 |
-| 9 | 900 | 0 | 83.62 | 8.056 | −5.064 | **2.043, infeasible** | 18.32 | 858 |
+| 6 | 850 | 3000 | 80.41 | 6.385 | −4.088 | 0.7946 (corrected, note 367) | 12.83 | 1157 |
+| 9 | 900 | 0 | 83.62 | 8.056 | −5.064 | **0.9243, feasible (corrected, note 367)** | 18.32 | 858 |
 
-The 9 g solution balances normal force and moments but requires impossible thrust: it is instantaneous, not sustained. The trim solver must return an explicit infeasible status. 18.3°/s is of the same order as the approximate F-16 chart cited in note 365.
+**Correction (note 367):** the cycle-356 scratch engine used an incorrect above-military interpolation. With the published formula, both 6 g and 9 g above are thrust-feasible in this reduced model; aerodynamic values are unchanged. The trim solver must still return an explicit infeasible status, tested with 4 g at 700 ft/s, 30,000 ft. 18.3°/s is of the same order as the approximate F-16 chart cited in note 365.
 
 ## 6. Cartograph candidates
 
@@ -273,6 +273,7 @@ func lookup*[T](table: Table2[T]; x, y: T; policy: BoundaryPolicy): TableValue[T
 type
   DataProvenance* = object
     source*, revision*, sha256*: string
+    license*, attribution*: string # note 367
     kind*: ProvenanceKind          # published, reduced, derived, proposed
   AircraftSet*[T] = object
     name*: string
@@ -297,6 +298,8 @@ proc setControls*[T](w: var PhysicsWorld[T]; id: AircraftId; cmd: FlightCommand[
 proc setFlightSchedule*[T](w: var PhysicsWorld[T]; id: AircraftId; schedule: FlightSchedule[T])
 func aircraftState*[T](w: PhysicsWorld[T]; id: AircraftId): AircraftState[T]
 proc removeAircraft*[T](w: var PhysicsWorld[T]; id: AircraftId)
+proc setAutopilot*[T](w: var PhysicsWorld[T]; id: AircraftId; cmd: AutopilotCommand[T]) # note 367
+func flightEnergyLedger*[T](w: PhysicsWorld[T]; id: AircraftId): FlightEnergyLedger # note 367
 
 # flight/trim.nim -- offline, never called implicitly during a step
 proc trimLevel*[T](s: AircraftSet[T]; airspeed, altitude: T; atm: AtmosphereConfig[T]): TrimResult[T]
@@ -329,9 +332,10 @@ Run integration tests in **f32 and f64**. Store fixtures in f64 and cast to T.
 | G4 NASA check cases | all 17 DAVE-ML [S4] static shots | absolute coefficient error ≤ 1e-6 f64 (published tolerance), ≤ 2e-5 f32 |
 | G5 level trim | Concordia and both Farré cases, legacy atmosphere | α within 0.02°, elevator within 0.05°, throttle within 0.005; normalized residuals ≤ 1e-4 f64, ≤ 1e-3 f32 |
 | G6 modes | linearize DF-1; Concordia short period and section 5.2 regression | Concordia short-period frequency and damping within 1%; regression values within 1% f64, 3% f32. CG 0.35 and 0.38 show a positive real root. |
-| G7 turns | section 5.3 turns at 2, 3, 4, 6 g, left and right; 9 g | residuals as G5; bank within 0.05°; turn rate = g sqrt(n²−1)/V within 1%; mirrored; 9 g returns infeasible |
+| G7 turns | section 5.3 turns at 2, 3, 4, 6 g, left and right; 9 g; 4 g at 700 ft/s, 30,000 ft | residuals as G5; bank within 0.05°; turn rate = g sqrt(n²−1)/V within 1%; mirrored; 6 g and 9 g use corrected throttles (0.7946, 0.9243); 4 g at 700 ft/s and 30,000 ft returns infeasible |
 | G8 world integration | start from trim, run through `w.step` | x_cg 0.30, 10 s: altitude drift ≤ 1 m and speed drift ≤ 0.2 m/s f64; ≤ 3 m and ≤ 0.5 m/s f32. Perturbed 120 s run reproduces short-period and phugoid frequencies within 3% f64 / 5% f32. |
 | G9 determinism | rerun; serial vs parallel | bit-identical hashes including flight state |
+| G10–G15 | note 367 section 11: principal frame, energy, persistence, actual parallel kernels, engine, controller | see note 367 |
 
 Sample DAVE-ML fixtures, V = 300 ft/s. Input: α°, β°, p, q, r (rad/s), elevator°, aileron°, rudder°, x_cg. Output: CX, CY, CZ, Cl, Cm, Cn.
 - Nominal: 5, 0, 0, 0, 0, 0, 0, 0, 0.25 → −0.004, 0, −0.416, 0, −0.0466, 0.
@@ -350,7 +354,7 @@ Use pairwise covering plus seeded deterministic random combinations, in f32 and 
 - Commands: neutral, full deflection, beyond limits, throttle −0.1 and 1.1, rapid alternating commands.
 - Invalid inputs: NaN and ±Inf in commands, initial state, altitude, and tables; zero or negative mass; invalid inertia; non-monotonic axes; stale handles; dt ≤ 0.
 
-Expected: finite cases stay finite, set correct flags, and never extrapolate silently by default. Invalid inputs are rejected or raise the world's numerical error and roll back. Quaternion norm error ≤ 1e-6 f32 / 1e-12 f64. On a stable 10 s perturbation, error against a fine reference decreases approximately first order; report the order with `estimateConvergenceOrder`. No steady-state allocations after warm-up.
+Expected: finite cases stay finite, set correct flags, and never extrapolate silently by default. Invalid inputs are rejected or raise the world's numerical error; default stepping latches the fault, and only the opt-in rollback steps restore the previous state (note 367). Quaternion norm error ≤ 1e-6 f32 / 1e-12 f64. On a stable 10 s perturbation, error against a fine reference decreases approximately first order; report the order with `estimateConvergenceOrder`. No steady-state allocations after warm-up.
 
 ### 9.3 Realistic proof-of-viability scene: F-16, 180 s
 
@@ -370,7 +374,7 @@ Start airborne at 300 m above a flat plane. DF-1 has no landing gear, so there i
 
 Timings and targets are [P]. Must show:
 1. **Traces:** save speed, altitude, α, β, bank, throttle, and load factor at 10 Hz with phase markers. Speed gains ≥ 50 m/s during acceleration; 1,000 ± 30 m at the end of climb; during the last 10 s of each turn, mean load factor within ±0.3 g of target, \|β\| ≤ 2°, altitude within ±40 m; final altitude 400 ± 40 m. Always above 150 m, α within −5°…20°, Mach ≤ 0.95.
-2. **Energy closure:** for constant mass, E = ½ m \|v\|² + ½ ω·Iω + m g y. Accumulate thrust work ∫F_T·v dt, aerodynamic work ∫F_A·v dt, rotational work ∫M·ω dt, and contact work separately. Report \|ΔE − ΣW\| divided by the sum of absolute work increments: ≤ 0.5% f64 and ≤ 1.5% f32 [P], decreasing under substep refinement. Also record discrete impulse work to distinguish bookkeeping error from integration error. In wind, use ground-frame velocities throughout.
+2. **Energy closure:** for constant mass, E = ½ m \|v\|² + ½ ω·Iω + m g y. Accumulate thrust work ∫F_T·v dt, aerodynamic work ∫F_A·v dt, rotational work ∫M·ω dt, and contact work separately. Report \|ΔE − ΣW\| divided by the sum of absolute work increments: ≤ 0.5% f64 and ≤ 1.5% f32 [P], decreasing under substep refinement. Also record discrete impulse work to distinguish bookkeeping error from integration error, and report the absolute residual in joules (note 367). In wind, use ground-frame velocities throughout.
 3. **Validity:** no NaN/Inf, no damping or sleeping, no envelope-clamp flags in the baseline, no ground contact.
 4. **Determinism:** bit-identical reruns at the same precision and build, including engine, actuator, controller, and energy state; serial and parallel agree. Compare f32 with f64 by tolerance: speed RMS ≤ 2 m/s, altitude RMS ≤ 10 m [P], using a local origin.
 5. **Rate variants:** 30 Hz and 120 Hz achieve the same phase outcomes.
@@ -378,6 +382,6 @@ Timings and targets are [P]. Must show:
 
 ## 10. Next steps
 
-- Cycle 357: probe principal-axis body and collider alignment, flight impulse ordering, and energy error in a patched copy; look for an existing digitized full TP-1538 data set for DF-2.
+- Cycle 357 (done, note 367): probed principal-axis body and collider alignment, flight impulse ordering, and energy error in a patched copy. Finding an existing digitized full TP-1538 data set for DF-2 remains open.
 - Cycle 358: freeze data provenance, boundary policy, tolerances, and the viability scene.
 - Cycle 359: build DF-1.

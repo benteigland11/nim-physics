@@ -9,9 +9,10 @@ Roadmap for flight dynamics, pilot G, structural/creak events, weapons, flares, 
 
 - **OQ-DF-1 [RESOLVED Cycle 356, Note 366]:** aircraft are rigid bodies inside `PhysicsWorld[T]`, driven by a typed flight subsystem each substep; `FlightWorld` is a facade.
 - **OQ-DF-2 [narrowed Cycle 356, Note 366]:** NASA TP-1538 Table III itself covers α −20°…90°, β ±30°; only the reduced Stevens–Lewis set stops at 45°. Still open: whether to digitize TP-1538 or find an existing digitization, and how to extend beyond 90°.
-- **OQ-DF-13 [new, P1]:** DF-1 flight integration: confirm principal-axis collider alignment, impulse ordering, and energy error (cycle 357 probe).
+- **OQ-DF-13 [RESOLVED Cycle 357, Note 367]:** DF-1 flight integration: principal-axis compounds need explicit aircraft mass properties; flight must also enable `hasActivePreSolveFields`. Patched-engine probe showed first-order energy error. Production ledger and controller tests remain for the build.
 - **OQ-DF-14 [new, P2]:** original Stevens & Lewis book trim and mode values were not verified. Are the published Concordia/Farré values sufficient as external validation, or can the book's own values be checked?
-- **OQ-DF-15 [new, P2]:** the Caltech Fortran and DAVE-ML files state no explicit license. Confirm how to embed the reduced numerical tables in the MIT repository before the spec freeze.
+- **OQ-DF-15 [narrowed Cycle 357, Note 367, P2]:** TP-1538 is a US government work and can be digitized directly. DAVE-ML F-16 data derive from Morelli scripts carrying a copyright notice; Caltech and DAVE-ML state no explicit license. Recommended: original Nim code, numerical values only, and a third-party attribution file. Cycle 358 must record the redistribution decision; a fully NASA-derived fallback would need new validation.
+- **OQ-DF-17 [new, P1]:** Cycle 358: adopt the corrected above-military thrust results from Note 367 and replace the 9 g infeasibility gate with the 4 g, 700 ft/s, 30,000 ft case.
 - **OQ-DF-16 [new, P2]:** choose the default elevator-table boundary policy: the table ends at ±24°, the physical limit is ±25°, and the Fortran code extrapolates that band (cycle 358).
 
 
