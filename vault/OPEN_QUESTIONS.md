@@ -5,7 +5,7 @@
 - OQ-S89-2 (jointed hosts), OQ-S89-4 (oblique compact ratio 10: finite, warning fires, E/E0 11.8 f64) and OQ-S89-6 (oblique dL) remain open.
 
 ## Dogfight film primitives (Ben's focus for the next couple of days, from Jan 1, 2027) — Note 364
-Roadmap for flight dynamics, pilot G, structural/creak events, weapons, flares, terrain masking, damage, and the flight-track handoff to nim_animation: `vault/364-dogfight-primitives-roadmap.md` (slices DF-1..DF-12, open questions OQ-DF-1..OQ-DF-12). Ben asked for this focus; whether it pauses the normal odd/even alternation is OQ-DF-12.
+Roadmap for flight dynamics, pilot G, structural/creak events, weapons, flares, terrain masking, damage, and the flight-track handoff to nim_animation: `vault/365-dogfight-primitives-roadmap.md` (slices DF-1..DF-12, open questions OQ-DF-1..OQ-DF-12). Ben asked for this focus; whether it pauses the normal odd/even alternation is OQ-DF-12.
 
 ## Build Slice 89 (Cycles 352–355 — Odd Hardening Track: Lagged Flex–Host Coupling, OQ-S88-10, Note 361)
 Selected OQ-S88-10 over OQ-S87-8/OQ-S85-3 (suite time) and OQ-S88-11: silent energy growth in a shipped default ranks above test wall time.

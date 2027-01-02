@@ -1,4 +1,4 @@
-# 364 — Dogfight physics primitives: research and roadmap (DF-1..DF-12)
+# 365 — Dogfight physics primitives: research and roadmap (DF-1..DF-12)
 
 **Written:** Jan 1, 2027, ~8 PM CT, as planning work outside the 3:1 loop. No engine code changed.
 **Requested by:** Ben, via Grok Bot: for the next couple of days, focus nim-physics on the physics primitives for the new nim_animation dogfight film.
@@ -252,3 +252,14 @@ Order rationale: DF-1 and DF-2 give the flight core the beats need; DF-3 and DF-
 - **OQ-DF-10:** Snapshot coverage for the flight subsystem, needed for rollback?
 - **OQ-DF-11:** Ending: destructive (hit, ejection) or non-destructive (Su-35 climbs away)? The research page lists both.
 - **OQ-DF-12:** Does the dogfight focus pause the normal odd/even slice alternation for the next couple of days?
+
+## Addendum (Jan 1, 2027): split with the Dogfight Blocking bot and its asks
+Ben set up a separate bot, Dogfight Blocking, to author the film's simulation and blocking in nim_animation `examples/dogfight`. Agreed split: nim-physics ships the primitives, small tests and validation; Dogfight Blocking authors the full ~90 s film take. DF-12 therefore becomes a minimal 2v2 smoke/viability test, not the film's choreography. (This note was renumbered from 364 to 365 because Slice 89's build note also took 364.)
+
+Its asks, in priority order, folded into the slice plan:
+1. **Early export (move ahead of DF-10):** ship a minimal `flight_take.json` in its final schema as part of DF-1 (or right after it), including the pinned nim-physics commit and an explicit coordinate frame (axes, origin, units), plus the sim-clock event stream stub. DF-10 then extends it rather than introducing it.
+2. **Terrain (DF-5):** one DEM download covering Geirangerfjord, Sunnylvsfjorden and part of Storfjorden. Document path, format, projection (e.g. EPSG:25833), local origin, water level, resolution and file hash in the vault and in the take header.
+3. **Controls (DF-2 / DF-11):** fjord-waypoint following; lead, pure and lag pursuit; Cobra and vectored-reversal triggers that include the recovery phase.
+4. **Continuation (DF-10):** a run can resume from an earlier run's exact saved state (engine snapshot) with bit-identical continuation, so the film stays one continuous take.
+5. **Missiles (DF-7 / DF-8):** log the reason for each seeker loss (flare seduction vs terrain LOS vs gimbal/FOV), and make aircraft IR signature depend on throttle/afterburner.
+Their first blocked scene is the Cobra plus F-22 reversal, so DF-1 and DF-2 stay first. When DF-1 plus the export is usable, the build report must say so explicitly (path, schema version, commit) so it can be relayed.
