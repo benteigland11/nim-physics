@@ -1,3 +1,6 @@
+## Dogfight film primitives (Ben's focus for the next couple of days, from Jan 1, 2027) — Note 364
+Roadmap for flight dynamics, pilot G, structural/creak events, weapons, flares, terrain masking, damage, and the flight-track handoff to nim_animation: `vault/364-dogfight-primitives-roadmap.md` (slices DF-1..DF-12, open questions OQ-DF-1..OQ-DF-12). Ben asked for this focus; whether it pauses the normal odd/even alternation is OQ-DF-12.
+
 ## Build Slice 89 (Cycles 352–355 — Odd Hardening Track: Lagged Flex–Host Coupling, OQ-S88-10, Note 361)
 Selected OQ-S88-10 over OQ-S87-8/OQ-S85-3 (suite time) and OQ-S88-11: silent energy growth in a shipped default ranks above test wall time.
 - **Cycle 352 (Note 361) Done:** coupling number κ = ρ(M⁻¹A_d) derived and probed; it explains the rotational-inertia dependence, but the 1% line falls between κ 0.60 and 0.77 depending on host and duration. Recommended fix A: condensed (M − A_d) host velocity update with predicted modal reaction (reuse `solveAddedMass6x6Cholesky` from universal-marine-hydro3d-nim, `cyclicJacobi` from universal-sym-eigen-nim for κ). Candidate viability scene: flexible-array satellite slew, ≥ 120 s.
