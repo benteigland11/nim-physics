@@ -830,3 +830,7 @@ A hydraulic cylinder couples into TGS as a compliant, velocity-affine actuator r
 ### DF-1 landed (Cycle 359, Build Slice 90 — Note 369)
 - `src/nim_physics/flight/` and `src/nim_physics/dynamics/world_flight.nim` implement the frozen Note 368 flight core. Aircraft are dynamic compound bodies with explicit mass and principal inertia, advanced by the serial kernel or by thread 0 of the parallel-team kernel; active aircraft disable island-parallel stepping.
 - Flight state is hashed and faults latch. Saving or rolling back a world with flight state is refused until DF-1b. `flight/aero_tables.nim` adapts `cg/universal_multilinear_table_nim`; the viability scene is `examples/f16_flight_180s.nim`.
+
+### DF-1b flight take and events (Cycle 360, Note 370, proposed)
+- `vault/370-df1b-flight-take-events-research.md` proposes an opt-in world recorder and JSON `flight_take.json` 1.0 with pinned revision, explicit coordinates, provenance, and a sim-clock event stream. Ticks are integer multiples of outer steps at 48 kHz; events are detected per substep and committed after the guarded outer step succeeds.
+- Recording is observational and excluded from world hashes. The playback take is separate from the proposed FLGT continuation snapshot. Proposed Slice 91 scope is export, events, and FLGT rollback; remaining deferred flight work moves to DF-1c after DF-2, pending the spec freeze.

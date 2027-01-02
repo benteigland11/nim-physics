@@ -183,6 +183,13 @@ Every slice: unit tests, numerical invariants, f32 and f64, deterministic rerun 
 - **Scene:** two F-16 reference aircraft (reference mass and 1.15× mass), 180 s: airborne acceleration, climb, turns at 2, 3, and 4 g, descent, through `step()` and `stepParallel()`, in f32 and f64. Check traces, energy closure, no NaN, hash-identical reruns.
 - **Deferred to DF-1b:** minimal `flight_take.json` export (first priority), FLGT snapshots and rollback, fuel burn, climbing-turn trim, legacy elevator extrapolation and 3-D tables, FlightWorld facade, and threaded flight evaluation. DF-1 refuses snapshots of flight worlds explicitly.
 
+### DF-1b Flight-take export, sim-clock events, and flight snapshots
+- **Status:** research started in Cycle 360 (`vault/370-df1b-flight-take-events-research.md`); planned as Build Slice 91 in Cycle 363.
+- **Proposed scope:** first, opt-in recording of `flight_take.json` 1.0 with pinned revision, explicit coordinates, provenance, and substep-detected events on the 48 kHz clock; second, FLGT snapshots, exact continuation, and rollback including the recorder.
+- **Proposed later DF-1c:** fuel burn, climbing-turn trim, legacy elevator extrapolation and 3-D tables, FlightWorld facade, and threaded flight evaluation move after DF-2. Confirm this split when freezing the spec in Cycle 362.
+- **Gates and scene:** draft T1–T13 and the 90 s two-aircraft rehearsal in note 370, through `step()` and `stepParallel()`, in f32 and f64, with deterministic reruns.
+- DF-10 extends this schema and event stream rather than introducing a new one.
+
 ### DF-2 Post-stall, thrust vectoring, Cobra and vectored reversal
 - **API:** `setTvcMode` (pitch-only ±20°, canted pair), `triggerManeuver(cobra)`, high-α table extension with provenance.
 - **Gates:** continuity at the 45° table edge; post-stall extension matches the flat-plate/Viterna limits at 90°; nozzle moment = thrust × moment arm × sin(deflection) within tolerance; Cobra peak α, duration and speed loss compared with published descriptions (SAE 901001 if obtainable) [U]; altitude change during the Cobra small, as described.
@@ -246,13 +253,13 @@ Order rationale: DF-1 and DF-2 give the flight core the beats need; DF-3 and DF-
 - **OQ-DF-1:** Aircraft as rigid bodies inside `PhysicsWorld` (recommended) or a separate `FlightWorld` state? **Resolved (note 366):** rigid bodies inside `PhysicsWorld`, typed flight subsystem per substep; `FlightWorld` is a facade.
 - **OQ-DF-2:** High-α data beyond 45°: which published source, or a labeled Viterna-style extension?
 - **OQ-DF-3:** Who downloads the Geirangerfjord DEM, and in which format? Is the 1 m tile available for the needed area?
-- **OQ-DF-4:** Take format: JSON like the existing takes (recommended for consistency) or binary?
+- **OQ-DF-4:** Take format: JSON like the existing takes (recommended for consistency) or binary? Note 370 proposes JSON 1.0; binary remains optional.
 - **OQ-DF-5:** Bake precision: float64 only (matches existing bakers and detlibm), with f32 kept for tests?
 - **OQ-DF-6:** Pilot G model detail: threshold-plus-timer fitted to Whinnery & Forster, or a cardiovascular model?
 - **OQ-DF-7:** Creak threshold: a declared parameter tuned with sound design?
 - **OQ-DF-8:** Should pilot/AI logic live in nim-physics or in nim_animation as authored command tracks?
 - **OQ-DF-9:** Should sound propagation delay and fjord echoes be computed in the sim event log or by nim_animation?
-- **OQ-DF-10:** Snapshot coverage for the flight subsystem, needed for rollback?
+- **OQ-DF-10:** Snapshot coverage for the flight subsystem, needed for rollback? Proposed FLGT coverage and recorder continuation are in note 370 §5.
 - **OQ-DF-11:** Ending: destructive (hit, ejection) or non-destructive (Su-35 climbs away)? The research page lists both.
 - **OQ-DF-12:** Does the dogfight focus pause the normal odd/even slice alternation for the next couple of days?
 

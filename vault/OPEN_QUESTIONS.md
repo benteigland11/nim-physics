@@ -1,3 +1,9 @@
+## Build Slice 91 / DF-1b — Research started Cycle 360 (Note 370)
+- **OQ-DF-25 [P1]:** confirm the proposed DF-1b schema: save every outer step by default (60 Hz), preserve native-precision values, and use linear position plus shortest-arc SLERP, with optional cubic Hermite. Does the consumer need other default channels or interpolation?
+- **OQ-DF-26 [P1]:** proposed Slice 91 scope is export and events first, then FLGT snapshots and rollback. Should fuel burn, climbing-turn trim, legacy tables, FlightWorld facade, and threaded evaluation move to DF-1c after DF-2, so the Cobra film scene is not delayed?
+- **OQ-DF-27:** event `tick` is proposed as the outer-step end for existing sound/image synchronization, with an additional `detection_tick` for the substep. Which timestamp should nim_animation use for sound? Propagation delay remains OQ-DF-9.
+- **OQ-DF-28:** the existing binary snapshot codec normalizes −0.0 to +0.0, while flight `arctan2` distinguishes their signs. Verify whether FLGT and the underlying rigid-body snapshot preserve bit-identical continuation; use exact bit storage for FLGT and, if needed, address the base world state separately.
+
 ## Build Slice 90 / DF-1 — LANDED Cycle 359 (Note 369)
 - **OQ-DF-18 [P1]:** DF-1 is landed and refuses saves and rollback for flight worlds. DF-1b still needs to implement `flight_take.json` export first, then FLGT snapshots and exact rollback/continuation.
 - **OQ-DF-20:** should lateral-control mirroring retain the asymmetric published DLDA, DLDR, DNDA, and DNDR tables, or should a separate symmetrized dataset be offered for film continuity? Full mirroring differs by up to 0.00182.
