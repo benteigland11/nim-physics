@@ -826,3 +826,7 @@ A hydraulic cylinder couples into TGS as a compliant, velocity-affine actuator r
 - Serial and parallel-team kernels run the same flight hooks; island-parallel stepping is disabled while aircraft are active. Aircraft compounds use an explicit mass and principal-axis inertia override.
 - Flight state is hashed and faults latch. DF-1 refuses snapshots and rollback checkpoints for worlds with flight state; flight snapshots, `flight_take.json` export, and the FlightWorld facade move to DF-1b.
 - Embedded F-16 values use original Nim code with attribution in `src/nim_physics/flight/THIRD_PARTY_F16.md`; the reduced tables have no explicit upstream license.
+
+### DF-1 landed (Cycle 359, Build Slice 90 — Note 369)
+- `src/nim_physics/flight/` and `src/nim_physics/dynamics/world_flight.nim` implement the frozen Note 368 flight core. Aircraft are dynamic compound bodies with explicit mass and principal inertia, advanced by the serial kernel or by thread 0 of the parallel-team kernel; active aircraft disable island-parallel stepping.
+- Flight state is hashed and faults latch. Saving or rolling back a world with flight state is refused until DF-1b. `flight/aero_tables.nim` adapts `cg/universal_multilinear_table_nim`; the viability scene is `examples/f16_flight_180s.nim`.

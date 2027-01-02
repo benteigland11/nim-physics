@@ -488,6 +488,11 @@ func scanWorld[T: SomeFloat](w: PhysicsWorld[T]; dt: T; phase: NumericalPhase;
       if w.fractureSystem.bodies[j].active:
         chk(nsFracture, j, w.fractureSystem.bodies[j], desc)
 
+  # 18. Flight
+  if w.flight.flightUsed:
+    let fd = flFiniteDiagnostic(w, phase)
+    if not fd.isOk: return fd
+
   default(NumericalDiagnostic)
 
 func checkWorldFinite*[T: SomeFloat](w: PhysicsWorld[T]; dt: T;
@@ -549,6 +554,10 @@ proc clearNumericalFault*[T: SomeFloat](w: var PhysicsWorld[T]): NumericalDiagno
     # Tendon faults are cleared together with the latched diagnostic.
     for ti in 0 ..< w.tendonSystem.slots.len:
       w.tendonSystem.slots[ti].fault = default(NumericalDiagnostic)
+  if w.flight.flightUsed:
+    result = flightDiagnostic(w, npPreStep)
+    if not result.isOk: return result
+  w.flight.fault = default(NumericalDiagnostic)
   w.numerical.latched = false
   w.numerical.last = default(NumericalDiagnostic)
   w.markGeometryClean()

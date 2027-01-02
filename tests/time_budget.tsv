@@ -4,6 +4,9 @@
 @baseline_wall_s	501.642
 test_collision	4.819
 test_compound_and_inertia	12.529
+test_df1_model	0.005
+test_df1_world	0.731
+test_df1_scene	4.402
 test_dynamics	14.517
 test_integrators_and_rotation	4.461
 test_math_invariants	4.242

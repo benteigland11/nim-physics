@@ -50,3 +50,6 @@ export drivetrain
 
 import ./nim_physics/flex/[beam_fe3d, sym_eigen, flex_body]
 export beam_fe3d, sym_eigen, flex_body
+
+import ./nim_physics/flight/[flight_types, aero_tables, atmosphere, aircraft, f16_data, trim, controller, flight_state]
+export flight_types, aero_tables, atmosphere, aircraft, f16_data, trim, controller, flight_state

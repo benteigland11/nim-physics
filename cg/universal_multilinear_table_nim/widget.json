@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-multilinear-table-nim",
+    "name": "Multilinear Table",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "interpolation",
+      "lookup-table",
+      "nonuniform",
+      "bilinear",
+      "generic-float"
+    ]
+  },
+  "description": "Generic float32 and float64 interpolation on one- and two-dimensional nonuniform tables, with exact nodes and clamp or strict boundary reporting.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2027-01-02T04:14:07.066543+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

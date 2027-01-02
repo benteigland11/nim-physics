@@ -301,7 +301,7 @@ suite "Slice 69 test-suite wall-time budget":
           tracked.add extractFilename(line)
       tracked.sort()
       check configs == tracked
-      check tracked.len == 117  # Slice 89 adds two flex-coupling test configs. Slice 88 adds seven flexible-beam test configs. Slice 87 adds three allocation-instrumented test configs. Slice 86 adds four hydraulic test configs. Slice 72 adds three .nims configs; Slice 73 adds four; Slice 74 adds eight; Slice 75 adds eight; Slice 76 adds nine; Slice 78 adds one; Slice 79 adds one; Slice 80 adds twelve; Slice 81 adds two; Slice 82 adds one; Slice 83 adds one
+      check tracked.len == 120  # DF-1 adds three flight test configs. Slice 89 adds two flex-coupling test configs. Slice 88 adds seven flexible-beam test configs. Slice 87 adds three allocation-instrumented test configs. Slice 86 adds four hydraulic test configs. Slice 72 adds three .nims configs; Slice 73 adds four; Slice 74 adds eight; Slice 75 adds eight; Slice 76 adds nine; Slice 78 adds one; Slice 79 adds one; Slice 80 adds twelve; Slice 81 adds two; Slice 82 adds one; Slice 83 adds one
 
   test "T69-1: manifest inventory":
     let m = parseShardManifest(readFile(repoRoot / "tests" / "shards.json"))

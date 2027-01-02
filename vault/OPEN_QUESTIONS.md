@@ -1,3 +1,12 @@
+## Build Slice 90 / DF-1 — LANDED Cycle 359 (Note 369)
+- **OQ-DF-18 [P1]:** DF-1 is landed and refuses saves and rollback for flight worlds. DF-1b still needs to implement `flight_take.json` export first, then FLGT snapshots and exact rollback/continuation.
+- **OQ-DF-20:** should lateral-control mirroring retain the asymmetric published DLDA, DLDR, DNDA, and DNDR tables, or should a separate symmetrized dataset be offered for film continuity? Full mirroring differs by up to 0.00182.
+- **OQ-DF-21:** extract `universal-bounded-newton-nim` from the trim solver and optionally `universal-lagged-actuator-nim`. The multilinear table widget was extracted in Note 369.
+- **OQ-DF-22:** the four-worker team kernel is slower than serial for the two-aircraft scene; measure whether distributing flight evaluation across workers in DF-1b helps larger formations.
+
+- **OQ-DF-23:** integrate DF-1 into the film only after DF-1b adds `flight_take.json` and its event stream; DF-1 provides diagnostic CSV/JSON only.
+- **OQ-DF-24 [P2, cost]:** the initial DF-1 full suite took 2206.0 s against a 600 s target; the final resumed suite took 791.6 s. Changing two test files left only 4 of 165 files reusable by `--resume`. Investigate compile-time growth and finer-grained resume invalidation (Note 369).
+
 ## Build Slice 89 — LANDED Cycle 355 (Note 364); OQ-S88-10 RESOLVED for free, unconstrained hosts
 - **OQ-S89-7 [P1, cost]:** J0 still uses one dry run per beam; the satellite scene costs 2.4× the lagged path (G5 missed there; turbine 1.18× met). Get J0 from the factored Newmark matrix.
 - **OQ-S89-8:** κ uses a 6×6 power iteration, not universal-sym-eigen-nim; switch to the widget on the symmetrised matrix and extract universal-condensed-coupling6-nim once J0 is analytic.

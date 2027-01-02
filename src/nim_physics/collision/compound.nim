@@ -10,6 +10,8 @@
 import ../math/[scalar, vec3, mat3, quat, transform, aabb, inertia]
 import ./shapes
 import ./queries
+import ../flight/flight_types
+from cg/universal_finite_check_nim/src/finite_check_lib import isFiniteBits, allFinite4
 
 const
   CompoundBvhThreshold* = 4       ## N <= 4: linear scan; N > 4: flat binned-SAH BVH
@@ -440,3 +442,106 @@ func raycastCompound*[T: SomeFloat](
   if result.hit:
     result.point = transformPoint(xf, bestLocalPt)
     result.normal = normalizeSafe(transformVector(xf, bestLocalN))
+
+func principalAircraftFrame*[T: SomeFloat](inertia: Mat3[T]): tuple[principal: Vec3[T], rot: Quat[T]] =
+  var scale = T(0)
+  for c in 0 ..< 3:
+    for r in 0 ..< 3:
+      let v = axisVal(inertia.cols[c], r)
+      checkFlight(isFiniteBits(v), "inertia is not finite")
+      scale = max(scale, abs(v))
+  checkFlight(scale > T(0), "inertia must be positive definite")
+  let tol = T(64) * eps[T]()
+  var n = zeroMat3[T]()
+  for c in 0 ..< 3:
+    n.cols[c] = inertia.cols[c] / scale
+  for c in 0 ..< 3:
+    for r in 0 ..< c:
+      checkFlight(abs(axisVal(inertia.cols[c], r) - axisVal(inertia.cols[r], c)) <= tol * scale,
+        "inertia is not symmetric")
+  var diagonal = true
+  for c in 0 ..< 3:
+    for r in 0 ..< 3:
+      if c != r and axisVal(inertia.cols[c], r) != T(0): diagonal = false
+
+  if diagonal:
+    result.principal = vec3(inertia.cols[0].x, inertia.cols[1].y, inertia.cols[2].z)
+    result.rot = identityQuat[T]()
+  else:
+    let e = symEigen3x3(n)
+    const perms = [[0,1,2], [0,2,1], [1,0,2], [1,2,0], [2,0,1], [2,1,0]]
+    var bestTrace = T(-100)
+    var found = false
+    for p in perms:
+      var cols: array[3, Vec3[T]]
+      for j in 0 ..< 3:
+        cols[j] = e.eigenvectors.cols[p[j]]
+        if axisVal(cols[j], j) < T(0): cols[j] = -cols[j]
+      var m = mat3FromColumns(cols[0], cols[1], cols[2])
+      if determinant(m) < T(0):
+        var k = 0
+        for j in 1 .. 2:
+          if abs(axisVal(cols[j], j)) < abs(axisVal(cols[k], k)): k = j
+        cols[k] = -cols[k]
+        m = mat3FromColumns(cols[0], cols[1], cols[2])
+      let tr = trace(m)
+      if not found or tr > bestTrace:
+        found = true
+        bestTrace = tr
+        result.principal = vec3(
+          axisVal(e.eigenvalues, p[0]) * scale,
+          axisVal(e.eigenvalues, p[1]) * scale,
+          axisVal(e.eigenvalues, p[2]) * scale)
+        var q = toQuat(m)
+        if q.w < T(0): q = -q
+        result.rot = q
+
+  let a = result.principal.x / scale
+  let b = result.principal.y / scale
+  let c = result.principal.z / scale
+  checkFlight(finiteVec(result.principal) and a > T(0) and b > T(0) and c > T(0),
+    "principal moments of inertia must be positive")
+  checkFlight(a <= b + c + tol and b <= a + c + tol and c <= a + b + tol,
+    "principal moments of inertia violate the triangle inequality")
+
+func buildCompoundShapeWithMass*[T: SomeFloat](inputs: openArray[CompoundChildInput[T]];
+    mass: T; inertiaAtOrigin: Mat3[T]): CompoundBuildResult[T] =
+  ## Build a compound whose mass and inertia are given explicitly about the authoring origin.
+  checkFlight(inputs.len > 0, "compound with explicit mass needs at least one child")
+  checkFlight(isFiniteBits(mass) and mass > T(0) and isFiniteBits(T(1) / mass),
+    "compound mass must be finite and positive")
+  let pf = principalAircraftFrame(inertiaAtOrigin)
+  var children = newSeq[CompoundChildInput[T]](inputs.len)
+  var total = 0.0
+  for i in 0 ..< inputs.len:
+    let c = inputs[i]
+    checkFlight(isFiniteBits(c.mass) and c.mass > T(0), "compound child mass must be finite and positive")
+    let q = c.localXf.rotation
+    checkFlight(allFinite4(q.x, q.y, q.z, q.w) and norm(q) > T(0) and finiteVec(c.localXf.translation),
+      "compound child transform is invalid")
+    total += float64(c.mass)
+    children[i] = c
+  for i in 0 ..< children.len:
+    children[i].mass = T(float64(mass) * (float64(inputs[i].mass) / total))
+    checkFlight(children[i].mass > T(0), "compound child mass is too small")
+  result = buildCompoundShape(children, recenterToCom = false)
+  result.massProps = MassProperties[T](
+    mass: mass, com: zeroVec3[T](), inertiaAtCom: inertiaAtOrigin,
+    principalInertia: pf.principal, principalRot: pf.rot)
+  let inv = inverse(transform(pf.rot, zeroVec3[T]()))
+  for i in 0 ..< result.compound.children.len:
+    let xf = inv * result.compound.children[i].localXf
+    result.compound.children[i].localXf = xf
+    result.compound.children[i].localAabb = computeAabb(result.compound.children[i].shape, xf)
+  var bounds = result.compound.children[0].localAabb
+  for i in 1 ..< result.compound.children.len:
+    bounds = merge(bounds, result.compound.children[i].localAabb)
+  result.compound.localBounds = bounds
+  if result.compound.children.len > CompoundBvhThreshold:
+    let n = result.compound.children.len
+    result.compound.childOrder = newSeq[int32](n)
+    for i in 0 ..< n:
+      result.compound.childOrder[i] = int32(i)
+    result.compound.nodes = newSeqOfCap[CompoundBvhNode[T]](n * 2)
+    discard buildBvhNode(result.compound.children, result.compound.childOrder, result.compound.nodes, 0, n)
+  result.recentered = true

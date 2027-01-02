@@ -576,11 +576,12 @@ func activeOptionalSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): seq[string] =
   # Slice 66: Eulerian grid fluids have no snapshot chunk yet (no EGRD); saves are refused.
   if w.eulerianFluids.len > 0 and not cfdDemFluidsCovered(w): result.add("eulerianFluids")
   # Slice 61: vehicleSystem, orbitalSystem and fractureSystem are covered (VEHI / ORBT / FRAC).
+  if w.worldHasFlight(): result.add("flight")
 
 func hasActiveOptionalSubsystem[T: SomeFloat](w: PhysicsWorld[T]): bool =
   ## Slice 65: only an anonymous aero wind is active-but-uncovered.
   ## Slice 66: Eulerian grid fluids are active-but-uncovered too.
-  aeroWindAnonymous(w) or (w.eulerianFluids.len > 0 and not cfdDemFluidsCovered(w))
+  aeroWindAnonymous(w) or (w.eulerianFluids.len > 0 and not cfdDemFluidsCovered(w)) or w.worldHasFlight()
 
 func coveredSubsystems*[T: SomeFloat](w: PhysicsWorld[T]): SnapshotSubsystems =
   ## The covered optional subsystems that the next save of `w` will include.
@@ -1637,6 +1638,8 @@ var gEncodeSlotSnap {.global.}: cgArena.GenSlotTableSnapshot
 proc encodeWorld[T: SomeFloat](wld: PhysicsWorld[T]; flags: SnapshotFlags;
                                allowPartial: bool; outBytes: var seq[byte]): SnapshotError =
   ## Encodes into `outBytes` (capacity reused). On error `outBytes` is unchanged.
+  if wld.worldHasFlight():
+    return seUnsupportedActiveSubsystem
   let active = hasActiveOptionalSubsystem(wld)
   if active and not allowPartial:
     return seUnsupportedActiveSubsystem
@@ -3999,6 +4002,8 @@ proc applySubsystems[T: SomeFloat](w: var PhysicsWorld[T]; st: var SnapshotStage
     w.restoreFlexSystem(move(st.flex))
   elif not legacyPartial:
     w.restoreFlexSystem(FlexSystem[T]())
+  # DF-1 snapshots, including legacy partial ones, cannot carry flight state.
+  w.clearWorldFlight()
   if ssFracture in st.subsystems:
     swap(w.fractureSystem, st.fracture)
     w.fractureSystem.scratch = default(BrittleFractureScratch[T])

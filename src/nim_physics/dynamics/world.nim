@@ -37,6 +37,8 @@ import ./hydraulic
 export hydraulic
 import ../flex/flex_body
 export flex_body
+import ../flight/[f16_data, flight_state]
+export f16_data, flight_state
 from cg/universal_fluid_power_nim/src/fluid_power_lib as fp import nil
 import ../soft/cosserat_rod
 import ../soft/mls_mpm
@@ -246,6 +248,7 @@ type
     variableMassSystem*: VariableMassSystem[T]  ## Slice 72: variable-mass compound bodies (engines, tanks, slosh)
     tendonSystem: TendonSystem[T]  ## Slice 74: tendons, pulleys, winches and muscles
     flex: FlexSystem[T]  ## Slice 88: floating-frame reduced beams
+    flight: FlightSystem[T]  ## DF-1: six-degree-of-freedom aircraft
     hydraulics: HydraulicSystem[T]  ## Slice 86: valve-driven hydraulic cylinders
     hydro*: HydroSystem[T]  ## Slice 76: hydroelastic (pressure-field) materials, patches and soft rows
     thermal*: ThermalSystem[T]  ## Slice 78: thermal rigid bodies (lumped temperatures, heat ledger)
@@ -284,6 +287,17 @@ proc finishFlexFrame[T: SomeFloat](w: var PhysicsWorld[T])
 proc fxDestroyBody[T](w: var PhysicsWorld[T]; h: BodyHandle)
 proc fxKinematicChanged[T](w: var PhysicsWorld[T]; h: BodyHandle)
 proc hashFlex[T](hs: var StateHasher; w: PhysicsWorld[T])
+func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.}
+func flightDiagnostic[T: SomeFloat](w: PhysicsWorld[T]; phase: NumericalPhase): NumericalDiagnostic
+func flFiniteDiagnostic[T: SomeFloat](w: PhysicsWorld[T]; phase: NumericalPhase): NumericalDiagnostic
+proc beginFlightSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T; kernel: FlightKernel)
+proc stepFlightSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T)
+proc endFlightSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T)
+proc finishFlightFrame[T: SomeFloat](w: var PhysicsWorld[T])
+proc commitFlightFrame[T: SomeFloat](w: var PhysicsWorld[T])
+proc flightDestroyBody[T](w: var PhysicsWorld[T]; h: BodyHandle)
+proc hashFlight[T](hs: var StateHasher; w: PhysicsWorld[T])
+proc flCollectContacts[T: SomeFloat](w: var PhysicsWorld[T])
 proc thermalPreStep[T: SomeFloat](w: var PhysicsWorld[T])
 proc thermalPostStep[T: SomeFloat](w: var PhysicsWorld[T]; dt: T)
 func tdInvalidGeometry[T](w: PhysicsWorld[T]): NumericalDiagnostic
@@ -687,6 +701,8 @@ proc destroyBody*[T: SomeFloat](w: var PhysicsWorld[T]; h: BodyHandle): bool =
     return false
   if w.tendonSystem.slots.len > 0:
     w.tdDestroyBody(h)
+  if w.flight.liveCount > 0:
+    w.flightDestroyBody(h)
   if w.flex.liveCount > 0:
     w.fxDestroyBody(h)
   let hydroIdx = int(h.index)
@@ -2679,7 +2695,8 @@ proc runRotationalCcd[T: SomeFloat](w: var PhysicsWorld[T]) =
       )
       swept = sweptRotationalAabb(sim.shape, m)
     of ckCompound:
-      let cmp = w.compounds[int(sim.staticColliderIdx)]
+      let cmpPtr = unsafeAddr w.compounds[int(sim.staticColliderIdx)]
+      template cmp: untyped = cmpPtr[]
       if cmp.children.len > 0:
         innerR = T(Inf)
         for ci in 0 ..< cmp.children.len:
@@ -3347,6 +3364,8 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   # 4. Opt-in Bilateral Rotational Swept CCD (Q-APCA)
   w.runRotationalCcd()
 
+  if w.flight.liveCount > 0: w.finishFlightFrame()
+
   # 5. Commit positions, rotations, world inertia, clear forces, update persistent BVH
   let m = w.cfg.speculativeMargin
   for i in 0 ..< nBodies:
@@ -3369,6 +3388,8 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
       ab.max = ab.max + vec3(m, m, m)
     if w.arena.metas[i].proxyId != NullProxy:
       discard w.bvh.update(w.arena.metas[i].proxyId, ab, disp)
+
+  if w.flight.liveCount > 0: w.commitFlightFrame()
 
   # 6. Store solved impulses back into contact cache & swap buffers
   for ci in 0 ..< w.scratch.contacts.len:
@@ -3441,6 +3462,13 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
             if fd >= 0 and w.arena.metas[fd].islandId == isl:
               islandCanSleep = false
               break
+      if hasAwakeDyn and islandCanSleep and w.flight.liveCount > 0:
+        for k in 0 ..< w.flight.slots.len:
+          if w.flight.slots[k].active:
+            let fd = int(w.arena.denseIndex(w.flight.slots[k].body))
+            if fd >= 0 and w.arena.metas[fd].islandId == isl:
+              islandCanSleep = false
+              break
       if hasAwakeDyn and islandCanSleep and w.tendonSystem.slots.len > 0:
         if w.tdIslandDriven(isl):
           islandCanSleep = false
@@ -3457,6 +3485,7 @@ proc finishStepPostSolve[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   if w.thermal.count > 0: w.thermalPostStep(dt)
 
   if w.trackedSystem.isActive(): w.finishTrackedLedger()
+  if w.flight.liveCount > 0: w.flCollectContacts()
 
 
 # --- Graph-Colored Scalar & Wide-4 SIMD Contact Dispatch Helpers ---
@@ -6995,7 +7024,7 @@ func resolveSerialContactMode[T: SomeFloat](order: SolveOrder): SerialContactMod
 
 func hasActivePreSolveFields[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.emSystem.isActive() or w.aeroSystem.isActive() or w.vehicleSystem.isActive() or w.trackedSystem.isActive() or
-    w.orbitalSystem.isActive() or w.marineSystem.isActive() or w.variableMassSystem.isActive()
+    w.orbitalSystem.isActive() or w.marineSystem.isActive() or w.variableMassSystem.isActive() or w.flight.liveCount > 0
 
 proc stepVariableMassSubstep[T](w: var PhysicsWorld[T]; h: T)
 proc applyEulerianBuoyancy[T: SomeFloat](w: var PhysicsWorld[T]; h: T)
@@ -7006,6 +7035,7 @@ proc stepFreeSurfaceWorld[T](w: var PhysicsWorld[T]; fi: int; h: T)
 proc stepTrackedSubstep*[T: SomeFloat](w: var PhysicsWorld[T]; h: T)
 
 proc stepPreSolveFieldsSubstep[T: SomeFloat](w: var PhysicsWorld[T]; h: T) {.inline.} =
+  if w.flight.liveCount > 0: w.stepFlightSubstep(h)
   if w.emSystem.isActive(): w.stepEmSubstep(h)
   if w.aeroSystem.isActive(): w.stepAeroSubstep(h)
   if w.vehicleSystem.isActive(): w.stepVehiclesSubstep(h)
@@ -7314,6 +7344,7 @@ include ./world_vehicle_aero
 include ./world_tracked
 include ./world_hydraulic
 include ./world_flex
+include ./world_flight
 
 func hasActivePostSolveSubsystems[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
   w.flex.liveCount > 0 or
@@ -7334,9 +7365,10 @@ proc stepPostSolveSubsystemsSubstep[T: SomeFloat](
   if w.eulerianFluids.len > 0: w.stepEulerianSubstep(h)
   if w.cfdDemLinks.len > 0: w.correctCfdDemTransport(h)
   if w.cfdDemLinks.len > 0: w.finishCfdDemMomentum()
+  if w.flight.liveCount > 0: w.endFlightSubstep(h)
 
 func canRunIslandParallel[T: SomeFloat](w: PhysicsWorld[T]): bool {.inline.} =
-  not w.hasActivePreSolveFields() and not w.hasActivePostSolveSubsystems() and w.hydro.count == 0
+  w.flight.liveCount == 0 and not w.hasActivePreSolveFields() and not w.hasActivePostSolveSubsystems() and w.hydro.count == 0
 
 proc runSerialNarrowphase[T: SomeFloat](w: var PhysicsWorld[T]; dt: T) =
   ## Serial narrowphase + sorted-merge contact cache + waking across contact edges.
@@ -7506,7 +7538,9 @@ proc runSerialSubsteps[T: SomeFloat](
 
   for s in 0 ..< substeps:
     if not w.numerical.freeSurfaceFault.isOk: break
+    if not w.flight.fault.isOk: break
     if w.flex.liveCount > 0: w.beginFlexSubstep(h)
+    if w.flight.liveCount > 0: w.beginFlightSubstep(h, fkSerial)
     for i in 0 ..< nBodies:
       integrateBodyForces(w, i, h)
     w.stepPreSolveFieldsSubstep(h)
@@ -7828,6 +7862,10 @@ proc substepTeamWorker[T: SomeFloat](tid, numThreads: int; ctx: pointer) {.nimca
         if tid == 0:
           w[].beginFlexSubstep(h)
         bar[].wait(sense)
+      if w[].flight.liveCount > 0:
+        if tid == 0:
+          w[].beginFlightSubstep(h, fkTeam)
+        bar[].wait(sense)
       for i in bLo ..< bHi:
         integrateBodyForces(w[], i, h)
       bar[].wait(sense)
@@ -8110,6 +8148,7 @@ proc stepParallelUnchecked[T: SomeFloat](
     islandParallel = w.scratch.activeIslands.len >= pCfg.minParallelIslands
 
   if islandParallel:
+    inc w.flight.islandRuns
     sortActiveIslandsLpt(w.scratch.activeIslands, w.scratch.islandWork)
     var iCtx = IslandTaskCtx[T](
       world: wPtr,
@@ -8137,6 +8176,7 @@ proc stepParallelUnchecked[T: SomeFloat](
     )
     for s in 0 ..< substeps:
       if not w.numerical.freeSurfaceFault.isOk: break
+      if not w.flight.fault.isOk: break
       barPtr[].reset()
       sCtx.substep = s
       pool.parallelTeam(substepTeamWorker[T], addr sCtx)
@@ -8165,6 +8205,13 @@ proc numericalPreflight[T: SomeFloat](w: var PhysicsWorld[T]; dt: T): NumericalD
     result = numericalDiagnostic(nfOutOfRange, npPreStep, nsTime, -1, cstring("dt"))
   else:
     result = scanWorld(w, dt, npPreStep)
+    if result.isOk and w.flight.flightUsed:
+      result = flightDiagnostic(w, npPreStep)
+      if result.isOk and not w.flight.fault.isOk:
+        result = w.flight.fault
+      if not result.isOk:
+        w.flight.fault = result
+        w.numerical.latched = true
   if not result.isOk:
     w.numerical.last = result
 
@@ -8201,6 +8248,8 @@ proc collectStepFault[T: SomeFloat](w: var PhysicsWorld[T]; dt: T): NumericalDia
       result = w.tdCurrentFault()
     if result.isOk and w.numerical.collisionKey.load() != 0:
       result = numericalDiagnostic(nfDegenerateCollision, npPostStep, nsCollision, -1, cstring("collideBoxBox"))
+  if result.isOk and not w.flight.fault.isOk:
+    result = w.flight.fault
   if result.isOk:
     w.numerical.last = default(NumericalDiagnostic)
   else:
@@ -8211,14 +8260,34 @@ template guardedWorldStep(w: var untyped; dt: untyped; call: untyped): Numerical
   block:
     var guardedResult = default(NumericalDiagnostic)
     if w.numerical.cfg.policy == npLegacyOff and not w.numerical.latched:
-      w.numerical.freeSurfaceFault = default(NumericalDiagnostic)
-      if dt > T(0) and w.tendonSystem.slots.len > 0:
-        w.tdClearFaults()
-      call
-      if not w.numerical.freeSurfaceFault.isOk:
-        guardedResult = w.numerical.freeSurfaceFault
-      elif dt > T(0) and w.tendonSystem.slots.len > 0:
-        guardedResult = w.tdCurrentFault()
+      var flightBlocked = false
+      if dt > T(0) and (w.flight.flightUsed or not w.flight.fault.isOk):
+        if not isFiniteBits(dt):
+          guardedResult = numericalDiagnostic(nfNonFinite, npPreStep, nsTime, -1, cstring("dt"))
+        else:
+          guardedResult = flightDiagnostic(w, npPreStep)
+      if not guardedResult.isOk:
+        flightBlocked = true
+        w.flight.fault = guardedResult
+        w.numerical.last = guardedResult
+        w.numerical.latched = true
+      if not flightBlocked:
+        w.numerical.freeSurfaceFault = default(NumericalDiagnostic)
+        if dt > T(0) and w.tendonSystem.slots.len > 0:
+          w.tdClearFaults()
+        call
+        if not w.numerical.freeSurfaceFault.isOk:
+          guardedResult = w.numerical.freeSurfaceFault
+        elif dt > T(0) and w.tendonSystem.slots.len > 0:
+          guardedResult = w.tdCurrentFault()
+        if dt > T(0) and (w.flight.flightUsed or not w.flight.fault.isOk):
+          var fd = w.flight.fault
+          if fd.isOk: fd = flightDiagnostic(w, npPostStep)
+          if not fd.isOk:
+            w.flight.fault = fd
+            if guardedResult.isOk: guardedResult = fd
+            w.numerical.last = guardedResult
+            w.numerical.latched = true
     else:
       guardedResult = numericalPreflight(w, dt)
       if guardedResult.isOk and dt > T(0):
@@ -8336,4 +8405,6 @@ func worldStateHash*[T: SomeFloat](w: PhysicsWorld[T]): uint64 =
     hashHydraulics(h, w)
   if w.flex.slots.len > 0:
     hashFlex(h, w)
+  if w.flight.slots.len > 0 or w.flight.flightUsed:
+    hashFlight(h, w)
   h.finish()

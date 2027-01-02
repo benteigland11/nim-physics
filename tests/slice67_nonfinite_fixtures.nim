@@ -529,7 +529,11 @@ proc setPath*[X](x: var X; path: string; value: float64; old: var float64): bool
       let e = path.find(']')
       let i = parseInt(path[1 ..< e])
       if i >= int(x.low) and i <= int(x.high):
-        return setPath(x[i], path[e + 1 .. ^1], value, old)
+        when typeof(x.low) is (enum or char or bool):
+          # Enumerated array keys (such as flight ledger channels) use ordinal paths.
+          return setPath(x[typeof(x.low)(i)], path[e + 1 .. ^1], value, old)
+        else:
+          return setPath(x[i], path[e + 1 .. ^1], value, old)
   elif X is object or X is tuple:
     var p = path
     if p.len > 0 and p[0] == '.': p = p[1 .. ^1]

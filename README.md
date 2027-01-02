@@ -56,6 +56,7 @@ As of **Cycle 318 (Build Slice 79)** — **123 test files / 1240 `[OK]` checks**
 - [x] **Marine Hydrodynamics, Moorings, Propulsion & Nonlinear Steep Waves (Slices 54–60):** 3D convex/analytic marine hydrostatics, Airy/JONSWAP spectra, 6x6 implicit added mass & Prony radiation, XPBD subsea mooring cables, 4-quadrant Wageningen propulsion + MMG rudder/hull maneuvering, Fenton (1985) Stokes-5 & exact Gerstner (1802) nonlinear steep waves with NPHY v2 `WAVE` snapshot chunk (`examples/steep_wave_tracer_drift.nim`), and parallel test runner.
 - [x] **Tendons, Hydroelastic Contact, Thermal Bodies & Deterministic libm (Slices 74–79):** 3D tendons/pulleys/winches/muscles, resting-mode free-surface tank containment, opt-in pressure-field (hydroelastic) compliant contact, thermal rigid bodies with an energy ledger, grouped test compilation, and a vendored deterministic float64 libm for cross-platform bitwise determinism.
 - [x] **Unresolved CFD-DEM (Slice 80):** Hertz-Mindlin grains two-way coupled to the MAC-grid fluid through void fraction: face-ε weighted projection, Gidaspow / Di Felice / Schiller–Naumann drag applied pairwise-implicitly (momentum ledger exact to round-off), packed-bed Ergun ΔP, fluidized-bed ΔP = W/A, Richardson–Zaki hindered settling, bit-identical at 1/4/8 workers, zero steady-state allocations, `examples/fluidized_bed.nim`, bench scene `cfd_dem_bed`.
+- [x] **Aircraft Flight Core (Slice 90, DF-1):** generic float32/float64 ISA and legacy atmospheres, reduced F-16 aerodynamics and engine, constant wind, explicit aircraft inertia, energy ledger, level and coordinated-turn trim, and 60 Hz autopilot inside `PhysicsWorld` (`examples/f16_flight_180s.nim`). Flight snapshot and rollback support is planned for DF-1b.
 - [x] **Packaging, Examples, Parallelism & Benchmarks:** Clean `nimble install` (`src/cg -> ../cg` + `nimble verify_pkg`), 5 runnable `examples/*.nim` (`nimble examples`), zero-allocation steady-state hot paths (`nimble bench_allocs`), deterministic fork-join pool with `SenseBarrier`, arbitrary-arity hypergraph coloring, and reproducible benchmark suite (`nimble bench`).
 
 ## Design Goals
@@ -171,3 +172,5 @@ refresh the baseline with `nimble test --update-baseline`.
 ## License
 
 MIT License — Copyright (c) 2026 Ben Teigland. See [LICENSE](LICENSE).
+
+The embedded F-16 numerical data and its provenance are described in [src/nim_physics/flight/THIRD_PARTY_F16.md](src/nim_physics/flight/THIRD_PARTY_F16.md).
