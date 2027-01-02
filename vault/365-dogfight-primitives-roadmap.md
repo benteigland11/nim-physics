@@ -103,7 +103,7 @@ Ownership: nim-physics owns the simulation, the take writer and the format spec.
 - **Stevens & Lewis, *Aircraft Control and Simulation***, which carries the F-16 model built on TP-1538 data. [K]
 - **Caltech/Murray F-16 Fortran model** `f16_deq.f` [V: downloaded]. It states: "coefficients for the F-16 based on wind tunnel data from NASA TP 1538, December 1979." Geometry: S = 300 ft², b = 30 ft, c̄ = 11.32 ft, reference CG 0.35 c̄. **Table range: −10° ≤ α ≤ 45°, −30° ≤ β ≤ 30°.** It includes engine idle/military/maximum thrust tables against altitude and Mach, and engine power lag. Saved at `/workspace/nim-physics-dogfight-plan/f16_deq.f`.
 - **JSBSim F-16A model** `aircraft/f16/f16.xml` [V: downloaded], GPL, cites NASA TP-1538 and the Murray model. Useful as an independent cross-check implementation, not as a code source to copy (license).
-- **Consequence:** the public F-16 tables stop at 45° angle of attack. A Cobra goes to about 90–110° [U: exact peak depends on the aircraft and entry speed]. Beyond 45° we need either published high-α data or a clearly labeled extension.
+- **Consequence:** the reduced Stevens–Lewis F-16 tables stop at 45° angle of attack. **Update (note 366):** NASA TP-1538 itself, obtained from Internet Archive in cycle 356, tabulates data over −20° ≤ α ≤ 90° and −30° ≤ β ≤ 30° [V]; DF-2 should consider digitizing it. A Cobra goes to about 90–110° [U: exact peak depends on the aircraft and entry speed]. Beyond 45° we need either published high-α data or a clearly labeled extension.
 - **High-α sources to pull in DF-2 research:** F-18 HARV flight data (NASA, post-stall to about 70°) [K]; X-31 post-stall and thrust-vectoring flight tests (NASA) [K]; Viterna–Corrigan flat-plate post-stall model, already in aerodynamics3d [V: present in code].
 - **Cobra kinematics:** SAE 901001, "An Analysis of the Su-27 Flight Demonstration at the 1989 Paris Airshow" [V: exists; content not read]. Wikipedia "Cobra maneuver" [V: extract in dogfight-modern]: the nose rises to vertical or slightly past, the aircraft acts as a full-body air brake, altitude stays nearly constant, and it needs post-stall stability and pitch control. It is mainly an airshow maneuver, never verified in real combat, but used in mock dogfights.
 - **Thrust vectoring:** F-22 nozzles move ±20° in pitch, scheduled by the flight control computer (Simple Flying) [V]; research page agrees (±20°, trimmed α over 60°). Su-35: canted nozzles give pitch, roll and yaw (research page, Wikipedia) [V: page].
@@ -165,7 +165,7 @@ flight/flight_world.nim    FlightWorld[T] stepping aircraft, weapons, terrain th
 flight/track_export.nim    flight plan reader, flight take writer (JSON), fingerprints
 ```
 
-Integration choice (OQ-DF-1): either aircraft are rigid bodies in `PhysicsWorld` with a flight force callback each substep (reuses contacts, CCD, raycasts, snapshots), or `FlightWorld` owns aircraft states and calls the collision world only for terrain queries. Recommendation: aircraft as rigid bodies in `PhysicsWorld`, so `step()` stays the single real API the viability scenes run through, and terrain contact/CCD come for free.
+Integration choice (OQ-DF-1; resolved in note 366 in favor of rigid bodies in `PhysicsWorld`): either aircraft are rigid bodies in `PhysicsWorld` with a flight force callback each substep (reuses contacts, CCD, raycasts, snapshots), or `FlightWorld` owns aircraft states and calls the collision world only for terrain queries. Recommendation: aircraft as rigid bodies in `PhysicsWorld`, so `step()` stays the single real API the viability scenes run through, and terrain contact/CCD come for free.
 
 Frames: engine right-handed with gravity as a world vector; use Y up to match nim_animation. Aircraft body axes follow the aerospace convention (x forward, y right, z down) internally, converted at the boundary. Record the conversion in the format spec.
 
@@ -176,9 +176,10 @@ Frames: engine right-handed with gravity as a world vector; use Y up to match ni
 Every slice: unit tests, numerical invariants, f32 and f64, deterministic rerun hash, and a realistic viability scene run through `step()` for a realistic duration, with numbers recorded in the build note. Slice numbers continue after the loop's own slices; DF ids are stable names.
 
 ### DF-1 Atmosphere and 6-DOF aircraft core, validated against F-16 data
-- **API:** `loadAircraftSet[T](name)`, `addAircraft(fw, set, pose, vel, fuel)`, `setControls(fw, id, cmd)`, `aircraftState(fw, id)`, `stepFlight` via `world.step`.
-- **Gates:** ISA values against published standard-atmosphere table points at 0, 1, 5, 11 km [K: table values to copy at build time]; table lookup reproduces the TP-1538 coefficients at grid points exactly; trimmed level flight and steady turn match an independent trim solve; phugoid and short-period frequencies and damping from linearization compared with published F-16 values [K/U: locate the published values]; turn rate at 9 g near the reference chart order of magnitude; energy bookkeeping (thrust work, drag loss, potential) closes within tolerance.
-- **Scene:** F-16 reference aircraft, 180 s: takeoff-speed acceleration, climb, a series of level turns at increasing g, descent, all through `step()`. Check speed/altitude traces, no NaN, hash-identical reruns.
+- **API (refined in note 366):** `loadAircraftSet[T](name)`, `addAircraft(w, set, init)` on `PhysicsWorld[T]`, `setControls(w, id, cmd)`, `aircraftState(w, id)`, `trimLevel` and `trimTurn`. Each aircraft is a rigid body advanced by `stepFlightSubstep` inside `world.step`; `FlightWorld` is only a facade (OQ-DF-1 resolved).
+- **Data:** reduced Stevens–Lewis F-16 model from Caltech Fortran, verified entry by entry against NASA DAVE-ML; mass, inertia, and geometry from NASA TP-1538 Table I. α −10°…45°, β ±30°; separate legacy and ISA 1976 atmosphere modes.
+- **Gates:** ISA values against the geopotential and geometric US Standard Atmosphere 1976 table points at 0, 1, 5, 11 km copied in note 366; table lookup reproduces coefficients at grid points exactly and matches the 17 NASA DAVE-ML check cases; trimmed level flight matches Concordia (600 ft/s, 15,000 ft) and Farré (two high-α trims), and steady turns match an independent trim solve; short-period mode compared with Concordia and phugoid with labeled independent computations (direct Stevens & Lewis book values remain unverified); turn rate at 9 g near the reference chart order of magnitude, with sustained 9 g reported as thrust-infeasible at the tested condition; energy bookkeeping (thrust work, aerodynamic work, rotational work, potential) closes within tolerance.
+- **Scene:** F-16 reference aircraft, 180 s: airborne acceleration from takeoff speed, climb, a series of level turns at increasing g (2, 3, 4 g), descent, all through `step()`, in f32 and f64. Check speed/altitude traces, energy closure, no NaN, hash-identical reruns. Include minimal `flight_take.json` export.
 
 ### DF-2 Post-stall, thrust vectoring, Cobra and vectored reversal
 - **API:** `setTvcMode` (pitch-only ±20°, canted pair), `triggerManeuver(cobra)`, high-α table extension with provenance.
@@ -240,7 +241,7 @@ Order rationale: DF-1 and DF-2 give the flight core the beats need; DF-3 and DF-
 - **Extract later:** ISA/Mach/CAS helpers if extended; multilinear aero-table lookup; proportional navigation; DEM grid loader; sim-event stream with tick stamps; flight-take writer.
 
 ## 8. Open questions
-- **OQ-DF-1:** Aircraft as rigid bodies inside `PhysicsWorld` (recommended) or a separate `FlightWorld` state?
+- **OQ-DF-1:** Aircraft as rigid bodies inside `PhysicsWorld` (recommended) or a separate `FlightWorld` state? **Resolved (note 366):** rigid bodies inside `PhysicsWorld`, typed flight subsystem per substep; `FlightWorld` is a facade.
 - **OQ-DF-2:** High-α data beyond 45°: which published source, or a labeled Viterna-style extension?
 - **OQ-DF-3:** Who downloads the Geirangerfjord DEM, and in which format? Is the 1 m tile available for the needed area?
 - **OQ-DF-4:** Take format: JSON like the existing takes (recommended for consistency) or binary?

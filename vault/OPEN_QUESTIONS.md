@@ -4,8 +4,16 @@
 - **OQ-S89-9:** turbine hashes changed while every printed physical quantity is identical to Slice 88; explain it. Small flex scenes run slower at 8 workers than serially.
 - OQ-S89-2 (jointed hosts), OQ-S89-4 (oblique compact ratio 10: finite, warning fires, E/E0 11.8 f64) and OQ-S89-6 (oblique dL) remain open.
 
-## Dogfight film primitives (Ben's focus for the next couple of days, from Jan 1, 2027) — Note 364
+## Dogfight film primitives (Ben's focus for the next couple of days, from Jan 1, 2027) — Note 365
 Roadmap for flight dynamics, pilot G, structural/creak events, weapons, flares, terrain masking, damage, and the flight-track handoff to nim_animation: `vault/365-dogfight-primitives-roadmap.md` (slices DF-1..DF-12, open questions OQ-DF-1..OQ-DF-12). Ben asked for this focus; whether it pauses the normal odd/even alternation is OQ-DF-12.
+
+- **OQ-DF-1 [RESOLVED Cycle 356, Note 366]:** aircraft are rigid bodies inside `PhysicsWorld[T]`, driven by a typed flight subsystem each substep; `FlightWorld` is a facade.
+- **OQ-DF-2 [narrowed Cycle 356, Note 366]:** NASA TP-1538 Table III itself covers α −20°…90°, β ±30°; only the reduced Stevens–Lewis set stops at 45°. Still open: whether to digitize TP-1538 or find an existing digitization, and how to extend beyond 90°.
+- **OQ-DF-13 [new, P1]:** DF-1 flight integration: confirm principal-axis collider alignment, impulse ordering, and energy error (cycle 357 probe).
+- **OQ-DF-14 [new, P2]:** original Stevens & Lewis book trim and mode values were not verified. Are the published Concordia/Farré values sufficient as external validation, or can the book's own values be checked?
+- **OQ-DF-15 [new, P2]:** the Caltech Fortran and DAVE-ML files state no explicit license. Confirm how to embed the reduced numerical tables in the MIT repository before the spec freeze.
+- **OQ-DF-16 [new, P2]:** choose the default elevator-table boundary policy: the table ends at ±24°, the physical limit is ±25°, and the Fortran code extrapolates that band (cycle 358).
+
 
 ## Build Slice 89 (Cycles 352–355 — Odd Hardening Track: Lagged Flex–Host Coupling, OQ-S88-10, Note 361)
 Selected OQ-S88-10 over OQ-S87-8/OQ-S85-3 (suite time) and OQ-S88-11: silent energy growth in a shipped default ranks above test wall time.
